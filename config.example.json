@@ -1,0 +1,22 @@
+{
+  "shop": "your-shop-slug",
+  "locale": "en",
+  "timezone": "Asia/Tokyo",
+  "partySize": 2,
+  "targets": [
+    { "date": "2026-12-08" },
+    { "date": "2026-12-09", "before": "16:00" },
+    { "date": "2026-12-10", "after": "11:00", "before": "13:00" }
+  ],
+  "stopAt": "2026-12-10T12:00:00+09:00",
+  "poll": {
+    "from": "08:00",
+    "to": "22:00",
+    "seconds": 120,
+    "jitter": 0.1,
+    "burst": { "from": "08:55", "to": "09:15", "seconds": 60 }
+  },
+  "notify": {
+    "discordWebhookEnv": "DISCORD_WEBHOOK_URL"
+  }
+}

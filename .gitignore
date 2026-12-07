@@ -1,0 +1,13 @@
+node_modules/
+data/
+config.json
+state.json
+watcher.log
+booking.log
+*.log
+*.png
+.env
+.env.*
+!.env.example
+.DS_Store
+*.pid

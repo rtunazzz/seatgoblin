@@ -1,0 +1,28 @@
+{
+  "name": "tablecheck-watcher",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Watches TableCheck restaurant availability and posts new slots to a Discord webhook.",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "watch": "node src/watch.mjs --config config.json",
+    "check": "node src/watch.mjs --config config.json --once",
+    "discover": "node tools/discover.mjs",
+    "book": "node src/book.mjs",
+    "test": "node --test"
+  },
+  "optionalDependencies": {
+    "playwright": "^1.49.0"
+  },
+  "license": "MIT",
+  "keywords": [
+    "tablecheck",
+    "reservations",
+    "availability",
+    "discord",
+    "watcher"
+  ]
+}
