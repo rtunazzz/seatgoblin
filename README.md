@@ -5,7 +5,7 @@
 <h1 align="center">SeatGoblin</h1>
 
 <p align="center">
-  Watch any <a href="https://www.tablecheck.com">TableCheck</a> restaurant for open seats and get a Discord ping the moment one appears.
+  SeatGoblin is a <strong>TableCheck monitor, bot, and sniper</strong>: watch any <a href="https://www.tablecheck.com">TableCheck</a> restaurant for open seats and get a Discord alert the moment a reservation appears.
   <br>
   Multiple shops, date and time windows, party size, burst polling, dedupe, and an optional HTTP checkout with a 3-D Secure browser fallback.
 </p>
@@ -30,6 +30,22 @@
 - **Be polite.** Jittered intervals, exponential backoff, and `Retry-After` support for 429s.
 - **Stop itself.** `stopAt` ends the process at a timestamp; outside `poll.from`–`poll.to` it sleeps instead of polling overnight.
 - **Stay read-only by default.** The optional checkout can hold and pay, but it is off until you explicitly enable it.
+
+## Use cases
+
+- **Catch a cancellation** at a restaurant that is otherwise fully booked.
+- **Watch a hard-to-get seat** across several dates and time windows for a trip.
+- **Snipe a release window** when a restaurant opens next month's tables at a fixed time.
+- **Monitor multiple shops** from one process and get one Discord channel of alerts.
+- **Book automatically** when a matching slot appears, with a human only for 3-D Secure.
+
+## TableCheck monitor, bot, or sniper?
+
+- A **TableCheck monitor** watches availability and tells you when something opens.
+- A **TableCheck bot** can also act on the slot.
+- A **TableCheck sniper** needs to act fast, usually around a daily or monthly release window.
+
+SeatGoblin does all three. It is notify-only by default, burst-polls the release window, and can create a hold and pay when you enable checkout. If you only need a **TableCheck availability watcher**, leave booking off. It also works as a TableCheck availability checker, cancellation alert, reservation watcher, or auto-booking bot.
 
 ## Requirements
 
@@ -140,7 +156,7 @@ The webhook URL is read only from the environment variable named by `notify.disc
 | `AUTO_BOOK=1` / `AUTO_PAY=1` | Enable the optional checkout module |
 | `MOCK_CARD=1` | Use the mock PAN in the booking module |
 
-## How the availability endpoint works
+## TableCheck availability API
 
 ```
 GET /<locale>/shops/<shop>/available/timetable
@@ -184,8 +200,29 @@ node tools/discover.mjs --shop your-shop-slug --date 2026-12-08 --party 2
 
 It probes the common storefront over HTTP: the reserve form and course list, the `available/timetable` JSON, the `menu_items` courses for that date, and the script bundle names. It prints a summary and saves the full report under `data/`. Use it for a new shop, another locale, or when a TableCheck change makes the default request fail. No browser is required.
 
+## FAQ
+
+**Is SeatGoblin a TableCheck bot?**
+Yes. It watches TableCheck availability and posts to Discord; with checkout enabled it can also book.
+
+**Can it snipe a TableCheck reservation?**
+It can snipe released or cancelled slots by polling fast around the release window and, optionally, creating the hold and paying. 3-D Secure may require a human.
+
+**Does it work with any TableCheck restaurant?**
+It supports the common TableCheck storefront. Shops on a different availability or checkout API need an adapter; see [Limitations](#limitations).
+
+**Do I need a TableCheck account?**
+No for watching. Auto-checkout needs customer details and a card.
+
+**Is this a replacement for TableCheck's notify-me feature?**
+No. It polls public availability, supports multiple shops and time windows, and sends Discord alerts.
+
+**How fast is it?**
+Default is 120 s, with 60 s burst polling around 08:55–09:15 shop-local. Both are configurable.
+
 ## Limitations
 
+- TableCheck only. It is not a Resy, OpenTable, Tock, or SevenRooms bot.
 - Availability formats differ between TableCheck storefronts. The `available/timetable` client is the common one; some shops use a newer `availability_v5` API. If a shop returns disabled or unexpected JSON, add an adapter in `src/tablecheck.mjs`.
 - Auto-checkout automates the common storefront and required checkbox questions. Shops with a different checkout flow, a non-GMO gateway, or required free-text/radio questions fail with a clear error instead of guessing.
 - There is no guarantee a slot is still open when you tap the link.
