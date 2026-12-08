@@ -1,6 +1,6 @@
-# TableCheck Watcher
+# SeatGoblin
 
-Watches a [TableCheck](https://www.tablecheck.com) restaurant for open seats and posts new slots to a Discord webhook. Works with the common TableCheck storefront: set the shop slug, dates, party size, and time windows in a config file.
+SeatGoblin watches a [TableCheck](https://www.tablecheck.com) restaurant for open seats and posts new slots to a Discord webhook. Works with the common TableCheck storefront: set the shop slug, dates, party size, and time windows in a config file.
 
 The default mode is read-only. An optional Playwright checkout module can hold a table and pay with a card, but it is **off by default** and documented in [docs/auto-checkout.md](docs/auto-checkout.md).
 
@@ -22,7 +22,7 @@ The default mode is read-only. An optional Playwright checkout module can hold a
 ## Quick start
 
 ```bash
-git clone <your-repo> && cd tablecheck-watcher
+git clone <your-repo> && cd seatgoblin
 bun install
 
 cp config.example.json config.json

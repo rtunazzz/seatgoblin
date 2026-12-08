@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "tablecheck-watcher",
+      "name": "seatgoblin",
       "optionalDependencies": {
         "playwright": "^1.49.0",
       },

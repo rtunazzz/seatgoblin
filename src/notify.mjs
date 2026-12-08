@@ -41,11 +41,11 @@ export function embed({ title, url, description, color = 0xed4245, fields = [] }
     color,
     ...(fields.length ? { fields } : {}),
     timestamp: new Date().toISOString(),
-    footer: { text: "tablecheck-watcher" },
+    footer: { text: "SeatGoblin" },
   };
 }
 
-export async function sendEmbeds(webhook, embeds, username = "TableCheck Watcher") {
+export async function sendEmbeds(webhook, embeds, username = "SeatGoblin") {
   for (let i = 0; i < embeds.length; i += MAX_EMBEDS) {
     await post(webhook, {
       username,

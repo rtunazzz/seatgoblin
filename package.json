@@ -1,9 +1,9 @@
 {
-  "name": "tablecheck-watcher",
+  "name": "seatgoblin",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Watches TableCheck restaurant availability and posts new slots to a Discord webhook.",
+  "description": "SeatGoblin watches TableCheck restaurant availability and posts new slots to a Discord webhook.",
   "engines": {
     "node": ">=18"
   },
