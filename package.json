@@ -24,5 +24,9 @@
     "availability",
     "discord",
     "watcher"
-  ]
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rtunazzz/seatgoblin.git"
+  }
 }

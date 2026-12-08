@@ -22,7 +22,7 @@ The default mode is read-only. An optional Playwright checkout module can hold a
 ## Quick start
 
 ```bash
-git clone <your-repo> && cd seatgoblin
+git clone https://github.com/rtunazzz/seatgoblin.git && cd seatgoblin
 bun install
 
 cp config.example.json config.json
