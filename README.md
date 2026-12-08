@@ -23,29 +23,18 @@
 
 ## What it does
 
-- **Watch many restaurants at once.** Each shop in `config.shops` has its own party size, timezone, locale, and date targets, all polled in parallel.
-- **Filter hard.** Match a date, an optional `after` / `before` time window, and a party size.
-- **Burst on release.** Poll slowly all day, then every 60 s around the usual daily release window (08:55–09:15 by default).
-- **Notify once.** New slots go to a Discord webhook as embeds; `state.json` stops restarts from re-pinging.
-- **Be polite.** Jittered intervals, exponential backoff, and `Retry-After` support for 429s.
-- **Stop itself.** `stopAt` ends the process at a timestamp; outside `poll.from`–`poll.to` it sleeps instead of polling overnight.
-- **Stay read-only by default.** The optional checkout can hold and pay, but it is off until you explicitly enable it.
-
-## Use cases
-
-- **Catch a cancellation** at a restaurant that is otherwise fully booked.
-- **Watch a hard-to-get seat** across several dates and time windows for a trip.
-- **Snipe a release window** when a restaurant opens next month's tables at a fixed time.
-- **Monitor multiple shops** from one process and get one Discord channel of alerts.
-- **Book automatically** when a matching slot appears, with a human only for 3-D Secure.
+- **Watches many shops from one process.** Each shop has its own party size, timezone, locale, and date targets, polled in parallel.
+- **Filters by date, time window, and party size.** Targets take an optional `after` / `before` in local time.
+- **Burst-polls the release window.** Every 120 s by default, every 60 s from 08:55 to 09:15, with jitter, exponential backoff (max 15 min), and `Retry-After` support on 429s.
+- **Notifies once per slot.** Discord embeds with a booking link; `state.json` stops restarts from re-pinging.
+- **Runs on a schedule.** Sleeps outside `poll.from`–`poll.to`, exits at `stopAt`, and a pid file blocks a second run against the same config.
+- **Read-only by default.** The optional checkout can hold and pay, but stays off until you enable it.
 
 ## TableCheck monitor, bot, or sniper?
 
-- A **TableCheck monitor** watches availability and tells you when something opens.
-- A **TableCheck bot** can also act on the slot.
-- A **TableCheck sniper** needs to act fast, usually around a daily or monthly release window.
+A **TableCheck monitor** watches availability and tells you when something opens. A **TableCheck bot** can act on it. A **TableCheck sniper** acts within seconds of a release.
 
-SeatGoblin does all three. It is notify-only by default, burst-polls the release window, and can create a hold and pay when you enable checkout. If you only need a **TableCheck availability watcher**, leave booking off. It also works as a TableCheck availability checker, cancellation alert, reservation watcher, or auto-booking bot.
+SeatGoblin does all three: notify-only by default, burst polling around the release window, and an optional hold-and-pay step. It also works as a plain **TableCheck watcher** or availability checker for cancellations if you leave checkout off.
 
 ## Requirements
 
@@ -134,7 +123,7 @@ nohup node src/watch.mjs --config config.json >> watcher.out 2>&1 & echo $!
 | `poll` | Day window, normal interval, burst interval, jitter fraction |
 | `booking` | Optional `{ "enabled": true, "pay": false, "courseId": null }`, global or per shop |
 
-A single top-level `shop` / `targets` config is still accepted and normalized to one shop.
+Defaults are `timezone` `Asia/Tokyo`, a 08:00–22:00 window every 120 s ±10%, and a 08:55–09:15 burst every 60 s. Poll windows follow the global `timezone`, not per-shop ones. Outside the window the watcher sleeps until the next `poll.from`; `stopAt` caps every sleep. A single top-level `shop` / `targets` config is still accepted and normalized to one shop.
 
 ## Notifications
 
@@ -174,16 +163,6 @@ Returns a window of dates:
 
 `available: true` is bookable; `rr_available` is request-only and ignored. `num_people_adult` is required — without it the endpoint answers `{"status":"disabled"}`. Some shops return a rolling 7-day window; the watcher requests each target date separately so a shifted window cannot hide it.
 
-## Scheduling
-
-- Poll windows are in the global `timezone` (default `Asia/Tokyo`), not per shop.
-- Default: 08:00–22:00, every 120 s ±10%.
-- Burst: 08:55–09:15, every 60 s ±10%.
-- Outside the window it sleeps until the next `poll.from`.
-- 429 and request errors back off exponentially (max 15 min), honoring `Retry-After`.
-- `stopAt` caps every sleep, so the process exits on time.
-- One process handles all shops; a single-shop lock file prevents double runs.
-
 ## Auto-checkout (optional)
 
 `src/book.mjs` creates a real ~5-minute hold and can pay with a card. It is off unless `booking.enabled` / `AUTO_BOOK=1` is set.
@@ -214,16 +193,6 @@ It supports the common TableCheck storefront. Shops on a different availability 
 **Do I need a TableCheck account?**
 No for watching. Auto-checkout needs customer details and a card.
 
-**Is this a replacement for TableCheck's notify-me feature?**
-No. It polls public availability, supports multiple shops and time windows, and sends Discord alerts.
-
-**How fast is it?**
-Default is 120 s, with 60 s burst polling around 08:55–09:15 in the config timezone. Both are configurable.
-
-## Write-up
-
-- [How I built a TableCheck monitor and got a seat at a booked-out restaurant](https://rtunazzz.github.io/seatgoblin/blog/how-i-built-a-tablecheck-monitor/) — the story, the API, and the checkout wall.
-
 ## Limitations
 
 - TableCheck only. It is not a Resy, OpenTable, Tock, or SevenRooms bot.
@@ -235,5 +204,3 @@ Default is 120 s, with 60 s burst polling around 08:55–09:15 in the config tim
 ## License
 
 MIT. See [LICENSE](LICENSE).
-
-If SeatGoblin saves you a refresh loop, star the repo — it helps other people find it.
