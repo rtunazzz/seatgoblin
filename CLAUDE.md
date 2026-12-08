@@ -6,6 +6,9 @@ SeatGoblin watches TableCheck restaurant availability and posts new slots to Dis
 
 ```bash
 node --test                              # unit tests (must pass)
+tools/site.sh                            # build the Pages site in docs/ (Docker Jekyll)
+tools/site.sh --serve                    # preview at http://localhost:4000/seatgoblin/
+node tools/devto.mjs --dry-run           # print the dev.to payload; DEVTO_API_KEY publishes
 node src/watch.mjs --config config.json --once --dry-run
 node src/book.mjs --config config.json --shop <slug> --date YYYY-MM-DD --epoch <unix> --pay --mock --no-notify
 node tools/discover.mjs --shop <slug> --date YYYY-MM-DD --party N

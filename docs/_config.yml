@@ -4,6 +4,9 @@ url: "https://rtunazzz.github.io"
 baseurl: "/seatgoblin"
 lang: en
 
+# Paste the token from Search Console → URL prefix property → HTML tag.
+# google_site_verification: ""
+
 plugins:
   - jekyll-sitemap
 

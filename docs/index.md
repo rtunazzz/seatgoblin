@@ -63,6 +63,12 @@ node src/watch.mjs --config config.json --once --dry-run
 
 - [How I Built a TableCheck Monitor and Finally Got a Seat at a Booked-Out Restaurant]({{ site.baseurl }}/blog/how-i-built-a-tablecheck-monitor/)
 
+## Reference
+
+- [TableCheck availability API]({{ site.baseurl }}/tablecheck-availability-api/) — the timetable endpoint, parameters, response shape, and rate limits.
+- [TableCheck cancellations]({{ site.baseurl }}/tablecheck-cancellations/) — how a booked-out slot reopens, and how to catch it.
+- [Auto-checkout notes]({{ site.baseurl }}/auto-checkout/) — the GMO tokenizer flow and the 3-D Secure wall.
+
 ## FAQ
 
 **Is SeatGoblin a TableCheck bot?**
