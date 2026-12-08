@@ -9,30 +9,23 @@ cover_image: https://raw.githubusercontent.com/rtunazzz/seatgoblin/main/assets/s
 
 > Draft. Publish on your blog or dev.to, then set `published: true` and add the canonical URL.
 
-For days, every refresh ended the same way: the date was grayed out, the time slots were gone, and the page offered a waitlist I did not want. I was trying to get one seat at a small Shibuya restaurant that was booked solid. So I built a [**TableCheck monitor**](https://github.com/rtunazzz/seatgoblin): a small Node process that watches the same availability data the booking page uses and pings Discord the moment something opens.
+The page was gray for days. I kept refreshing it anyway, more than I’d like to admit, hoping a cancellation would appear. It was one seat at a small Shibuya restaurant that had been booked solid. Every refresh ended the same way.
 
-It worked. A slot appeared, Discord lit up, and I opened the link and booked the seat. This is the story of the tool, the parts that were harder than expected, and the auto-checkout rabbit hole I went down afterwards.
+So I stopped refreshing and built a [**TableCheck monitor**](https://github.com/rtunazzz/seatgoblin): a small Node process that watches the same availability data the booking page uses and pings Discord when something opens.
 
-## Why build a TableCheck monitor?
+It worked. Discord buzzed, I opened the link, and the seat was mine. The tool did not book it for me — the alert did its job, and I did the rest. That distinction matters, and it is also where the interesting engineering lives.
 
-TableCheck's booking page is a JavaScript app. Underneath it, the page asks a JSON endpoint for the timetable. That means you do not need a browser, a login, or an API key to watch availability. You need the shop slug, a date, a party size, and something to notify you.
+## Why not just refresh the page?
 
-I wanted a few things the page's own notify flow did not give me:
-
-- exact dates and time windows, not just "any availability";
-- several shops and dates in one process;
-- a Discord channel I already watch;
-- a burst mode around the daily release window, when the good slots actually appear.
-
-## The endpoint
-
-The core request looks like this:
+TableCheck's booking page is a JavaScript app, but the timetable underneath is just JSON:
 
 ```text
 GET /<locale>/shops/<shop>/available/timetable
     ?reservation[start_date]=YYYY-MM-DD
-    &reservation[num_people_adult]=2
+    &reservation[num_people_adult]=1
 ```
+
+No browser, no account, no API key. You need the shop slug, a date, a party size, and something to notify you.
 
 The response is a map of dates to slots:
 
@@ -51,22 +44,22 @@ The response is a map of dates to slots:
 Two details matter:
 
 1. **Party size is required.** Without `num_people_adult`, the endpoint answers `{"status":"disabled"}`.
-2. **The window can move.** Some shops return a rolling seven-day window. If you only request one start date and assume the response contains your date, a shifted window can hide the slot you care about. The watcher requests each target date separately.
+2. **The window can move.** Some shops return a rolling seven-day window. If you assume your date is in the response, a shifted window can hide the slot. The watcher asks for each target date separately.
 
 `available: true` is bookable. `rr_available` is request-only and is ignored.
 
-## Discord alerts, burst polling, and dedupe
+## The first version
 
-The watcher is deliberately boring:
+The first version was deliberately small. It polled every two minutes, filtered by date and time window, and posted new slots to a Discord webhook. `state.json` stopped it from re-pinging the same slot after a restart.
 
-- Poll every 120 seconds during the day.
-- Poll every 60 seconds around 08:55–09:15 local, when many shops release seats.
-- Add jitter so the requests do not line up perfectly.
-- Back off exponentially on errors, honoring `Retry-After` on 429s.
-- Store notified slots in `state.json` so a restart does not re-ping.
-- Stop at a configured timestamp instead of running forever.
+The boring parts are what made it reliable:
 
-The config is a JSON file. A single shop looks like this:
+- 120 seconds normally; 60 seconds around 08:55–09:15 local, when many shops release seats.
+- Jitter, so requests do not line up perfectly.
+- Backoff on errors and 429s, honoring `Retry-After`.
+- A stop timestamp, so it does not run forever.
+
+The config is a JSON file. One shop looks like this:
 
 ```json
 {
@@ -84,49 +77,47 @@ The config is a JSON file. A single shop looks like this:
 }
 ```
 
-Multiple shops are just more entries in `shops`, each with its own party size, timezone, locale, and date targets.
-
-The notifier posts Discord embeds with the shop, date, time, party size, and a booking link. Lifecycle messages cover startup, fatal errors, and the stop time.
+Multiple shops are just more entries. Each can have its own party size, timezone, locale, and date targets.
 
 ## The ping
 
-The alert arrived while I was doing something else. One slot, on a date that had been unavailable for days. I opened the booking link, picked the time, and booked it.
+I was doing something else when Discord buzzed. One slot, on a date that had been unavailable for days. I opened the link, picked the time, and booked it.
 
-That was the whole payoff: not a bot that books for me, but a monitor that tells me the second the page changes. The seat was real; the refresh race was over.
+That was the payoff: not a bot that books for me, but a monitor that tells me the second the page changes. The seat was real. The refresh race was over.
 
-## The auto-checkout rabbit hole
+## Then I went down the checkout rabbit hole
 
 Once the watcher worked, the obvious question was: can it book too?
 
-The first surprise is that the review page is **session-bound**. The URL that shows your ~5-minute hold is tied to the browser session that created it. Sending that URL to your phone redirects to the reserve page. A plain Discord link cannot finish the payment.
+The first surprise: the review page is **session-bound**. The URL with the ~5-minute hold only works in the browser session that created it. Send it to your phone and you land back on the reserve page. A Discord link cannot finish the payment.
 
-The second surprise is the payment gateway. TableCheck's common storefront uses GMO Payment Gateway (mul-pay). The card fields are not posted directly. The page loads `static.mul-pay.jp/ext/js/token.js`, which:
+The second surprise: the payment gateway. TableCheck's common storefront uses GMO Payment Gateway (mul-pay). The card fields are not posted directly. The page loads `static.mul-pay.jp/ext/js/token.js`, which:
 
 1. builds `cardno|expire|securitycode|holdername|tokennumber`;
 2. encrypts it with AES-128-CBC and a PBKDF2-derived key;
 3. RSA-encrypts the key material with a public key embedded in the SDK;
 4. seals the request with SHA-1.
 
-There is no private key or HMAC secret to obtain. I reimplemented the flow in about 80 lines of Node using `crypto`, verified the seal against a captured live request, and moved the checkout to HTTP. The implementation is in [`src/gmo.mjs`](https://github.com/rtunazzz/seatgoblin/blob/main/src/gmo.mjs):
+No private key. No HMAC secret. I reimplemented it in about 80 lines of Node with `crypto`, checked the seal against a captured live request, and moved the checkout to HTTP. The implementation is in [`src/gmo.mjs`](https://github.com/rtunazzz/seatgoblin/blob/main/src/gmo.mjs):
 
 ```text
 reserve page → menu_items → reserve/create → review
 → payment_gateways_v2 → GMO token → PUT /reserve/review
 ```
 
-The mock-card test was the useful one. A test PAN tokenizes successfully (`resultCode: "000"`), then TableCheck answers `303` back to the review page with “Failed to create Payment.” No booking, no charge. That is exactly what you want from a test.
+The mock-card test was the useful one. A test PAN tokenizes (`resultCode: "000"`), then TableCheck answers `303` back to review with “Failed to create Payment.” No booking, no charge. That is exactly what a test should do.
 
-## 3-D Secure is the real wall
+## 3-D Secure is the wall
 
-A non-3DS card can complete over HTTP. If the issuer challenges, the gateway redirects outside `tablecheck.com`. At that point the checkout opens a visible Playwright window with the same session cookies and waits for a human to finish the challenge.
+A non-3DS card can finish over HTTP. If the issuer challenges, the gateway redirects outside `tablecheck.com`. The checkout opens a visible Playwright window with the same cookies and waits for a human.
 
-That is the honest limitation: **unattended 3-D Secure does not work** unless your card skips the challenge. The monitor is still fully useful without checkout; the auto-book path is opt-in and best-effort. The full flow and caveats are in [docs/auto-checkout.md](https://github.com/rtunazzz/seatgoblin/blob/main/docs/auto-checkout.md).
+That is the honest limit: **unattended 3-D Secure does not work** unless the card skips the challenge. The monitor is still useful without checkout. The auto-book path is opt-in and best-effort. The full flow and caveats are in [docs/auto-checkout.md](https://github.com/rtunazzz/seatgoblin/blob/main/docs/auto-checkout.md).
 
-## The result
+## What I actually use
 
-The notify-only path got the seat. The checkout path is there for the next release window, with the browser fallback for 3DS and a clear failure mode when the gateway says no.
+The notify-only path got the seat. I left checkout off for the run that mattered. The auto-book path is there for a release window, with a browser fallback and a clear failure mode.
 
-If you are refreshing a TableCheck page by hand, the tool is deliberately small:
+If you are refreshing a TableCheck page by hand, the install is small:
 
 ```bash
 git clone https://github.com/rtunazzz/seatgoblin.git
@@ -138,13 +129,13 @@ export DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/...'
 node src/watch.mjs --config config.json
 ```
 
-There is no npm install for watching. It runs on Node built-ins. Playwright is only needed when a card triggers 3-D Secure.
+No npm install for watching. It runs on Node built-ins. Playwright is only needed when a card triggers 3-D Secure.
 
 ## What I would do differently
 
 - **Start notify-only.** It is the part that reliably works and the part that got the seat.
-- **Respect the release window.** Burst polling around the daily drop is more effective than hammering the endpoint all day.
-- **Do not fight 3DS.** If the card challenges, a human has to finish it. Plan for that instead of pretending it will not happen.
+- **Respect the release window.** Burst polling around the daily drop beats hammering the endpoint all day.
+- **Do not fight 3DS.** If the card challenges, a human has to finish it. Plan for that.
 - **Keep a dedupe file.** The last thing you want is a restart that re-pings every slot you have already seen.
 
 ## FAQ
