@@ -21,7 +21,7 @@
   <img width="100%" src="assets/social.png" alt="SeatGoblin — TableCheck availability, watched">
 </p>
 
-> Unofficial and not affiliated with TableCheck. Use it for personal bookings and check the venue's and TableCheck's terms first.
+> Unofficial and not affiliated with TableCheck.
 
 ## What it does
 
@@ -190,7 +190,6 @@ It opens the reserve page in Chromium, selects the date and party size, captures
 
 - Availability formats differ between TableCheck storefronts. The `available/timetable` client is the common one; some shops use a newer `availability_v5` API. If a shop returns disabled or unexpected JSON, add an adapter in `src/tablecheck.mjs`.
 - There is no guarantee a slot is still open when you tap the link.
-- Automated access or booking may violate a venue's or TableCheck's terms.
 - Booking and payment are best-effort: card declines, gateway changes, and 3-D Secure can stop them. The script never claims success without a confirmed result page.
 
 ## License
