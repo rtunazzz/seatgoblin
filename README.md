@@ -5,7 +5,7 @@
 <h1 align="center">SeatGoblin</h1>
 
 <p align="center">
-  SeatGoblin is a <strong>TableCheck monitor, bot, and sniper</strong>: watch any <a href="https://www.tablecheck.com">TableCheck</a> restaurant for open seats and get a Discord alert the moment a reservation appears.
+  SeatGoblin is a <strong>TableCheck monitor, bot, and sniper</strong>: watch any <a href="https://www.tablecheck.com">TableCheck</a> restaurant for open seats, cancellations, and availability, and get a Discord alert the moment a reservation appears.
   <br>
   Multiple shops, date and time windows, party size, burst polling, dedupe, and an optional HTTP checkout with a 3-D Secure browser fallback.
 </p>
@@ -218,7 +218,7 @@ No for watching. Auto-checkout needs customer details and a card.
 No. It polls public availability, supports multiple shops and time windows, and sends Discord alerts.
 
 **How fast is it?**
-Default is 120 s, with 60 s burst polling around 08:55–09:15 shop-local. Both are configurable.
+Default is 120 s, with 60 s burst polling around 08:55–09:15 in the config timezone. Both are configurable.
 
 ## Limitations
 

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "SeatGoblin watches TableCheck restaurant availability and posts new slots to a Discord webhook.",
+  "description": "TableCheck monitor, bot, and sniper: watch restaurants for open seats and get Discord alerts when a reservation appears.",
   "engines": {
     "node": ">=18"
   },
