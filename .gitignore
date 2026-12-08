@@ -7,6 +7,7 @@ booking.log
 *.log
 *.png
 !assets/*.png
+!docs/assets/*.png
 .env
 .env.*
 !.env.example

@@ -1,3 +1,10 @@
+---
+layout: default
+title: "Auto-checkout notes"
+description: "How the optional TableCheck checkout works, including GMO tokenization and 3-D Secure."
+permalink: /auto-checkout/
+---
+
 # Optional checkout module
 
 `src/book.mjs` creates a real TableCheck hold and can pay for it. It is opt-in, needs a card, and can charge you. The watcher works without it.

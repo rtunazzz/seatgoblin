@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="{{ site.lang | default: 'en' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if page.title %}{{ page.title | escape }} · SeatGoblin{% else %}{{ site.title }} — TableCheck monitor, bot, and sniper{% endif %}</title>
+  <meta name="description" content="{{ page.description | default: site.description | escape }}">
+  <link rel="canonical" href="{{ site.url }}{{ site.baseurl }}{{ page.url }}">
+  <meta property="og:type" content="{% if page.kind == 'post' %}article{% else %}website{% endif %}">
+  <meta property="og:title" content="{{ page.title | default: site.title | escape }}">
+  <meta property="og:description" content="{{ page.description | default: site.description | escape }}">
+  <meta property="og:url" content="{{ site.url }}{{ site.baseurl }}{{ page.url }}">
+  <meta property="og:image" content="{{ site.url }}{{ site.baseurl }}/assets/social.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="{{ page.title | default: site.title | escape }}">
+  <meta name="twitter:description" content="{{ page.description | default: site.description | escape }}">
+  <meta name="twitter:image" content="{{ site.url }}{{ site.baseurl }}/assets/social.png">
+  <link rel="icon" href="{{ site.baseurl }}/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ site.baseurl }}/assets/site.css">
+  {% if page.kind == 'post' %}
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    "headline": {{ page.title | jsonify }},
+    "description": {{ page.description | default: site.description | jsonify }},
+    "url": "{{ site.url }}{{ site.baseurl }}{{ page.url }}",
+    "image": "{{ site.url }}{{ site.baseurl }}/assets/social.png",
+    "author": { "@type": "Person", "name": "rtunazzz" },
+    "publisher": { "@type": "Organization", "name": "SeatGoblin" }
+  }
+  </script>
+  {% else %}
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "SeatGoblin",
+    "description": {{ site.description | jsonify }},
+    "url": "{{ site.url }}{{ site.baseurl }}/",
+    "codeRepository": "https://github.com/rtunazzz/seatgoblin",
+    "applicationCategory": "UtilitiesApplication",
+    "operatingSystem": "Linux, macOS, Windows",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+  }
+  </script>
+  {% endif %}
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="{{ site.baseurl }}/">
+      <img src="{{ site.baseurl }}/assets/icon.svg" alt="" width="32" height="32">
+      <span>SeatGoblin</span>
+    </a>
+    <nav>
+      <a href="{{ site.baseurl }}/#what-it-does">Features</a>
+      <a href="{{ site.baseurl }}/blog/">Blog</a>
+      <a href="https://github.com/rtunazzz/seatgoblin">GitHub</a>
+    </nav>
+  </header>
+  <main class="wrap">
+    {% if page.kind == 'post' %}<img class="cover" src="{{ site.baseurl }}/assets/social.png" alt="">{% endif %}
+    {{ content }}
+  </main>
+  <footer class="site-footer">
+    <p>SeatGoblin — TableCheck monitor, bot, and sniper. MIT licensed.</p>
+    <p><a href="https://github.com/rtunazzz/seatgoblin">GitHub</a> · <a href="{{ site.baseurl }}/blog/">Blog</a> · <a href="https://github.com/rtunazzz/seatgoblin/blob/main/docs/auto-checkout.md">Checkout notes</a></p>
+  </footer>
+</body>
+</html>

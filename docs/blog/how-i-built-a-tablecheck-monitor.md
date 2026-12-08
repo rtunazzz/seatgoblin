@@ -1,13 +1,13 @@
 ---
+layout: default
+kind: post
 title: "How I Built a TableCheck Monitor and Finally Got a Seat at a Booked-Out Restaurant"
-published: false
 description: "A practical TableCheck monitor that polls availability, sends Discord alerts, survives rate limits, and optionally checks out with GMO tokenization and 3-D Secure."
 tags: tablecheck, node, discord, showdev
 cover_image: https://raw.githubusercontent.com/rtunazzz/seatgoblin/main/assets/social.png
-# canonical_url: https://your-blog.example/how-i-built-a-tablecheck-monitor
+permalink: /blog/how-i-built-a-tablecheck-monitor/
+canonical_url: https://rtunazzz.github.io/seatgoblin/blog/how-i-built-a-tablecheck-monitor/
 ---
-
-> Draft. Publish on your blog or dev.to, then set `published: true` and add the canonical URL.
 
 The page was gray for days. I kept refreshing it anyway, more than I’d like to admit, hoping a cancellation would appear. It was one seat at a small Shibuya restaurant that had been booked solid. Every refresh ended the same way.
 
@@ -109,7 +109,7 @@ The mock-card test was the useful one. A test PAN tokenizes (`resultCode: "000"`
 
 ## 3-D Secure is the wall
 
-A non-3DS card can finish over HTTP. If the issuer challenges, the gateway redirects outside `tablecheck.com`. The checkout opens a visible Playwright window with the same cookies and waits for a human.
+The flow is built to finish over HTTP when the card skips 3DS. If the issuer challenges, the gateway redirects outside `tablecheck.com`. The checkout opens a visible Playwright window with the same cookies and waits for a human.
 
 That is the honest limit: **unattended 3-D Secure does not work** unless the card skips the challenge. The monitor is still useful without checkout. The auto-book path is opt-in and best-effort. The full flow and caveats are in [docs/auto-checkout.md](https://github.com/rtunazzz/seatgoblin/blob/main/docs/auto-checkout.md).
 
