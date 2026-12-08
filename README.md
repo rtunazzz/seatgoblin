@@ -1,38 +1,58 @@
-# SeatGoblin
+<p align="center">
+  <img width="140" src="assets/icon.png" alt="SeatGoblin icon">
+</p>
 
-SeatGoblin watches a [TableCheck](https://www.tablecheck.com) restaurant for open seats and posts new slots to a Discord webhook. Works with the common TableCheck storefront: set the shop slug, dates, party size, and time windows in a config file.
+<h1 align="center">SeatGoblin</h1>
 
-The default mode is read-only. An optional Playwright checkout module can hold a table and pay with a card, but it is **off by default** and documented in [docs/auto-checkout.md](docs/auto-checkout.md).
+<p align="center">
+  Watch any <a href="https://www.tablecheck.com">TableCheck</a> restaurant for open seats and get a Discord ping the moment one appears.
+  <br>
+  Multiple shops, date and time windows, party size, burst polling, dedupe, and an optional Playwright checkout module.
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2ea44f"></a>
+  <img alt="Node.js 18+" src="https://img.shields.io/badge/node-18%2B-339933?logo=node.js&logoColor=white">
+  <img alt="No login required" src="https://img.shields.io/badge/login-not%20required-5865f2">
+  <img alt="Notifications: Discord" src="https://img.shields.io/badge/notifications-Discord-5865f2?logo=discord&logoColor=white">
+</p>
+
+<p align="center">
+  <img width="100%" src="assets/social.png" alt="SeatGoblin — TableCheck availability, watched">
+</p>
+
+> Unofficial and not affiliated with TableCheck. Use it for personal bookings and check the venue's and TableCheck's terms first.
 
 ## What it does
 
-- Polls the same `available/timetable` JSON the booking page uses; no login or browser needed.
-- Filters by date, party size, and optional `before` / `after` time windows.
-- Burst-polls around the daily release window (default 08:55–09:15) and backs off on errors/429s.
-- Deduplicates slots in `state.json`, so a restart does not re-notify.
-- Stops itself at a configured timestamp.
-- No hardcoded restaurant: copy a config, change `shop`.
+- **Watch many restaurants at once.** Each shop in `config.shops` has its own party size, timezone, locale, and date targets, all polled in parallel.
+- **Filter hard.** Match a date, an optional `after` / `before` time window, and a party size.
+- **Burst on release.** Poll slowly all day, then every 60 s around the usual daily release window (08:55–09:15 by default).
+- **Notify once.** New slots go to a Discord webhook as embeds; `state.json` stops restarts from re-pinging.
+- **Be polite.** Jittered intervals, exponential backoff, and `Retry-After` support for 429s.
+- **Stop itself.** `stopAt` ends the process at a timestamp; outside `poll.from`–`poll.to` it sleeps instead of polling overnight.
+- **Stay read-only by default.** The optional Playwright checkout can hold and pay, but it is off until you explicitly enable it.
 
 ## Requirements
 
 - Node.js 18+
 - A Discord webhook (Server Settings → Integrations → Webhooks)
-- Optional: Playwright + Chromium for the booking module
+- Optional: Playwright + Chromium for auto-checkout and the discovery tool
+
+No account, login, or API key is needed for watching. The watcher calls the same public timetable JSON the booking page uses.
 
 ## Quick start
 
 ```bash
 git clone https://github.com/rtunazzz/seatgoblin.git && cd seatgoblin
-bun install
-
+npm install                 # or: bun install
 cp config.example.json config.json
-$EDITOR config.json              # shop slug, dates, party size, windows
-
+$EDITOR config.json         # shop slugs, dates, party size, windows
 export DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/...'
 node src/watch.mjs --config config.json
 ```
 
-One check without notifying:
+Run one check without notifying or booking:
 
 ```bash
 node src/watch.mjs --config config.json --once --dry-run
@@ -44,7 +64,7 @@ Run the tests:
 node --test
 ```
 
-Always-on:
+Keep it running:
 
 ```bash
 nohup node src/watch.mjs --config config.json >> watcher.out 2>&1 & echo $!
@@ -52,17 +72,13 @@ nohup node src/watch.mjs --config config.json >> watcher.out 2>&1 & echo $!
 
 ## Config
 
+`config.json` is one global block plus a `shops` array. Values in a shop override the global ones; `targets` is required per shop, because every shop watches different dates.
+
 ```json
 {
-  "shop": "your-shop-slug",
   "locale": "en",
   "timezone": "Asia/Tokyo",
-  "partySize": 1,
-  "targets": [
-    { "date": "2026-12-08" },
-    { "date": "2026-12-09", "before": "16:00" },
-    { "date": "2026-12-10", "after": "11:00", "before": "13:00" }
-  ],
+  "partySize": 2,
   "stopAt": "2026-12-10T12:00:00+09:00",
   "poll": {
     "from": "08:00",
@@ -71,29 +87,47 @@ nohup node src/watch.mjs --config config.json >> watcher.out 2>&1 & echo $!
     "jitter": 0.1,
     "burst": { "from": "08:55", "to": "09:15", "seconds": 60 }
   },
-  "notify": { "discordWebhookEnv": "DISCORD_WEBHOOK_URL" }
+  "notify": { "discordWebhookEnv": "DISCORD_WEBHOOK_URL" },
+  "shops": [
+    {
+      "shop": "your-first-shop-slug",
+      "name": "First Shop",
+      "targets": [
+        { "date": "2026-12-08" },
+        { "date": "2026-12-09", "before": "16:00" },
+        { "date": "2026-12-10", "after": "11:00", "before": "13:00" }
+      ]
+    },
+    {
+      "shop": "your-second-shop-slug",
+      "name": "Second Shop",
+      "partySize": 1,
+      "targets": [{ "date": "2026-12-09" }]
+    }
+  ]
 }
 ```
 
 | Field | Meaning |
 |---|---|
-| `shop` | Slug from `tablecheck.com/<locale>/shops/<slug>/reserve` |
-| `locale` | `en`, `ja`, etc. |
-| `timezone` | Shop timezone, used for polling windows and labels |
-| `partySize` | Number of adults to query |
-| `targets[].date` | `YYYY-MM-DD` |
-| `targets[].before` / `after` | Local `HH:MM` window; both optional |
-| `stopAt` | ISO timestamp with offset; the watcher exits at/after it |
+| `shops[].shop` | Slug from `tablecheck.com/<locale>/shops/<slug>/reserve` |
+| `shops[].name` | Display name in Discord; defaults to the slug |
+| `shops[].locale` | `en`, `ja`, etc. |
+| `shops[].timezone` | Shop timezone, used for polling windows and labels |
+| `shops[].partySize` | Number of adults to query, 1–20 |
+| `shops[].targets[].date` | `YYYY-MM-DD` |
+| `shops[].targets[].before` / `after` | Local `HH:MM` window; both optional |
+| `stopAt` | ISO timestamp with offset; the watcher exits at or after it |
 | `poll` | Day window, normal interval, burst interval, jitter fraction |
-| `booking` | Optional `{ "enabled": true, "pay": false, "courseId": null }` |
+| `booking` | Optional `{ "enabled": true, "pay": false, "courseId": null }`, global or per shop |
 
-No config? The watcher has no built-in defaults for the shop; it errors clearly.
+A single top-level `shop` / `targets` config is still accepted and normalized to one shop.
 
 ## Notifications
 
-One Discord embed per new slot, with date, time, party size, and a booking link. Lifecycle embeds are sent at startup, on fatal errors, and at the stop time.
+One Discord embed per new slot: shop name, date, time, party size, service, the matched window, and a booking link. Lifecycle embeds cover startup, fatal errors, and the stop time.
 
-The webhook URL is read only from the environment variable named in `notify.discordWebhookEnv`; it is never logged or written to disk.
+The webhook URL is read only from the environment variable named by `notify.discordWebhookEnv`. It is never logged or written to disk.
 
 ## CLI and environment
 
@@ -126,35 +160,38 @@ Returns a window of dates:
 } } } }
 ```
 
-`available: true` is bookable; `rr_available` is request-only and ignored. `num_people_adult` is required — without it the endpoint answers `{"status":"disabled"}`. Some shops return dates for a rolling 7-day window; the watcher requests each target date separately so a shifted window cannot hide it.
+`available: true` is bookable; `rr_available` is request-only and ignored. `num_people_adult` is required — without it the endpoint answers `{"status":"disabled"}`. Some shops return a rolling 7-day window; the watcher requests each target date separately so a shifted window cannot hide it.
 
 ## Scheduling
 
-- Default: 08:00–22:00 local, every 120 s ±10%.
+- Default: 08:00–22:00 shop-local, every 120 s ±10%.
 - Burst: 08:55–09:15 local, every 60 s ±10%.
 - Outside the window it sleeps until the next `poll.from`.
 - 429 and request errors back off exponentially (max 15 min), honoring `Retry-After`.
 - `stopAt` caps every sleep, so the process exits on time.
+- One process handles all shops; a single-shop lock file prevents double runs.
 
-## Booking (optional)
+## Auto-checkout (optional)
 
-The repo includes `src/book.mjs`, a Playwright script that creates the real ~5-minute hold and can pay with a card. It is not needed for watching and is off unless `booking.enabled` / `AUTO_BOOK=1` is set. A real booking requires a card and customer details; the review page is session-bound, so a phone link alone does not work. Read [docs/auto-checkout.md](docs/auto-checkout.md) before enabling it.
+`src/book.mjs` creates a real ~5-minute hold and can pay with a card. It is off unless `booking.enabled` / `AUTO_BOOK=1` is set. A real booking requires customer details and a card, and the review page is session-bound, so a Discord link alone cannot finish payment. 3-D Secure is the main unattended-payment blocker.
+
+Read [docs/auto-checkout.md](docs/auto-checkout.md) before enabling it. The watcher spawns it with `--shop <slug>` and tries at most one booking per process, so one bad card cannot create a string of holds.
 
 ## Discovering a shop
 
 ```bash
-bun add -d playwright && bunx playwright install chromium
-node tools/discover.mjs --date 2026-12-08
+npm install --save-dev playwright && npx playwright install chromium
+node tools/discover.mjs --shop your-shop-slug --date 2026-12-08 --party 2
 ```
 
-It opens the reserve page in Chromium, picks the date/party size, captures the `available/timetable` XHR, and saves the response under `data/`. Use it when a new shop, a different locale, or a TableCheck change makes the default request fail.
+It opens the reserve page in Chromium, selects the date and party size, captures the `available/timetable` XHR, and saves the response under `data/`. Use it for a new shop, another locale, or when a TableCheck change makes the default request fail.
 
 ## Limitations
 
-- This is unofficial and not affiliated with TableCheck. Automated access/booking may violate a venue's or TableCheck's terms; use it for personal bookings and check the terms first.
 - Availability formats differ between TableCheck storefronts. The `available/timetable` client is the common one; some shops use a newer `availability_v5` API. If a shop returns disabled or unexpected JSON, add an adapter in `src/tablecheck.mjs`.
 - There is no guarantee a slot is still open when you tap the link.
-- Booking/payment is best-effort: 3-D Secure, card declines, and gateway changes can stop it. It never claims success without a confirmed page.
+- Automated access or booking may violate a venue's or TableCheck's terms.
+- Booking and payment are best-effort: card declines, gateway changes, and 3-D Secure can stop them. The script never claims success without a confirmed result page.
 
 ## License
 

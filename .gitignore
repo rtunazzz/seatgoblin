@@ -6,6 +6,7 @@ watcher.log
 booking.log
 *.log
 *.png
+!assets/*.png
 .env
 .env.*
 !.env.example

@@ -17,8 +17,15 @@ try {
   console.error(`Error: ${err.message}`);
   process.exit(1);
 }
-const date = arg("date", cfg.targets[0]?.date);
-const partySize = Number(arg("party", cfg.partySize));
+const shopSlug = arg("shop") || cfg.shops[0].shop;
+const shop = cfg.shops.find((s) => s.shop === shopSlug);
+if (!shop) {
+  console.error(`unknown shop "${shopSlug}" (configured: ${cfg.shops.map((s) => s.shop).join(", ")})`);
+  process.exit(1);
+}
+
+const date = arg("date", shop.targets[0]?.date);
+const partySize = Number(arg("party", shop.partySize));
 if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "")) {
   console.error("Error: --date must be YYYY-MM-DD");
   process.exit(1);
@@ -40,7 +47,7 @@ page.on("request", (req) => {
   }
 });
 
-const url = `https://www.tablecheck.com/${cfg.locale}/shops/${cfg.shop}/reserve`;
+const url = `https://www.tablecheck.com/${shop.locale}/shops/${shop.shop}/reserve`;
 await page.goto(url, { waitUntil: "networkidle", timeout: 60000 });
 
 await page.evaluate(({ date, partySize }) => {
@@ -70,10 +77,10 @@ const result = await page.evaluate(async ({ shop, locale, date, partySize }) => 
     headers: { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" },
   });
   return { status: res.status, body: await res.json() };
-}, { shop: cfg.shop, locale: cfg.locale, date, partySize });
+}, { shop: shop.shop, locale: shop.locale, date, partySize });
 
 fs.mkdirSync(path.join(cfg.dir, "data"), { recursive: true });
-const out = path.join(cfg.dir, "data", `discover-${cfg.shop}-${date}.json`);
+const out = path.join(cfg.dir, "data", `discover-${shop.shop}-${date}.json`);
 fs.writeFileSync(out, JSON.stringify({ captured, result }, null, 2) + "\n");
 console.log(`saved ${out}`);
 

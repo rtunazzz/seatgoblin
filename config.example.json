@@ -1,13 +1,7 @@
 {
-  "shop": "your-shop-slug",
   "locale": "en",
   "timezone": "Asia/Tokyo",
   "partySize": 2,
-  "targets": [
-    { "date": "2026-12-08" },
-    { "date": "2026-12-09", "before": "16:00" },
-    { "date": "2026-12-10", "after": "11:00", "before": "13:00" }
-  ],
   "stopAt": "2026-12-10T12:00:00+09:00",
   "poll": {
     "from": "08:00",
@@ -18,5 +12,22 @@
   },
   "notify": {
     "discordWebhookEnv": "DISCORD_WEBHOOK_URL"
-  }
+  },
+  "shops": [
+    {
+      "shop": "your-first-shop-slug",
+      "name": "First Shop",
+      "targets": [
+        { "date": "2026-12-08" },
+        { "date": "2026-12-09", "before": "16:00" },
+        { "date": "2026-12-10", "after": "11:00", "before": "13:00" }
+      ]
+    },
+    {
+      "shop": "your-second-shop-slug",
+      "name": "Second Shop",
+      "partySize": 1,
+      "targets": [{ "date": "2026-12-09" }]
+    }
+  ]
 }

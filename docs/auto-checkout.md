@@ -43,7 +43,7 @@ The review/payment page is tied to the browser session. Sending its URL to a pho
 Mock card (creates a real unpaid hold, expected payment failure, no charge):
 
 ```bash
-node src/book.mjs --config config.json --date 2027-01-10 --epoch 1799553600 --pay --mock
+node src/book.mjs --config config.json --shop your-shop-slug --date 2027-01-10 --epoch 1799553600 --pay --mock
 ```
 
 Real card:
@@ -51,8 +51,10 @@ Real card:
 ```bash
 CUSTOMER_FIRST=... CUSTOMER_LAST=... CUSTOMER_PHONE=... CUSTOMER_EMAIL=... \
 CARD_NUMBER=... CARD_EXP_MONTH=12 CARD_EXP_YEAR=2030 CARD_CVC=123 CARD_NAME="..." \
-node src/book.mjs --config config.json --date 2026-12-08 --epoch 1796698800 --pay
+node src/book.mjs --config config.json --shop your-shop-slug --date 2026-12-08 --epoch 1796698800 --pay
 ```
+
+`--shop` defaults to the first configured shop. Course selection, party size, and booking settings come from that shop's entry.
 
 Environment variables:
 

@@ -24,10 +24,17 @@ try {
 const log = createLogger(path.join(cfg.dir, "booking.log"));
 const webhook = process.env[cfg.notify.discordWebhookEnv] || "";
 
+const shopSlug = arg("shop") || cfg.shops[0].shop;
+const shop = cfg.shops.find((s) => s.shop === shopSlug);
+if (!shop) {
+  console.error(`unknown shop "${shopSlug}" (configured: ${cfg.shops.map((s) => s.shop).join(", ")})`);
+  process.exit(1);
+}
+
 const date = arg("date");
 const epoch = arg("epoch");
-const courseId = arg("course") || process.env.COURSE_ID || null;
-const pay = has("pay") || process.env.AUTO_PAY === "1";
+const courseId = arg("course") || shop.booking.courseId || process.env.COURSE_ID || null;
+const pay = has("pay") || shop.booking.pay || process.env.AUTO_PAY === "1";
 const mock = has("mock") || process.env.MOCK_CARD === "1";
 const noNotify = has("no-notify") || process.env.NO_NOTIFY === "1";
 
@@ -60,14 +67,14 @@ try {
 
 async function notify(title, description, color) {
   if (noNotify || !webhook) return;
-  await sendEmbeds(webhook, [embed({ title, description, color, url: shopUrl(cfg.shop, cfg.locale) })]).catch((err) =>
+  await sendEmbeds(webhook, [embed({ title, description, color, url: shopUrl(shop.shop, shop.locale) })]).catch((err) =>
     log.error("notify-failed", { error: String(err) }),
   );
 }
 
 async function main() {
   if (!date || !epoch) {
-    console.error("usage: node src/book.mjs --date YYYY-MM-DD --epoch <unix> [--course <menuItemId>] [--pay] [--mock]");
+    console.error("usage: node src/book.mjs --shop <slug> --date YYYY-MM-DD --epoch <unix> [--course <menuItemId>] [--pay] [--mock]");
     process.exit(1);
   }
   if (pay && !mock) {
@@ -84,10 +91,10 @@ async function main() {
   }
 
   log.info("start", {
-    shop: cfg.shop,
+    shop: shop.shop,
     date,
     epoch,
-    partySize: cfg.partySize,
+    partySize: shop.partySize,
     course: courseId || "auto",
     pay,
     mock,
@@ -99,7 +106,7 @@ async function main() {
     browser = await chromium.launch({ headless: !process.env.HEADED });
     const page = await browser.newPage({ viewport: { width: 1280, height: 1800 } });
 
-    await page.goto(shopUrl(cfg.shop, cfg.locale), { waitUntil: "networkidle", timeout: 60000 });
+    await page.goto(shopUrl(shop.shop, shop.locale), { waitUntil: "networkidle", timeout: 60000 });
 
     await page.evaluate(({ date, partySize }) => {
       const start = document.querySelector("#reservation_start_date");
@@ -111,7 +118,7 @@ async function main() {
         people.value = String(partySize);
         people.dispatchEvent(new Event("change", { bubbles: true }));
       }
-    }, { date, partySize: cfg.partySize });
+    }, { date, partySize: shop.partySize });
 
     await page.waitForFunction(
       (e) => !!document.querySelector(`#reservation_start_at_epoch option[value="${e}"]`),

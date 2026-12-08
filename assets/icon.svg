@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="SeatGoblin">
+  <rect width="512" height="512" rx="112" fill="#0B1F17"/>
+  <circle cx="256" cy="244" r="156" fill="#123326"/>
+  <path d="M150 230 L96 108 L216 176 Z" fill="#3FB36B"/>
+  <path d="M362 230 L416 108 L296 176 Z" fill="#3FB36B"/>
+  <path d="M256 128 C356 128 404 188 404 260 C404 340 344 384 256 384 C168 384 108 340 108 260 C108 188 156 128 256 128 Z" fill="#7BE495"/>
+  <ellipse cx="204" cy="264" rx="34" ry="40" fill="#F4F1DE"/>
+  <ellipse cx="308" cy="264" rx="34" ry="40" fill="#F4F1DE"/>
+  <circle cx="212" cy="274" r="14" fill="#10231A"/>
+  <circle cx="316" cy="274" r="14" fill="#10231A"/>
+  <path d="M256 286 L238 316 L274 316 Z" fill="#2A8F57"/>
+  <path d="M180 332 Q256 392 332 332" stroke="#10231A" stroke-width="18" fill="none" stroke-linecap="round"/>
+  <path d="M236 352 L236 376 L276 376 L276 352 Z" fill="#F4F1DE"/>
+  <rect x="72" y="392" width="368" height="32" rx="16" fill="#F2C14E"/>
+  <rect x="72" y="424" width="368" height="10" rx="5" fill="#C99A2E"/>
+</svg>

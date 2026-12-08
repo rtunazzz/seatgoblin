@@ -20,6 +20,56 @@ const fail = (msg) => {
   throw new Error(`config: ${msg}`);
 };
 
+function validateTimezone(tz, where) {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: tz }).format(new Date());
+  } catch {
+    fail(`${where}: unknown timezone "${tz}"`);
+  }
+}
+
+function validateTargets(targets, where) {
+  if (!Array.isArray(targets) || targets.length === 0) fail(`${where}: targets must be a non-empty array`);
+
+  const seen = new Set();
+  for (const t of targets) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(t.date || "")) fail(`${where}: target date "${t.date}" must be YYYY-MM-DD`);
+    if (seen.has(t.date)) fail(`${where}: duplicate target date ${t.date}`);
+    seen.add(t.date);
+    for (const key of ["before", "after"]) {
+      if (t[key] !== undefined && !/^\d{2}:\d{2}$/.test(t[key])) fail(`${where}: ${t.date} ${key} must be HH:MM`);
+    }
+    if (t.before && t.after && t.after >= t.before) fail(`${where}: ${t.date} after must be earlier than before`);
+  }
+  return targets;
+}
+
+function normalizeShop(raw, global, index) {
+  const where = `shops[${index}]`;
+  if (!raw.shop || typeof raw.shop !== "string") fail(`${where}.shop is required (the TableCheck slug)`);
+  if (!/^[a-z0-9][a-z0-9-]*$/i.test(raw.shop)) fail(`${where}.shop "${raw.shop}" does not look like a TableCheck slug`);
+
+  const timezone = raw.timezone || global.timezone;
+  validateTimezone(timezone, where);
+
+  const partySize = raw.partySize ?? global.partySize;
+  if (!Number.isInteger(partySize) || partySize < 1 || partySize > 20) {
+    fail(`${where}.partySize must be an integer from 1 to 20`);
+  }
+
+  const targets = raw.targets;
+
+  return {
+    shop: raw.shop,
+    name: raw.name || raw.shop,
+    locale: raw.locale || global.locale,
+    timezone,
+    partySize,
+    targets: validateTargets(targets, where),
+    booking: { ...global.booking, ...(raw.booking || {}) },
+  };
+}
+
 export function loadConfig(file) {
   const full = path.resolve(file);
   if (!fs.existsSync(full)) fail(`${full} not found (copy config.example.json)`);
@@ -31,51 +81,58 @@ export function loadConfig(file) {
     fail(`${full} is not valid JSON (${err.message})`);
   }
 
-  const cfg = {
-    ...DEFAULTS,
-    ...raw,
+  const global = {
+    locale: raw.locale || DEFAULTS.locale,
+    timezone: raw.timezone || DEFAULTS.timezone,
+    partySize: raw.partySize ?? DEFAULTS.partySize,
+    booking: { ...DEFAULTS.booking, ...(raw.booking || {}) },
     poll: {
       ...DEFAULTS.poll,
       ...(raw.poll || {}),
       burst: raw.poll?.burst === null ? null : { ...DEFAULTS.poll.burst, ...(raw.poll?.burst || {}) },
     },
     notify: { ...DEFAULTS.notify, ...(raw.notify || {}) },
-    booking: { ...DEFAULTS.booking, ...(raw.booking || {}) },
+    stopAt: raw.stopAt,
     dir: path.dirname(full),
   };
 
-  if (!cfg.shop || typeof cfg.shop !== "string") fail("shop is required (the TableCheck shop slug)");
-  if (!/^[a-z0-9][a-z0-9-]*$/i.test(cfg.shop)) fail(`shop "${cfg.shop}" does not look like a TableCheck slug`);
-  if (!Number.isInteger(cfg.partySize) || cfg.partySize < 1) fail("partySize must be a positive integer");
-  if (!Array.isArray(cfg.targets) || cfg.targets.length === 0) fail("targets must be a non-empty array");
-
-  const seenDates = new Set();
-  for (const t of cfg.targets) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(t.date || "")) fail(`target date "${t.date}" must be YYYY-MM-DD`);
-    if (seenDates.has(t.date)) fail(`duplicate target date ${t.date}`);
-    seenDates.add(t.date);
-    for (const key of ["before", "after"]) {
-      if (t[key] !== undefined && !/^\d{2}:\d{2}$/.test(t[key])) {
-        fail(`target ${t.date}: ${key} must be HH:MM`);
-      }
-    }
-    if (t.before && t.after && t.after >= t.before) fail(`target ${t.date}: after must be earlier than before`);
+  validateTimezone(global.timezone, "timezone");
+  if (!Number.isInteger(global.partySize) || global.partySize < 1 || global.partySize > 20) {
+    fail("partySize must be an integer from 1 to 20");
   }
 
-  if (cfg.poll.from >= cfg.poll.to) fail("poll.from must be earlier than poll.to");
-  if (cfg.poll.seconds < 15) fail("poll.seconds must be at least 15");
-  if (cfg.poll.jitter < 0 || cfg.poll.jitter > 1) fail("poll.jitter must be between 0 and 1");
-  if (cfg.poll.burst) {
+  const rawShops = Array.isArray(raw.shops) ? raw.shops : raw.shop ? [raw] : null;
+  if (!rawShops || rawShops.length === 0) {
+    fail("shops must be a non-empty array (a single top-level shop is also accepted)");
+  }
+
+  const shops = rawShops.map((s, i) => normalizeShop(s, global, i));
+  const seen = new Set();
+  for (const s of shops) {
+    if (seen.has(s.shop)) fail(`duplicate shop "${s.shop}" (merge its targets into one entry)`);
+    seen.add(s.shop);
+  }
+
+  if (global.poll.from >= global.poll.to) fail("poll.from must be earlier than poll.to");
+  if (!Number.isInteger(global.poll.seconds) || global.poll.seconds < 15) fail("poll.seconds must be at least 15");
+  if (global.poll.jitter < 0 || global.poll.jitter > 1) fail("poll.jitter must be between 0 and 1");
+  if (global.poll.burst) {
     for (const key of ["from", "to"]) {
-      if (!/^\d{2}:\d{2}$/.test(cfg.poll.burst[key] || "")) fail(`poll.burst.${key} must be HH:MM`);
+      if (!/^\d{2}:\d{2}$/.test(global.poll.burst[key] || "")) fail(`poll.burst.${key} must be HH:MM`);
     }
-    if (cfg.poll.burst.from >= cfg.poll.burst.to) fail("poll.burst.from must be earlier than poll.burst.to");
-    if (!Number.isInteger(cfg.poll.burst.seconds) || cfg.poll.burst.seconds < 15) {
+    if (global.poll.burst.from >= global.poll.burst.to) fail("poll.burst.from must be earlier than poll.burst.to");
+    if (!Number.isInteger(global.poll.burst.seconds) || global.poll.burst.seconds < 15) {
       fail("poll.burst.seconds must be at least 15");
     }
   }
-  if (cfg.stopAt && Number.isNaN(Date.parse(cfg.stopAt))) fail("stopAt must be an ISO timestamp with an offset");
-  if (cfg.partySize > 20) fail("partySize looks too large for TableCheck");
+  if (global.stopAt && Number.isNaN(Date.parse(global.stopAt))) fail("stopAt must be an ISO timestamp with an offset");
 
-  return cfg;
+  return {
+    dir: global.dir,
+    timezone: global.timezone,
+    poll: global.poll,
+    notify: global.notify,
+    stopAt: global.stopAt,
+    shops,
+  };
 }
