@@ -1,5 +1,5 @@
 // TableCheck timetable client. Read-only; never posts a reservation.
-const USER_AGENT =
+export const USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 export function shopUrl(shop, locale = "en") {

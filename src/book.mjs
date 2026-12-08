@@ -1,11 +1,12 @@
 // One-shot checkout for a single TableCheck slot.
-// Creates a real 5-minute hold, fills customer details, and optionally pays.
-// Without --pay it stops at the review page (the hold is session-bound and will expire).
+// HTTP only until the gateway asks for 3-D Secure; then a visible browser is
+// opened so the human can finish the challenge.
 import path from "node:path";
 import { loadConfig } from "./config.mjs";
 import { createLogger } from "./log.mjs";
 import { sendEmbeds, embed, COLORS } from "./notify.mjs";
-import { shopUrl } from "./tablecheck.mjs";
+import { shopUrl, USER_AGENT } from "./tablecheck.mjs";
+import { createHold, expireHold, payHold } from "./checkout.mjs";
 
 const args = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -57,19 +58,68 @@ const card = mock
       name: process.env.CARD_NAME,
     };
 
-let chromium;
-try {
-  ({ chromium } = await import("playwright"));
-} catch {
-  console.error("playwright is required for booking: bun add playwright && bunx playwright install chromium");
-  process.exit(1);
-}
-
 async function notify(title, description, color) {
   if (noNotify || !webhook) return;
   await sendEmbeds(webhook, [embed({ title, description, color, url: shopUrl(shop.shop, shop.locale) })]).catch((err) =>
     log.error("notify-failed", { error: String(err) }),
   );
+}
+
+const successText = (text) =>
+  /(?:reservation|booking).*(?:confirmed|complete)|thank you for your (?:reservation|booking)|ご予約ありがとう|予約.*(?:完了|確定)/i.test(
+    text,
+  );
+
+async function complete3ds(hold, target, { timeoutMs = 10 * 60 * 1000 } = {}) {
+  let chromium;
+  try {
+    ({ chromium } = await import("playwright"));
+  } catch {
+    return { status: "3ds", reason: "playwright is not installed" };
+  }
+
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: false });
+    const context = await browser.newContext({ userAgent: USER_AGENT });
+    const cookies = hold.session.jar.playwrightCookies();
+    if (cookies.length) await context.addCookies(cookies);
+    const page = await context.newPage();
+    if (target.html) {
+      await page.setContent(target.html, { waitUntil: "domcontentloaded", timeout: 60000 });
+    } else {
+      await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: 60000 });
+    }
+
+    await notify(
+      `3-D Secure required: ${date}`,
+      "Complete the card challenge in the browser window. The watcher will confirm when the reservation returns to TableCheck.",
+      COLORS.warn,
+    );
+
+    // Give the issuer page time to run its device check before reading the DOM.
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      if (page.isClosed()) return { status: "failed", reason: "browser closed" };
+      const url = page.url();
+      if (!url.includes("tablecheck.com")) continue;
+      const text = await page.evaluate(() => document.body.innerText).catch(() => "");
+      if (/failed to create payment|not yet booked|payment.*(?:failed|declined)/i.test(text)) {
+        return { status: "failed", reason: "payment failed after 3-D Secure", url };
+      }
+      if (successText(text) || /\/(?:complete|completed|confirmed|done)(?:\/|$)/i.test(url)) {
+        return { status: "booked", url };
+      }
+    }
+    return { status: "3ds-timeout", url: page.url() };
+  } catch (err) {
+    return { status: "3ds", reason: `could not open a browser: ${String(err)}` };
+  } finally {
+    await browser?.close().catch(() => {});
+  }
 }
 
 async function main() {
@@ -101,198 +151,93 @@ async function main() {
     card: card.number ? `****${card.number.slice(-4)}` : null,
   });
 
-  let browser;
+  let hold;
   try {
-    browser = await chromium.launch({ headless: !process.env.HEADED });
-    const page = await browser.newPage({ viewport: { width: 1280, height: 1800 } });
-
-    await page.goto(shopUrl(shop.shop, shop.locale), { waitUntil: "networkidle", timeout: 60000 });
-
-    await page.evaluate(({ date, partySize }) => {
-      const start = document.querySelector("#reservation_start_date");
-      start.removeAttribute("readonly");
-      start.value = date;
-      start.dispatchEvent(new Event("change", { bubbles: true }));
-      const people = document.querySelector("#reservation_num_people_adult");
-      if (people) {
-        people.value = String(partySize);
-        people.dispatchEvent(new Event("change", { bubbles: true }));
-      }
-    }, { date, partySize: shop.partySize });
-
-    await page.waitForFunction(
-      (e) => !!document.querySelector(`#reservation_start_at_epoch option[value="${e}"]`),
+    hold = await createHold({
+      shop: shop.shop,
+      locale: shop.locale,
+      date,
       epoch,
-      { timeout: 20000 },
-    );
-    await page.selectOption("#reservation_start_at_epoch", epoch);
-
-    await page.waitForFunction(
-      () => document.querySelectorAll(".menu-item:not(.hide) .menu-item-data").length > 0,
-      null,
-      { timeout: 20000 },
-    );
-
-    const courseIndex = await page.evaluate(({ wanted, epoch }) => {
-      const items = [...document.querySelectorAll(".menu-item-data")];
-      if (wanted) return items.findIndex((el) => el.dataset.id === wanted);
-      const eligible = items.filter((el) => {
-        const min = Number(el.dataset.minTimeCutoffAt || 0);
-        const max = Number(el.dataset.maxTimeCutoffAt || Infinity);
-        const row = el.closest(".menu-item");
-        return (
-          row && !row.classList.contains("hide") &&
-          el.dataset.paymentType === "prepay_required" &&
-          epoch >= min &&
-          epoch <= max &&
-          !/only/i.test(el.dataset.name || "")
-        );
-      });
-      const regular = eligible.find((el) => /regular|standard|normal/i.test(el.dataset.name || ""));
-      return items.indexOf(regular || eligible[0] || null);
-    }, { wanted: courseId, epoch: Number(epoch) });
-
-    if (courseIndex < 0) throw new Error("no bookable course for this date/party size");
-    log.debug("course-picked", { courseIndex });
-
-    await page.evaluate(({ idx, customer }) => {
-      document.querySelectorAll('input[name*="[is_group_order]"]').forEach((el) => (el.checked = false));
-      const course = document.querySelector(`#reservation_orders_attributes_${idx}_is_group_order`);
-      course.checked = true;
-      course.dispatchEvent(new Event("change", { bubbles: true }));
-
-      const set = (selector, value) => {
-        const el = document.querySelector(selector);
-        if (!el || !value) return;
-        el.value = value;
-        el.dispatchEvent(new Event("change", { bubbles: true }));
-      };
-      set('input[name="reservation[customer][first_name]"]', customer.first);
-      set('input[name="reservation[customer][last_name]"]', customer.last);
-      set('input[name="reservation[customer][phone]"]', customer.phone);
-      set('input[name="reservation[customer][email]"]', customer.email);
-
-      const note = [...document.querySelectorAll('input[name="reservation_confirm_shop_note"]')].find(
-        (el) => el.offsetParent !== null,
-      );
-      if (note) note.checked = true;
-    }, { idx: courseIndex, customer });
-
-    // Only the questions attached to the chosen course are enabled; tick those.
-    await page.waitForFunction(() => (window.ReservationCourses?.selected?.() || []).length > 0, null, { timeout: 15000 });
-    await page.evaluate(() => {
-      window.ReserveQuestionsMenuItems?.filterQuestions?.();
-      document.querySelectorAll('.question-item-required input[type="checkbox"]').forEach((el) => {
-        if (el.offsetParent !== null && !el.checked) {
-          el.checked = true;
-          el.dispatchEvent(new Event("change", { bubbles: true }));
-        }
-      });
+      partySize: shop.partySize,
+      customer,
+      courseId,
     });
-
-    let next = page.locator('#new_reservation .reservation-only input[type="submit"]:visible').first();
-    if (!(await next.count())) next = page.locator('#new_reservation input[type="submit"]:visible').first();
-    await next.click();
-    await page.waitForTimeout(5000);
-
-    const isReview = (await page.locator("#resreview-form, .resreview").count()) > 0;
-    if (!isReview) {
-      const text = await page.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
-      throw new Error(`create failed: ${text.slice(0, 500)}`);
-    }
-
-    log.info("hold-created", { url: page.url() });
-
-    if (!pay) {
-      await notify(
-        "Hold created (not paid)",
-        `A ~5 minute hold exists for ${date} but the review page is session-bound. Use --pay to complete it.`,
-        COLORS.warn,
-      );
-      await browser.close();
-      log.close();
-      return;
-    }
-
-    await page.check(".resreview-terms-input").catch(() => {});
-
-    const fill = async (name, value) => {
-      const el = page.locator(`[name="${name}"]`);
-      if (!(await el.count()) || !(await el.isVisible()) || !value) return;
-      if ((await el.evaluate((e) => e.tagName)) === "SELECT") await el.selectOption(String(value));
-      else await el.fill(String(value));
-    };
-
-    const P = "reservation_draft[payment_profile_proxy_attributes]";
-    await fill(`${P}[name_on_card]`, card.name || `${customer.first} ${customer.last}`.toUpperCase());
-    await fill(`${P}[card_number]`, card.number);
-    await fill(`${P}[expiry_month]`, card.month);
-    await fill(`${P}[expiry_year]`, card.year);
-    await fill(`${P}[security_code]`, card.cvc);
-
-    const country = await page.locator(`[name="${P}[country]"]`).count();
-    if (country) {
-      const shopCountry = await page.evaluate(() => document.querySelector(".resreview")?.dataset.country || "JP");
-      await fill(`${P}[country]`, process.env.CARD_COUNTRY || shopCountry);
-    }
-    await fill(`${P}[postal_code]`, process.env.CARD_POSTAL_CODE || "");
-    await page.waitForTimeout(500);
-
-    const confirm = page.locator('#resreview-form input[type="submit"]:visible').first();
-    await page.waitForFunction(() => {
-      const b = [...document.querySelectorAll('#resreview-form input[type="submit"]')].find((x) => x.offsetParent !== null);
-      return b && !b.disabled;
-    }, null, { timeout: 10000 }).catch(() => {});
-
-    if (await confirm.isDisabled()) throw new Error("payment submit stayed disabled (card/form validation failed)");
-
-    await confirm.click();
-    await page.waitForTimeout(15000);
-
-    const finalUrl = page.url();
-    const finalText = await page.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
-    const stillReview = (await page.locator("#resreview-form").count()) > 0;
-    const external = !finalUrl.startsWith("https://www.tablecheck.com/");
-    const challenge =
-      external ||
-      /3dsecure|3d secure|\bacs\b|authentication required|verify your card|3dセキュア|本人認証/i.test(
-        finalUrl + " " + finalText,
-      );
-    const successText = /(confirmed|complete|thank you|予約.*(完了|確定)|ご予約ありがとう)/i.test(finalText);
-    const successUrl = /\/(complete|confirmed|done)(\/|$)/i.test(finalUrl);
-    const booked = !challenge && !stillReview && (successText || successUrl);
-    const unconfirmed = !challenge && !stillReview && !booked;
-
-    log.info("result", { booked, unconfirmed, challenge, stillReview, finalUrl });
-
-    await notify(
-      booked
-        ? `Booked: ${date}`
-        : challenge
-          ? `3-D Secure required: ${date}`
-          : unconfirmed
-            ? `Payment submitted, unconfirmed: ${date}`
-            : `Payment failed: ${date}`,
-      booked
-        ? `${date} is confirmed. ${finalUrl}`
-        : challenge
-          ? "The gateway asked for 3-D Secure, which cannot be completed unattended."
-          : unconfirmed
-            ? `The review page is gone but no confirmation text was recognized. Check TableCheck.\n${finalUrl}`
-            : `Payment did not complete.\n${finalText.slice(0, 400)}`,
-      booked ? COLORS.slot : challenge || unconfirmed ? COLORS.warn : COLORS.error,
-    );
-
-    await browser.close();
-    log.close();
-    process.exit(booked ? 0 : challenge ? 2 : 1);
   } catch (err) {
-    log.error("failed", { error: String(err) });
+    if (err.code === "SLOT_GONE") {
+      log.info("slot-gone", { date, epoch });
+      await notify("Slot already gone", `${date} at the watched time was taken before checkout.`, COLORS.warn);
+      log.close();
+      process.exit(1);
+    }
+    log.error("create-failed", { error: String(err) });
     await notify("Checkout failed", String(err).slice(0, 500), COLORS.error);
-    await browser?.close().catch(() => {});
     log.close();
     process.exit(1);
   }
+
+  log.info("hold-created", { url: hold.reviewUrl });
+
+  if (!pay) {
+    await notify(
+      "Hold created (not paid)",
+      `A ~5 minute hold exists for ${date} but the review page is session-bound. Use --pay to complete it.`,
+      COLORS.warn,
+    );
+    log.close();
+    return;
+  }
+
+  let result;
+  try {
+    result = await payHold(hold, {
+      card,
+      country: process.env.CARD_COUNTRY || shop.booking.country,
+      postalCode: process.env.CARD_POSTAL_CODE || shop.booking.postalCode,
+    });
+  } catch (err) {
+    log.error("payment-failed", { error: String(err) });
+    await expireHold(hold);
+    await notify("Payment failed", String(err).slice(0, 500), COLORS.error);
+    log.close();
+    process.exit(1);
+  }
+
+  if (result.status === "booked") {
+    log.info("booked", { url: result.url });
+    await notify("Booked", `${date} is confirmed. ${result.url || ""}`.trim(), COLORS.slot);
+    log.close();
+    process.exit(0);
+  }
+
+  if (result.status === "3ds") {
+    log.info("3ds-required", { url: result.url || null, reason: result.reason || null });
+    result = await complete3ds(hold, result);
+    if (result.status === "booked") {
+      log.info("booked", { via: "3ds-browser", url: result.url });
+      await notify("Booked", `${date} is confirmed after 3-D Secure. ${result.url || ""}`.trim(), COLORS.slot);
+      log.close();
+      process.exit(0);
+    }
+    log.info("3ds-incomplete", { status: result.status, reason: result.reason || null });
+    await expireHold(hold);
+    await notify(
+      "3-D Secure not completed",
+      result.reason || "The challenge was not completed in the browser. The hold will expire.",
+      COLORS.warn,
+    );
+    log.close();
+    process.exit(2);
+  }
+
+  log.info("payment-failed", { status: result.status, reason: result.reason || null, url: result.url || null });
+  await expireHold(hold);
+  await notify(
+    "Payment failed",
+    `${result.reason || "The gateway did not confirm the booking."}\n${result.url || ""}`.trim(),
+    COLORS.error,
+  );
+  log.close();
+  process.exit(1);
 }
 
 main().catch((err) => {

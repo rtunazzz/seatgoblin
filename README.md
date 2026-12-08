@@ -7,7 +7,7 @@
 <p align="center">
   Watch any <a href="https://www.tablecheck.com">TableCheck</a> restaurant for open seats and get a Discord ping the moment one appears.
   <br>
-  Multiple shops, date and time windows, party size, burst polling, dedupe, and an optional Playwright checkout module.
+  Multiple shops, date and time windows, party size, burst polling, dedupe, and an optional HTTP checkout with a 3-D Secure browser fallback.
 </p>
 
 <p align="center">
@@ -31,15 +31,15 @@
 - **Notify once.** New slots go to a Discord webhook as embeds; `state.json` stops restarts from re-pinging.
 - **Be polite.** Jittered intervals, exponential backoff, and `Retry-After` support for 429s.
 - **Stop itself.** `stopAt` ends the process at a timestamp; outside `poll.from`–`poll.to` it sleeps instead of polling overnight.
-- **Stay read-only by default.** The optional Playwright checkout can hold and pay, but it is off until you explicitly enable it.
+- **Stay read-only by default.** The optional checkout can hold and pay, but it is off until you explicitly enable it.
 
 ## Requirements
 
 - Node.js 18+
 - A Discord webhook (Server Settings → Integrations → Webhooks)
-- Optional: Playwright + Chromium for auto-checkout and the discovery tool
+- Optional: Playwright + Chromium for 3-D Secure and the discovery tool
 
-No account, login, API key, or npm install is needed for watching — it runs on Node built-ins and calls the same public timetable JSON the booking page uses. Playwright is only needed for auto-checkout and the discovery tool.
+No account, login, API key, or npm install is needed for watching — it runs on Node built-ins and calls the same public timetable JSON the booking page uses. Playwright is only needed when a card triggers 3-D Secure, and for the discovery tool.
 
 ## Quick start
 
@@ -140,7 +140,6 @@ The webhook URL is read only from the environment variable named by `notify.disc
 | `LOG_LEVEL` | `debug`, `info`, `warn`, `error` |
 | `DISCORD_WEBHOOK_URL` | Webhook URL; env name is configurable |
 | `AUTO_BOOK=1` / `AUTO_PAY=1` | Enable the optional checkout module |
-| `HEADED=1` | Show the booking browser |
 | `MOCK_CARD=1` | Use the mock PAN in the booking module |
 
 ## How the availability endpoint works
@@ -173,7 +172,9 @@ Returns a window of dates:
 
 ## Auto-checkout (optional)
 
-`src/book.mjs` creates a real ~5-minute hold and can pay with a card. It is off unless `booking.enabled` / `AUTO_BOOK=1` is set. A real booking requires customer details and a card, and the review page is session-bound, so a Discord link alone cannot finish payment. 3-D Secure is the main unattended-payment blocker.
+`src/book.mjs` creates a real ~5-minute hold and can pay with a card. It is off unless `booking.enabled` / `AUTO_BOOK=1` is set.
+
+Checkout is HTTP first: it reads the reserve form, asks `/menu_items` which course matches the slot, creates the hold, tokenizes the card with the GMO flow reimplemented in `src/gmo.mjs`, and submits the review form. A browser is opened **only** when the gateway returns a 3-D Secure challenge; it uses the same session cookies and waits for a human. The review page is session-bound, so a Discord link alone cannot finish payment.
 
 Read [docs/auto-checkout.md](docs/auto-checkout.md) before enabling it. The watcher spawns it with `--shop <slug>` and tries at most one booking per process, so one bad card cannot create a string of holds.
 
@@ -189,6 +190,7 @@ It opens the reserve page in Chromium, selects the date and party size, captures
 ## Limitations
 
 - Availability formats differ between TableCheck storefronts. The `available/timetable` client is the common one; some shops use a newer `availability_v5` API. If a shop returns disabled or unexpected JSON, add an adapter in `src/tablecheck.mjs`.
+- Auto-checkout automates the common storefront and required checkbox questions. Shops with a different checkout flow, a non-GMO gateway, or required free-text/radio questions fail with a clear error instead of guessing.
 - There is no guarantee a slot is still open when you tap the link.
 - Booking and payment are best-effort: card declines, gateway changes, and 3-D Secure can stop them. The script never claims success without a confirmed result page.
 

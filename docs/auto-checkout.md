@@ -1,6 +1,8 @@
 # Optional checkout module
 
-`src/book.mjs` drives the real TableCheck checkout with Playwright. It is opt-in, needs a card, and can charge you. The watcher works without it.
+`src/book.mjs` creates a real TableCheck hold and can pay for it. It is opt-in, needs a card, and can charge you. The watcher works without it.
+
+Checkout is **HTTP first**. A visible browser is only opened when the card issuer asks for 3-D Secure.
 
 ## What was verified
 
@@ -8,35 +10,53 @@ On a live TableCheck restaurant (prepaid courses, GMO gateway):
 
 | Step | Result |
 |---|---|
+| `GET /shops/<shop>/reserve` | Form, course list, and required questions |
+| `GET /shops/<shop>/menu_items` | JSON of courses available for the date and party size |
 | `POST /shops/<shop>/reserve/create` | 302 to `/reserve/review`; a hold starts |
-| Hold | Review page showed `Time Remaining to Confirm: 4:58` |
-| Inventory | The held slot flipped `available: false` and returned after expiry |
+| Hold | Review page showed `Time Remaining to Confirm: 5:00` |
 | Review URL | Session-bound: a clean browser redirects to `/reserve` |
-| Payment | `PUT /reserve/review` after a GMO token |
-| Mock PAN | Token was issued, server answered 303 with “Failed to create Payment” — no booking, no charge |
-| 3-D Secure | Not exercised; if the gateway challenges, unattended payment stops |
+| `GET /payment_gateways_v2?brand=visa` | `{ gateway: "gmo", encryption_public_key, is_3ds: true }` |
+| GMO token | `src/gmo.mjs` returns `resultCode: "000"` for a mock PAN |
+| `PUT /reserve/review` | 303 back to review with “Failed to create Payment” for the mock PAN — no booking, no charge |
+| 3-D Secure | Not exercised end-to-end; a challenge opens the browser and waits for a human |
 
 These are shop/gateway-dependent. Treat them as behavior to test, not a contract.
 
+Only the common storefront is automated. Shops on `availability_v5`, a non-GMO gateway, or with required free-text/radio questions fail with a clear error instead of guessing.
+
 ## Flow
 
-1. Load the reserve page, select date, exact epoch, party size.
-2. Tick the required course questions and the venue note.
-3. Submit → review page (hold starts, usually ~5 min).
-4. Accept the cancellation policy, fill card fields.
-5. Submit; the gateway tokenizes the card and the server charges/confirms.
+1. Load the reserve page and read the form, courses, and required questions.
+2. Ask `/menu_items` which course is available for the exact epoch and party size.
+3. Submit `reserve/create` → 302 to `reserve/review` (hold, usually ~5 min).
+4. Read the review form and `payment_gateways_v2` (`brand`, `encryption_public_key`, gateway id).
+5. Tokenize the card with [GMO's mul-pay flow](#gmo-tokenization) and `PUT /reserve/review`.
+6. If TableCheck redirects outside `tablecheck.com`, that is 3-D Secure: open a visible Playwright window with the same cookies and wait for the human.
+7. Confirmation text or a `/complete` URL means booked. “Failed to create Payment” / “not yet booked” means the attempt failed and the hold expires.
 
-The course is date-scoped. `book.mjs` picks the visible `prepay_required` course whose `data-min-time-cutoff-at` / `data-max-time-cutoff-at` range contains the slot. Override with `--course <menuItemId>` or `COURSE_ID`.
+The course is date-scoped. `book.mjs` picks the visible `prepay_required` course whose `data-min-time-cutoff-at` / `data-max-time-cutoff-at` range contains the slot, preferring “regular” over “advance”. Override with `--course <menuItemId>` or `COURSE_ID`.
+
+## GMO tokenization
+
+The browser SDK at `https://static.mul-pay.jp/ext/js/token.js` does not use a secret. `src/gmo.mjs` reproduces it with Node's `crypto`:
+
+1. `cardno|expire|securitycode|holdername|tokennumber`
+2. AES-128-CBC with `PBKDF2("SecretPassphrase", salt, 100 iters, SHA-1)`, random 16-byte IV and salt.
+3. RSA-PKCS1 encryption of `iv=<hex>&salt=<hex>` with the public key embedded in `token.js`.
+4. `seal = SHA1(publicKey|rsaKey|encrypted|callback)`.
+
+The captured request from the live shop is a unit test (`test/gmo.test.mjs`); the seal matches byte-for-byte. A live mock-PAN tokenization returns `resultCode: "000"`.
 
 ## Why there is no “hold + link” mode
 
-The review/payment page is tied to the browser session. Sending its URL to a phone redirects to the reserve page, so a plain Discord link cannot finish payment. Auto-pay must happen in the same session. Account login + a saved card is the only way to make a hold reachable from another device (not implemented here).
+The review/payment page is tied to the session that created it. Sending its URL to a phone redirects to the reserve page, so a plain Discord link cannot finish payment. Auto-pay must happen in the same session. Account login + a saved card is the only way to make a hold reachable from another device (not implemented here).
 
 ## Requirements
 
 - A card. Every course in the verified shop was `prepay_required`; there was no free or pay-at-venue path.
 - Customer name, phone, and email.
-- A card that does not require interactive 3-D Secure, or a human available to finish the challenge.
+- Playwright **only for 3-D Secure** (and the discovery tool). A non-3DS card completes without a browser.
+- A human near the machine when 3-D Secure is triggered; the browser is opened visibly and the watcher waits up to 10 minutes.
 
 ## Run
 
@@ -54,19 +74,19 @@ CARD_NUMBER=... CARD_EXP_MONTH=12 CARD_EXP_YEAR=2030 CARD_CVC=123 CARD_NAME="...
 node src/book.mjs --config config.json --shop your-shop-slug --date 2026-12-08 --epoch 1796698800 --pay
 ```
 
-`--shop` defaults to the first configured shop. Course selection, party size, and booking settings come from that shop's entry.
+`--shop` defaults to the first configured shop. Course selection, party size, and booking settings come from that shop's entry. `CARD_COUNTRY` and `CARD_POSTAL_CODE` override the billing fields when needed.
 
 Environment variables:
 
-`CUSTOMER_FIRST`, `CUSTOMER_LAST`, `CUSTOMER_PHONE`, `CUSTOMER_EMAIL`, `CARD_NUMBER`, `CARD_EXP_MONTH`, `CARD_EXP_YEAR`, `CARD_CVC`, `CARD_NAME`.
+`CUSTOMER_FIRST`, `CUSTOMER_LAST`, `CUSTOMER_PHONE`, `CUSTOMER_EMAIL`, `CARD_NUMBER`, `CARD_EXP_MONTH`, `CARD_EXP_YEAR`, `CARD_CVC`, `CARD_NAME`, `CARD_COUNTRY`, `CARD_POSTAL_CODE`.
 
 Keep them in a chmod-600 env file, not in the repo. The script never logs the full card number.
 
 ## Exit codes
 
 - `0` — confirmed with `--pay`, or a hold was created without `--pay`.
-- `1` — failed (validation, decline, unexpected page, unconfirmed result).
-- `2` — 3-D Secure challenge.
+- `1` — failed (slot gone, validation, tokenization, decline, unexpected page, unconfirmed result). The hold expires automatically.
+- `2` — 3-D Secure was required but not completed (no browser, closed, or timed out). The hold expires automatically.
 
 ## Watcher integration
 
