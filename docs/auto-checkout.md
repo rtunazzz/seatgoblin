@@ -55,7 +55,7 @@ The review/payment page is tied to the session that created it. Sending its URL 
 
 - A card. Every course in the verified shop was `prepay_required`; there was no free or pay-at-venue path.
 - Customer name, phone, and email.
-- Playwright **only for 3-D Secure** (and the discovery tool). A non-3DS card completes without a browser.
+- Playwright **only for 3-D Secure**. A non-3DS card completes without a browser.
 - A human near the machine when 3-D Secure is triggered; the browser is opened visibly and the watcher waits up to 10 minutes.
 
 ## Run

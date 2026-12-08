@@ -1,6 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="SeatGoblin">
-  <rect width="512" height="512" rx="112" fill="#0B1F17"/>
-  <circle cx="256" cy="244" r="156" fill="#123326"/>
   <path d="M150 230 L96 108 L216 176 Z" fill="#3FB36B"/>
   <path d="M362 230 L416 108 L296 176 Z" fill="#3FB36B"/>
   <path d="M256 128 C356 128 404 188 404 260 C404 340 344 384 256 384 C168 384 108 340 108 260 C108 188 156 128 256 128 Z" fill="#7BE495"/>

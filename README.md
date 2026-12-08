@@ -1,5 +1,5 @@
 <p align="center">
-  <img width="140" src="assets/icon.png" alt="SeatGoblin icon">
+  <img width="140" src="assets/icon.svg" alt="SeatGoblin icon">
 </p>
 
 <h1 align="center">SeatGoblin</h1>
@@ -21,8 +21,6 @@
   <img width="100%" src="assets/social.png" alt="SeatGoblin — TableCheck availability, watched">
 </p>
 
-> Unofficial and not affiliated with TableCheck.
-
 ## What it does
 
 - **Watch many restaurants at once.** Each shop in `config.shops` has its own party size, timezone, locale, and date targets, all polled in parallel.
@@ -37,9 +35,9 @@
 
 - Node.js 18+
 - A Discord webhook (Server Settings → Integrations → Webhooks)
-- Optional: Playwright + Chromium for 3-D Secure and the discovery tool
+- Optional: Playwright + Chromium for 3-D Secure
 
-No account, login, API key, or npm install is needed for watching — it runs on Node built-ins and calls the same public timetable JSON the booking page uses. Playwright is only needed when a card triggers 3-D Secure, and for the discovery tool.
+No account, login, API key, or npm install is needed for watching — it runs on Node built-ins and calls the same public timetable JSON the booking page uses. Playwright is only needed when a card triggers 3-D Secure.
 
 ## Quick start
 
@@ -181,11 +179,10 @@ Read [docs/auto-checkout.md](docs/auto-checkout.md) before enabling it. The watc
 ## Discovering a shop
 
 ```bash
-npm install playwright && npx playwright install chromium
 node tools/discover.mjs --shop your-shop-slug --date 2026-12-08 --party 2
 ```
 
-It opens the reserve page in Chromium, selects the date and party size, captures the `available/timetable` XHR, and saves the response under `data/`. Use it for a new shop, another locale, or when a TableCheck change makes the default request fail.
+It probes the common storefront over HTTP: the reserve form and course list, the `available/timetable` JSON, the `menu_items` courses for that date, and the script bundle names. It prints a summary and saves the full report under `data/`. Use it for a new shop, another locale, or when a TableCheck change makes the default request fail. No browser is required.
 
 ## Limitations
 
