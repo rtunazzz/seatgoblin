@@ -3,10 +3,7 @@ layout: default
 kind: post
 title: "How I Built a TableCheck Monitor and Finally Got a Seat at a Booked-Out Restaurant"
 description: "A practical TableCheck monitor that polls availability, sends Discord alerts, survives rate limits, and optionally checks out with GMO tokenization and 3-D Secure."
-tags: tablecheck, node, discord, showdev
-cover_image: https://raw.githubusercontent.com/rtunazzz/seatgoblin/main/assets/social.png
 permalink: /blog/how-i-built-a-tablecheck-monitor/
-canonical_url: https://rtunazzz.github.io/seatgoblin/blog/how-i-built-a-tablecheck-monitor/
 ---
 
 The page was gray for days. I kept refreshing it anyway, more than I’d like to admit, hoping a cancellation would appear. It was one seat at a small Shibuya restaurant that had been booked solid. Every refresh ended the same way.

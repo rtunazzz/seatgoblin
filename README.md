@@ -222,7 +222,7 @@ Default is 120 s, with 60 s burst polling around 08:55–09:15 in the config tim
 
 ## Write-up
 
-- [How I built a TableCheck monitor and got a seat at a booked-out restaurant](docs/blog/how-i-built-a-tablecheck-monitor.md) — draft article for dev.to/blog.
+- [How I built a TableCheck monitor and got a seat at a booked-out restaurant](https://rtunazzz.github.io/seatgoblin/blog/how-i-built-a-tablecheck-monitor/) — the story, the API, and the checkout wall.
 
 ## Limitations
 

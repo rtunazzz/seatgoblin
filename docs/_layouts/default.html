@@ -59,7 +59,10 @@
     </nav>
   </header>
   <main class="wrap">
-    {% if page.kind == 'post' %}<img class="cover" src="{{ site.baseurl }}/assets/social.png" alt="">{% endif %}
+    {% if page.kind == 'post' %}
+    <h1>{{ page.title | escape }}</h1>
+    <img class="cover" src="{{ site.baseurl }}/assets/social.png" alt="">
+    {% endif %}
     {{ content }}
   </main>
   <footer class="site-footer">
