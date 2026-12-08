@@ -13,3 +13,4 @@ booking.log
 !.env.example
 .DS_Store
 *.pid
+.site/

@@ -128,13 +128,6 @@ node src/watch.mjs --config config.json
 
 No npm install for watching. It runs on Node built-ins. Playwright is only needed when a card triggers 3-D Secure.
 
-## What I would do differently
-
-- **Start notify-only.** It is the part that reliably works and the part that got the seat.
-- **Respect the release window.** Burst polling around the daily drop beats hammering the endpoint all day.
-- **Do not fight 3DS.** If the card challenges, a human has to finish it. Plan for that.
-- **Keep a dedupe file.** The last thing you want is a restart that re-pings every slot you have already seen.
-
 ## FAQ
 
 **Is this a TableCheck bot?**
