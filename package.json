@@ -14,9 +14,6 @@
     "book": "node src/book.mjs",
     "test": "node --test"
   },
-  "optionalDependencies": {
-    "playwright": "^1.49.0"
-  },
   "license": "MIT",
   "keywords": [
     "tablecheck",

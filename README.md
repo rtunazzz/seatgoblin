@@ -39,13 +39,12 @@
 - A Discord webhook (Server Settings → Integrations → Webhooks)
 - Optional: Playwright + Chromium for auto-checkout and the discovery tool
 
-No account, login, or API key is needed for watching. The watcher calls the same public timetable JSON the booking page uses.
+No account, login, API key, or npm install is needed for watching — it runs on Node built-ins and calls the same public timetable JSON the booking page uses. Playwright is only needed for auto-checkout and the discovery tool.
 
 ## Quick start
 
 ```bash
 git clone https://github.com/rtunazzz/seatgoblin.git && cd seatgoblin
-npm install                 # or: bun install
 cp config.example.json config.json
 $EDITOR config.json         # shop slugs, dates, party size, windows
 export DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/...'
@@ -113,7 +112,7 @@ nohup node src/watch.mjs --config config.json >> watcher.out 2>&1 & echo $!
 | `shops[].shop` | Slug from `tablecheck.com/<locale>/shops/<slug>/reserve` |
 | `shops[].name` | Display name in Discord; defaults to the slug |
 | `shops[].locale` | `en`, `ja`, etc. |
-| `shops[].timezone` | Shop timezone, used for polling windows and labels |
+| `shops[].timezone` | Shop timezone, used for date rollover and slot labels |
 | `shops[].partySize` | Number of adults to query, 1–20 |
 | `shops[].targets[].date` | `YYYY-MM-DD` |
 | `shops[].targets[].before` / `after` | Local `HH:MM` window; both optional |
@@ -164,8 +163,9 @@ Returns a window of dates:
 
 ## Scheduling
 
-- Default: 08:00–22:00 shop-local, every 120 s ±10%.
-- Burst: 08:55–09:15 local, every 60 s ±10%.
+- Poll windows are in the global `timezone` (default `Asia/Tokyo`), not per shop.
+- Default: 08:00–22:00, every 120 s ±10%.
+- Burst: 08:55–09:15, every 60 s ±10%.
 - Outside the window it sleeps until the next `poll.from`.
 - 429 and request errors back off exponentially (max 15 min), honoring `Retry-After`.
 - `stopAt` caps every sleep, so the process exits on time.
@@ -180,7 +180,7 @@ Read [docs/auto-checkout.md](docs/auto-checkout.md) before enabling it. The watc
 ## Discovering a shop
 
 ```bash
-npm install --save-dev playwright && npx playwright install chromium
+npm install playwright && npx playwright install chromium
 node tools/discover.mjs --shop your-shop-slug --date 2026-12-08 --party 2
 ```
 
