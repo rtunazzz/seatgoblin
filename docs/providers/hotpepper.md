@@ -15,6 +15,7 @@ Pick the course from the shop's course page (`/str<shop>/course/`). Times outsid
 
 - A shop with no published course, or a time you did not list, cannot be watched.
 - The reserve link needs a signed-in Recruit ID, so booking is not automated yet: the alert links to the page.
+- Do not script the signup. Hot Pepper scores registration by IP, phone number, and email domain; several attempts from one host, or one phone reused across accounts, get the account blocked from booking even after it exists. Create the account in a browser and hand SeatGoblin the session.
 
 ## Config
 
