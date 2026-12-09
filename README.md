@@ -23,7 +23,7 @@
 
 ## What it does
 
-- **Watches many shops from one process.** TableCheck or Tabelog, each shop with its own party size, timezone, and date targets.
+- **Watches many shops from one process.** TableCheck, Tabelog, Pocket Concierge, Hot Pepper, or Resy, each shop with its own party size, timezone, and date targets.
 - **Filters by date, time window, and party size.** Targets take an optional `after` / `before` in local time.
 - **Burst-polls the release window.** Every 120 s by default, every 60 s from 08:55 to 09:15, with jitter, exponential backoff (max 15 min), and `Retry-After` support on 429s.
 - **Notifies once per slot.** Discord embeds with a booking link; `state.json` stops restarts from re-pinging.
@@ -36,7 +36,7 @@ A **TableCheck monitor** watches availability and tells you when something opens
 
 SeatGoblin does all three: notify-only by default, burst polling around the release window, and an optional hold-and-pay step. It also works as a plain **TableCheck watcher** or availability checker for cancellations if you leave checkout off.
 
-On **Tabelog** it is a monitor and watcher: same alerts, same burst polling, but the booking is yours to finish on Tabelog.
+On **Tabelog** and **Hot Pepper** it is a monitor and watcher: same alerts, same burst polling, but the booking is yours to finish on the provider.
 
 ## Requirements
 
@@ -161,60 +161,15 @@ The webhook URL is read only from the environment variable named by `notify.disc
 | `RESY_API_KEY` | Override Resy's public client key if it rotates |
 | `RESY_PAYMENT_METHOD_ID` | Saved Resy card id for bookings that carry a fee |
 
-## TableCheck availability API
+## Provider notes
 
-```
-GET /<locale>/shops/<shop>/available/timetable
-    ?reservation[start_date]=YYYY-MM-DD
-    &reservation[num_people_adult]=N
-```
+Endpoints, response shapes, and rate limits live under `docs/providers/`; this section is only what changes the config.
 
-Returns a window of dates:
-
-```json
-{ "data": { "slots": { "2026-12-08": {
-  "1796695200": { "available": true, "seconds": 39600, "meal": "lunch" }
-} } } }
-```
-
-`available: true` is bookable; `rr_available` is request-only and ignored. `num_people_adult` is required — without it the endpoint answers `{"status":"disabled"}`. Some shops return a rolling 7-day window; the watcher requests each target date separately so a shifted window cannot hide it.
-
-## Tabelog
-
-Tabelog's booking page reads its availability from the same JSON under `/en/booking/calendar/` that SeatGoblin does:
-
-```
-GET /en/booking/calendar/initial_vacancy?rst_id=<id>          # every date, ~82 days
-GET /en/booking/calendar/find_vacancy?rst_id=<id>&svd=YYYYMMDD&svps=N   # open times
-```
-
-The watcher reads one calendar per shop per cycle, then the times only for target dates Tabelog marks bookable. Statuses `0`/`3`/`4` mean nothing is bookable online (closed, phone-only, or not offered), and are reported as no slots — never as "sold out".
-
-Cloudflare expects a session, so the client opens the restaurant page once, keeps the cookies in memory, and re-warms on a `403`. Requests are serialized 1.5 s apart, and a Tabelog shop forces `poll.seconds` to at least 120.
-
-Booking on Tabelog needs a signed-in account and a captcha, so SeatGoblin is **monitor-only** there: the alert links to the checkout page and you finish it. Configure the shop with its restaurant URL; the numeric id is derived from it.
-
-## Pocket Concierge
-
-Pocket Concierge serves its inventory over one anonymous GraphQL endpoint, `POST https://www.pocket-concierge.jp/graphql`. The watcher asks `availabilitySearch(venueId, date)` for a date and keeps the sessions this shop accepts for your party size.
-
-Two kinds of session appear, and the alert says which: `ReservableAvailability` is instant confirmation, `WaitlistableAvailability` is a waitlist. They are separate alerts for the same time, because they are different actions. An optional `course` id narrows the shop to one course.
-
-## Hot Pepper Gourmet
-
-Hot Pepper checks seats for one course, date, **time** and party size at a time, from the course calendar widget (`/CSP/imrCourseCalendar/ajaxCourseFullDateStock`). A shop therefore needs a `course` id and the arrival `times` you would take; the watcher makes one request per time per cycle and reports the seat types that came back.
-
-Pick the course from the shop's course page (`/str<shop>/course/`). Times outside a target's `after`/`before` window are not requested at all.
-
-## Resy
-
-Resy answers availability from `GET api.resy.com/4/find` with a public client key, so a venue is a normal HTTP shop:
-
-```json
-{ "provider": "resy", "shop": "https://resy.com/cities/tokyo-japan/venues/example", "partySize": 2 }
-```
-
-A numeric venue id works too. In Tokyo, Resy is a TableCheck distribution channel: its 286 Tokyo venues all report `source: TableCheck` and return no first-party slots, so use the `tablecheck` provider with the same restaurant's TableCheck slug. Resy's own inventory (New York, London, and others) works normally. Set `RESY_API_KEY` if Resy rotates the public key; `RESY_PAYMENT_METHOD_ID` selects the saved card used when a booking carries a cancellation or deposit fee.
+- **[TableCheck](docs/providers/tablecheck.md)** — the slug from the shop URL. Public timetable JSON, no login. Some shops use a newer `availability_v5` API and need an adapter.
+- **[Tabelog](docs/providers/tabelog.md)** — the restaurant URL; the numeric id is derived from it. Reads the English booking calendar and its ~82-day window. Monitor-only: the alert links to the checkout page.
+- **[Pocket Concierge](docs/providers/pocketconcierge.md)** — restaurant URL or numeric venue id, optional `course` filter. Instant and waitlist sessions are separate alerts.
+- **[Hot Pepper](docs/providers/hotpepper.md)** — shop id, `course` id, and the arrival `times` you would take. One request per time per cycle.
+- **[Resy](docs/providers/resy.md)** — venue URL or numeric id. In Tokyo, Resy is TableCheck inventory with no first-party slots; use the `tablecheck` provider there.
 
 ## Signing in
 
@@ -234,13 +189,13 @@ Pocket Concierge signup is also HTTP: `--signup` creates the account, then `--co
 
 `src/book.mjs` books exactly one slot. It is off unless `booking.enabled` / `AUTO_BOOK=1` is set, and it makes at most one attempt per process so a bad card cannot create a string of holds.
 
-**TableCheck** creates a real ~5-minute hold, tokenizes the card with the GMO flow in `src/gmo.mjs`, and submits the review form. A browser is opened **only** when the gateway returns a 3-D Secure challenge; it uses the same session cookies and waits for a human. The review page is session-bound, so a Discord link alone cannot finish payment.
+**TableCheck** creates a real hold and pays through the GMO gateway. A browser opens **only** for a 3-D Secure challenge.
 
-**Pocket Concierge** re-reads `availabilitySearch`, matches the seat by time and course, and sends `reservationCreate` with the default card on file. It refuses waitlist seats and never adds or changes a card. The confirmation alert includes the course price and the restaurant's cancellation policy.
+**Pocket Concierge** books the matched seat with the default card on file and refuses waitlists.
 
-**Resy** calls `/3/details` for a short-lived `book_token`, then `/3/book`. If the booking requires a payment method, `RESY_PAYMENT_METHOD_ID` must name an existing saved card.
+**Resy** takes a short-lived `book_token` and confirms it; a fee-bearing venue needs `RESY_PAYMENT_METHOD_ID`.
 
-Read [docs/auto-checkout.md](docs/auto-checkout.md) before enabling it. Without `--pay` the script stops after the hold/details step and tells you what it would book.
+Read [docs/auto-checkout.md](docs/auto-checkout.md) before enabling it. Without `--pay` the script stops after the hold or details step and tells you what it would book.
 
 ## Discovering a shop
 
@@ -253,7 +208,7 @@ It probes the common storefront over HTTP: the reserve form and course list, the
 ## FAQ
 
 **Is SeatGoblin a TableCheck bot?**
-Yes. It watches TableCheck availability and posts to Discord; with checkout enabled it can also book. It also watches Tabelog, monitor-only.
+Yes. It watches TableCheck availability and posts to Discord; with checkout enabled it can also book. It also watches Tabelog, Pocket Concierge, Hot Pepper, and Resy.
 
 **Can it snipe a TableCheck reservation?**
 It can snipe released or cancelled slots by polling fast around the release window and, optionally, creating the hold and paying. 3-D Secure may require a human.
@@ -262,7 +217,7 @@ It can snipe released or cancelled slots by polling fast around the release wind
 It supports the common TableCheck storefront. Shops on a different availability or checkout API need an adapter; see [Limitations](#limitations).
 
 **Do I need an account?**
-No for watching. Auto-checkout needs a provider session for Pocket Concierge or Resy (see [Signing in](#signing-in)); TableCheck checkout takes customer details and a card directly. Tabelog and Hot Pepper stay monitor-only for now, so you finish those on the provider's site.
+No for watching. Auto-checkout needs a provider session for Pocket Concierge or Resy (see [Signing in](#signing-in)); TableCheck checkout takes customer details and a card directly. Tabelog and Hot Pepper are monitor-only, so you finish those on the provider's site.
 
 ## Limitations
 
@@ -275,6 +230,10 @@ No for watching. Auto-checkout needs a provider session for Pocket Concierge or 
 - Auto-checkout automates the common storefront and required checkbox questions. Shops with a different checkout flow, a non-GMO gateway, or required free-text/radio questions fail with a clear error instead of guessing.
 - There is no guarantee a slot is still open when you tap the link.
 - Booking and payment are best-effort: card declines, gateway changes, and 3-D Secure can stop them. The script never claims success without a confirmed result page.
+
+## Contributing
+
+A provider is one entry in `src/providers.mjs` (`parseShop`, `shopUrl`, `availability`, optional `booking`) plus a page under `docs/providers/`. Run `node --test` before a PR. The hard rules — no browser for login, checkout off by default, no real cards in tests — are in [AGENTS.md](AGENTS.md); security reports go through [SECURITY.md](SECURITY.md).
 
 ## License
 

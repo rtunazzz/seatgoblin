@@ -1,5 +1,5 @@
 title: SeatGoblin
-description: "A TableCheck monitor, bot, and sniper for open seats. Discord alerts, multi-shop watching, date/time windows, burst polling, dedupe, and optional 3-D Secure checkout."
+description: "A TableCheck monitor, bot, and sniper for open seats, plus Tabelog, Pocket Concierge, Hot Pepper, and Resy. Discord alerts, multi-shop watching, date/time windows, burst polling, and optional checkout."
 url: "https://rtunazzz.github.io"
 baseurl: "/seatgoblin"
 lang: en

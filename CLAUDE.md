@@ -32,6 +32,8 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `src/config.mjs` — `shops[]` config normalization and validation.
 - `tools/login.mjs` — HTTP login (`pocketconcierge`, `resy`) or pasted cookies (`tabelog`, `hotpepper`). No browser.
 - `tools/discover.mjs` — HTTP storefront probe; no browser.
+- `docs/providers/` — one page per platform (endpoint, quirks, checkout). README links here instead of repeating protocol detail.
+- `SECURITY.md` — what is stored where, and the private reporting path.
 
 ## Hard rules
 
@@ -42,6 +44,7 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - Session files hold cookies/tokens only, never passwords, and are written 0600. They stay out of git.
 - A Tabelog shop forces `poll.seconds >= 120`; keep it there. The calendar is one request per shop per cycle, the vacancy call one per bookable target date.
 - Never log or commit full card numbers, webhook URLs, session cookies, or `.env` files. The booking log only records the last four digits.
+- Protocol detail (endpoints, response shapes, pacing) lives in `docs/providers/` or `docs/auto-checkout.md`. README keeps config and behaviour only; do not restate the specs. It is the drift site.
 - Pocket Concierge booking uses the default card on file; never call addCard, setDefaultCard, or setup-intent. Refuse waitlist seats.
 - Resy booking needs `x-resy-auth-token`; the client key is an app identifier and may be overridden with `RESY_API_KEY`.
 - Do not commit `config.json`, `state.json`, `*.log`, `data/`, or `.env*` (`.env.example` is the template).

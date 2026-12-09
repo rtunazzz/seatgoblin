@@ -123,3 +123,25 @@ Keep them in a chmod-600 env file, not in the repo. The script never logs the fu
 ```
 
 or `AUTO_BOOK=1 AUTO_PAY=1`. On a matching slot the watcher spawns `book.mjs`, marks the slot attempted, and exits only on a confirmed code 0 with `pay: true`. A hold-only code 0 or a failure blocks further booking attempts; later polls fall back to notifications, so one bad card cannot create a string of holds.
+## Reversed, not shipped
+
+Two providers have a fully mapped HTTP booking flow that `book.mjs` does not drive yet. Both are written down here so the next pass starts from verified endpoints rather than guesses.
+
+**Tabelog** — no captcha, no password. The booking form authenticates by email:
+
+1. `POST /en/booking/form_mail_auth/create` with `mail_address`; follow the transition form to `/en/booking/form_mail_auth/confirm`.
+2. `POST /en/booking/form_mail_auth/show` with `passcode` and `X-CSRF-Token`; the address may be new, the account is created after the reservation.
+3. `POST /en/booking/form_yoyaku_user/new` — guest details (`mei`, `sei`, `country_code_id`, `tel`).
+4. `POST /en/booking/form_credit_card/new` — card page.
+5. Tokenize at `https://api3.veritrans.co.jp/4gtoken` with the `token_api_key` embedded in the page (`{ token_api_key, card_number, card_expire: "MM/YY", cardholder_name, security_code }`).
+6. `POST /en/booking/form_booking/confirm`, then `POST /en/booking/form_booking/create`.
+
+Every Tabelog booking seen so far requires a card, so checkout cannot be tested without one.
+
+**Hot Pepper** — Recruit ID over OIDC, then a plain form:
+
+1. The reserve link redirects to `point.recruit.co.jp`; signup is email + password + profile, then a 6-digit email code (`doPstAuthChkMb`).
+2. Hot Pepper rejects disposable email domains at `CSP/cpw030/doAddMember`.
+3. The reserve form posts to `/CSP/pnrf10/doConfirm` with `RDT`, `RTM`, `RPN`, `SP`, `CN`, `RSI`, `paymentKbn`, name, tel, email. `tel` must be a valid Japanese number.
+
+Not wired up because both flows end in a real reservation and neither has a safe test card path.
