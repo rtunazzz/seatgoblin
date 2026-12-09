@@ -5,7 +5,7 @@
 <h1 align="center">SeatGoblin</h1>
 
 <p align="center">
-  SeatGoblin is a <strong>TableCheck, Tabelog, Pocket Concierge, Hot Pepper, and Resy monitor and sniper</strong>: watch restaurants for open seats, cancellations, and availability, and get a Discord alert the moment a reservation appears.
+  SeatGoblin is a <strong>TableCheck monitor and sniper</strong> that also watches Tabelog, Pocket Concierge, Hot Pepper, and Resy: watch restaurants for open seats, cancellations, and availability, and get a Discord alert the moment a reservation appears.
   <br>
   Multiple shops, date and time windows, party size, burst polling, dedupe, and optional HTTP checkout for TableCheck, Pocket Concierge, and Resy.
 </p>
@@ -23,6 +23,8 @@
 
 ## What it does
 
+A **TableCheck monitor** watches availability and tells you when something opens; a **bot** acts on it; a **sniper** acts within seconds of a release. SeatGoblin does all three, and works as a plain watcher if you leave checkout off.
+
 - **Watches many shops from one process.** TableCheck, Tabelog, Pocket Concierge, Hot Pepper, or Resy, each shop with its own party size, timezone, and date targets.
 - **Filters by date, time window, and party size.** Targets take an optional `after` / `before` in local time.
 - **Burst-polls the release window.** Every 120 s by default, every 60 s from 08:55 to 09:15, with jitter, exponential backoff (max 15 min), and `Retry-After` support on 429s.
@@ -30,21 +32,11 @@
 - **Runs on a schedule.** Sleeps outside `poll.from`–`poll.to`, exits at `stopAt`, and a pid file blocks a second run against the same config.
 - **Read-only by default.** The optional checkout can hold and pay, but stays off until you enable it.
 
-## TableCheck monitor, bot, or sniper?
-
-A **TableCheck monitor** watches availability and tells you when something opens. A **TableCheck bot** can act on it. A **TableCheck sniper** acts within seconds of a release.
-
-SeatGoblin does all three: notify-only by default, burst polling around the release window, and an optional hold-and-pay step. It also works as a plain **TableCheck watcher** or availability checker for cancellations if you leave checkout off.
-
-On **Tabelog** and **Hot Pepper** it is a monitor and watcher: same alerts, same burst polling, but the booking is yours to finish on the provider.
-
 ## Requirements
 
-- Node.js 18+
+- Node.js 18+ — no `npm install`, no account, no API key for watching
 - A Discord webhook (Server Settings → Integrations → Webhooks)
-- Optional: Playwright + Chromium for 3-D Secure
-
-No account, login, API key, or npm install is needed for watching — it runs on Node built-ins and calls the same public timetable JSON the booking page uses. Playwright is only needed when a card triggers 3-D Secure.
+- Optional: Playwright + Chromium, only when a card triggers 3-D Secure
 
 ## Quick start
 
@@ -141,7 +133,7 @@ Defaults are `timezone` `Asia/Tokyo`, a 08:00–22:00 window every 120 s ±10%, 
 
 One Discord embed per new slot: shop name, date, time, party size, service, the matched window, and a link. On Tabelog the link goes straight to the checkout page for that date and time, with a note that signing in is required. Lifecycle embeds cover startup, fatal errors, and the stop time.
 
-The webhook URL is read only from the environment variable named by `notify.discordWebhookEnv`. It is never logged or written to disk.
+The webhook URL comes from the environment variable named by `notify.discordWebhookEnv`; [SECURITY.md](SECURITY.md) covers what is stored and what is not.
 
 ## CLI and environment
 
@@ -197,7 +189,7 @@ Pocket Concierge signup is also HTTP: `--signup` creates the account, then `--co
 
 Read [docs/auto-checkout.md](docs/auto-checkout.md) before enabling it. Without `--pay` the script stops after the hold or details step and tells you what it would book.
 
-## Discovering a shop
+## Discovering a TableCheck shop
 
 ```bash
 node tools/discover.mjs --shop your-shop-slug --date 2026-12-08 --party 2
@@ -206,9 +198,6 @@ node tools/discover.mjs --shop your-shop-slug --date 2026-12-08 --party 2
 It probes the common storefront over HTTP: the reserve form and course list, the `available/timetable` JSON, the `menu_items` courses for that date, and the script bundle names. It prints a summary and saves the full report under `data/`. Use it for a new shop, another locale, or when a TableCheck change makes the default request fail. No browser is required.
 
 ## FAQ
-
-**Is SeatGoblin a TableCheck bot?**
-Yes. It watches TableCheck availability and posts to Discord; with checkout enabled it can also book. It also watches Tabelog, Pocket Concierge, Hot Pepper, and Resy.
 
 **Can it snipe a TableCheck reservation?**
 It can snipe released or cancelled slots by polling fast around the release window and, optionally, creating the hold and paying. 3-D Secure may require a human.
@@ -221,12 +210,12 @@ No for watching. Auto-checkout needs a provider session for Pocket Concierge or 
 
 ## Limitations
 
-- TableCheck, Tabelog, Pocket Concierge, Hot Pepper, and Resy. It is not an OpenTable, Tock, or SevenRooms bot yet.
+- Not an OpenTable, Tock, or SevenRooms bot yet.
 - Resy's Tokyo catalogue is TableCheck inventory and returns no first-party slots; use the `tablecheck` provider there.
 - Tabelog monitoring reads the English channel and the ~82-day booking window. Dates beyond it read as unavailable, and Japanese-only courses are not covered.
 - Tabelog and Hot Pepper booking are not automated yet; the alert links to the page and you sign in yourself.
 - Hot Pepper inventory is per course and arrival time, so a shop with no published course, or a time you did not list, cannot be watched.
-- Availability formats differ between TableCheck storefronts. The `available/timetable` client is the common one; some shops use a newer `availability_v5` API. If a shop returns disabled or unexpected JSON, add an adapter in `src/tablecheck.mjs`.
+- Storefronts differ: the `available/timetable` client covers the common one, and a shop on `availability_v5` or another API needs an adapter in `src/tablecheck.mjs`.
 - Auto-checkout automates the common storefront and required checkbox questions. Shops with a different checkout flow, a non-GMO gateway, or required free-text/radio questions fail with a clear error instead of guessing.
 - There is no guarantee a slot is still open when you tap the link.
 - Booking and payment are best-effort: card declines, gateway changes, and 3-D Secure can stop them. The script never claims success without a confirmed result page.
