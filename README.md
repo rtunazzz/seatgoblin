@@ -5,9 +5,9 @@
 <h1 align="center">SeatGoblin</h1>
 
 <p align="center">
-  SeatGoblin is a <strong>TableCheck monitor, bot, and sniper</strong>: watch any <a href="https://www.tablecheck.com">TableCheck</a> restaurant for open seats, cancellations, and availability, and get a Discord alert the moment a reservation appears.
+  SeatGoblin is a <strong>TableCheck and Tabelog monitor and sniper</strong>: watch restaurants on either platform for open seats, cancellations, and availability, and get a Discord alert the moment a reservation appears.
   <br>
-  Multiple shops, date and time windows, party size, burst polling, dedupe, and an optional HTTP checkout with a 3-D Secure browser fallback.
+  Multiple shops, date and time windows, party size, burst polling, dedupe, and an optional TableCheck HTTP checkout with a 3-D Secure browser fallback.
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
 
 ## What it does
 
-- **Watches many shops from one process.** Each shop has its own party size, timezone, locale, and date targets, polled in parallel.
+- **Watches many shops from one process.** TableCheck or Tabelog, each shop with its own party size, timezone, and date targets.
 - **Filters by date, time window, and party size.** Targets take an optional `after` / `before` in local time.
 - **Burst-polls the release window.** Every 120 s by default, every 60 s from 08:55 to 09:15, with jitter, exponential backoff (max 15 min), and `Retry-After` support on 429s.
 - **Notifies once per slot.** Discord embeds with a booking link; `state.json` stops restarts from re-pinging.
@@ -35,6 +35,8 @@
 A **TableCheck monitor** watches availability and tells you when something opens. A **TableCheck bot** can act on it. A **TableCheck sniper** acts within seconds of a release.
 
 SeatGoblin does all three: notify-only by default, burst polling around the release window, and an optional hold-and-pay step. It also works as a plain **TableCheck watcher** or availability checker for cancellations if you leave checkout off.
+
+On **Tabelog** it is a monitor and watcher: same alerts, same burst polling, but the booking is yours to finish on Tabelog.
 
 ## Requirements
 
@@ -105,6 +107,13 @@ nohup node src/watch.mjs --config config.json >> watcher.out 2>&1 & echo $!
       "name": "Second Shop",
       "partySize": 1,
       "targets": [{ "date": "2026-12-09" }]
+    },
+    {
+      "provider": "tabelog",
+      "shop": "https://tabelog.com/en/tokyo/A1301/A130101/13277198/",
+      "name": "Sushi Banya Kai",
+      "partySize": 1,
+      "targets": [{ "date": "2026-12-20", "after": "11:00" }]
     }
   ]
 }
@@ -112,7 +121,8 @@ nohup node src/watch.mjs --config config.json >> watcher.out 2>&1 & echo $!
 
 | Field | Meaning |
 |---|---|
-| `shops[].shop` | Slug from `tablecheck.com/<locale>/shops/<slug>/reserve` |
+| `shops[].provider` | `tablecheck` (default) or `tabelog` |
+| `shops[].shop` | TableCheck slug, or the full Tabelog restaurant URL |
 | `shops[].name` | Display name in Discord; defaults to the slug |
 | `shops[].locale` | `en`, `ja`, etc. |
 | `shops[].timezone` | Shop timezone, used for date rollover and slot labels |
@@ -127,7 +137,7 @@ Defaults are `timezone` `Asia/Tokyo`, a 08:00–22:00 window every 120 s ±10%, 
 
 ## Notifications
 
-One Discord embed per new slot: shop name, date, time, party size, service, the matched window, and a booking link. Lifecycle embeds cover startup, fatal errors, and the stop time.
+One Discord embed per new slot: shop name, date, time, party size, service, the matched window, and a link. On Tabelog the link goes straight to the checkout page for that date and time, with a note that signing in is required. Lifecycle embeds cover startup, fatal errors, and the stop time.
 
 The webhook URL is read only from the environment variable named by `notify.discordWebhookEnv`. It is never logged or written to disk.
 
@@ -163,6 +173,21 @@ Returns a window of dates:
 
 `available: true` is bookable; `rr_available` is request-only and ignored. `num_people_adult` is required — without it the endpoint answers `{"status":"disabled"}`. Some shops return a rolling 7-day window; the watcher requests each target date separately so a shifted window cannot hide it.
 
+## Tabelog
+
+Tabelog's booking page reads its availability from the same JSON under `/en/booking/calendar/` that SeatGoblin does:
+
+```
+GET /en/booking/calendar/initial_vacancy?rst_id=<id>          # every date, ~82 days
+GET /en/booking/calendar/find_vacancy?rst_id=<id>&svd=YYYYMMDD&svps=N   # open times
+```
+
+The watcher reads one calendar per shop per cycle, then the times only for target dates Tabelog marks bookable. Statuses `0`/`3`/`4` mean nothing is bookable online (closed, phone-only, or not offered), and are reported as no slots — never as "sold out".
+
+Cloudflare expects a session, so the client opens the restaurant page once, keeps the cookies in memory, and re-warms on a `403`. Requests are serialized 1.5 s apart, and a Tabelog shop forces `poll.seconds` to at least 120.
+
+Booking on Tabelog needs a signed-in account and a captcha, so SeatGoblin is **monitor-only** there: the alert links to the checkout page and you finish it. Configure the shop with its restaurant URL; the numeric id is derived from it.
+
 ## Auto-checkout (optional)
 
 `src/book.mjs` creates a real ~5-minute hold and can pay with a card. It is off unless `booking.enabled` / `AUTO_BOOK=1` is set.
@@ -182,7 +207,7 @@ It probes the common storefront over HTTP: the reserve form and course list, the
 ## FAQ
 
 **Is SeatGoblin a TableCheck bot?**
-Yes. It watches TableCheck availability and posts to Discord; with checkout enabled it can also book.
+Yes. It watches TableCheck availability and posts to Discord; with checkout enabled it can also book. It also watches Tabelog, monitor-only.
 
 **Can it snipe a TableCheck reservation?**
 It can snipe released or cancelled slots by polling fast around the release window and, optionally, creating the hold and paying. 3-D Secure may require a human.
@@ -190,12 +215,14 @@ It can snipe released or cancelled slots by polling fast around the release wind
 **Does it work with any TableCheck restaurant?**
 It supports the common TableCheck storefront. Shops on a different availability or checkout API need an adapter; see [Limitations](#limitations).
 
-**Do I need a TableCheck account?**
-No for watching. Auto-checkout needs customer details and a card.
+**Do I need an account?**
+No for watching either platform. TableCheck auto-checkout needs customer details and a card; a Tabelog booking is finished by you on their site.
 
 ## Limitations
 
-- TableCheck only. It is not a Resy, OpenTable, Tock, or SevenRooms bot.
+- TableCheck and Tabelog only. It is not a Resy, OpenTable, Tock, or SevenRooms bot.
+- Tabelog monitoring reads the English channel and the ~82-day booking window. Dates beyond it read as unavailable, and Japanese-only courses are not covered.
+- Tabelog booking is not automated; the alert links to the page and you sign in yourself.
 - Availability formats differ between TableCheck storefronts. The `available/timetable` client is the common one; some shops use a newer `availability_v5` API. If a shop returns disabled or unexpected JSON, add an adapter in `src/tablecheck.mjs`.
 - Auto-checkout automates the common storefront and required checkbox questions. Shops with a different checkout flow, a non-GMO gateway, or required free-text/radio questions fail with a clear error instead of guessing.
 - There is no guarantee a slot is still open when you tap the link.

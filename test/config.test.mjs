@@ -58,3 +58,60 @@ test("invalid timezone is rejected", () => {
   assert.throws(() => loadConfig(file), /unknown timezone/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+const tabelogUrl = "https://tabelog.com/en/tokyo/A1301/A130101/13277198/";
+
+test("tabelog shops normalize to the restaurant id and keep the page URL", () => {
+  const { file, dir } = writeConfig({
+    shops: [{ provider: "tabelog", shop: tabelogUrl, name: "Sushi", targets: [target] }],
+  });
+  const cfg = loadConfig(file);
+  assert.equal(cfg.shops[0].provider, "tabelog");
+  assert.equal(cfg.shops[0].shop, "13277198");
+  assert.equal(cfg.shops[0].url, tabelogUrl);
+  assert.equal(cfg.shops[0].name, "Sushi");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("providers mix in one config", () => {
+  const { file, dir } = writeConfig({
+    shops: [
+      { shop: "one", targets: [target] },
+      { provider: "tabelog", shop: tabelogUrl, targets: [{ date: "2026-12-20" }] },
+    ],
+  });
+  const cfg = loadConfig(file);
+  assert.deepEqual(cfg.shops.map((s) => s.provider), ["tablecheck", "tabelog"]);
+  assert.equal(cfg.shops[0].booking.enabled, false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("unknown providers are rejected", () => {
+  const { file, dir } = writeConfig({ shops: [{ provider: "opentable", shop: "x", targets: [target] }] });
+  assert.throws(() => loadConfig(file), /unknown \(tablecheck, tabelog\)/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("tabelog shops cannot enable checkout", () => {
+  const { file, dir } = writeConfig({
+    shops: [{ provider: "tabelog", shop: tabelogUrl, booking: { enabled: true }, targets: [target] }],
+  });
+  assert.throws(() => loadConfig(file), /only available for TableCheck/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("tabelog shops require a poll interval of at least 120s", () => {
+  const { file, dir } = writeConfig({
+    poll: { seconds: 60 },
+    shops: [{ provider: "tabelog", shop: tabelogUrl, targets: [target] }],
+  });
+  assert.throws(() => loadConfig(file), /at least 120/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("tabelog shops reject a malformed restaurant URL", () => {
+  const { file, dir } = writeConfig({
+    shops: [{ provider: "tabelog", shop: "https://tabelog.com/en/tokyo/", targets: [target] }],
+  });
+  assert.throws(() => loadConfig(file), /shops\[0\]: .*restaurant page/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

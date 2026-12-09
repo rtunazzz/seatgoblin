@@ -1,0 +1,90 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { parseShopUrl, mapCalendar, vacancySlots, mergeCookies } from "../src/tabelog.mjs";
+
+test("parseShopUrl accepts every locale and normalizes to the English page", () => {
+  const expected = {
+    url: "https://tabelog.com/en/tokyo/A1301/A130101/13277198/",
+    rstId: "13277198",
+  };
+  for (const input of [
+    "https://tabelog.com/tokyo/A1301/A130101/13277198/",
+    "https://tabelog.com/en/tokyo/A1301/A130101/13277198/",
+    "https://tabelog.com/cn/tokyo/A1301/A130101/13277198/?utm=1",
+    "https://www.tabelog.com/kr/tokyo/A1301/A130101/13277198",
+    "  https://tabelog.com/th/tokyo/A1301/A130101/13277198/#top  ",
+  ]) {
+    assert.deepEqual(parseShopUrl(input), expected, input);
+  }
+});
+
+test("parseShopUrl rejects anything that is not a restaurant page", () => {
+  assert.throws(() => parseShopUrl("https://tabelog.com/en/tokyo/"), /restaurant page/);
+  assert.throws(() => parseShopUrl("13277198"), /not a Tabelog restaurant URL/);
+  assert.throws(() => parseShopUrl("https://example.com/en/tokyo/A1301/A130101/13277198/"), /not a tabelog\.com URL/);
+});
+
+test("mapCalendar keys dates and keeps Tabelog's status code", () => {
+  const days = mapCalendar([
+    { year: 2026, month: 12, day: 9, available: 2, today: 1 },
+    { year: 2026, month: 12, day: 10, available: 0 },
+    { year: 2027, month: 1, day: 1, available: 4 },
+    { year: "2027", month: 1, day: 2, available: 2 },
+  ]);
+  assert.equal(days.size, 3);
+  assert.equal(days.get("2026-12-09"), 2);
+  assert.equal(days.get("2026-12-10"), 0);
+  assert.equal(days.get("2027-01-01"), 4);
+});
+
+test("vacancySlots maps a slot time to local seconds, an epoch, and an absolute URL", () => {
+  const slots = vacancySlots(
+    {
+      members: 2,
+      base_date: { year: 2026, month: 12, day: 20, dow: "Sun" },
+      selection: {
+        0: { time: "12:00", url: "/en/booking/form_course/new?member=2&rcd=1&visit_date=20261220&visit_time=1200" },
+        1: { time: "18:30", url: "/en/booking/form_course/new?member=2&rcd=1&visit_date=20261220&visit_time=1830" },
+      },
+    },
+    "2026-12-20",
+    2,
+    "Asia/Tokyo",
+  );
+
+  assert.deepEqual(
+    slots.map((slot) => [slot.seconds, slot.meal]),
+    [
+      [12 * 3600, null],
+      [18 * 3600 + 30 * 60, null],
+    ],
+  );
+  // 12:00 in Tokyo is 03:00 UTC.
+  assert.equal(slots[0].epoch, Date.UTC(2026, 11, 20, 3, 0) / 1000);
+  assert.equal(slots[0].url, "https://tabelog.com/en/booking/form_course/new?member=2&rcd=1&visit_date=20261220&visit_time=1200");
+});
+
+test("vacancySlots treats an empty selection as no open times", () => {
+  assert.deepEqual(vacancySlots({ members: 1, selection: {} }, "2026-12-20", 1, "Asia/Tokyo"), []);
+});
+
+test("vacancySlots refuses a response that does not echo the request", () => {
+  assert.throws(
+    () => vacancySlots({ members: 4, selection: {} }, "2026-12-20", 2, "Asia/Tokyo"),
+    /unexpected vacancy payload/,
+  );
+  assert.throws(
+    () => vacancySlots({ base_date: {}, members: 2 }, "2026-12-20", 2, "Asia/Tokyo"),
+    /unexpected vacancy payload/,
+  );
+});
+
+test("mergeCookies keeps the last value per name and ignores attributes", () => {
+  const jar = new Map();
+  mergeCookies(jar, ["session=1; Path=/; Secure; HttpOnly", "__cf_bm=abc"]);
+  mergeCookies(jar, ["session=2; Expires=Wed, 09 Dec 2026 03:03:28 GMT"]);
+  assert.deepEqual([...jar], [
+    ["session", "2"],
+    ["__cf_bm", "abc"],
+  ]);
+});

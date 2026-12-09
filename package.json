@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "TableCheck monitor, bot, and sniper: watch restaurants for open seats and get Discord alerts when a reservation appears.",
+  "description": "TableCheck and Tabelog monitor and sniper: watch restaurants for open seats and get Discord alerts when a reservation appears.",
   "engines": {
     "node": ">=18"
   },
@@ -25,6 +25,10 @@
     "tablecheck-reservation",
     "tablecheck-availability",
     "tablecheck-api",
+    "tabelog-availability",
+    "tabelog-bot",
+    "tabelog-monitor",
+    "tabelog",
     "restaurant-reservation",
     "reservation-monitor",
     "reservation-bot",

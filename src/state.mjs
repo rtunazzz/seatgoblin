@@ -17,7 +17,8 @@ export function openState(file) {
     /** Drop keys whose date is before `today` so the file cannot grow forever. */
     prune(today) {
       for (const key of seen) {
-        if (key.slice(0, 10) < today) seen.delete(key);
+        const date = key.split("|")[1];
+        if (date && date < today) seen.delete(key);
       }
     },
     save() {

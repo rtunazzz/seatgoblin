@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { PROVIDERS } from "./providers.mjs";
 
 const DEFAULTS = {
   locale: "en",
@@ -46,8 +47,16 @@ function validateTargets(targets, where) {
 
 function normalizeShop(raw, global, index) {
   const where = `shops[${index}]`;
-  if (!raw.shop || typeof raw.shop !== "string") fail(`${where}.shop is required (the TableCheck slug)`);
-  if (!/^[a-z0-9][a-z0-9-]*$/i.test(raw.shop)) fail(`${where}.shop "${raw.shop}" does not look like a TableCheck slug`);
+  const provider = raw.provider || "tablecheck";
+  const api = PROVIDERS[provider];
+  if (!api) fail(`${where}.provider "${provider}" is unknown (${Object.keys(PROVIDERS).join(", ")})`);
+
+  let identity;
+  try {
+    identity = api.parseShop(raw);
+  } catch (err) {
+    fail(`${where}: ${err.message}`);
+  }
 
   const timezone = raw.timezone || global.timezone;
   validateTimezone(timezone, where);
@@ -58,15 +67,20 @@ function normalizeShop(raw, global, index) {
   }
 
   const targets = raw.targets;
+  const booking = { ...global.booking, ...(raw.booking || {}) };
+  if (provider !== "tablecheck" && booking.enabled) {
+    fail(`${where}.booking.enabled is only available for TableCheck shops (${provider} books behind a login)`);
+  }
 
   return {
-    shop: raw.shop,
-    name: raw.name || raw.shop,
+    provider,
+    ...identity,
+    name: raw.name || identity.shop,
     locale: raw.locale || global.locale,
     timezone,
     partySize,
     targets: validateTargets(targets, where),
-    booking: { ...global.booking, ...(raw.booking || {}) },
+    booking,
   };
 }
 
@@ -109,12 +123,16 @@ export function loadConfig(file) {
   const shops = rawShops.map((s, i) => normalizeShop(s, global, i));
   const seen = new Set();
   for (const s of shops) {
-    if (seen.has(s.shop)) fail(`duplicate shop "${s.shop}" (merge its targets into one entry)`);
-    seen.add(s.shop);
+    const key = `${s.provider}:${s.shop}`;
+    if (seen.has(key)) fail(`duplicate shop "${s.shop}" (merge its targets into one entry)`);
+    seen.add(key);
   }
 
   if (global.poll.from >= global.poll.to) fail("poll.from must be earlier than poll.to");
   if (!Number.isInteger(global.poll.seconds) || global.poll.seconds < 15) fail("poll.seconds must be at least 15");
+  if (shops.some((s) => s.provider === "tabelog") && global.poll.seconds < 120) {
+    fail("poll.seconds must be at least 120 when a Tabelog shop is configured (Tabelog rate limits aggressively)");
+  }
   if (global.poll.jitter < 0 || global.poll.jitter > 1) fail("poll.jitter must be between 0 and 1");
   if (global.poll.burst) {
     for (const key of ["from", "to"]) {

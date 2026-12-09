@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.mjs";
 import { createLogger } from "./log.mjs";
 import { openState } from "./state.mjs";
-import { fetchTimetable, openSlots, shopUrl } from "./tablecheck.mjs";
+import { PROVIDERS } from "./providers.mjs";
 import { sendEmbeds, embed, COLORS } from "./notify.mjs";
 import { localParts, epochAt, addDays, parseClock, fmtClock, humanDate, weekday } from "./time.mjs";
 
@@ -73,7 +73,7 @@ async function check() {
   for (const shop of cfg.shops) {
     const today = localParts(now, shop.timezone).date;
     for (const target of shop.targets) {
-      if (target.date >= today) jobs.push({ shop, target });
+      if (target.date >= today) jobs.push({ shop, target, api: PROVIDERS[shop.provider] });
     }
   }
   if (!jobs.length) return { empty: true, found: [] };
@@ -83,14 +83,7 @@ async function check() {
   let disabled = 0;
 
   const results = await Promise.allSettled(
-    jobs.map(({ shop, target }) =>
-      fetchTimetable({
-        shop: shop.shop,
-        locale: shop.locale,
-        date: target.date,
-        partySize: shop.partySize,
-      }),
-    ),
+    jobs.map(({ shop, target, api }) => api.availability(shop, target)),
   );
 
   results.forEach((result, i) => {
@@ -109,7 +102,7 @@ async function check() {
       return;
     }
 
-    for (const slot of openSlots(result.value.slots, target.date)) {
+    for (const slot of result.value.slots || []) {
       const seconds = Number.isFinite(slot.seconds)
         ? slot.seconds
         : localParts(slot.epoch * 1000, shop.timezone).seconds;
@@ -139,7 +132,7 @@ async function check() {
   }
 
   if (failures.length === jobs.length) {
-    const err = new Error(`all timetable requests failed: ${failures.map((f) => f.error).join("; ")}`);
+    const err = new Error(`all availability requests failed: ${failures.map((f) => f.error).join("; ")}`);
     err.failures = failures;
     throw err;
   }
@@ -156,12 +149,14 @@ function slotEmbed(slot) {
     : target?.after
       ? `after ${target.after}`
       : "any time";
-  const url = shopUrl(shop.shop, shop.locale);
+  const url = slot.url || PROVIDERS[shop.provider].shopUrl(shop);
 
   return embed({
     title: `${shop.name}: ${humanDate(slot.date, shop.timezone)} ${time} — party of ${shop.partySize}`,
     url,
-    description: `**A table just opened at ${shop.name}.**\nBook now: ${url}`,
+    description: `**A table just opened at ${shop.name}.**\nBook now: ${url}${
+      shop.provider === "tabelog" ? "\nTabelog sign-in is required to finish the booking." : ""
+    }`,
     color: COLORS.slot,
     fields: [
       { name: "Date", value: `${weekday(slot.date, shop.timezone)} ${slot.date}`, inline: true },
@@ -198,7 +193,7 @@ async function notifySlots(found) {
   state.save();
 }
 
-const bookingEnabled = (shop) => shop.booking.enabled || process.env.AUTO_BOOK === "1";
+const bookingEnabled = (shop) => shop.provider === "tablecheck" && (shop.booking.enabled || process.env.AUTO_BOOK === "1");
 const bookingPay = (shop) => shop.booking.pay || process.env.AUTO_PAY === "1";
 let bookingBlocked = false;
 
@@ -266,7 +261,8 @@ async function handleFound(found) {
 
 async function sendLifecycle(title, description, color) {
   if (dryRun || !webhook) return;
-  const url = cfg.shops.length === 1 ? shopUrl(cfg.shops[0].shop, cfg.shops[0].locale) : undefined;
+  const only = cfg.shops.length === 1 ? cfg.shops[0] : null;
+  const url = only ? PROVIDERS[only.provider].shopUrl(only) : undefined;
   await sendEmbeds(webhook, [embed({ title, description, color, url })]);
 }
 
@@ -300,7 +296,7 @@ async function main() {
   if (!once) acquireLock();
 
   log.info("start", {
-    shops: cfg.shops.map((s) => ({ shop: s.shop, partySize: s.partySize, targets: s.targets.length })),
+    shops: cfg.shops.map((s) => ({ provider: s.provider, shop: s.shop, partySize: s.partySize, targets: s.targets.length })),
     timezone: cfg.timezone,
     stopAt: cfg.stopAt || null,
     once,
