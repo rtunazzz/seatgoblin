@@ -87,7 +87,7 @@ test("providers mix in one config", () => {
 
 test("unknown providers are rejected", () => {
   const { file, dir } = writeConfig({ shops: [{ provider: "opentable", shop: "x", targets: [target] }] });
-  assert.throws(() => loadConfig(file), /unknown \(tablecheck, tabelog\)/);
+  assert.throws(() => loadConfig(file), /unknown \(tablecheck, tabelog, pocketconcierge, hotpepper\)/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -113,5 +113,41 @@ test("tabelog shops reject a malformed restaurant URL", () => {
     shops: [{ provider: "tabelog", shop: "https://tabelog.com/en/tokyo/", targets: [target] }],
   });
   assert.throws(() => loadConfig(file), /shops\[0\]: .*restaurant page/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("pocket concierge shops keep the course filter", () => {
+  const { file, dir } = writeConfig({
+    shops: [
+      {
+        provider: "pocketconcierge",
+        shop: "https://www.pocket-concierge.jp/restaurants/245672",
+        course: "182401",
+        targets: [target],
+      },
+    ],
+  });
+  const cfg = loadConfig(file);
+  assert.equal(cfg.shops[0].shop, "245672");
+  assert.equal(cfg.shops[0].course, "182401");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("hot pepper shops keep their course and times", () => {
+  const { file, dir } = writeConfig({
+    shops: [
+      {
+        provider: "hotpepper",
+        shop: "J001266228",
+        course: "d04",
+        times: ["19:00", "18:30"],
+        targets: [target],
+      },
+    ],
+  });
+  const cfg = loadConfig(file);
+  assert.equal(cfg.shops[0].shop, "J001266228");
+  assert.equal(cfg.shops[0].course, "d04");
+  assert.deepEqual(cfg.shops[0].times, ["18:30", "19:00"]);
   fs.rmSync(dir, { recursive: true, force: true });
 });

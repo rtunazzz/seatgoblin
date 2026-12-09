@@ -20,6 +20,8 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `src/watch.mjs` — polling loop, schedule, dedupe, notifications, booking spawn.
 - `src/tablecheck.mjs` — TableCheck timetable client and shop URLs.
 - `src/tabelog.mjs` — Tabelog calendar client: session cookies, 1.5 s request spacing, single-flight calendar.
+- `src/pocketconcierge.mjs` — Pocket Concierge GraphQL availability (instant vs waitlist, party ranges).
+- `src/hotpepper.mjs` — Hot Pepper course-calendar seat checks (one request per configured time).
 - `src/providers.mjs` — the provider map (`tablecheck`, `tabelog`); each entry owns `parseShop`, `shopUrl`, `availability`.
 - `src/state.mjs` — slot dedupe keys and date pruning.
 - `src/checkout.mjs` — HTTP hold → review → GMO token → payment; 3-D Secure detection.

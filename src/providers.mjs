@@ -2,6 +2,8 @@
 // map and its own module, nothing else.
 import * as tablecheck from "./tablecheck.mjs";
 import * as tabelog from "./tabelog.mjs";
+import * as pocketconcierge from "./pocketconcierge.mjs";
+import * as hotpepper from "./hotpepper.mjs";
 
 export const PROVIDERS = {
   tablecheck: {
@@ -23,4 +25,6 @@ export const PROVIDERS = {
     },
   },
   tabelog,
+  pocketconcierge,
+  hotpepper,
 };

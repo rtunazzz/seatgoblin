@@ -36,7 +36,7 @@ const webhook = process.env[cfg.notify.discordWebhookEnv] || "";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let disabledWarned = false;
 
-const slotKey = (shop, date, seconds) => `${shop}|${date}|${seconds}`;
+const slotKey = (shop, date, seconds, mode) => `${shop}|${date}|${seconds}${mode ? `|${mode}` : ""}`;
 const toMinutes = (hhmm) => parseClock(hhmm) / 60;
 
 function wanted(shop, date, seconds) {
@@ -108,7 +108,7 @@ async function check() {
         : localParts(slot.epoch * 1000, shop.timezone).seconds;
       if (!wanted(shop, target.date, seconds)) continue;
       if (slot.epoch * 1000 <= now) continue;
-      const key = slotKey(shop.shop, target.date, seconds);
+      const key = slotKey(shop.shop, target.date, seconds, slot.mode);
       if (state.has(key)) continue;
       if (found.some((f) => f.key === key)) continue;
       found.push({ key, shop, date: target.date, ...slot, seconds });
@@ -152,7 +152,9 @@ function slotEmbed(slot) {
   const url = slot.url || PROVIDERS[shop.provider].shopUrl(shop);
 
   return embed({
-    title: `${shop.name}: ${humanDate(slot.date, shop.timezone)} ${time} — party of ${shop.partySize}`,
+    title: `${shop.name}: ${humanDate(slot.date, shop.timezone)} ${time}${
+      slot.mode === "waitlist" ? " (waitlist)" : ""
+    } — party of ${shop.partySize}`,
     url,
     description: `**A table just opened at ${shop.name}.**\nBook now: ${url}${
       shop.provider === "tabelog" ? "\nTabelog sign-in is required to finish the booking." : ""
@@ -163,6 +165,7 @@ function slotEmbed(slot) {
       { name: "Time", value: `${time} (${shop.timezone})`, inline: true },
       { name: "Window", value: window, inline: true },
       ...(slot.meal ? [{ name: "Service", value: slot.meal, inline: true }] : []),
+      ...(slot.note ? [{ name: "Option", value: slot.note, inline: true }] : []),
     ],
   });
 }

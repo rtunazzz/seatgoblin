@@ -121,8 +121,10 @@ nohup node src/watch.mjs --config config.json >> watcher.out 2>&1 & echo $!
 
 | Field | Meaning |
 |---|---|
-| `shops[].provider` | `tablecheck` (default) or `tabelog` |
-| `shops[].shop` | TableCheck slug, or the full Tabelog restaurant URL |
+| `shops[].provider` | `tablecheck` (default), `tabelog`, `pocketconcierge`, or `hotpepper` |
+| `shops[].shop` | TableCheck slug, Tabelog restaurant URL, Pocket Concierge URL/id, or Hot Pepper shop id |
+| `shops[].course` | Pocket Concierge course id (optional filter); Hot Pepper course id (required) |
+| `shops[].times` | Hot Pepper arrival times to watch, e.g. `["18:00", "18:30"]` (required) |
 | `shops[].name` | Display name in Discord; defaults to the slug |
 | `shops[].locale` | `en`, `ja`, etc. |
 | `shops[].timezone` | Shop timezone, used for date rollover and slot labels |
@@ -188,6 +190,18 @@ Cloudflare expects a session, so the client opens the restaurant page once, keep
 
 Booking on Tabelog needs a signed-in account and a captcha, so SeatGoblin is **monitor-only** there: the alert links to the checkout page and you finish it. Configure the shop with its restaurant URL; the numeric id is derived from it.
 
+## Pocket Concierge
+
+Pocket Concierge serves its inventory over one anonymous GraphQL endpoint, `POST https://www.pocket-concierge.jp/graphql`. The watcher asks `availabilitySearch(venueId, date)` for a date and keeps the sessions this shop accepts for your party size.
+
+Two kinds of session appear, and the alert says which: `ReservableAvailability` is instant confirmation, `WaitlistableAvailability` is a waitlist. They are separate alerts for the same time, because they are different actions. An optional `course` id narrows the shop to one course.
+
+## Hot Pepper Gourmet
+
+Hot Pepper checks seats for one course, date, **time** and party size at a time, from the course calendar widget (`/CSP/imrCourseCalendar/ajaxCourseFullDateStock`). A shop therefore needs a `course` id and the arrival `times` you would take; the watcher makes one request per time per cycle and reports the seat types that came back.
+
+Pick the course from the shop's course page (`/str<shop>/course/`). Times outside a target's `after`/`before` window are not requested at all.
+
 ## Auto-checkout (optional)
 
 `src/book.mjs` creates a real ~5-minute hold and can pay with a card. It is off unless `booking.enabled` / `AUTO_BOOK=1` is set.
@@ -222,7 +236,8 @@ No for watching either platform. TableCheck auto-checkout needs customer details
 
 - TableCheck and Tabelog only. It is not a Resy, OpenTable, Tock, or SevenRooms bot.
 - Tabelog monitoring reads the English channel and the ~82-day booking window. Dates beyond it read as unavailable, and Japanese-only courses are not covered.
-- Tabelog booking is not automated; the alert links to the page and you sign in yourself.
+- Tabelog, Pocket Concierge and Hot Pepper booking are not automated yet; the alert links to the page and you sign in yourself.
+- Hot Pepper inventory is per course and arrival time, so a shop with no published course, or a time you did not list, cannot be watched.
 - Availability formats differ between TableCheck storefronts. The `available/timetable` client is the common one; some shops use a newer `availability_v5` API. If a shop returns disabled or unexpected JSON, add an adapter in `src/tablecheck.mjs`.
 - Auto-checkout automates the common storefront and required checkbox questions. Shops with a different checkout flow, a non-GMO gateway, or required free-text/radio questions fail with a clear error instead of guessing.
 - There is no guarantee a slot is still open when you tap the link.
