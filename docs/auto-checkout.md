@@ -1,15 +1,35 @@
 ---
 layout: default
 title: "Auto-checkout notes"
-description: "How the optional TableCheck checkout works, including GMO tokenization and 3-D Secure."
+description: "How the optional checkout works: TableCheck, Pocket Concierge, and Resy."
 permalink: /auto-checkout/
 ---
 
 # Optional checkout module
 
-`src/book.mjs` creates a real TableCheck hold and can pay for it. It is opt-in, needs a card, and can charge you. The watcher works without it.
+`src/book.mjs` books one slot and can charge a card. It is opt-in and the watcher works without it.
 
-Checkout is **HTTP first**. A visible browser is only opened when the card issuer asks for 3-D Secure.
+Checkout is **HTTP first**. A visible browser is only opened when TableCheck's card issuer asks for 3-D Secure. Pocket Concierge and Resy never open one.
+
+## Providers
+
+| Provider | Prepare | Confirm | Auth |
+|---|---|---|---|
+| TableCheck | hold + review form | GMO token + `PUT /reserve/review` | customer/card env |
+| Pocket Concierge | `availabilitySearch` match, default card, reservation terms | `reservationCreate` | `pocketconcierge.session.json` |
+| Resy | `/3/details` → short-lived `book_token` | `/3/book` | `resy.session.json` |
+
+Sessions come from `node tools/login.mjs --provider <name>` and are written 0600. A missing or expired session exits `3` before any write.
+
+## Pocket Concierge
+
+`prepare` re-reads `availabilitySearch(venueId, date)`, matches the seat by start time and course, and (when the public list no longer has it) checks `secretAvailabilitySearch(venueId)` for a just-released secret seat. It uses the default card on file; it never adds or changes a card. The notification includes the course price and the restaurant's `reservationTerms` so the cancellation policy is visible before `--pay`.
+
+`confirm` sends `reservationCreate` with `secretSeatId`, `courseId`, `creditCardId`, `seatingType`, `serviceType`, and `numberOfPeople`. Waitlist seats are refused, not joined.
+
+## Resy
+
+`prepare` resolves the venue id (numeric or slug), re-runs `/4/find` if the slot did not come from the watcher, and calls `/3/details` for a `book_token` and the cancellation policy. `confirm` posts the token to `/3/book`; if the booking requires a payment method, `RESY_PAYMENT_METHOD_ID` must name an existing saved card. Resy's Tokyo catalogue is TableCheck inventory and has no first-party slots; use the `tablecheck` provider in Tokyo.
 
 ## What was verified
 
@@ -94,6 +114,7 @@ Keep them in a chmod-600 env file, not in the repo. The script never logs the fu
 - `0` — confirmed with `--pay`, or a hold was created without `--pay`.
 - `1` — failed (slot gone, validation, tokenization, decline, unexpected page, unconfirmed result). The hold expires automatically.
 - `2` — 3-D Secure was required but not completed (no browser, closed, or timed out). The hold expires automatically.
+- `3` — the provider session is missing or expired. Run the login command from the alert.
 
 ## Watcher integration
 

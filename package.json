@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "TableCheck and Tabelog monitor and sniper: watch restaurants for open seats and get Discord alerts when a reservation appears.",
+  "description": "Restaurant reservation monitor and sniper for TableCheck, Tabelog, Pocket Concierge, Hot Pepper, and Resy: watch for open seats and get Discord alerts.",
   "engines": {
     "node": ">=18"
   },
@@ -12,6 +12,7 @@
     "check": "node src/watch.mjs --config config.json --once",
     "discover": "node tools/discover.mjs",
     "book": "node src/book.mjs",
+    "login": "node tools/login.mjs",
     "test": "node --test"
   },
   "license": "MIT",
@@ -38,6 +39,13 @@
     "discord-webhook",
     "booking-bot",
     "seat-reservation",
+    "pocket-concierge",
+    "pocket-concierge-bot",
+    "hotpepper",
+    "hotpepper-bot",
+    "resy",
+    "resy-bot",
+    "resy-monitor",
     "nodejs",
     "japan"
   ],

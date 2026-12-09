@@ -87,7 +87,7 @@ test("providers mix in one config", () => {
 
 test("unknown providers are rejected", () => {
   const { file, dir } = writeConfig({ shops: [{ provider: "opentable", shop: "x", targets: [target] }] });
-  assert.throws(() => loadConfig(file), /unknown \(tablecheck, tabelog, pocketconcierge, hotpepper\)/);
+  assert.throws(() => loadConfig(file), /unknown \(tablecheck, tabelog, pocketconcierge, hotpepper, resy\)/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -95,7 +95,7 @@ test("tabelog shops cannot enable checkout", () => {
   const { file, dir } = writeConfig({
     shops: [{ provider: "tabelog", shop: tabelogUrl, booking: { enabled: true }, targets: [target] }],
   });
-  assert.throws(() => loadConfig(file), /only available for TableCheck/);
+  assert.throws(() => loadConfig(file), /not available for tabelog/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -149,5 +149,40 @@ test("hot pepper shops keep their course and times", () => {
   assert.equal(cfg.shops[0].shop, "J001266228");
   assert.equal(cfg.shops[0].course, "d04");
   assert.deepEqual(cfg.shops[0].times, ["18:30", "19:00"]);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("resy shops accept a venue URL", () => {
+  const { file, dir } = writeConfig({
+    shops: [
+      {
+        provider: "resy",
+        shop: "https://resy.com/cities/tokyo-japan/venues/example",
+        targets: [target],
+      },
+    ],
+  });
+  const cfg = loadConfig(file);
+  assert.equal(cfg.shops[0].provider, "resy");
+  assert.equal(cfg.shops[0].shop, "example");
+  assert.equal(cfg.shops[0].slug, "example");
+  assert.equal(cfg.shops[0].city, "tokyo-japan");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("pocket concierge can enable checkout", () => {
+  const { file, dir } = writeConfig({
+    shops: [
+      {
+        provider: "pocketconcierge",
+        shop: "245672",
+        booking: { enabled: true, pay: true },
+        targets: [target],
+      },
+    ],
+  });
+  const cfg = loadConfig(file);
+  assert.equal(cfg.shops[0].booking.enabled, true);
+  assert.equal(cfg.shops[0].booking.pay, true);
   fs.rmSync(dir, { recursive: true, force: true });
 });

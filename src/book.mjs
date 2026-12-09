@@ -1,12 +1,13 @@
-// One-shot checkout for a single TableCheck slot.
-// HTTP only until the gateway asks for 3-D Secure; then a visible browser is
-// opened so the human can finish the challenge.
+// One-shot checkout for a single slot. TableCheck keeps its HTTP hold/pay flow
+// (plus a visible browser only for 3-D Secure); other providers answer through
+// their `booking` hooks in src/providers.mjs. One attempt per process.
 import path from "node:path";
 import { loadConfig } from "./config.mjs";
 import { createLogger } from "./log.mjs";
 import { sendEmbeds, embed, COLORS } from "./notify.mjs";
-import { shopUrl, USER_AGENT } from "./tablecheck.mjs";
+import { shopUrl as tablecheckUrl, USER_AGENT } from "./tablecheck.mjs";
 import { createHold, expireHold, payHold } from "./checkout.mjs";
+import { PROVIDERS } from "./providers.mjs";
 
 const args = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -32,12 +33,29 @@ if (!shop) {
   process.exit(1);
 }
 
+const api = PROVIDERS[shop.provider];
 const date = arg("date");
-const epoch = arg("epoch");
-const courseId = arg("course") || shop.booking.courseId || process.env.COURSE_ID || null;
+const epoch = Number(arg("epoch"));
+const mode = arg("mode") || null;
+const courseId = arg("course") || shop.booking.courseId || shop.course || process.env.COURSE_ID || null;
 const pay = has("pay") || shop.booking.pay || process.env.AUTO_PAY === "1";
 const mock = has("mock") || process.env.MOCK_CARD === "1";
 const noNotify = has("no-notify") || process.env.NO_NOTIFY === "1";
+
+const slot = {
+  date,
+  epoch,
+  time: Number.isFinite(epoch)
+    ? new Intl.DateTimeFormat("en-GB", {
+        timeZone: shop.timezone,
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).format(new Date(epoch * 1000))
+    : null,
+  mode,
+  course: courseId,
+};
 
 const customer = mock
   ? { first: "Test", last: "Watcher", phone: "+819012345678", email: "tc-watch-test@mailinator.com" }
@@ -58,9 +76,13 @@ const card = mock
       name: process.env.CARD_NAME,
     };
 
+function url() {
+  return api.shopUrl(shop);
+}
+
 async function notify(title, description, color) {
   if (noNotify || !webhook) return;
-  await sendEmbeds(webhook, [embed({ title, description, color, url: shopUrl(shop.shop, shop.locale) })]).catch((err) =>
+  await sendEmbeds(webhook, [embed({ title, description, color, url: url() })]).catch((err) =>
     log.error("notify-failed", { error: String(err) }),
   );
 }
@@ -104,14 +126,14 @@ async function complete3ds(hold, target, { timeoutMs = 10 * 60 * 1000 } = {}) {
     while (Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 2000));
       if (page.isClosed()) return { status: "failed", reason: "browser closed" };
-      const url = page.url();
-      if (!url.includes("tablecheck.com")) continue;
+      const current = page.url();
+      if (!current.includes("tablecheck.com")) continue;
       const text = await page.evaluate(() => document.body.innerText).catch(() => "");
       if (/failed to create payment|not yet booked|payment.*(?:failed|declined)/i.test(text)) {
-        return { status: "failed", reason: "payment failed after 3-D Secure", url };
+        return { status: "failed", reason: "payment failed after 3-D Secure", url: current };
       }
-      if (successText(text) || /\/(?:complete|completed|confirmed|done)(?:\/|$)/i.test(url)) {
-        return { status: "booked", url };
+      if (successText(text) || /\/(?:complete|completed|confirmed|done)(?:\/|$)/i.test(current)) {
+        return { status: "booked", url: current };
       }
     }
     return { status: "3ds-timeout", url: page.url() };
@@ -122,11 +144,7 @@ async function complete3ds(hold, target, { timeoutMs = 10 * 60 * 1000 } = {}) {
   }
 }
 
-async function main() {
-  if (!date || !epoch) {
-    console.error("usage: node src/book.mjs --shop <slug> --date YYYY-MM-DD --epoch <unix> [--course <menuItemId>] [--pay] [--mock]");
-    process.exit(1);
-  }
+async function runTableCheck() {
   if (pay && !mock) {
     const missing = ["first", "last", "phone", "email"].filter((k) => !customer[k]);
     if (missing.length) {
@@ -142,6 +160,7 @@ async function main() {
 
   log.info("start", {
     shop: shop.shop,
+    provider: shop.provider,
     date,
     epoch,
     partySize: shop.partySize,
@@ -238,6 +257,117 @@ async function main() {
   );
   log.close();
   process.exit(1);
+}
+
+async function runProvider() {
+  if (mock) {
+    console.error("--mock is TableCheck-only; Pocket Concierge and Resy confirm real bookings with the card on file");
+    process.exit(1);
+  }
+  const booking = api.booking;
+  const session = booking.needsSession ? booking.loadSession(cfg.dir) : null;
+  if (booking.needsSession && !session) {
+    const message = `${shop.provider} has no saved session. Run: node tools/login.mjs --provider ${shop.provider} --config ${path.resolve(arg("config") || "config.json")}`;
+    log.error("auth-missing", { provider: shop.provider });
+    await notify("Sign-in required", message, COLORS.warn);
+    console.error(`Error: ${message}`);
+    log.close();
+    process.exit(3);
+  }
+
+  log.info("start", {
+    shop: shop.shop,
+    provider: shop.provider,
+    date,
+    epoch,
+    mode,
+    partySize: shop.partySize,
+    pay,
+    mock,
+  });
+
+  let prepared;
+  try {
+    prepared = await booking.prepare(shop, slot, { session, dir: cfg.dir, mock, customer });
+  } catch (err) {
+    log.error("prepare-failed", { error: String(err), code: err.code || null });
+    if (err.auth) {
+      await notify("Sign-in expired", `Re-run: node tools/login.mjs --provider ${shop.provider}`, COLORS.warn);
+      log.close();
+      process.exit(3);
+    }
+    if (err.code === "WAITLIST") {
+      await notify("Waitlist seat skipped", String(err), COLORS.warn);
+      log.close();
+      process.exit(1);
+    }
+    await notify("Checkout failed", String(err).slice(0, 500), COLORS.error);
+    log.close();
+    process.exit(1);
+  }
+
+  const summary = prepared.summary || {};
+  const detail = [
+    `${summary.date || date} ${summary.time || ""}`.trim(),
+    `party of ${summary.party || shop.partySize}`,
+    summary.course ? `course: ${summary.course}` : null,
+    summary.price !== null && summary.price !== undefined ? `price: ${summary.price}` : null,
+    summary.card ? `card: ${summary.card}` : null,
+    summary.cancelPolicy ? `cancellation: ${summary.cancelPolicy}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  log.info("prepared", { shop: shop.shop, provider: shop.provider, summary });
+
+  if (!pay) {
+    await notify("Hold ready (not confirmed)", `${detail}\n\nRe-run with --pay to confirm.`, COLORS.warn);
+    log.close();
+    return;
+  }
+
+  let result;
+  try {
+    result = await booking.confirm(shop, prepared, { session, dir: cfg.dir, mock });
+  } catch (err) {
+    log.error("confirm-failed", { error: String(err) });
+    await booking.release?.(shop, prepared, { session, dir: cfg.dir });
+    if (err.auth) {
+      await notify("Sign-in expired", `Re-run: node tools/login.mjs --provider ${shop.provider}`, COLORS.warn);
+      log.close();
+      process.exit(3);
+    }
+    await notify("Booking failed", String(err).slice(0, 500), COLORS.error);
+    log.close();
+    process.exit(1);
+  }
+
+  if (result.status === "booked") {
+    log.info("booked", { url: result.url, reservation: result.reservation || null });
+    await notify("Booked", `${detail}\n${result.url || ""}`.trim(), COLORS.slot);
+    log.close();
+    process.exit(0);
+  }
+
+  log.info("booking-incomplete", { status: result.status, reason: result.reason || null });
+  await notify("Booking not confirmed", result.reason || "The provider did not confirm the booking.", COLORS.warn);
+  log.close();
+  process.exit(2);
+}
+
+async function main() {
+  if (!date || !epoch) {
+    console.error(
+      "usage: node src/book.mjs --shop <id> --date YYYY-MM-DD --epoch <unix> [--mode instant|waitlist] [--pay] [--mock]",
+    );
+    process.exit(1);
+  }
+  if (!api.booking) {
+    console.error(`Error: ${shop.provider} is monitor-only (no booking adapter yet)`);
+    process.exit(1);
+  }
+  if (shop.provider === "tablecheck") return runTableCheck();
+  return runProvider();
 }
 
 main().catch((err) => {

@@ -68,8 +68,8 @@ function normalizeShop(raw, global, index) {
 
   const targets = raw.targets;
   const booking = { ...global.booking, ...(raw.booking || {}) };
-  if (provider !== "tablecheck" && booking.enabled) {
-    fail(`${where}.booking.enabled is only available for TableCheck shops (${provider} books behind a login)`);
+  if (booking.enabled && !PROVIDERS[provider].booking) {
+    fail(`${where}.booking.enabled is not available for ${provider} yet (monitor-only)`);
   }
 
   return {

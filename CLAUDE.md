@@ -20,23 +20,30 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `src/watch.mjs` — polling loop, schedule, dedupe, notifications, booking spawn.
 - `src/tablecheck.mjs` — TableCheck timetable client and shop URLs.
 - `src/tabelog.mjs` — Tabelog calendar client: session cookies, 1.5 s request spacing, single-flight calendar.
-- `src/pocketconcierge.mjs` — Pocket Concierge GraphQL availability (instant vs waitlist, party ranges).
+- `src/pocketconcierge.mjs` — Pocket Concierge GraphQL availability and booking (login, secret seats, reservationCreate).
 - `src/hotpepper.mjs` — Hot Pepper course-calendar seat checks (one request per configured time).
-- `src/providers.mjs` — the provider map (`tablecheck`, `tabelog`); each entry owns `parseShop`, `shopUrl`, `availability`.
+- `src/resy.mjs` — Resy `/4/find`, `/3/details`, `/3/book`; venue slug resolution via `venuesearch/search`.
+- `src/providers.mjs` — the provider map; each entry owns `parseShop`, `shopUrl`, `availability`, and optionally `booking`.
+- `src/auth.mjs` — 0600 session files (`*.session.json`) and cookie helpers.
 - `src/state.mjs` — slot dedupe keys and date pruning.
 - `src/checkout.mjs` — HTTP hold → review → GMO token → payment; 3-D Secure detection.
 - `src/gmo.mjs` — GMO/mul-pay tokenizer (AES-128-CBC, RSA-PKCS1, SHA-1 seal).
-- `src/book.mjs` — checkout CLI; opens Playwright only for 3-D Secure.
+- `src/book.mjs` — provider-dispatched checkout CLI; opens Playwright only for TableCheck 3-D Secure.
 - `src/config.mjs` — `shops[]` config normalization and validation.
+- `tools/login.mjs` — HTTP login (`pocketconcierge`, `resy`) or pasted cookies (`tabelog`, `hotpepper`). No browser.
 - `tools/discover.mjs` — HTTP storefront probe; no browser.
 
 ## Hard rules
 
 - Watching has no runtime dependencies. Playwright is dynamically imported only for 3-D Secure; never make it a required dependency.
 - Auto-checkout is off by default. Never enable it, use a real card, or submit a real payment while testing. Use `--mock` / `MOCK_CARD=1`.
-- Tabelog is monitor-only. Never automate its sign-in or booking, and never commit a Tabelog session cookie.
+- Tabelog and Hot Pepper are monitor-only. Never automate their sign-in or booking, and never commit a session file.
+- Login is HTTP-only. Never add a Playwright login capture; providers either take credentials or a pasted Cookie header.
+- Session files hold cookies/tokens only, never passwords, and are written 0600. They stay out of git.
 - A Tabelog shop forces `poll.seconds >= 120`; keep it there. The calendar is one request per shop per cycle, the vacancy call one per bookable target date.
 - Never log or commit full card numbers, webhook URLs, session cookies, or `.env` files. The booking log only records the last four digits.
+- Pocket Concierge booking uses the default card on file; never call addCard, setDefaultCard, or setup-intent. Refuse waitlist seats.
+- Resy booking needs `x-resy-auth-token`; the client key is an app identifier and may be overridden with `RESY_API_KEY`.
 - Do not commit `config.json`, `state.json`, `*.log`, `data/`, or `.env*` (`.env.example` is the template).
 - The review URL is session-bound; a browser is required to finish 3-D Secure with the same cookies.
 - A hold lasts ~5 minutes. `expireHold()` is best-effort; avoid leaving holds behind during tests.

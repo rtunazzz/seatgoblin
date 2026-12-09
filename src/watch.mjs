@@ -196,7 +196,8 @@ async function notifySlots(found) {
   state.save();
 }
 
-const bookingEnabled = (shop) => shop.provider === "tablecheck" && (shop.booking.enabled || process.env.AUTO_BOOK === "1");
+const bookingEnabled = (shop) =>
+  !!PROVIDERS[shop.provider].booking && (shop.booking.enabled || process.env.AUTO_BOOK === "1");
 const bookingPay = (shop) => shop.booking.pay || process.env.AUTO_PAY === "1";
 let bookingBlocked = false;
 
@@ -211,7 +212,8 @@ function runBooking(slot) {
         "--shop", shop.shop,
         "--date", slot.date,
         "--epoch", String(slot.epoch),
-        ...(shop.booking.courseId ? ["--course", shop.booking.courseId] : []),
+        ...(slot.mode ? ["--mode", slot.mode] : []),
+        ...(shop.booking.courseId || shop.course ? ["--course", shop.booking.courseId || shop.course] : []),
         ...(bookingPay(shop) ? ["--pay"] : []),
       ],
       { cwd: cfg.dir, env: process.env, stdio: "inherit" },
@@ -227,7 +229,7 @@ function runBooking(slot) {
 async function handleFound(found) {
   if (!found.length) return;
 
-  const slot = found.find((item) => bookingEnabled(item.shop));
+  const slot = found.find((item) => bookingEnabled(item.shop) && item.mode !== "waitlist");
   if (dryRun || bookingBlocked || !slot) return notifySlots(found);
 
   await sendLifecycle(
@@ -248,6 +250,14 @@ async function handleFound(found) {
     log.info("booked", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch });
     log.close();
     process.exit(0);
+  }
+
+  if (code === 3) {
+    await sendLifecycle(
+      "Booking needs a sign-in",
+      `${slot.shop.name}: the ${slot.shop.provider} session is missing or expired. Run: node tools/login.mjs --provider ${slot.shop.provider} --config ${configPath}`,
+      COLORS.warn,
+    ).catch(() => {});
   }
 
   // One attempt per process: a bad card must not create a string of holds.

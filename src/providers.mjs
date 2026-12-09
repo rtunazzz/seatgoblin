@@ -1,9 +1,11 @@
 // Provider registry. One entry per platform; adding a platform touches this
-// map and its own module, nothing else.
+// map and its own module, nothing else. `booking` present means the platform
+// can be auto-booked (book.mjs owns the TableCheck-specific implementation).
 import * as tablecheck from "./tablecheck.mjs";
 import * as tabelog from "./tabelog.mjs";
 import * as pocketconcierge from "./pocketconcierge.mjs";
 import * as hotpepper from "./hotpepper.mjs";
+import * as resy from "./resy.mjs";
 
 export const PROVIDERS = {
   tablecheck: {
@@ -23,8 +25,10 @@ export const PROVIDERS = {
       if (result.status !== "ok") return { status: result.status, slots: [] };
       return { status: "ok", slots: tablecheck.openSlots(result.slots, target.date) };
     },
+    booking: true,
   },
   tabelog,
   pocketconcierge,
   hotpepper,
+  resy,
 };

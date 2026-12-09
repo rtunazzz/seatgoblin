@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseShop, availabilitySlots } from "../src/pocketconcierge.mjs";
+import { parseShop, availabilitySlots, buildReservationInput } from "../src/pocketconcierge.mjs";
 
 test("parseShop accepts restaurant URLs and bare ids", () => {
   for (const input of [
@@ -75,4 +75,43 @@ test("availabilitySlots filters by party size and course", () => {
 test("availabilitySlots refuses an unparseable time", () => {
   const sessions = [{ __typename: "ReservableAvailability", startTime: "not a time", minPartySize: 1, maxPartySize: 2 }];
   assert.throws(() => availabilitySlots(sessions, { partySize: 2, url: "u" }), /unexpected session time/);
+});
+test("buildReservationInput maps a seat to the reservationCreate input", () => {
+  const seat = {
+    __typename: "ReservableAvailability",
+    id: 42,
+    startTime: "2026-12-20T17:00:00+09:00",
+    seatingType: "COUNTER",
+    course: { id: "182401", serviceType: "DINNER" },
+  };
+  const input = buildReservationInput({
+    seat,
+    shop: { shop: "245672" },
+    card: { id: 77 },
+    partySize: 2,
+  });
+  assert.deepEqual(input, {
+    allergy: "",
+    couponCode: "",
+    courseId: "182401",
+    creditCardId: "77",
+    dateTime: "2026-12-20T08:00:00.000Z",
+    numberOfPeople: 2,
+    seatingType: "COUNTER",
+    secretSeatId: "42",
+    serviceType: "DINNER",
+    venueId: "245672",
+    visitFrequency: "FIRST_VISIT",
+    visitPurpose: "OTHER",
+  });
+});
+
+test("buildReservationInput leaves the card empty when there is none", () => {
+  const input = buildReservationInput({
+    seat: { id: 1, startTime: "2026-12-20T17:00:00+09:00", course: { id: "1" } },
+    shop: { shop: "1" },
+    card: null,
+    partySize: 1,
+  });
+  assert.equal(input.creditCardId, "");
 });
