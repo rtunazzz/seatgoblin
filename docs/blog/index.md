@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Blog
-description: "Notes on TableCheck monitoring, availability, and checkout."
+description: "Notes on restaurant availability monitoring: TableCheck, Tabelog, Pocket Concierge, Hot Pepper, and Resy."
 permalink: /blog/
 ---
 

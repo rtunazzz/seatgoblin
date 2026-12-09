@@ -1,7 +1,7 @@
 ---
 layout: default
-title: "Auto-checkout notes"
-description: "How the optional checkout works: TableCheck, Pocket Concierge, and Resy."
+title: "Auto-Checkout: Holds, Card Tokenization, and 3-D Secure"
+description: "How SeatGoblin's optional checkout books a watched slot: holds and forms for TableCheck, default-card booking for Pocket Concierge, book tokens for Resy, and the 3-D Secure wall."
 permalink: /auto-checkout/
 ---
 
@@ -145,3 +145,5 @@ Every Tabelog booking seen so far requires a card, so checkout cannot be tested 
 3. The reserve form posts to `/CSP/pnrf10/doConfirm` with `RDT`, `RTM`, `RPN`, `SP`, `CN`, `RSI`, `paymentKbn`, name, tel, email. `tel` must be a valid Japanese number.
 
 Not wired up because both flows end in a real reservation and neither has a safe test card path.
+
+Set it up with the [README](https://github.com/rtunazzz/seatgoblin#readme), or read the [monitor overview]({{ site.baseurl }}/) first.

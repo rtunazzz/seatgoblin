@@ -1,7 +1,7 @@
 ---
 layout: default
-title: "Resy provider"
-description: "How SeatGoblin watches Resy availability over HTTP, resolves venue slugs, and books with a saved payment method — and why Tokyo venues belong on TableCheck."
+title: "Resy Monitor: Availability Alerts and Auto-Booking"
+description: "A Resy monitor over the /4/find API with optional booking from a saved payment method — venue slug resolution, and why Tokyo venues are TableCheck inventory."
 permalink: /providers/resy/
 ---
 
@@ -28,3 +28,5 @@ Set `RESY_API_KEY` if Resy rotates the public client key; it is an app identifie
 ## Signing in
 
 `RESY_EMAIL` / `RESY_PASSWORD` with `tools/login.mjs --provider resy`. Signup itself needs a phone number and a captcha, so an existing account is the practical path.
+
+Set it up with the [README](https://github.com/rtunazzz/seatgoblin#readme); see the [other platforms]({{ site.baseurl }}/providers/) or the [monitor overview]({{ site.baseurl }}/) for the alert flow.

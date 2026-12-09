@@ -22,7 +22,7 @@ GET /<locale>/shops/<shop>/available/timetable
     &reservation[num_people_adult]=1
 ```
 
-No browser, no account, no API key. You need the shop slug, a date, a party size, and something to notify you.
+No browser, no account, no API key. You need the shop slug, a date, a party size, and something to notify you. The parameters and the rolling-window trap are in [TableCheck availability API]({{ site.baseurl }}/tablecheck-availability-api/).
 
 The response is a map of dates to slots:
 
@@ -127,6 +127,8 @@ node src/watch.mjs --config config.json
 ```
 
 No npm install for watching. It runs on Node built-ins. Playwright is only needed when a card triggers 3-D Secure.
+
+The same watcher covers Tabelog, Pocket Concierge, Hot Pepper, and Resy; each has a page under [providers]({{ site.baseurl }}/providers/) with its config shape and caveats.
 
 ## FAQ
 

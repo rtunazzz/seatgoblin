@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "Providers"
+title: "Providers: TableCheck, Tabelog, Pocket Concierge, Hot Pepper, Resy"
 description: "Endpoint and behaviour notes for every platform SeatGoblin watches: TableCheck, Tabelog, Pocket Concierge, Hot Pepper, and Resy."
 permalink: /providers/
 ---

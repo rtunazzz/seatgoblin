@@ -1,7 +1,7 @@
 ---
 layout: default
-title: "Pocket Concierge provider"
-description: "How SeatGoblin watches and books Pocket Concierge restaurants: the anonymous GraphQL availability query, instant versus waitlist sessions, and the reservation mutation."
+title: "Pocket Concierge Monitor: Availability Alerts and Booking"
+description: "A Pocket Concierge monitor over the anonymous GraphQL availability query, with optional booking on the default card — instant vs waitlist sessions explained."
 permalink: /providers/pocketconcierge/
 ---
 
@@ -22,3 +22,5 @@ Two kinds of session appear, and the alert says which: `ReservableAvailability` 
 ```json
 { "provider": "pocketconcierge", "shop": "https://www.pocket-concierge.jp/restaurants/245550", "course": "12345", "partySize": 2 }
 ```
+
+Set it up with the [README](https://github.com/rtunazzz/seatgoblin#readme); see the [other platforms]({{ site.baseurl }}/providers/) or the [monitor overview]({{ site.baseurl }}/) for the alert flow.

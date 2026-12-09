@@ -1,11 +1,11 @@
 ---
 layout: default
-title: "Tabelog provider"
-description: "How SeatGoblin watches Tabelog restaurant availability from the English booking calendar, including session cookies, request pacing, and status codes."
+title: "Tabelog Monitor: Availability Alerts for Tabelog Restaurants"
+description: "A Tabelog monitor that watches the English booking calendar for open seats and sends Discord alerts — session cookies, request pacing, and the 82-day window."
 permalink: /providers/tabelog/
 ---
 
-# Tabelog
+# Tabelog monitor
 
 Tabelog's booking page reads its availability from the same JSON under `/en/booking/calendar/` that SeatGoblin does:
 
@@ -33,3 +33,5 @@ Monitor-only for now: the alert links to the checkout page for that date and tim
 ```json
 { "provider": "tabelog", "shop": "https://tabelog.com/en/tokyo/A1301/A130101/13277198/", "partySize": 2 }
 ```
+
+Set it up with the [README](https://github.com/rtunazzz/seatgoblin#readme); see the [other platforms]({{ site.baseurl }}/providers/) or the [monitor overview]({{ site.baseurl }}/) for the alert flow.

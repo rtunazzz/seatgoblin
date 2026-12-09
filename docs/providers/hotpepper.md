@@ -1,7 +1,7 @@
 ---
 layout: default
-title: "Hot Pepper provider"
-description: "How SeatGoblin checks Hot Pepper Gourmet seats from the course calendar widget, and why a shop needs a course id and explicit arrival times."
+title: "Hot Pepper Gourmet Monitor: Course Seat Availability"
+description: "A Hot Pepper Gourmet monitor that checks course seats per date, time, and party size and sends Discord alerts — course ids, arrival times, and why booking stays manual."
 permalink: /providers/hotpepper/
 ---
 
@@ -28,3 +28,5 @@ Pick the course from the shop's course page (`/str<shop>/course/`). Times outsid
   "partySize": 2
 }
 ```
+
+Set it up with the [README](https://github.com/rtunazzz/seatgoblin#readme); see the [other platforms]({{ site.baseurl }}/providers/) or the [monitor overview]({{ site.baseurl }}/) for the alert flow.
