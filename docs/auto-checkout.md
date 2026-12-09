@@ -138,6 +138,8 @@ Two providers have a fully mapped HTTP booking flow that `book.mjs` does not dri
 
 Every Tabelog booking seen so far requires a card, so checkout cannot be tested without one.
 
+The chain was replayed to the review page both over plain HTTP and in a real Chromium. The review page renders, the checkboxes enable, and the browser submits its own form payload — and `form_booking/create` answers **400 with an empty body** in both cases. That rules out a payload we reconstructed wrong: the last step is rejected server-side, most plausibly when it authorizes the card. Treat it as unverified until it runs with a real card.
+
 **Hot Pepper** — Recruit ID over OIDC, then a plain form:
 
 1. The reserve link redirects to `point.recruit.co.jp`; signup is email + password + profile, then a 6-digit email code (`doPstAuthChkMb`).
