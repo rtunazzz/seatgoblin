@@ -1,5 +1,6 @@
 // Hot Pepper Gourmet availability. One anonymous GET per (date, time) from the
-// course calendar widget. No account, no booking: the reserve link needs a login.
+// course calendar widget. Arrival times come from the shop page's RTM select
+// unless the config pins them. No account, no booking: the reserve link needs a login.
 import { epochAt, parseClock } from "./time.mjs";
 
 const BASE = "https://www.hotpepper.jp";
@@ -8,6 +9,8 @@ const SHOP_URL = /^https:\/\/www\.hotpepper\.jp\/str(J\d{9})\/?$/;
 const SHOP_ID = /^J\d{9}$/;
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
+const USER_AGENT =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const SPACING_MS = 1500;
 let chain = Promise.resolve();
 let lastAt = 0;
@@ -32,10 +35,7 @@ export function parseShop(raw) {
   const course = String(raw.course);
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(course)) throw new Error(`course "${raw.course}" is not a course id`);
 
-  if (!Array.isArray(raw.times) || raw.times.length === 0) {
-    throw new Error("times is required (the arrival times to watch, e.g. [\"18:00\", \"18:30\"])");
-  }
-  const times = raw.times.map((time) => String(time));
+  const times = Array.isArray(raw.times) ? raw.times.map((time) => String(time)) : [];
   for (const time of times) {
     if (!CLOCK.test(time)) throw new Error(`times contains "${time}" (expected HH:MM)`);
   }
@@ -50,6 +50,40 @@ export function parseShop(raw) {
 
 export function shopUrl(shop) {
   return shop.url;
+}
+
+/** Arrival times the shop offers, from the RTM select on its booking page. */
+export function parseTimes(html) {
+  const select = /id="RTM"[\s\S]*?<\/select>/.exec(html)?.[0] || "";
+  const times = [...select.matchAll(/<option value="(\d{2})(\d{2})"/g)].map(([, h, m]) => `${h}:${m}`);
+  return [...new Set(times)].sort();
+}
+
+const timesByShop = new Map();
+
+async function shopTimes(shop) {
+  if (shop.times.length) return shop.times;
+  if (!timesByShop.has(shop.shop)) {
+    timesByShop.set(
+      shop.shop,
+      (async () => {
+        await pace();
+        const res = await fetch(`${BASE}/str${shop.shop}/yoyaku/`, {
+          headers: {
+            "user-agent": USER_AGENT,
+            accept: "text/html,application/xhtml+xml",
+            "accept-language": "ja,en;q=0.8",
+          },
+          signal: AbortSignal.timeout(20000),
+        });
+        if (!res.ok) throw new Error(`could not read arrival times (HTTP ${res.status}); set times explicitly`);
+        const times = parseTimes(await res.text());
+        if (!times.length) throw new Error("no arrival times on the shop page; set times explicitly");
+        return times;
+      })(),
+    );
+  }
+  return timesByShop.get(shop.shop);
 }
 
 function stockUrl(shop, date, time) {
@@ -68,7 +102,7 @@ async function fetchStock(shop, date, time) {
   await pace();
   const res = await fetch(stockUrl(shop, date, time), {
     headers: {
-      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      "user-agent": USER_AGENT,
       accept: "text/html, */*; q=0.01",
       "accept-language": "ja,en;q=0.8",
       "x-requested-with": "XMLHttpRequest",
@@ -104,7 +138,7 @@ export function parseSeats(html) {
 
 export async function availability(shop, target) {
   const slots = [];
-  for (const time of shop.times) {
+  for (const time of await shopTimes(shop)) {
     if (target.after && time < target.after) continue;
     if (target.before && time >= target.before) continue;
 

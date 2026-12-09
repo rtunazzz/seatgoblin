@@ -7,9 +7,9 @@ permalink: /providers/hotpepper/
 
 # Hot Pepper Gourmet
 
-Hot Pepper checks seats for one course, date, **time**, and party size at a time, from the course calendar widget (`/CSP/imrCourseCalendar/ajaxCourseFullDateStock`). A shop therefore needs a `course` id and the arrival `times` you would take; the watcher makes one request per time per cycle and reports the seat types that came back.
+Hot Pepper checks seats for one course, date, **time**, and party size at a time, from the course calendar widget (`/CSP/imrCourseCalendar/ajaxCourseFullDateStock`). A shop therefore needs a `course` id and a set of arrival times; the watcher makes one request per time per cycle and reports the seat types that came back.
 
-Pick the course from the shop's course page (`/str<shop>/course/`). Times outside a target's `after`/`before` window are not requested at all.
+Pick the course from the shop's course page (`/str<shop>/course/`). Arrival times are read once per shop from the `RTM` select on its booking page, so `times` can be omitted; pin them when you want to cut the number of requests. Times outside a target's `after`/`before` window are never requested, which is the cheapest way to narrow a shop that accepts bookings all evening.
 
 ## Limits
 

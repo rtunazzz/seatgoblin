@@ -120,7 +120,7 @@ For a run you care about, use systemd instead: `deploy/seatgoblin.service` resta
 | `shops[].provider` | Optional: inferred from a shop URL, else `tablecheck`. One of `tablecheck`, `tabelog`, `pocketconcierge`, `hotpepper`, `resy` |
 | `shops[].shop` | The shop: a TableCheck slug or shop URL, Tabelog restaurant URL, Pocket Concierge URL/id, Hot Pepper shop id, or Resy venue URL/id |
 | `shops[].course` | Pocket Concierge course id (optional filter); Hot Pepper course id (required) |
-| `shops[].times` | Hot Pepper arrival times to watch, e.g. `["18:00", "18:30"]` (required) |
+| `shops[].times` | Hot Pepper arrival times, e.g. `["18:00", "18:30"]`. Optional: read from the shop page when omitted, narrowed by the target window |
 | `shops[].name` | Display name in Discord; defaults to the slug |
 | `shops[].locale` | `en`, `ja`, etc. |
 | `shops[].timezone` | Shop timezone, used for date rollover and slot labels |
@@ -178,7 +178,7 @@ Endpoints, response shapes, and rate limits live under `docs/providers/`; this s
 - **[TableCheck](docs/providers/tablecheck.md)** — the slug from the shop URL. Public timetable JSON, no login. Some shops use a newer `availability_v5` API and need an adapter.
 - **[Tabelog](docs/providers/tabelog.md)** — the restaurant URL; the numeric id is derived from it. Reads the English booking calendar and its ~82-day window. Monitor-only: the alert links to the checkout page.
 - **[Pocket Concierge](docs/providers/pocketconcierge.md)** — restaurant URL or numeric venue id, optional `course` filter. Instant and waitlist sessions are separate alerts.
-- **[Hot Pepper](docs/providers/hotpepper.md)** — shop id, `course` id, and the arrival `times` you would take. One request per time per cycle.
+- **[Hot Pepper](docs/providers/hotpepper.md)** — shop id and `course` id; arrival times are read from the shop page unless you pin `times`. One request per time per cycle.
 - **[Resy](docs/providers/resy.md)** — venue URL or numeric id. In Tokyo, Resy is TableCheck inventory with no first-party slots; use the `tablecheck` provider there.
 
 ## Signing in
