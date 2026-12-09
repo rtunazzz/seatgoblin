@@ -7,11 +7,37 @@ import * as pocketconcierge from "./pocketconcierge.mjs";
 import * as hotpepper from "./hotpepper.mjs";
 import * as resy from "./resy.mjs";
 
+// A pasted URL decides the platform. Bare strings still default to tablecheck.
+const HOSTS = [
+  [/(^|\.)tablecheck\.com$/i, "tablecheck"],
+  [/(^|\.)tabelog\.com$/i, "tabelog"],
+  [/(^|\.)pocket-concierge\.jp$/i, "pocketconcierge"],
+  [/(^|\.)hotpepper\.jp$/i, "hotpepper"],
+  [/(^|\.)resy\.com$/i, "resy"],
+];
+
+/** The provider a shop URL belongs to, or null when it is not a URL we know. */
+export function detectProvider(value) {
+  let url;
+  try {
+    url = new URL(String(value));
+  } catch {
+    return null;
+  }
+  return HOSTS.find(([re]) => re.test(url.hostname))?.[1] || null;
+}
+
+const TABLE_CHECK_URL = /^https?:\/\/(?:www\.)?tablecheck\.com\/(?:([a-z]{2}(?:-[a-z]{2})?)\/)?shops\/([a-z0-9][a-z0-9-]*)(?:[/?#]|$)/i;
+
 export const PROVIDERS = {
   tablecheck: {
     parseShop(raw) {
-      if (!raw.shop || typeof raw.shop !== "string") throw new Error("shop is required (the TableCheck slug)");
-      if (!/^[a-z0-9][a-z0-9-]*$/i.test(raw.shop)) throw new Error(`shop "${raw.shop}" does not look like a TableCheck slug`);
+      if (!raw.shop || typeof raw.shop !== "string") throw new Error("shop is required (the TableCheck slug or shop URL)");
+      const fromUrl = TABLE_CHECK_URL.exec(raw.shop.trim());
+      if (fromUrl) return { shop: fromUrl[2], locale: fromUrl[1] };
+      if (!/^[a-z0-9][a-z0-9-]*$/i.test(raw.shop)) {
+        throw new Error(`shop "${raw.shop}" is not a TableCheck slug or tablecheck.com shop URL`);
+      }
       return { shop: raw.shop };
     },
     shopUrl: (shop) => tablecheck.shopUrl(shop.shop, shop.locale),

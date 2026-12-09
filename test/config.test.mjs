@@ -186,3 +186,49 @@ test("pocket concierge can enable checkout", () => {
   assert.equal(cfg.shops[0].booking.pay, true);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("provider is inferred from a TableCheck shop URL, with its locale", () => {
+  const { file, dir } = writeConfig({
+    shops: [{ shop: "https://www.tablecheck.com/ja/shops/ginza-x/reserve", targets: [target] }],
+  });
+  const cfg = loadConfig(file);
+  assert.equal(cfg.shops[0].provider, "tablecheck");
+  assert.equal(cfg.shops[0].shop, "ginza-x");
+  assert.equal(cfg.shops[0].locale, "ja");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("provider is inferred per shop from pasted URLs", () => {
+  const { file, dir } = writeConfig({
+    poll: { seconds: 120 },
+    shops: [
+      { shop: "https://tabelog.com/en/tokyo/A1301/A130101/13277198/", targets: [target] },
+      { shop: "https://resy.com/venues/87134", targets: [target] },
+      { shop: "https://www.hotpepper.jp/strJ001266228/", course: "d04", times: ["18:00"], targets: [target] },
+      { shop: "https://www.pocket-concierge.jp/restaurants/245550", targets: [target] },
+    ],
+  });
+  const cfg = loadConfig(file);
+  assert.deepEqual(cfg.shops.map((s) => s.provider), ["tabelog", "resy", "hotpepper", "pocketconcierge"]);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a bare slug still defaults to tablecheck", () => {
+  const { file, dir } = writeConfig({ shops: [{ shop: "ginza-x", targets: [target] }] });
+  assert.equal(loadConfig(file).shops[0].provider, "tablecheck");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("an explicit provider that contradicts the URL is rejected", () => {
+  const { file, dir } = writeConfig({
+    shops: [{ provider: "tablecheck", shop: "https://tabelog.com/en/tokyo/A1301/A130101/13277198/", targets: [target] }],
+  });
+  assert.throws(() => loadConfig(file), /does not match the tabelog shop URL/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("an unknown URL host is rejected instead of silently defaulting", () => {
+  const { file, dir } = writeConfig({ shops: [{ shop: "https://example.com/shops/x", targets: [target] }] });
+  assert.throws(() => loadConfig(file), /not a known platform/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

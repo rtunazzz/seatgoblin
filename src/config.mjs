@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { PROVIDERS } from "./providers.mjs";
+import { PROVIDERS, detectProvider } from "./providers.mjs";
 
 const DEFAULTS = {
   locale: "en",
@@ -47,7 +47,14 @@ function validateTargets(targets, where) {
 
 function normalizeShop(raw, global, index) {
   const where = `shops[${index}]`;
-  const provider = raw.provider || "tablecheck";
+  const detected = detectProvider(raw.shop);
+  if (raw.provider && detected && raw.provider !== detected) {
+    fail(`${where}.provider "${raw.provider}" does not match the ${detected} shop URL`);
+  }
+  if (!raw.provider && !detected && /^https?:\/\//i.test(String(raw.shop))) {
+    fail(`${where}.shop is a URL but not a known platform (set provider to one of: ${Object.keys(PROVIDERS).join(", ")})`);
+  }
+  const provider = raw.provider || detected || "tablecheck";
   const api = PROVIDERS[provider];
   if (!api) fail(`${where}.provider "${provider}" is unknown (${Object.keys(PROVIDERS).join(", ")})`);
 
@@ -76,7 +83,7 @@ function normalizeShop(raw, global, index) {
     provider,
     ...identity,
     name: raw.name || identity.shop,
-    locale: raw.locale || global.locale,
+    locale: raw.locale || identity.locale || global.locale,
     timezone,
     partySize,
     targets: validateTargets(targets, where),

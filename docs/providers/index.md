@@ -9,7 +9,7 @@ permalink: /providers/
 
 SeatGoblin watches one platform per shop entry. Each page covers the endpoint, the quirks that change how you configure it, and what checkout can do there.
 
-| Provider | `shops[].shop` | Booking |
+| Provider | `shops[].shop` (a pasted URL picks the provider) | Booking |
 |---|---|---|
 | [TableCheck]({{ site.baseurl }}/providers/tablecheck/) | shop slug | yes, optional |
 | [Tabelog]({{ site.baseurl }}/providers/tabelog/) | restaurant URL | monitor only |

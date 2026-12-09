@@ -117,8 +117,8 @@ For a run you care about, use systemd instead: `deploy/seatgoblin.service` resta
 
 | Field | Meaning |
 |---|---|
-| `shops[].provider` | `tablecheck` (default), `tabelog`, `pocketconcierge`, `hotpepper`, or `resy` |
-| `shops[].shop` | TableCheck slug, Tabelog restaurant URL, Pocket Concierge URL/id, Hot Pepper shop id, or Resy venue URL/id |
+| `shops[].provider` | Optional: inferred from a shop URL, else `tablecheck`. One of `tablecheck`, `tabelog`, `pocketconcierge`, `hotpepper`, `resy` |
+| `shops[].shop` | The shop: a TableCheck slug or shop URL, Tabelog restaurant URL, Pocket Concierge URL/id, Hot Pepper shop id, or Resy venue URL/id |
 | `shops[].course` | Pocket Concierge course id (optional filter); Hot Pepper course id (required) |
 | `shops[].times` | Hot Pepper arrival times to watch, e.g. `["18:00", "18:30"]` (required) |
 | `shops[].name` | Display name in Discord; defaults to the slug |
@@ -156,6 +156,20 @@ The webhook URL comes from the environment variable named by `notify.discordWebh
 | `RESY_EMAIL` / `RESY_PASSWORD` | Resy login for `tools/login.mjs` |
 | `RESY_API_KEY` | Override Resy's public client key if it rotates |
 | `RESY_PAYMENT_METHOD_ID` | Saved Resy card id for bookings that carry a fee |
+
+## Mixing platforms
+
+Each entry in `shops[]` picks its own platform, so one process can watch all five at once. Paste the URL you are looking at and the provider is inferred; set `provider` when the value is a bare id.
+
+```json
+{
+  "shops": [
+    { "shop": "https://www.tablecheck.com/en/shops/your-shop/reserve", "targets": [{ "date": "2026-12-20" }] },
+    { "shop": "https://tabelog.com/en/tokyo/A1301/A130101/13277198/", "targets": [{ "date": "2026-12-20" }] },
+    { "shop": "https://resy.com/venues/87134", "partySize": 2, "targets": [{ "date": "2026-12-20" }] }
+  ]
+}
+```
 
 ## Provider notes
 
