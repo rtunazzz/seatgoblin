@@ -262,7 +262,7 @@ async function handleFound(found) {
 
   // One attempt per process: a bad card must not create a string of holds.
   bookingBlocked = true;
-  log.info(code === 0 ? "hold-created" : "booking-attempt-failed", {
+  log.info(code === 0 ? "booking-prepared" : "booking-attempt-failed", {
     shop: slot.shop.shop,
     date: slot.date,
     epoch: slot.epoch,
