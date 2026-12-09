@@ -25,6 +25,7 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `src/resy.mjs` — Resy `/4/find`, `/3/details`, `/3/book`; venue slug resolution via `venuesearch/search`.
 - `src/providers.mjs` — the provider map; each entry owns `parseShop`, `shopUrl`, `availability`, and optionally `booking`.
 - `src/auth.mjs` — 0600 session files (`*.session.json`) and cookie helpers.
+- `src/gate.mjs` — what counts as a slot match and which slot may book (tested in `test/gate.test.mjs`).
 - `src/state.mjs` — slot dedupe keys and date pruning.
 - `src/checkout.mjs` — HTTP hold → review → GMO token → payment; 3-D Secure detection.
 - `src/gmo.mjs` — GMO/mul-pay tokenizer (AES-128-CBC, RSA-PKCS1, SHA-1 seal).
@@ -34,6 +35,7 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `tools/discover.mjs` — HTTP storefront probe; no browser.
 - `docs/providers/` — one page per platform (endpoint, quirks, checkout). README links here instead of repeating protocol detail.
 - `SECURITY.md` — what is stored where, and the private reporting path.
+- `deploy/seatgoblin.service` — systemd unit; `Restart=always` is the crash backstop, the process also posts an embed on uncaught errors.
 
 ## Hard rules
 

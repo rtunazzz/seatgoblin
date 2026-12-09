@@ -6,6 +6,7 @@ import { loadConfig } from "./config.mjs";
 import { createLogger } from "./log.mjs";
 import { openState } from "./state.mjs";
 import { PROVIDERS } from "./providers.mjs";
+import { slotKey, wanted, bookingPay, pickBookingSlot } from "./gate.mjs";
 import { sendEmbeds, embed, COLORS } from "./notify.mjs";
 import { localParts, epochAt, addDays, parseClock, fmtClock, humanDate, weekday } from "./time.mjs";
 
@@ -36,16 +37,7 @@ const webhook = process.env[cfg.notify.discordWebhookEnv] || "";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let disabledWarned = false;
 
-const slotKey = (shop, date, seconds, mode) => `${shop}|${date}|${seconds}${mode ? `|${mode}` : ""}`;
 const toMinutes = (hhmm) => parseClock(hhmm) / 60;
-
-function wanted(shop, date, seconds) {
-  const target = shop.targets.find((t) => t.date === date);
-  if (!target) return false;
-  if (target.after !== undefined && seconds < parseClock(target.after)) return false;
-  if (target.before !== undefined && seconds >= parseClock(target.before)) return false;
-  return true;
-}
 
 function nextPollDelay(now) {
   const p = localParts(now, cfg.timezone);
@@ -196,9 +188,6 @@ async function notifySlots(found) {
   state.save();
 }
 
-const bookingEnabled = (shop) =>
-  !!PROVIDERS[shop.provider].booking && (shop.booking.enabled || process.env.AUTO_BOOK === "1");
-const bookingPay = (shop) => shop.booking.pay || process.env.AUTO_PAY === "1";
 let bookingBlocked = false;
 
 function runBooking(slot) {
@@ -229,7 +218,7 @@ function runBooking(slot) {
 async function handleFound(found) {
   if (!found.length) return;
 
-  const slot = found.find((item) => bookingEnabled(item.shop) && item.mode !== "waitlist");
+  const slot = pickBookingSlot(found);
   if (dryRun || bookingBlocked || !slot) return notifySlots(found);
 
   await sendLifecycle(
@@ -373,9 +362,16 @@ async function main() {
   log.close();
 }
 
-main().catch(async (err) => {
-  log.error("fatal", { error: String(err), stack: err?.stack });
+async function fatal(err, event) {
+  log.error(event, { error: String(err), stack: err?.stack });
   await sendLifecycle("Watcher crashed", String(err).slice(0, 500), COLORS.error).catch(() => {});
   log.close();
   process.exit(1);
-});
+}
+
+// A throw outside the polling loop must still reach the webhook: a watcher
+// that dies silently at 08:50 looks exactly like "no seats today".
+process.on("uncaughtException", (err) => void fatal(err, "uncaught-exception"));
+process.on("unhandledRejection", (reason) => void fatal(reason, "unhandled-rejection"));
+
+main().catch((err) => fatal(err, "fatal"));

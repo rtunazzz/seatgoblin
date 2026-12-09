@@ -13,7 +13,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2ea44f"></a>
   <img alt="Node.js 18+" src="https://img.shields.io/badge/node-18%2B-339933?logo=node.js&logoColor=white">
-  <img alt="No login required" src="https://img.shields.io/badge/login-not%20required-5865f2">
+  <img alt="No account to watch" src="https://img.shields.io/badge/account-not%20required-5865f2">
   <img alt="Notifications: Discord" src="https://img.shields.io/badge/notifications-Discord-5865f2?logo=discord&logoColor=white">
 </p>
 
@@ -43,10 +43,12 @@ A **TableCheck monitor** watches availability and tells you when something opens
 ```bash
 git clone https://github.com/rtunazzz/seatgoblin.git && cd seatgoblin
 cp config.example.json config.json
-$EDITOR config.json         # shop slugs, dates, party size, windows
+$EDITOR config.json         # platform, shop, dates, party size, windows
 export DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/...'
 node src/watch.mjs --config config.json
 ```
+
+`provider` picks the platform — `tablecheck` (default), `tabelog`, `pocketconcierge`, `hotpepper`, or `resy`. Each page under `docs/providers/` lists that provider's fields; the rest of the config is the same.
 
 Run one check without notifying or booking:
 
@@ -65,6 +67,8 @@ Keep it running:
 ```bash
 nohup node src/watch.mjs --config config.json >> watcher.out 2>&1 & echo $!
 ```
+
+For a run you care about, use systemd instead: `deploy/seatgoblin.service` restarts the watcher after a crash or reboot and reads `.env` for the webhook. Copy it to `~/.config/systemd/user/`, fix `WorkingDirectory`, then `systemctl --user enable --now seatgoblin`.
 
 ## Config
 

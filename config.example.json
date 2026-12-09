@@ -15,6 +15,7 @@
   },
   "shops": [
     {
+      "provider": "tablecheck",
       "shop": "your-first-shop-slug",
       "name": "First Shop",
       "targets": [

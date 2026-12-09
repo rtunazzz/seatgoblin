@@ -1,0 +1,15 @@
+[Unit]
+Description=SeatGoblin restaurant watcher
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/seatgoblin
+EnvironmentFile=%h/seatgoblin/.env
+ExecStart=/usr/bin/env node src/watch.mjs --config config.json
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
