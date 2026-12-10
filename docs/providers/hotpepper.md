@@ -9,7 +9,7 @@ faq:
   - q: "Why does a Hot Pepper shop need a course id?"
     a: "Hot Pepper checks seats per course, not per restaurant. A shop can have several courses with separate calendars, so the watcher needs to know which one you would book."
   - q: "Do I have to list arrival times?"
-    a: "No. SeatGoblin reads the times the shop accepts from its booking page. Listing them yourself is still worth doing on a busy shop, because each time is one request per cycle."
+    a: "No. SeatGoblin reads the times the shop accepts from its booking page. Listing them yourself is still worth doing on a busy shop, because each time is one request per cycle on a date that is open."
 ---
 
 # Hot Pepper Gourmet monitor
@@ -27,7 +27,15 @@ GET /CSP/imrCourseCalendar/ajaxCourseFullDateStock
 
 The answer is an HTML fragment: a card per seat type with a reserve link, or `seatListNotFoundTitle` for "no seats". Seat types matter — counter, table, private room, and terrace are booked separately and priced differently.
 
-Arrival times are read from the shop's own booking page (`<select id="RTM">`), and the date-level calendar (`/CSP/psi060/ajaxCalendar`) marks each day ◎ available, TEL phone-only, 休 closed, or □ few seats. That calendar does not carry times; it is a coarse "is this day worth checking" signal.
+Before any of that, the booking page's day calendar says what each date is:
+
+```
+GET /CSP/psi060/ajaxCalendar?CDT=YYYYMM&RPN=<party>&RTM=&SP=<shop>
+```
+
+Each day carries one mark: ◎ instant booking, □ request booking (the restaurant confirms), TEL phone-only, × not bookable, 休 day off. It does not carry times, so it only says whether a date is worth checking.
+
+Arrival times are read from the shop's own booking page (`<select id="RTM">`).
 
 ## Why seats reappear
 
@@ -37,7 +45,9 @@ Because availability is per course and per time, a sold-out restaurant can still
 
 ## What SeatGoblin does
 
-One request per arrival time per cycle, with 1.5-second pacing and a `Retry-After` backoff on `429`. It reads the arrival times from the shop page once and reuses them, and the target's `after`/`before` window limits which times are requested at all — a shop with 25 arrival times costs 25 requests unless you narrow it.
+The day calendar is read first: one request per shop, party size, and month, reused for a minute. A date it marks 休 or TEL is skipped and reported as disabled, because no seat can be booked online on it at any time. Every other date, including ◎ and □, costs one request per arrival time, with 1.5-second pacing and a `Retry-After` backoff on `429`.
+
+Arrival times are read from the shop page once and reused, and the target's `after`/`before` window limits which times are requested at all — a shop with 25 arrival times costs 25 requests on an open date unless you narrow it. If the calendar cannot be read, the date fails like any other failed request rather than being treated as closed or checked time by time.
 
 Seats come through with their type in the alert, so a counter seat and a private room are distinguishable before you click.
 

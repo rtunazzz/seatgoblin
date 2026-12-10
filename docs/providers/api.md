@@ -81,10 +81,10 @@ GET /str<shop>/yoyaku/   → <select id="RTM"> options are the bookable times
 **Calendar — anonymous, date-level only.**
 
 ```
-GET /CSP/psi060/ajaxCalendar?CDT=YYYYMM&RPN=<party>&RTM=HHMM&SP=<shop>
+GET /CSP/psi060/ajaxCalendar?CDT=YYYYMM&RPN=<party>&RTM=&SP=<shop>
 ```
 
-Marks each date ◎ available, TEL phone-only, 休 closed, □ few seats. It does not carry times.
+An HTML fragment with two month tables, each titled with its own `YYYY年 M月`. Each day is `<p class="cellNumber">D</p><p class="cellMark…">M</p>`: ◎ instant booking, □ request booking, TEL phone-only, × not bookable, 休 day off; a past day carries no mark. An empty `RTM` gives the best mark across arrival times. A month outside the booking window is answered with the current one, so days are keyed by the month in each table's title, never by the month requested. It does not carry times; the watcher reads it once a minute per shop, party size, and month and skips 休 and TEL dates.
 
 ## Resy
 
