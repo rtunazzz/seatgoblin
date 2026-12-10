@@ -5,9 +5,9 @@
 <h1 align="center">SeatGoblin</h1>
 
 <p align="center">
-  SeatGoblin is a <strong>TableCheck monitor and sniper</strong> that also watches Tabelog, Pocket Concierge, Hot Pepper, and Resy: watch restaurants for open seats, cancellations, and availability, and get a Discord alert the moment a reservation appears.
+  SeatGoblin is a <strong>restaurant availability monitor and sniper</strong> for TableCheck, Tabelog, Pocket Concierge, Hot Pepper, and Resy: watch for open seats, cancellations, and availability, and get a Discord alert the moment a reservation appears.
   <br>
-  Multiple shops, date and time windows, party size, burst polling, dedupe, and optional HTTP checkout for TableCheck, Pocket Concierge, and Resy.
+  Any mix of platforms in one process, date and time windows, party-size ranges, filters, burst polling, dedupe, and optional HTTP checkout on TableCheck, Pocket Concierge, and Resy.
 </p>
 
 <p align="center">
@@ -18,15 +18,15 @@
 </p>
 
 <p align="center">
-  <img width="100%" src="assets/social.png" alt="SeatGoblin — TableCheck availability, watched">
+  <img width="100%" src="assets/social.png" alt="SeatGoblin — restaurant availability, watched">
 </p>
 
 ## What it does
 
-SeatGoblin is a **TableCheck monitor, bot, and sniper** that watches four other platforms too. A monitor tells you when something opens, a bot acts on it, a sniper acts within seconds of a release — the same process does all three, on any mix of platforms, and works as a plain watcher if you leave checkout off.
+SeatGoblin watches five booking platforms and posts a Discord alert the moment a seat opens. A monitor tells you when something opens, a bot acts on it, a sniper acts within seconds of a release — the same process does all three, on any mix of platforms, and works as a plain watcher if you leave checkout off.
 
 - **Watches many shops and platforms from one process.** TableCheck, Tabelog, Pocket Concierge, Hot Pepper, or Resy per entry, each with its own party size, timezone, and date targets.
-- **Filters by date, time window, and party size.** Targets take an optional `after` / `before` in local time.
+- **Filters what reaches you.** Date windows with `after` / `before`, several party sizes at once, meal service, price ceiling, waitlist off, and a minimum-notice cutoff.
 - **Burst-polls the release window.** Every 120 s by default, every 60 s from 08:55 to 09:15, with jitter, exponential backoff (max 15 min), and `Retry-After` support on 429s.
 - **Notifies once per slot.** Discord embeds with a booking link; `state.json` stops restarts from re-pinging.
 - **Runs on a schedule.** Sleeps outside `poll.from`–`poll.to`, exits at `stopAt`, and a pid file blocks a second run against the same config.
