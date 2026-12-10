@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { epochAt, localParts, fmtClock, addDays } from "../src/time.mjs";
+import { epochAt, epochCandidates, localParts, fmtClock, addDays } from "../src/time.mjs";
 
 for (const tz of ["Asia/Tokyo", "Pacific/Kiritimati", "America/Los_Angeles", "Europe/London"]) {
   test(`epochAt round-trips 08:00 in ${tz}`, () => {
@@ -18,6 +18,15 @@ test("addDays + epochAt survives a DST fall-back", () => {
   const p = localParts(ms, "America/New_York");
   assert.equal(p.date, "2026-11-01");
   assert.equal(p.hour, 8);
+});
+
+test("epochCandidates retains both fold instants and rejects a spring gap", () => {
+  assert.deepEqual(epochCandidates("2026-11-01", "01:30", "America/New_York"), [
+    Date.parse("2026-11-01T05:30:00.000Z"),
+    Date.parse("2026-11-01T06:30:00.000Z"),
+  ]);
+  assert.deepEqual(epochCandidates("2026-03-08", "02:30", "America/New_York"), []);
+  assert.deepEqual(epochCandidates("2026-03-08", "03:30", "America/New_York"), [Date.parse("2026-03-08T07:30:00.000Z")]);
 });
 
 test("fmtClock formats seconds after midnight", () => {

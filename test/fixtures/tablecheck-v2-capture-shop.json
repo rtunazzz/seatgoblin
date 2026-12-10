@@ -1,0 +1,10 @@
+{
+  "shops": [
+    {
+      "_id": "6841078bf5708312021a19fa",
+      "slug": "shinatora-tokyo",
+      "booking_page_mode": "v2",
+      "time_zone": "Asia/Tokyo"
+    }
+  ]
+}

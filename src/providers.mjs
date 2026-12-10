@@ -38,26 +38,28 @@ export const FEATURES = {
 };
 
 const TABLE_CHECK_URL = /^https?:\/\/(?:www\.)?tablecheck\.com\/(?:([a-z]{2}(?:-[a-z]{2})?)\/)?shops\/([a-z0-9][a-z0-9-]*)(?:[/?#]|$)/i;
+const TABLE_CHECK_HUB_URL = /^https?:\/\/(?:www\.)?tablecheck\.com\/(?:([a-z]{2}(?:-[a-z]{2})?)\/)?([a-z0-9][a-z0-9-]*)\/reserve\/landing\/?(?:[?#].*)?$/i;
 
 export const PROVIDERS = {
   tablecheck: {
     parseShop(raw) {
       if (!raw.shop || typeof raw.shop !== "string") throw new Error("shop is required (the TableCheck slug or shop URL)");
-      const fromUrl = TABLE_CHECK_URL.exec(raw.shop.trim());
-      if (fromUrl) return { shop: fromUrl[2], locale: fromUrl[1] };
-      if (!/^[a-z0-9][a-z0-9-]*$/i.test(raw.shop)) {
+      const fromUrl = TABLE_CHECK_URL.exec(raw.shop.trim()) || TABLE_CHECK_HUB_URL.exec(raw.shop.trim());
+      if (fromUrl) return { shop: fromUrl[2].toLowerCase(), locale: fromUrl[1]?.toLowerCase() };
+      if (!/^[a-z0-9][a-z0-9-]*$/i.test(raw.shop.trim())) {
         throw new Error(`shop "${raw.shop}" is not a TableCheck slug or tablecheck.com shop URL`);
       }
-      return { shop: raw.shop };
+      return { shop: raw.shop.trim().toLowerCase() };
     },
-    shopUrl: (shop) => tablecheck.shopUrl(shop.shop, shop.locale),
-    async availability(shop, target) {
+    shopUrl: (shop) => shop.v2Url || tablecheck.shopUrl(shop.shop, shop.locale),
+    async availability(shop, target, { hubContext = tablecheck.createTableCheckContext() } = {}) {
       const result = await tablecheck.fetchTimetable({
         shop: shop.shop,
         locale: shop.locale,
         date: target.date,
         partySize: shop.partySize,
       });
+      if (result.status === "disabled") return tablecheck.fetchHubAvailability(shop, target, { context: hubContext });
       if (result.status !== "ok") return { status: result.status, slots: [] };
       return { status: "ok", slots: tablecheck.openSlots(result.slots, target.date) };
     },

@@ -76,7 +76,7 @@ The browser sends `X-Requested-With` and a `Referer` to the reserve page; matchi
 
 ## Shops this does not cover
 
-`available/timetable` is the common storefront. Some shops run a newer availability API and answer this endpoint with `disabled` or unexpected JSON. SeatGoblin fails clearly instead of guessing; an adapter in `src/tablecheck.mjs` is the fix. See the [limitations](https://github.com/rtunazzz/seatgoblin#limitations).
+`available/timetable` is the common legacy storefront. SeatGoblin also supports shops positively identified as v2 through public metadata; that fallback's request and coverage rules are documented with the [TableCheck provider](../providers/tablecheck/). Other unexpected responses still fail clearly instead of guessing.
 
 ---
 

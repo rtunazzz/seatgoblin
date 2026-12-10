@@ -1,0 +1,23 @@
+{
+  "availability_calendar": {
+    "type": "success",
+    "time_zone": "Asia/Tokyo",
+    "closed_dates": [],
+    "data": {
+      "2026-12-12": {
+        "2026-12-12T07:00:00.000Z": { "tc_points_rate": null, "is_variable_rate": false, "fixed_amount": null, "is_available": false },
+        "2026-12-12T07:30:00.000Z": { "tc_points_rate": null, "is_variable_rate": false, "fixed_amount": null, "is_available": false },
+        "2026-12-12T08:00:00.000Z": { "tc_points_rate": null, "is_variable_rate": false, "fixed_amount": null, "is_available": false },
+        "2026-12-12T08:30:00.000Z": { "tc_points_rate": null, "is_variable_rate": false, "fixed_amount": null, "is_available": false },
+        "2026-12-12T09:00:00.000Z": { "tc_points_rate": null, "is_variable_rate": false, "fixed_amount": null, "is_available": false }
+      }
+    },
+    "alternate_timeslots": {
+      "2026-12-12": [
+        "2026-12-12T06:15:00.000Z",
+        "2026-12-12T06:30:00.000Z",
+        "2026-12-12T06:45:00.000Z"
+      ]
+    }
+  }
+}

@@ -198,6 +198,25 @@ test("provider is inferred from a TableCheck shop URL, with its locale", () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("the exact v2 landing URL and mixed-case slugs normalize consistently", () => {
+  const { file, dir } = writeConfig({
+    shops: [{ shop: "https://www.tablecheck.com/EN/ShinATORA-Tokyo/reserve/landing", targets: [target] }],
+  });
+  const cfg = loadConfig(file);
+  assert.equal(cfg.shops[0].provider, "tablecheck");
+  assert.equal(cfg.shops[0].shop, "shinatora-tokyo");
+  assert.equal(cfg.shops[0].locale, "en");
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  const bare = writeConfig({ shop: " Ginza-X ", targets: [target] });
+  assert.equal(loadConfig(bare.file).shops[0].shop, "ginza-x");
+  fs.rmSync(bare.dir, { recursive: true, force: true });
+
+  const duplicate = writeConfig({ shops: [{ shop: "One", targets: [target] }, { shop: "one", targets: [target] }] });
+  assert.throws(() => loadConfig(duplicate.file), /duplicate shop/);
+  fs.rmSync(duplicate.dir, { recursive: true, force: true });
+});
+
 test("provider is inferred per shop from pasted URLs", () => {
   const { file, dir } = writeConfig({
     poll: { seconds: 120 },

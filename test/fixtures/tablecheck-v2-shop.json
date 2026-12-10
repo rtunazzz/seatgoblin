@@ -1,0 +1,10 @@
+{
+  "shops": [
+    {
+      "_id": "000000000000000000000001",
+      "slug": "fixture-hub",
+      "booking_page_mode": "v2",
+      "time_zone": "Asia/Tokyo"
+    }
+  ]
+}

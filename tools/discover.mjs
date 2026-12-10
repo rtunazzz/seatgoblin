@@ -4,7 +4,7 @@
 import path from "node:path";
 import fs from "node:fs";
 import { loadConfig } from "../src/config.mjs";
-import { shopUrl, timetableUrl, openSlots, USER_AGENT } from "../src/tablecheck.mjs";
+import { shopUrl, timetableUrl, openSlots, fetchHubAvailability, USER_AGENT } from "../src/tablecheck.mjs";
 import { parseMenuItems, parseQuestions } from "../src/checkout.mjs";
 import { fmtClock } from "../src/time.mjs";
 
@@ -84,12 +84,42 @@ const report = {
 };
 
 let slots = [];
+let hubSlots = [];
+let legacyDisabled = false;
 try {
   const body = JSON.parse(timetable.text);
   slots = openSlots(body.data?.slots || {}, date);
   report.timetable.queriedDate = body.queried_date || null;
+  legacyDisabled = timetable.status >= 200 && timetable.status < 300 && body?.status === "disabled";
 } catch {
   // The caller sees the raw body and content type.
+}
+if (legacyDisabled) {
+  const target = shop.targets.find((t) => t.date === date) || { date };
+  try {
+    const hub = await fetchHubAvailability({ ...shop, partySize }, target);
+    report.hub = {
+      inspected: true,
+      detected: hub.source === "v2",
+      status: hub.status,
+      coverage: hub.coverage || null,
+      coverageDetail: hub.coverageDetail || null,
+      diagnostics: hub.diagnostics || [],
+      reservationUrl: hub.url || null,
+      slots: hub.slots,
+    };
+    hubSlots = hub.slots;
+  } catch (err) {
+    report.hub = {
+      inspected: true,
+      detected: err.hubDetected === true,
+      status: "error",
+      error: { message: err.message, retryAfterMs: err.retryAfterMs || null },
+      evidence: err.evidence || null,
+      reservationUrl: null,
+      slots: [],
+    };
+  }
 }
 
 let courses = [];
@@ -105,6 +135,14 @@ console.log(`reserve   HTTP ${reserve.status}  common form: ${report.reserve.com
 console.log(`timetable HTTP ${timetable.status} ${timetable.contentType}  slots: ${slots.length}`);
 for (const slot of slots.slice(0, 8)) console.log(`  ${fmtClock(slot.seconds)}  epoch ${slot.epoch}`);
 if (slots.length > 8) console.log(`  ... ${slots.length - 8} more`);
+if (report.hub) {
+  console.log(`v2 hub     ${report.hub.status === "error" ? `error: ${report.hub.error.message}` : report.hub.detected ? `detected, normalized slots: ${hubSlots.length}` : "not detected"}`);
+  if (report.hub.error?.retryAfterMs) console.log(`  retry after ${report.hub.error.retryAfterMs}ms`);
+  if (report.hub.coverage) console.log(`  coverage ${report.hub.coverage}: ${report.hub.coverageDetail || report.hub.diagnostics.join("; ")}`);
+  if (report.hub.reservationUrl) console.log(`  reserve ${report.hub.reservationUrl}`);
+  for (const slot of hubSlots.slice(0, 8)) console.log(`  ${fmtClock(slot.seconds)}  epoch ${slot.epoch}`);
+  if (hubSlots.length > 8) console.log(`  ... ${hubSlots.length - 8} more`);
+}
 console.log(`courses   ${courses.length}`);
 for (const course of courses) {
   const first = course.online_time_steps?.[0];

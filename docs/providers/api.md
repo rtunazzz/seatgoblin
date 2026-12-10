@@ -11,7 +11,7 @@ Every provider below is plain HTTP. This page is the reference for what each one
 
 ## TableCheck
 
-**Availability — anonymous.**
+**Availability — anonymous, legacy first.**
 
 ```
 GET /<locale>/shops/<slug>/available/timetable
@@ -19,9 +19,19 @@ GET /<locale>/shops/<slug>/available/timetable
     &reservation[num_people_adult]=N
 ```
 
-`data.slots[date][epoch] = { available, seconds, meal }`. `available: true` is bookable; `rr_available` is a request, not a seat. `num_people_adult` is required — without it the endpoint answers `{"status":"disabled"}`. Some storefronts return a rolling 7-day window, so dates are requested one at a time. `availability_v5` shops need an adapter.
+`data.slots[date][epoch] = { available, seconds, meal }`. `available: true` is bookable; `rr_available` is a request, not a seat. `num_people_adult` is required — without it the endpoint answers `{"status":"disabled"}`. Some storefronts return a rolling 7-day window, so dates are requested one at a time.
 
-**Checkout — anonymous, then held by session cookies.**
+Only that `disabled` answer triggers verified v2 detection:
+
+```
+GET  https://production.tablecheck.com/v2/shops/<slug>?locale=<locale>
+POST https://production.tablecheck.com/v2/hub/availability_calendar_v2
+     {"shop_id":"<stable _id>","locale":"<locale>","start_at":"<UTC>","num_people":N}
+```
+
+Metadata must explicitly say `booking_page_mode: "v2"`; `both` is unsupported. Normal positives are `availability_calendar.data[localDate][utcTimestamp].is_available === true`; validated `alternate_timeslots` are also positive evidence. Normal and alternate off-grid timestamps are retained and deduplicated. A response has nine half-hour normal slots around its anchor and fragments for many dates, which are reused only within one sequential, cycle-local queue. Six anchors are used for an ordinary unbounded day, but neither that scan nor alternates prove exhaustive coverage: every hub result is explicitly partial. A continued target-date omission is partial coverage, not empty or unreleased. Malformed and unsuccessful responses are errors. Hub slots are monitoring-only and have no meal or course/menu filtering.
+
+**Legacy checkout — anonymous, then held by session cookies.**
 
 ```
 GET  /<locale>/shops/<slug>/reserve          → form, courses, questions
