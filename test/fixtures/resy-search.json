@@ -1,0 +1,49 @@
+{
+  "search": {
+    "hits": [
+      {
+        "id": { "resy": 101 },
+        "url_slug": "demo",
+        "name": "Demo",
+        "price_range": 3,
+        "cuisine": ["Japanese", "Sushi"],
+        "location": {
+          "url_slug": "new-york-ny",
+          "time_zone": "America/New_York",
+          "locality": "New York",
+          "region": "NY",
+          "country": "US",
+          "neighborhood": "SoHo"
+        }
+      },
+      {
+        "id": { "resy": 102 },
+        "url_slug": "demo-two",
+        "name": "Demo Two",
+        "location": {
+          "url_slug": "new-york-ny",
+          "time_zone": "America/New_York",
+          "locality": "New York"
+        }
+      },
+      {
+        "id": { "resy": 201 },
+        "url_slug": "ambiguous",
+        "name": "Duplicate A",
+        "location": { "time_zone": "America/New_York" }
+      },
+      {
+        "id": { "resy": 202 },
+        "url_slug": "ambiguous",
+        "name": "Duplicate B",
+        "location": { "time_zone": "America/New_York" }
+      },
+      {
+        "id": { "resy": 103 },
+        "url_slug": "demonstration",
+        "name": "Demonstration",
+        "location": { "time_zone": "America/New_York" }
+      }
+    ]
+  }
+}
