@@ -8,6 +8,7 @@ const ORIGIN = "https://tabelog.com";
 // The bare Japanese path serves the date list but refuses find_vacancy to
 // anonymous clients; the locale-prefixed paths serve both for the same rst_id.
 const API = `${ORIGIN}/en/booking/calendar`;
+const JA_API = `${ORIGIN}/booking/calendar`;
 const SHOP_PATH = /^\/(?:(?:en|cn|tw|kr|th)\/)?([a-z]+)\/A\d{4}\/A\d{6}\/(\d{4,9})\/?$/;
 const JSON_ACCEPT = "application/json, text/javascript, */*; q=0.01";
 const HTML_ACCEPT = "text/html, application/xhtml+xml; q=0.9, */*; q=0.5";
@@ -168,7 +169,7 @@ async function warm(shop) {
   if (!res.ok) throw new Error(`HTTP ${res.status} while opening the restaurant page`);
 }
 
-async function withWarmup(shop, run) {
+async function withWarmup(shop, run, { dropOnBlock = true } = {}) {
   try {
     return await run();
   } catch (err) {
@@ -177,12 +178,22 @@ async function withWarmup(shop, run) {
     try {
       return await run();
     } catch (again) {
-      if (!again.blocked || !savedCookies(shop.dir)) throw again;
+      if (!dropOnBlock || !again.blocked || !savedCookies(shop.dir)) throw again;
       rejected.add(shop.dir);
       await warm(shop);
       return run();
     }
   }
+}
+
+/** The union of two date maps; a date is bookable when either path says so. */
+export function mergeCalendars(primary, secondary) {
+  const days = new Map(primary);
+  for (const [date, status] of secondary) {
+    const current = days.get(date);
+    if (current === undefined || (!BOOKABLE.has(current) && BOOKABLE.has(status))) days.set(date, status);
+  }
+  return days;
 }
 
 export function mapCalendar(list) {
@@ -200,17 +211,28 @@ function calendar(shop) {
   prepare(shop);
   const cached = calendars.get(shop.rstId);
   if (cached?.promise) return cached.promise;
-  if (cached && Date.now() - cached.at < CALENDAR_TTL_MS) return Promise.resolve(cached.days);
+  if (cached && Date.now() - cached.at < CALENDAR_TTL_MS) return Promise.resolve({ days: cached.days, jaDays: cached.jaDays });
 
   const promise = withWarmup(shop, async () => {
-    const body = await getJson(`${API}/initial_vacancy?rst_id=${shop.rstId}`, shop.url);
-    const list = body?.date_with_status?.dateList ?? body?.list;
-    if (!Array.isArray(list)) throw new Error("unexpected calendar payload");
-    return mapCalendar(list);
+    // The English calendar can mark a date unbookable while the Japanese one
+    // still lists seats, so read both and take the union. The vacancy call
+    // stays on the English path, which serves times anonymously.
+    const paths = [API, JA_API].map(async (base) => {
+      const body = await getJson(`${base}/initial_vacancy?rst_id=${shop.rstId}`, shop.url);
+      const list = body?.date_with_status?.dateList ?? body?.list;
+      if (!Array.isArray(list)) throw new Error("unexpected calendar payload");
+      return mapCalendar(list);
+    });
+    const [en, ja] = await Promise.allSettled(paths);
+    if (en.status === "rejected" && ja.status === "rejected") throw en.reason;
+    const enDays = en.status === "fulfilled" ? en.value : null;
+    const jaDays = ja.status === "fulfilled" ? ja.value : null;
+    const days = enDays && jaDays ? mergeCalendars(enDays, jaDays) : enDays || jaDays;
+    return { days, jaDays };
   }).then(
-    (days) => {
-      calendars.set(shop.rstId, { at: Date.now(), days });
-      return days;
+    (result) => {
+      calendars.set(shop.rstId, { at: Date.now(), ...result });
+      return result;
     },
     (err) => {
       calendars.delete(shop.rstId);
@@ -242,14 +264,13 @@ export function vacancySlots(body, date, partySize, timezone) {
     .sort((a, b) => a.epoch - b.epoch);
 }
 
-async function vacancy(shop, date, partySize) {
+async function vacancy(shop, date, partySize, { base = API, dropOnBlock = true } = {}) {
   prepare(shop);
   const svd = date.replaceAll("-", "");
-  const body = await withWarmup(shop, () =>
-    getJson(
-      `${API}/find_vacancy?rst_id=${shop.rstId}&svd=${svd}&svps=${partySize}`,
-      shop.url,
-    ),
+  const body = await withWarmup(
+    shop,
+    () => getJson(`${base}/find_vacancy?rst_id=${shop.rstId}&svd=${svd}&svps=${partySize}`, shop.url),
+    { dropOnBlock },
   );
   return vacancySlots(body, date, partySize, shop.timezone);
 }
@@ -260,7 +281,20 @@ async function vacancy(shop, date, partySize) {
  * online — never "sold out".
  */
 export async function availability(shop, target) {
-  const days = await calendar(shop);
+  const { days, jaDays } = await calendar(shop);
   if (!BOOKABLE.has(days.get(target.date))) return { status: "disabled", slots: [] };
-  return { status: "ok", slots: await vacancy(shop, target.date, shop.partySize) };
+
+  const slots = await vacancy(shop, target.date, shop.partySize);
+  if (slots.length || !savedCookies(shop.dir) || !BOOKABLE.has(jaDays?.get(target.date))) {
+    return { status: "ok", slots };
+  }
+
+  // The English path can list no times for a date the Japanese calendar keeps
+  // open. With a session, ask the Japanese path once before calling it empty.
+  try {
+    const more = await vacancy(shop, target.date, shop.partySize, { base: JA_API, dropOnBlock: false });
+    return { status: "ok", slots: more.length ? more : slots };
+  } catch {
+    return { status: "ok", slots };
+  }
 }

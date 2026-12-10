@@ -43,7 +43,7 @@ GET /en/booking/calendar/initial_vacancy?rst_id=<id>                    → ever
 GET /en/booking/calendar/find_vacancy?rst_id=<id>&svd=YYYYMMDD&svps=N   → open times
 ```
 
-Statuses `0`/`3`/`4` mean nothing is bookable online and are reported as no slots, never as "sold out". The client warms a session from the restaurant page, re-warms on `403`, and spaces requests 1.5 s apart.
+The date list is also served on the bare Japanese path (`/booking/calendar/initial_vacancy`), and the two lists are not identical; the client merges them. Statuses `0`/`3`/`4` mean nothing is bookable online and are reported as no slots, never as "sold out". The client warms a session from the restaurant page, re-warms on `403`, spaces requests 1.5 s apart, and attaches a saved cookie when one exists.
 
 **Booking — email code, no password.** The chain is documented in [Auto-checkout notes](../auto-checkout/) because the last step is unverified.
 

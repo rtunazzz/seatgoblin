@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseShopUrl, mapCalendar, vacancySlots, mergeCookies, availability } from "../src/tabelog.mjs";
+import { parseShopUrl, mapCalendar, mergeCalendars, vacancySlots, mergeCookies, availability } from "../src/tabelog.mjs";
 
 test("parseShopUrl accepts every locale and normalizes to the English page", () => {
   const expected = {
@@ -115,7 +115,7 @@ test("a saved session rides along on the availability requests", async () => {
     );
     assert.equal(slots.status, "ok");
     assert.equal(slots.slots.length, 1);
-    assert.equal(seen.length, 2);
+    assert.equal(seen.length, 3);
     for (const request of seen) assert.match(request.cookie, /SID=abc123/);
   } finally {
     globalThis.fetch = real;
@@ -151,6 +151,56 @@ test("a rejected session is dropped instead of blocking the watch", async () => 
     assert.equal(slots.status, "ok");
     assert.equal(slots.slots.length, 1);
     assert.ok(seen.some((r) => !r.cookie), "should retry without the rejected cookies");
+  } finally {
+    globalThis.fetch = real;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mergeCalendars takes a date as bookable when either path says so", () => {
+  const en = new Map([["a", 2], ["b", 0], ["c", 3], ["d", 0]]);
+  const ja = new Map([["a", 1], ["b", 2], ["c", 2], ["e", 0]]);
+  assert.deepEqual([...mergeCalendars(en, ja)], [["a", 2], ["b", 2], ["c", 2], ["d", 0], ["e", 0]]);
+  assert.deepEqual([...mergeCalendars(new Map([["x", 4]]), new Map([["x", 0]]))], [["x", 4]]);
+});
+
+test("a session lets the Japanese vacancy call fill a date the English path left empty", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sg-tabelog-"));
+  fs.writeFileSync(path.join(dir, "tabelog.session.json"), JSON.stringify({ cookies: { SID: "live" } }));
+
+  const seen = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    seen.push(u);
+    const ja = !u.includes("/en/booking/");
+    if (u.includes("initial_vacancy")) {
+      return new Response(
+        JSON.stringify({ date_with_status: { dateList: [{ year: 2026, month: 12, day: 30, available: 1 }] } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    const selection = ja
+      ? { 0: { time: "18:00", url: "/booking/form_course/new?member=1&rcd=1&visit_date=20261230&visit_time=1800" } }
+      : {};
+    return new Response(JSON.stringify({ members: 1, selection }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    const result = await availability(
+      { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/3/", rstId: "ja-fallback-test", partySize: 1 },
+      { date: "2026-12-30" },
+    );
+    assert.equal(result.status, "ok");
+    assert.equal(result.slots.length, 1);
+    assert.equal(result.slots[0].seconds, 18 * 3600);
+    assert.ok(seen.some((u) => !u.includes("/en/") && u.includes("find_vacancy")));
   } finally {
     globalThis.fetch = real;
     fs.rmSync(dir, { recursive: true, force: true });

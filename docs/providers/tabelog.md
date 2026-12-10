@@ -25,7 +25,11 @@ GET /en/booking/calendar/initial_vacancy?rst_id=<id>                     # every
 GET /en/booking/calendar/find_vacancy?rst_id=<id>&svd=YYYYMMDD&svps=N    # open times
 ```
 
-The first call marks each date bookable or not; the second returns the times for one date and party size. Both are requested under `/en/`. The bare Japanese path serves the date list but answers 403 to the vacancy call without a signed-in session, and the restaurant id is the same under every locale. Statuses `0`, `3`, and `4` mean nothing is bookable online — closed, phone-only, or not offered — and SeatGoblin reports those as no slots, never as "sold out".
+The first call marks each date bookable or not; the second returns the times for one date and party size. The vacancy call is requested under `/en/`, which is what anonymous clients are served.
+
+The date lists differ between locales. On one shop, 2 of 81 dates were bookable on the Japanese path while the English path reported none; four other shops matched exactly. SeatGoblin reads both date lists and treats a date as worth checking when either one has seats, then asks for times on the English path.
+
+Statuses `0`, `3`, and `4` mean nothing is bookable online — closed, phone-only, or not offered — and SeatGoblin reports those as no slots, never as "sold out".
 
 The window is the thing to understand: Tabelog publishes dates about 82 days ahead, so a date that looks empty may simply not exist yet. It opens at a fixed time per restaurant, and a released table can be taken within seconds by someone refreshing the page.
 
@@ -43,7 +47,9 @@ The alert links straight to the booking page for that date and time, with a note
 
 ## Sessions
 
-Watching needs no account. Tabelog serves availability anonymously on `/en/`, and the date lists behind the English and Japanese paths matched on every shop compared — so a login does not decide which seats exist. The bare Japanese path answers the vacancy call with Cloudflare's "access concentrated" page, not a login prompt; the restriction is anti-bot throttling, not membership.
+Watching needs no account. Tabelog serves the date lists anonymously on both paths and the vacancy list on `/en/`. The lists are not identical — the English one can be the stricter of the two on individual dates — so SeatGoblin merges them before deciding which dates to check.
+
+The bare Japanese path answers the vacancy call with Cloudflare's "access concentrated" page, not a login prompt; the restriction is anti-bot throttling, not membership.
 
 A saved session is optional and rides along when present:
 
@@ -51,7 +57,9 @@ A saved session is optional and rides along when present:
 node tools/login.mjs --provider tabelog --cookies "name=value; name2=value2"
 ```
 
-The watcher sends those cookies on its requests and drops them for the rest of the run if Tabelog rejects them, so a stale session cannot hide seats that anonymous access shows. Use a throwaway account: polling with a real account ties the traffic to it. Booking still needs a signed-in browser session and stays manual.
+The watcher sends those cookies on its requests and drops them for the rest of the run if Tabelog rejects them, so a stale session cannot hide seats that anonymous access shows. When the English vacancy call returns no times for a date the Japanese calendar keeps open, a saved session also triggers one Japanese vacancy call. Whether that call succeeds with a session is untested — we have no Tabelog account — so treat it as a bonus, not a guarantee.
+
+Use a throwaway account: polling with a real account ties the traffic to it. Booking still needs a signed-in browser session and stays manual.
 
 ## Status
 
