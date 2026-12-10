@@ -38,9 +38,9 @@ Open `config.json`. The minimum is a shop and a date:
 }
 ```
 
-Paste the URL of the restaurant page you keep refreshing. SeatGoblin works out the platform from the domain — TableCheck, Tabelog, Pocket Concierge, Hot Pepper, Resy — so `provider` is optional.
+Paste the URL of the restaurant page you keep refreshing. SeatGoblin works out the platform from the domain, so `provider` is optional.
 
-Three things worth setting while you are here:
+Worth setting while you are here:
 
 - **`partySize`** — a single number, `[1, 2]` if you would take either, or `{"min": 1, "max": 3}`. Each size is checked separately, and a table that fits both becomes one alert.
 - **`after` / `before`** — the window you can actually make. A slot at 17:30 is noise if you finish work at 18:30.

@@ -8,13 +8,13 @@ permalink: /blog/when-booked-out-tables-reappear/
 
 A restaurant that has been "fully booked" for a month is rarely full. It is a queue of release dates and cancellations, and once you know when those happen, the calendar stops looking random.
 
-Here is what actually governs when a table comes back, and how it differs across TableCheck, Tabelog, Pocket Concierge, Hot Pepper, and Resy.
+A table comes back on a schedule, and the schedule differs across TableCheck, Tabelog, Pocket Concierge, Hot Pepper, and Resy.
 
-## Tables are released on a clock, not when they are cooked
+## Tables are released on a clock
 
-Most restaurants open their calendar a fixed number of days ahead, at a fixed time of day. TableCheck shops commonly run a rolling window; Tabelog publishes roughly 82 days; Hot Pepper around two months. When the date you want enters that window, the entire day's tables appear at once — and the good ones go in seconds.
+Most restaurants open their calendar a fixed number of days ahead, at a fixed time of day. TableCheck shops commonly run a rolling window; Tabelog publishes roughly 82 days; Hot Pepper around two months. When the date you want enters that window, the entire day's tables appear at once.
 
-That is the first thing to know: **a date that looks empty may not exist yet.** Before you conclude a restaurant is sold out, check whether its calendar has reached that date at all.
+**A date that looks empty may not exist yet.** Before you conclude a restaurant is sold out, check whether its calendar has reached that date at all.
 
 ## The second wave: cancellations before the fee
 
@@ -24,7 +24,7 @@ Nearly every restaurant with a deposit has a cancellation schedule, usually some
 - 50% from 7 days
 - 100% from 1 day, or on the day
 
-Those deadlines do not only protect the restaurant — they shape guest behaviour. People who are going to cancel tend to do it *just before* the first fee applies. So the cluster of free tables appears around that deadline, not the night before the reservation.
+Those deadlines also shape guest behaviour. People who are going to cancel tend to do it *just before* the first fee applies, so free tables cluster around that deadline rather than the night before the reservation.
 
 If the policy says free until 7 days out, watch the 7-day mark. If it says 3 business days, watch midweek three days before. The policy text is on the booking page, and SeatGoblin prints it in the confirmation alert so you can plan around it.
 
@@ -32,7 +32,7 @@ If the policy says free until 7 days out, watch the 7-day mark. If it says 3 bus
 
 When someone starts a checkout, the platform usually reserves the table for a few minutes. TableCheck holds for about five. During that window the slot is invisible to everyone else; if the payment fails or is abandoned, it returns.
 
-This is why a table can appear in one check and be gone in the next without anyone having booked it — and why a watcher that polls every couple of minutes is worth more than manual refreshing.
+A table can appear in one check and be gone in the next without anyone having booked it, which is what makes a watcher that polls every couple of minutes worth more than manual refreshing.
 
 ## Secret seats
 
@@ -50,7 +50,7 @@ Several platforms separate "instant confirmation" from "waitlist" or "request". 
 - **[Hot Pepper](/providers/hotpepper/)** — per course and per arrival time; a fully booked shop can still have seats on another course.
 - **[Resy](/providers/resy/)** — live cancellations; in Tokyo it is TableCheck inventory, so watch it on TableCheck instead.
 
-## What to do with this
+## When to watch
 
 Set your watch window around the release time and the fee deadline, not around the date itself. Then leave it running — the alert is the cheap part, and the table is what you were after.
 
