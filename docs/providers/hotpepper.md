@@ -1,7 +1,7 @@
 ---
 layout: default
-title: "Hot Pepper Monitor: Gourmet Seat Availability Alerts"
-description: "A Hot Pepper Gourmet monitor that checks course seats per date, time, and party size and sends Discord alerts — course ids, arrival times, cancellation cutoffs, and why booking stays manual."
+title: "Hot Pepper Monitor & Bot: Gourmet Seat Availability"
+description: "A Hot Pepper Gourmet monitor and bot that checks course seats per date, time, and party size, then sends Discord alerts — course ids, arrival times, cancellation cutoffs, and why booking stays manual."
 permalink: /providers/hotpepper/
 faq:
   - q: "Can SeatGoblin book on Hot Pepper automatically?"
