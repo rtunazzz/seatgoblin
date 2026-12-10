@@ -57,7 +57,7 @@ A saved session is optional and rides along when present:
 node tools/login.mjs --provider tabelog --cookies "name=value; name2=value2"
 ```
 
-The watcher sends those cookies on its requests and drops them for the rest of the run if Tabelog rejects them, so a stale session cannot hide seats that anonymous access shows. When the English vacancy call returns no times for a date the Japanese calendar keeps open, a saved session also triggers one Japanese vacancy call. A signed-in session was tested and did not change the outcome: the request still returned Cloudflare's throttle page, with the same text and length as the anonymous response. The throttle is applied at the edge, before Tabelog checks the login, so treat the extra call as a bonus that is caught when it fails.
+The watcher sends those cookies on its requests and drops them for the rest of the run if Tabelog rejects them, so a stale session cannot hide seats that anonymous access shows. When the English vacancy call returns no times for a date the Japanese calendar keeps open, a saved session also triggers one Japanese vacancy call. The block on that path is per IP, not per account: from a datacenter address it answered Cloudflare's throttle page on every attempt, while ten random Japanese residential addresses passed six times anonymously and five times with the saved cookies. When it did answer, the times matched the English vacancy call exactly — 11 of 11 on one date, and both empty on another date where the two calendars disagreed. So a session is not what exposes the Japanese list; the extra call is a bonus that is caught when it fails.
 
 Use a throwaway account: polling with a real account ties the traffic to it. Booking still needs a signed-in browser session and stays manual.
 
