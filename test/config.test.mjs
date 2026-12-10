@@ -108,6 +108,18 @@ test("tabelog shops require a poll interval of at least 120s", () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("a Tabelog shop sets the floor the schedule keeps under every interval", () => {
+  const plain = writeConfig({ shops: [{ shop: "one", targets: [target] }] });
+  assert.equal(loadConfig(plain.file).poll.floor, 0);
+  fs.rmSync(plain.dir, { recursive: true, force: true });
+
+  const mixed = writeConfig({
+    shops: [{ shop: "one", targets: [target] }, { provider: "tabelog", shop: tabelogUrl, targets: [target] }],
+  });
+  assert.equal(loadConfig(mixed.file).poll.floor, 120);
+  fs.rmSync(mixed.dir, { recursive: true, force: true });
+});
+
 test("tabelog shops reject a malformed restaurant URL", () => {
   const { file, dir } = writeConfig({
     shops: [{ provider: "tabelog", shop: "https://tabelog.com/en/tokyo/", targets: [target] }],

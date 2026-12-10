@@ -1,0 +1,1215 @@
+// The real watcher against a local webhook and timetable. Checkout is a stub
+// child, so every booking path here runs without a provider or a card.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { slotKey } from "../src/gate.mjs";
+import { COLORS } from "../src/notify.mjs";
+import { epochAt, humanDate, localParts, parseClock } from "../src/time.mjs";
+
+const WATCH = fileURLToPath(new URL("../src/watch.mjs", import.meta.url));
+const SERVICE = fileURLToPath(new URL("../deploy/seatgoblin.service", import.meta.url));
+// Preloaded into the watcher and into the checkout it spawns. Every request
+// goes to the hub below, and book.mjs is replaced by a stub that counts its
+// runs, reports its pid and exits as the test asks: no provider is called, no
+// hold is created.
+const PRELOAD = `data:text/javascript,${encodeURIComponent(String.raw`
+import fs from "node:fs";
+
+const origin = process.env.FAKE_ORIGIN;
+if (!origin) throw new Error("FAKE_ORIGIN is not set; refusing to reach a live provider");
+
+const realFetch = globalThis.fetch;
+globalThis.fetch = (url, options) => realFetch(String(url).replace(/^https?:\/\/[^/]+/, origin), options);
+
+// FAKE_NOW pins the clock where a test needs a specific wall-clock time.
+if (process.env.FAKE_NOW) {
+  const fixed = Number(process.env.FAKE_NOW);
+  const RealDate = Date;
+  globalThis.Date = class extends RealDate {
+    constructor(...args) {
+      super(...(args.length ? args : [fixed]));
+    }
+    static now() {
+      return fixed;
+    }
+  };
+}
+
+if (process.argv[1]?.endsWith("/book.mjs")) {
+  fs.appendFileSync(process.env.FAKE_CHECKOUT_LOG, "checkout\n");
+  fs.writeFileSync(process.env.FAKE_CHECKOUT_PID, String(process.pid));
+  const exit = process.env.FAKE_CHECKOUT_EXIT;
+  if (exit === "hang" || exit === "ignore") {
+    // A hanging checkout blocks here, so the real book.mjs never starts.
+    if (exit === "ignore") process.on("SIGTERM", () => {});
+    await new Promise((resolve) => setInterval(resolve, 2 ** 31 - 1));
+  }
+  process.exit(Number(exit));
+}
+`)}`;
+
+const SHOP = "fake-shop";
+const LINK = `https://www.tablecheck.com/en/shops/${SHOP}/reserve`;
+const date = localParts(Date.now() + 86_400_000, "Asia/Tokyo").date;
+const day = humanDate(date, "Asia/Tokyo");
+const key = (party, time) => slotKey(SHOP, date, parseClock(time), null, party);
+
+// `zones` maps a shop slug to the timezone its timetable is answered in.
+async function startHub(times = ["19:00"], zones = {}) {
+  const posts = [];
+  // `reply` is switched by a test: an error status, or `null` to leave the
+  // request hanging so the watcher is stuck inside a delivery.
+  const hub = { reply: 204 };
+  const server = http.createServer((req, res) => {
+    if (req.method === "POST") {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        posts.push(JSON.parse(body));
+        if (hub.reply !== null) res.writeHead(hub.reply).end();
+      });
+      return;
+    }
+    if (req.url.includes("/available/timetable")) {
+      const url = new URL(req.url, "http://fake");
+      const requestDate = url.searchParams.get("reservation[start_date]");
+      const requestShop = url.pathname.match(/\/shops\/([^/]+)/)?.[1];
+      const party = Number(url.searchParams.get("reservation[num_people_adult]"));
+      const open = typeof times === "function" ? times({ date: requestDate, shop: requestShop, party }) : times;
+      const slots = Object.fromEntries(
+        open.map((time) => [epochAt(requestDate, time, zones[requestShop] || "Asia/Tokyo") / 1000, { available: true, seconds: parseClock(time) }]),
+      );
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ data: { slots: { [requestDate]: slots } } }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    origin: `http://127.0.0.1:${server.address().port}`,
+    posts,
+    reply: (status) => (hub.reply = status),
+    titles: () => posts.map((post) => post.embeds[0].title),
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections?.();
+        server.close(resolve);
+      }),
+  };
+}
+
+function setup(t, { partySize = 2, booking } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sg-watch-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(
+    path.join(dir, "config.json"),
+    JSON.stringify({ timezone: "Asia/Tokyo", partySize, booking, shops: [{ shop: SHOP, name: "Fake Shop", targets: [{ date }] }] }),
+  );
+  const state = () => JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8"));
+  return {
+    dir,
+    seen: () => state().seen,
+    attempted: () => state().attempted,
+    unknown: () => state().unknown,
+    pending: () => state().pending,
+    state,
+    checkouts: () => fs.existsSync(path.join(dir, "checkouts")) ? fs.readFileSync(path.join(dir, "checkouts"), "utf8").split("\n").length - 1 : 0,
+  };
+}
+
+function startWatcher(dir, hub, { checkout = "1", once = true, webhook = true, dry = false, now = null, config = "config.json" } = {}) {
+  const child = spawn(
+    process.execPath,
+    ["--import", PRELOAD, WATCH, "--config", path.isAbsolute(config) ? config : path.join(dir, config), ...(once ? ["--once"] : []), ...(dry ? ["--dry-run"] : [])],
+    {
+      // A clean env: nothing from the operator's shell can switch payment on.
+      env: {
+        PATH: process.env.PATH,
+        NODE_OPTIONS: `--import=${PRELOAD}`,
+        FAKE_ORIGIN: hub.origin,
+        FAKE_CHECKOUT_PID: path.join(dir, "checkout.pid"),
+        FAKE_CHECKOUT_LOG: path.join(dir, "checkouts"),
+        FAKE_CHECKOUT_EXIT: checkout,
+        ...(now ? { FAKE_NOW: String(now) } : {}),
+        ...(webhook ? { DISCORD_WEBHOOK_URL: `${hub.origin}/webhook` } : {}),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += chunk));
+  child.stderr.on("data", (chunk) => (output += chunk));
+  return { child, output: () => output, exited: new Promise((resolve) => child.on("exit", (code) => resolve({ code, output }))) };
+}
+
+async function waitFor(read, description) {
+  for (const deadline = Date.now() + 10_000; Date.now() < deadline; ) {
+    const value = read();
+    if (value) return value;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail(`timed out waiting for ${description}`);
+}
+
+// A hanging checkout: once it runs, it outlives the watcher unless killed.
+async function hangingCheckout(t, dir) {
+  const pid = Number(
+    await waitFor(() => {
+      try {
+        return fs.readFileSync(path.join(dir, "checkout.pid"), "utf8");
+      } catch {
+        return null;
+      }
+    }, "the checkout child"),
+  );
+  t.after(() => {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {}
+  });
+  return pid;
+}
+
+const noMatch = "No matching slots right now";
+
+function assertUnknownAlert(post) {
+  const alert = post.embeds[0];
+  assert.equal(alert.url, LINK);
+  assert.equal(alert.color, COLORS.warn);
+  assert.equal(alert.description, "Checkout was not confirmed; availability is unknown. Use the booking link to check.");
+}
+
+// kill(pid, 0) still sees a zombie that nobody has reaped, so read its state.
+function dead(pid) {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return true;
+  }
+  try {
+    return fs.readFileSync(`/proc/${pid}/stat`, "utf8").includes(") Z ");
+  } catch {
+    return false;
+  }
+}
+
+const booking = { enabled: true };
+const paidBooking = { enabled: true, pay: true };
+const attempting = "Slot found — attempting checkout";
+const paused = "Automatic booking paused — payment outcome unknown";
+
+function assertPaidUnknownAlert(post) {
+  const alert = post.embeds[0];
+  assert.equal(alert.url, LINK);
+  assert.equal(alert.color, COLORS.warn);
+  assert.match(alert.description, /may have created a reservation or payment/);
+  assert.match(alert.description, /Automatic booking is paused/);
+}
+
+function setPartySizes(dir, sizes) {
+  const file = path.join(dir, "config.json");
+  const config = JSON.parse(fs.readFileSync(file, "utf8"));
+  config.partySize = sizes;
+  fs.writeFileSync(file, JSON.stringify(config));
+}
+
+function seedUnknown(dir, over = {}) {
+  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({
+    seen: [],
+    attempted: [],
+    unknown: [{
+      provider: "tablecheck",
+      shop: SHOP,
+      date,
+      seconds: parseClock("19:00"),
+      mode: null,
+      epoch: epochAt(date, "19:00", "Asia/Tokyo") / 1000,
+      party: 2,
+      timezone: "Asia/Tokyo",
+      createdAt: "2026-12-10T00:00:00.000Z",
+      ...over,
+    }],
+  }));
+}
+
+test("malformed state refuses startup, preserves the file, and blocks checkout", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, checkouts } = setup(t, { booking: paidBooking });
+  const file = path.join(dir, "state.json");
+  const paid = { provider: "tablecheck", shop: SHOP, date, seconds: parseClock("19:00"), mode: null, epoch: 1, party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-10T00:00:00.000Z" };
+  const broken = [
+    ['{"seen":[],"attempted":[],"unknown":[', /invalid JSON/],
+    [JSON.stringify({ seen: [key(2, "19:00")], attempted: {}, unknown: [] }), /attempted must be an array/],
+    [JSON.stringify({ seen: [], attempted: [7], unknown: [] }), /attempted\[0\] must be a non-empty string/],
+    [JSON.stringify({ seen: [], attempted: [], unknown: [null] }), /unknown\[0\] must be an object/],
+    [JSON.stringify({ seen: [], attempted: [], unknown: [{ ...paid, date: 2026 }] }), /unknown\[0\]\.date must be a non-empty string/],
+    [JSON.stringify({ seen: [], attempted: [], unknown: [{ ...paid, timezone: "Mars/Olympus" }] }), /unknown\[0\]\.timezone is invalid/],
+    [JSON.stringify({ seen: [`${SHOP}|${date}`] }), /seen\[0\] is not a supported slot key/],
+    [JSON.stringify({ attempted: [`${SHOP}|${date}|68400|2|instant|extra`] }), /attempted\[0\] is not a supported slot key/],
+    [JSON.stringify({ seen: [`${SHOP}|2027-02-29|68400|2`] }), /seen\[0\] is not a supported slot key/],
+    [JSON.stringify({ attempted: [`${SHOP}|${date}|68400|2|pending`] }), /attempted\[0\] is not a supported slot key/],
+    [JSON.stringify({ unknown: [{ ...paid, seconds: 86400 }] }), /unknown\[0\]\.seconds/],
+    [JSON.stringify({ unknown: [{ ...paid, party: 2.5 }] }), /unknown\[0\]\.party/],
+    [JSON.stringify({ unknown: [{ ...paid, mode: "pending" }] }), /unknown\[0\]\.mode/],
+  ];
+
+  for (const [text, error] of broken) {
+    fs.writeFileSync(file, text);
+    hub.posts.length = 0;
+    const run = await startWatcher(dir, hub, { checkout: "0" }).exited;
+    assert.equal(run.code, 1, run.output);
+    assert.match(run.output, error);
+    // Nothing is reset or overwritten while the attempt ledger cannot be trusted.
+    assert.equal(fs.readFileSync(file, "utf8"), text);
+    assert.equal(checkouts(), 0);
+    assert.deepEqual(hub.posts, []);
+  }
+});
+
+test("a failed checkout sends a warning with its booking link, not an open-slot claim", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen, attempted } = setup(t, { booking });
+
+  const { code, output } = await startWatcher(dir, hub, { checkout: "1" }).exited;
+  assert.equal(code, 0, output);
+  assert.deepEqual(hub.titles(), [attempting, `Fake Shop: ${day} 19:00 — party of 2`]);
+  assertUnknownAlert(hub.posts[1]);
+  assert.deepEqual(seen(), [key(2, "19:00")]);
+  assert.deepEqual(attempted(), [key(2, "19:00")]);
+});
+
+test("a missing session exits 3 and still links the slot", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir } = setup(t, { booking });
+
+  await startWatcher(dir, hub, { checkout: "3" }).exited;
+  assert.deepEqual(hub.titles(), [attempting, "Booking needs a sign-in", `Fake Shop: ${day} 19:00 — party of 2`]);
+  assertUnknownAlert(hub.posts[2]);
+});
+
+test("a hold-only checkout withholds the held seat and marks every party size", async (t) => {
+  const hub = await startHub(["19:00", "20:00"]);
+  t.after(() => hub.close());
+  const { dir, seen, attempted } = setup(t, { partySize: [1, 2], booking });
+
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.deepEqual(hub.titles(), [attempting, `Fake Shop: ${day} 20:00 — party of 1 or 2`]);
+  assert.deepEqual(seen(), [key(1, "19:00"), key(2, "19:00"), key(1, "20:00"), key(2, "20:00")]);
+  assert.deepEqual(attempted(), [key(1, "19:00"), key(2, "19:00")]);
+});
+
+test("party sizes merged into one slot are attempted and announced once", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, checkouts } = setup(t, { partySize: [1, 2], booking });
+
+  await startWatcher(dir, hub, { checkout: "1" }).exited;
+  assert.deepEqual(hub.titles(), [attempting, `Fake Shop: ${day} 19:00 — party of 1 or 2`]);
+  assertUnknownAlert(hub.posts[1]);
+
+  // A restart finds nothing left to attempt or announce for that seat.
+  assert.equal(checkouts(), 1);
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { checkout: "1" }).exited;
+  assert.deepEqual(hub.titles(), [noMatch]);
+  assert.equal(checkouts(), 1);
+});
+
+test("one previously attempted party size blocks checkout for the merged seating", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen, attempted, checkouts } = setup(t, { partySize: 1, booking });
+
+  await startWatcher(dir, hub, { webhook: false }).exited;
+  assert.deepEqual(attempted(), [key(1, "19:00")]);
+
+  const config = JSON.parse(fs.readFileSync(path.join(dir, "config.json"), "utf8"));
+  config.partySize = [1, 2];
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify(config));
+  hub.posts.length = 0;
+  await startWatcher(dir, hub).exited;
+
+  assert.equal(checkouts(), 1);
+  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 1 or 2`]);
+  assertUnknownAlert(hub.posts[0]);
+  assert.deepEqual(attempted(), [key(1, "19:00")]);
+  assert.deepEqual(seen(), [key(1, "19:00"), key(2, "19:00")]);
+});
+
+test("a paid announced party blocks a newly configured party at the same seating", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, checkouts } = setup(t, { partySize: 1, booking: paidBooking });
+
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+  setPartySizes(dir, [1, 2]);
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+
+  assert.equal(checkouts(), 1);
+  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
+  assertUnknownAlert(hub.posts[0]);
+});
+
+test("a party that opens after another party was announced cannot check out the same seating", async (t) => {
+  let secondPartyOpen = false;
+  const hub = await startHub(({ party }) => party === 1 || secondPartyOpen ? ["19:00"] : []);
+  t.after(() => hub.close());
+  const { dir, checkouts } = setup(t, { partySize: [1, 2], booking });
+
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(checkouts(), 1);
+  secondPartyOpen = true;
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+
+  assert.equal(checkouts(), 1);
+  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
+  assertUnknownAlert(hub.posts[0]);
+});
+
+test("a Tokyo global date cannot prune New York's current-day attempt", async (t) => {
+  // 00:30 on Dec 12 in Tokyo is still 10:30 on Dec 11 in New York.
+  const now = Date.parse("2026-12-11T15:30:00Z");
+  const ny = "ny-shop";
+  const hub = await startHub(() => ["19:00"], { [ny]: "America/New_York" });
+  t.after(() => hub.close());
+  const { dir, checkouts, state } = setup(t, { booking });
+  const attemptedKey = slotKey(ny, "2026-12-11", parseClock("19:00"), null, 2);
+  fs.writeFileSync(
+    path.join(dir, "config.json"),
+    JSON.stringify({
+      partySize: 2,
+      booking,
+      shops: [
+        { shop: SHOP, name: "Fake Shop", targets: [{ date: "2026-12-12" }] },
+        { shop: ny, name: "NY Shop", timezone: "America/New_York", targets: [{ date: "2026-12-11" }] },
+      ],
+    }),
+  );
+  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ seen: [attemptedKey], attempted: [attemptedKey], unknown: [] }));
+
+  // The first run saves the ledger; a second one reads it back after pruning.
+  for (let run = 1; run <= 2; run++) {
+    hub.posts.length = 0;
+    const result = await startWatcher(dir, hub, { now }).exited;
+    assert.equal(result.code, 0, result.output);
+    // Only the Tokyo shop has work left: New York's 19:00 was already attempted.
+    assert.deepEqual(
+      hub.titles(),
+      run === 1 ? [attempting, `Fake Shop: Sat, Dec 12 19:00 — party of 2`] : [noMatch],
+      "New York's slot is neither re-announced nor re-attempted",
+    );
+    assert.equal(checkouts(), 1);
+    assert.deepEqual(state().attempted, [slotKey(SHOP, "2026-12-12", parseClock("19:00"), null, 2), attemptedKey]);
+  }
+});
+
+test("a legacy seen key blocks checkout but keeps the ordinary alert", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, checkouts } = setup(t, { booking });
+  // State from before the attempt ledger: the key has no party size.
+  const legacy = `${SHOP}|${date}|${parseClock("19:00")}`;
+  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ seen: [legacy] }));
+
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(checkouts(), 0, "a legacy announced key still blocks checkout");
+  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
+  // Nothing proves a checkout ran, so the slot is not presented as a failed attempt.
+  assert.equal(hub.posts[0].embeds[0].color, COLORS.slot);
+  assert.equal(hub.posts[0].embeds[0].description, "A table just opened.");
+  assert.equal(hub.posts[0].embeds[0].url, LINK);
+});
+
+test("a paid booking is on record before the watcher exits, so a restart does not pay again", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  // The stub exits 0 without charging anything.
+  const { dir, seen, attempted, unknown, checkouts } = setup(t, { booking: paidBooking });
+
+  const first = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(first.code, 0, first.output);
+  assert.deepEqual(seen(), [key(2, "19:00")]);
+  assert.deepEqual(attempted(), [key(2, "19:00")]);
+  assert.deepEqual(unknown(), [], "confirmed paid success clears its pre-ledger record");
+
+  // Even a manual restart must not produce a later open-slot alert or pay again.
+  hub.posts.length = 0;
+  const second = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(second.code, 0, second.output);
+  assert.deepEqual(hub.titles(), [noMatch]);
+  assert.equal(checkouts(), 1);
+});
+
+test("a paid pre-auth failure clears its unknown record", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, unknown } = setup(t, { booking: paidBooking });
+
+  await startWatcher(dir, hub, { checkout: "3" }).exited;
+  assert.deepEqual(unknown(), []);
+  assertUnknownAlert(hub.posts[2]);
+});
+
+test("a known-unpaid paid checkout clears its unknown record and another time can book after restart", async (t) => {
+  let open = ["19:00"];
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, unknown, attempted, checkouts } = setup(t, { booking: paidBooking });
+
+  await startWatcher(dir, hub, { checkout: "4" }).exited;
+  assert.deepEqual(unknown(), [], "nothing was charged, so the shop/date is not paused");
+  assert.deepEqual(attempted(), [key(2, "19:00")], "the failed seating itself stays attempted");
+  assert.deepEqual(hub.titles(), [attempting, `Fake Shop: ${day} 19:00 — party of 2`]);
+  assertUnknownAlert(hub.posts[1]);
+
+  hub.posts.length = 0;
+  const sameSeat = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(sameSeat.code, 0, sameSeat.output);
+  assert.equal(checkouts(), 1, "known-unpaid does not make the failed seating eligible again");
+  assert.deepEqual(hub.titles(), [noMatch]);
+
+  open = ["20:00"];
+  hub.posts.length = 0;
+  const restart = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(restart.code, 0, restart.output);
+  assert.equal(checkouts(), 2, "a different time may check out again");
+  assert.deepEqual(hub.titles(), [attempting]);
+  assert.deepEqual(unknown(), []);
+});
+
+test("a multiline 3-D Secure contradiction keeps paid-unknown and blocks a second paid attempt after restart", async (t) => {
+  let open = ["19:00"];
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, unknown, checkouts } = setup(t, { booking: paidBooking });
+
+  // The real local-fake book regression exits 2 for raw multiline innerText
+  // containing both confirmation and decline/failure evidence, never 4 or 0.
+  await startWatcher(dir, hub, { checkout: "2" }).exited;
+  assert.equal(unknown().length, 1, "the contradictory challenge outcome is not resolved");
+  assert.equal(checkouts(), 1);
+  assertPaidUnknownAlert(hub.posts[1]);
+
+  open = ["20:00"];
+  hub.posts.length = 0;
+  const restart = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(restart.code, 0, restart.output);
+  assert.equal(checkouts(), 1, "the restart cannot start another paid checkout");
+  assert.equal(unknown().length, 1);
+  assert.deepEqual(hub.titles(), [paused, `Fake Shop: ${day} 20:00 — party of 2`]);
+});
+
+test("a complete URL with explicit not-yet-booked text keeps paid-unknown and blocks another time after restart", async (t) => {
+  let open = ["19:00"];
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, unknown, checkouts } = setup(t, { booking: paidBooking });
+
+  // book.mjs exits 1 for /reserve/complete plus bare "not yet booked", never 4.
+  await startWatcher(dir, hub, { checkout: "1" }).exited;
+  assert.equal(unknown().length, 1);
+  assertPaidUnknownAlert(hub.posts[1]);
+
+  open = ["19:00", "20:00"];
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(checkouts(), 1, "the new time must not start a paid child");
+  assert.deepEqual(hub.titles(), [paused, `Fake Shop: ${day} 20:00 — party of 2`]);
+  assertPaidUnknownAlert(hub.posts[1]);
+  assert.equal(unknown().length, 1, "Discord delivery is not payment resolution");
+
+  open = [];
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.deepEqual(hub.titles(), [paused, noMatch]);
+  assert.equal(unknown().length, 1, "an absent slot does not resolve the attempt");
+  assert.equal(checkouts(), 1);
+});
+
+test("confirmation plus contradictory payment failure keeps paid-unknown and blocks a second attempt", async (t) => {
+  let open = ["19:00"];
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, unknown, checkouts } = setup(t, { booking: paidBooking });
+
+  // The real local-fake book regression exits 1 for this contradictory page.
+  await startWatcher(dir, hub, { checkout: "1" }).exited;
+  assert.equal(unknown().length, 1);
+  assert.equal(checkouts(), 1);
+
+  open = ["20:00"];
+  hub.posts.length = 0;
+  const restart = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(restart.code, 0, restart.output);
+  assert.equal(checkouts(), 1, "the contradictory outcome cannot clear the paid-unknown guard");
+  assert.equal(unknown().length, 1);
+  assert.deepEqual(hub.titles(), [paused, `Fake Shop: ${day} 20:00 — party of 2`]);
+});
+
+for (const signal of ["SIGTERM", "SIGKILL"]) {
+  test(`${signal} during paid checkout leaves a shop/date block for a different time`, async (t) => {
+    let open = ["19:00"];
+    const hub = await startHub(() => open);
+    t.after(() => hub.close());
+    const { dir, unknown, checkouts } = setup(t, { booking: paidBooking });
+
+    const run = startWatcher(dir, hub, { checkout: "hang" });
+    await hangingCheckout(t, dir);
+    run.child.kill(signal);
+    const first = await run.exited;
+    assert.equal(first.code, signal === "SIGKILL" ? null : 143, first.output);
+    assert.equal(unknown().length, 1, "the unknown record predates the paid child");
+
+    open = ["20:00"];
+    hub.posts.length = 0;
+    await startWatcher(dir, hub, { checkout: "0" }).exited;
+    assert.equal(checkouts(), 1);
+    assert.deepEqual(hub.titles(), [paused, `Fake Shop: ${day} 19:00 — party of 2`]);
+    assert.deepEqual(hub.posts[1].embeds.map((item) => item.title), [
+      `Fake Shop: ${day} 19:00 — party of 2`,
+      `Fake Shop: ${day} 20:00 — party of 2`,
+    ]);
+    assertPaidUnknownAlert(hub.posts[1]);
+    assert.match(hub.posts[1].embeds[1].description, /may have created a reservation or payment/);
+    assert.equal(unknown().length, 1);
+  });
+}
+
+test("removing only a verified unknown record restores booking for another time", async (t) => {
+  let open = ["19:00"];
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, state, unknown, checkouts } = setup(t, { booking: paidBooking });
+
+  await startWatcher(dir, hub, { checkout: "1" }).exited;
+  assert.equal(unknown().length, 1);
+  const recovered = state();
+  recovered.unknown = [];
+  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify(recovered));
+
+  open = ["20:00"];
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(checkouts(), 2);
+  assert.deepEqual(unknown(), []);
+  assert.deepEqual(hub.titles(), [attempting]);
+});
+
+test("an unknown paid attempt warns on startup even when its slot is absent", async (t) => {
+  const hub = await startHub([]);
+  t.after(() => hub.close());
+  const { dir, unknown, checkouts } = setup(t, { booking: paidBooking });
+  seedUnknown(dir);
+
+  const run = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.match(run.output, /paid-outcome-unknown/);
+  assert.deepEqual(hub.titles(), [paused, noMatch]);
+  assert.match(hub.posts[0].embeds[0].description, /may have created a reservation or payment/);
+  assert.match(hub.posts[0].embeds[0].description, /shop\/date is paused/);
+  assert.equal(unknown().length, 1);
+  assert.equal(checkouts(), 0);
+});
+
+test("an unknown paid attempt leaves another date eligible", async (t) => {
+  const otherDate = localParts(Date.now() + 2 * 86_400_000, "Asia/Tokyo").date;
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen, unknown, checkouts } = setup(t, { booking: paidBooking });
+  seedUnknown(dir);
+  const configFile = path.join(dir, "config.json");
+  const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+  config.shops[0].targets.push({ date: otherDate });
+  fs.writeFileSync(configFile, JSON.stringify(config));
+
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(checkouts(), 1);
+  assert.ok(seen().includes(slotKey(SHOP, otherDate, parseClock("19:00"), null, 2)));
+  assert.equal(unknown().length, 1, "success on another date cannot resolve this attempt");
+});
+
+test("an unknown paid attempt leaves another shop eligible", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen, unknown, checkouts } = setup(t, { booking: paidBooking });
+  seedUnknown(dir);
+  const configFile = path.join(dir, "config.json");
+  const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+  config.shops.push({ shop: "other-shop", name: "Other Shop", targets: [{ date }] });
+  fs.writeFileSync(configFile, JSON.stringify(config));
+
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(checkouts(), 1);
+  assert.ok(seen().includes(slotKey("other-shop", date, parseClock("19:00"), null, 2)));
+  assert.equal(unknown().length, 1, "success at another shop cannot resolve this attempt");
+});
+
+test("a failed checkout without a webhook retries only its alert after restart", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen, attempted, checkouts } = setup(t, { booking });
+
+  const run = await startWatcher(dir, hub, { webhook: false }).exited;
+  assert.equal(run.code, 0, run.output);
+  assert.match(run.output, /notify-skipped/);
+  assert.deepEqual(seen(), []);
+  assert.deepEqual(attempted(), [key(2, "19:00")]);
+
+  hub.posts.length = 0;
+  await startWatcher(dir, hub).exited;
+  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
+  assertUnknownAlert(hub.posts[0]);
+  assert.equal(checkouts(), 1);
+  assert.deepEqual(seen(), [key(2, "19:00")]);
+});
+
+test("a rejected failed-checkout alert retries after restart without a second checkout", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen, attempted, checkouts } = setup(t, { booking });
+
+  hub.reply(404);
+  const run = await startWatcher(dir, hub).exited;
+  assert.equal(run.code, 1, run.output);
+  assert.deepEqual(hub.titles(), [attempting, `Fake Shop: ${day} 19:00 — party of 2`, "Watcher crashed"]);
+  assert.deepEqual(seen(), []);
+  assert.deepEqual(attempted(), [key(2, "19:00")]);
+
+  hub.reply(204);
+  hub.posts.length = 0;
+  await startWatcher(dir, hub).exited;
+  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
+  assertUnknownAlert(hub.posts[0]);
+  assert.equal(checkouts(), 1);
+  assert.deepEqual(seen(), [key(2, "19:00")]);
+
+  hub.posts.length = 0;
+  await startWatcher(dir, hub).exited;
+  assert.deepEqual(hub.titles(), [noMatch]);
+  assert.equal(checkouts(), 1);
+});
+
+test("a failed checkout alert retries after its slot closes and clears only after delivery", async (t) => {
+  let open = ["19:00"];
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, seen, attempted, pending, checkouts } = setup(t, { booking });
+
+  hub.reply(404);
+  const first = await startWatcher(dir, hub).exited;
+  assert.equal(first.code, 1, first.output);
+  assert.equal(checkouts(), 1);
+  assert.deepEqual(seen(), []);
+  assert.deepEqual(attempted(), [key(2, "19:00")]);
+  assert.equal(pending().length, 1);
+  assert.equal(pending()[0].url, LINK, "only the public booking page is retained");
+
+  // Checkout consumed the only visible slot. The durable warning must not rely
+  // on another availability positive to be delivered.
+  open = [];
+  hub.reply(204);
+  hub.posts.length = 0;
+  const retry = await startWatcher(dir, hub).exited;
+  assert.equal(retry.code, 0, retry.output);
+  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
+  assertUnknownAlert(hub.posts[0]);
+  assert.equal(checkouts(), 1);
+  assert.deepEqual(pending(), []);
+  assert.deepEqual(seen(), [key(2, "19:00")]);
+
+  hub.posts.length = 0;
+  await startWatcher(dir, hub).exited;
+  assert.deepEqual(hub.titles(), [noMatch], "successful delivery prevents a duplicate");
+  assert.equal(checkouts(), 1);
+});
+
+test("a disappeared shop's pending alert is delivered before another shop's paid success", async (t) => {
+  let firstRun = true;
+  const other = "other-shop";
+  const hub = await startHub(({ shop }) => {
+    if (shop === SHOP) return firstRun ? ["19:00"] : [];
+    if (shop === other) return firstRun ? [] : ["20:00"];
+    return [];
+  });
+  t.after(() => hub.close());
+  const { dir, state, checkouts } = setup(t, { booking: paidBooking });
+
+  hub.reply(404);
+  const first = await startWatcher(dir, hub, { checkout: "1" }).exited;
+  assert.equal(first.code, 1, first.output);
+  assert.equal(checkouts(), 1);
+  assert.equal(state().unknown.length, 1);
+  assert.equal(state().pending.length, 1);
+
+  // A's slot is gone and B can now pay, but A's durable alert still comes first.
+  firstRun = false;
+  const configFile = path.join(dir, "config.json");
+  const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+  config.shops.push({ shop: other, name: "Other Shop", targets: [{ date }] });
+  fs.writeFileSync(configFile, JSON.stringify(config));
+  hub.posts.length = 0;
+  const failedRetry = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(failedRetry.code, 1, failedRetry.output);
+  assert.equal(checkouts(), 1, "failed pending delivery prevents B's paid dispatch");
+  assert.deepEqual(hub.titles(), [paused, `Fake Shop: ${day} 19:00 — party of 2`, "Watcher crashed"]);
+  assertPaidUnknownAlert(hub.posts[1]);
+  assert.equal(state().pending.length, 1);
+  assert.equal(state().unknown.length, 1);
+
+  hub.reply(204);
+  hub.posts.length = 0;
+  const delivered = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(delivered.code, 0, delivered.output);
+  assert.deepEqual(hub.titles(), [paused, `Fake Shop: ${day} 19:00 — party of 2`, attempting]);
+  assertPaidUnknownAlert(hub.posts[1]);
+  assert.equal(checkouts(), 2, "B checks out only after A's alert succeeds");
+  assert.deepEqual(state().pending, []);
+  assert.equal(state().unknown.length, 1, "B's success does not resolve A's unknown payment");
+  assert.ok(state().seen.includes(key(2, "19:00")));
+  assert.ok(state().seen.includes(slotKey(other, date, parseClock("20:00"), null, 2)));
+
+  hub.posts.length = 0;
+  const quiet = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(quiet.code, 0, quiet.output);
+  assert.deepEqual(hub.titles(), [paused, noMatch], "A's successful delivery is not duplicated");
+  assert.equal(checkouts(), 2);
+  assert.deepEqual(state().pending, []);
+});
+
+test("a changed-party pending retry merges its seating and still checks out fresh B", async (t) => {
+  let firstRun = true;
+  const other = "other-shop";
+  const hub = await startHub(({ shop, party }) => {
+    if (shop === SHOP) return party === (firstRun ? 1 : 2) ? ["19:00"] : [];
+    if (shop === other) return firstRun ? [] : ["20:00"];
+    return [];
+  });
+  t.after(() => hub.close());
+  const { dir, state, checkouts } = setup(t, { partySize: [1, 2], booking: paidBooking });
+  const configFile = path.join(dir, "config.json");
+  const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+  config.shops.push({ shop: other, name: "Other Shop", targets: [{ date }] });
+  fs.writeFileSync(configFile, JSON.stringify(config));
+
+  hub.reply(404);
+  const first = await startWatcher(dir, hub, { checkout: "1" }).exited;
+  assert.equal(first.code, 1, first.output);
+  assert.equal(checkouts(), 1);
+  assert.deepEqual(state().seen, []);
+  assert.deepEqual(state().attempted, [key(1, "19:00")]);
+  assert.equal(state().pending.length, 1);
+  assert.equal(state().unknown.length, 1);
+
+  // Only A's party 2 is visible now. Its party-1 pending alert must merge into
+  // that seating, while B remains a fresh, eligible paid checkout.
+  firstRun = false;
+  hub.reply(204);
+  hub.posts.length = 0;
+  const retry = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(retry.code, 0, retry.output);
+  assert.equal(checkouts(), 2, "fresh B checks out after A's pending alert");
+  assert.deepEqual(hub.titles(), [paused, `Fake Shop: ${day} 19:00 — party of 1 or 2`, attempting]);
+  assertPaidUnknownAlert(hub.posts[1]);
+  assert.deepEqual(state().pending, []);
+  assert.deepEqual(state().seen, [
+    key(1, "19:00"), key(2, "19:00"),
+    slotKey(other, date, parseClock("20:00"), null, 1), slotKey(other, date, parseClock("20:00"), null, 2),
+  ]);
+  assert.deepEqual(state().attempted, [
+    key(1, "19:00"),
+    slotKey(other, date, parseClock("20:00"), null, 1), slotKey(other, date, parseClock("20:00"), null, 2),
+  ]);
+  assert.deepEqual(state().unknown.map((record) => record.shop), [SHOP], "B's success does not resolve A's unknown payment");
+
+  hub.posts.length = 0;
+  const quiet = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(quiet.code, 0, quiet.output);
+  assert.equal(checkouts(), 2);
+  assert.deepEqual(hub.titles(), [paused, noMatch], "neither party variant of A is announced twice");
+  assert.deepEqual(state().pending, []);
+});
+
+test("a missing webhook fails a persisted pending retry without dispatching fresh paid B", async (t) => {
+  let firstRun = true;
+  const other = "other-shop";
+  const hub = await startHub(({ shop }) => {
+    if (shop === SHOP) return firstRun ? ["19:00"] : [];
+    if (shop === other) return firstRun ? [] : ["20:00"];
+    return [];
+  });
+  t.after(() => hub.close());
+  const { dir, state, checkouts } = setup(t, { booking: paidBooking });
+  const configFile = path.join(dir, "config.json");
+  const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+  config.shops.push({ shop: other, name: "Other Shop", targets: [{ date }] });
+  fs.writeFileSync(configFile, JSON.stringify(config));
+
+  hub.reply(404);
+  const first = await startWatcher(dir, hub, { checkout: "1" }).exited;
+  assert.equal(first.code, 1, first.output);
+  assert.equal(checkouts(), 1);
+  assert.equal(state().pending.length, 1);
+  assert.equal(state().unknown.length, 1);
+
+  firstRun = false;
+  hub.posts.length = 0;
+  const retry = await startWatcher(dir, hub, { checkout: "0", webhook: false }).exited;
+  assert.equal(retry.code, 1, retry.output);
+  assert.match(retry.output, /pending.*DISCORD_WEBHOOK_URL|DISCORD_WEBHOOK_URL.*pending/);
+  assert.equal(checkouts(), 1, "B cannot check out while A's delivery has no transport");
+  assert.deepEqual(state().seen, []);
+  assert.deepEqual(state().attempted, [key(2, "19:00")]);
+  assert.equal(state().pending.length, 1);
+  assert.equal(state().unknown.length, 1);
+  assert.deepEqual(hub.posts, []);
+});
+
+test("SIGTERM during a failed checkout's alert leaves it eligible for alert retry only", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen, attempted, checkouts } = setup(t, { booking });
+
+  // The checkout is over and its slot is not yet announced when the stop lands.
+  const run = startWatcher(dir, hub);
+  await waitFor(() => hub.posts.length >= 1, "the checkout attempt");
+  hub.reply(null);
+  await waitFor(() => hub.posts.length >= 2, "the slot alert");
+  run.child.kill("SIGTERM");
+  const { code, output } = await run.exited;
+  assert.equal(code, 143, output);
+  assert.deepEqual(seen(), []);
+  assert.deepEqual(attempted(), [key(2, "19:00")]);
+
+  hub.reply(204);
+  hub.posts.length = 0;
+  await startWatcher(dir, hub).exited;
+  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
+  assertUnknownAlert(hub.posts[0]);
+  assert.equal(checkouts(), 1);
+});
+
+test("SIGKILL releases the mutex, leaves a stale pid, and never duplicates checkout", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen, attempted, checkouts } = setup(t, { partySize: [1, 2], booking });
+
+  const run = startWatcher(dir, hub, { checkout: "hang" });
+  await hangingCheckout(t, dir);
+  run.child.kill("SIGKILL");
+  assert.equal((await run.exited).code, null, "the watcher survived SIGKILL");
+  assert.equal(fs.readFileSync(path.join(dir, "seatgoblin.pid"), "utf8"), String(run.child.pid), "SIGKILL leaves stale information");
+  assert.deepEqual(seen(), []);
+  assert.deepEqual(attempted(), [key(1, "19:00"), key(2, "19:00")]);
+
+  hub.posts.length = 0;
+  const restarted = await startWatcher(dir, hub).exited;
+  assert.equal(restarted.code, 0, restarted.output);
+  assert.equal(fs.existsSync(path.join(dir, "seatgoblin.pid")), false, "the replacement cleans its own pid");
+  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 1 or 2`]);
+  assertUnknownAlert(hub.posts[0]);
+  assert.deepEqual(seen(), [key(1, "19:00"), key(2, "19:00")]);
+  assert.equal(checkouts(), 1);
+});
+
+test("a stopped checkout that ignores the signal is killed after the grace period", { timeout: 30_000 }, async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir } = setup(t, { booking });
+
+  const run = startWatcher(dir, hub, { checkout: "ignore" });
+  const checkoutPid = await hangingCheckout(t, dir);
+  const started = Date.now();
+  run.child.kill("SIGTERM");
+  const { code, output } = await run.exited;
+  assert.equal(code, 143, output);
+  assert.match(output, /booking-killed/);
+  assert.ok(Date.now() - started >= 4000, "the checkout was not given its grace period");
+  assert.equal(dead(checkoutPid), true, "the checkout child outlived the watcher");
+});
+
+test("a second signal skips the grace period", { timeout: 30_000 }, async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir } = setup(t, { booking });
+
+  const run = startWatcher(dir, hub, { checkout: "ignore" });
+  const checkoutPid = await hangingCheckout(t, dir);
+  run.child.kill("SIGTERM");
+  // Signals sent together are merged into one, so wait for the first to land.
+  await waitFor(() => run.output().includes("booking-interrupted"), "the first signal");
+  run.child.kill("SIGTERM");
+  const { code, output } = await run.exited;
+  assert.equal(code, 143, output);
+  // Reaching the grace timer would emit this even on a heavily loaded box.
+  assert.doesNotMatch(output, /booking-killed/);
+  assert.equal(dead(checkoutPid), true, "the checkout child outlived the watcher");
+});
+
+test("SIGTERM during a checkout stops the checkout before the watcher exits", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen, attempted } = setup(t, { partySize: [1, 2], booking });
+  const run = startWatcher(dir, hub, { checkout: "hang" });
+  const pidFile = path.join(dir, "checkout.pid");
+  const checkoutPid = Number(
+    await waitFor(() => {
+      try {
+        return fs.readFileSync(pidFile, "utf8");
+      } catch {
+        return null;
+      }
+    }, "the checkout child"),
+  );
+
+  run.child.kill("SIGTERM");
+  const { code, output } = await run.exited;
+  assert.equal(code, 143, output);
+  assert.equal(dead(checkoutPid), true, "the checkout child outlived the watcher");
+  // A stopped payment has an unknown outcome: a restart must not charge again.
+  assert.deepEqual(seen(), []);
+  assert.deepEqual(attempted(), [key(1, "19:00"), key(2, "19:00")]);
+  assert.deepEqual(hub.titles(), [attempting]);
+});
+
+test("SIGINT outside a checkout exits with its code and releases the config mutex", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir } = setup(t);
+
+  const run = startWatcher(dir, hub, { once: false });
+  await waitFor(() => hub.posts.length >= 2, "the slot alert");
+  run.child.kill("SIGINT");
+  assert.equal((await run.exited).code, 130);
+  assert.equal(fs.existsSync(path.join(dir, "seatgoblin.pid")), false);
+});
+
+test("a writing one-shot run takes the daemon's config mutex and refuses to run beside it", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, checkouts, state } = setup(t, { booking });
+  const lock = path.join(dir, "seatgoblin.pid");
+
+  const holder = startWatcher(dir, hub, { checkout: "hang" });
+  t.after(() => holder.child.kill("SIGKILL"));
+  const checkoutPid = await hangingCheckout(t, dir);
+  assert.equal(fs.readFileSync(lock, "utf8"), String(holder.child.pid));
+
+  // A second one-shot run on the same state.json stops before writing it.
+  const before = state();
+  const second = await startWatcher(dir, hub, { checkout: "1" }).exited;
+  assert.equal(second.code, 1);
+  assert.match(second.output, /already running as pid \d+/);
+  assert.deepEqual(hub.titles(), [attempting]);
+  assert.deepEqual(state(), before, "the refused run did not touch the ledger");
+
+  holder.child.kill("SIGTERM");
+  assert.equal((await holder.exited).code, 143);
+  assert.equal(dead(checkoutPid), true, "the checkout child outlived the watcher");
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test("a stale pid file is atomically replaced once the kernel mutex is held", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, checkouts } = setup(t, { booking });
+  const lock = path.join(dir, "seatgoblin.pid");
+  fs.writeFileSync(lock, "not-a-pid");
+
+  const run = startWatcher(dir, hub, { checkout: "hang" });
+  const checkoutPid = await hangingCheckout(t, dir);
+  assert.equal(fs.readFileSync(lock, "utf8"), String(run.child.pid));
+  assert.equal(checkouts(), 1);
+  run.child.kill("SIGTERM");
+  assert.equal((await run.exited).code, 143);
+  assert.equal(dead(checkoutPid), true);
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test("concurrent one-shot writers have one mutex holder and one checkout", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, checkouts, attempted } = setup(t, { booking });
+  const runs = Array.from({ length: 4 }, () => startWatcher(dir, hub, { checkout: "hang" }));
+  const results = Array(runs.length).fill(null);
+  runs.forEach((run, i) => void run.exited.then((result) => (results[i] = result)));
+
+  const checkoutPid = await hangingCheckout(t, dir);
+  t.after(() => {
+    for (const run of runs) run.child.kill("SIGKILL");
+  });
+  await waitFor(() => results.filter(Boolean).length === 3, "three refused writers");
+  const winner = results.findIndex((result) => result === null);
+  assert.notEqual(winner, -1);
+  for (const [i, result] of results.entries()) {
+    if (i === winner) continue;
+    assert.equal(result.code, 1);
+    assert.match(result.output, /already running/);
+  }
+  assert.equal(fs.readFileSync(path.join(dir, "seatgoblin.pid"), "utf8"), String(runs[winner].child.pid));
+  assert.equal(checkouts(), 1);
+
+  runs[winner].child.kill("SIGTERM");
+  assert.equal((await runs[winner].exited).code, 143);
+  assert.equal(dead(checkoutPid), true);
+  assert.deepEqual(attempted(), [key(2, "19:00")]);
+});
+
+test("different config names and a symlinked directory share the paid-writer mutex", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, checkouts } = setup(t, { booking: paidBooking });
+  const real = path.join(dir, "real");
+  fs.mkdirSync(real);
+  const source = fs.readFileSync(path.join(dir, "config.json"), "utf8");
+  fs.writeFileSync(path.join(real, "a.json"), source);
+  fs.writeFileSync(path.join(real, "b.json"), source);
+  fs.writeFileSync(path.join(real, "c.json"), source);
+  const alias = path.join(dir, "alias");
+  fs.symlinkSync(real, alias, "dir");
+
+  const runs = [
+    startWatcher(dir, hub, { checkout: "hang", config: path.join(real, "a.json") }),
+    startWatcher(dir, hub, { checkout: "hang", config: path.join(alias, "b.json") }),
+  ];
+  const results = [null, null];
+  runs.forEach((run, i) => void run.exited.then((result) => (results[i] = result)));
+  const checkoutPid = await hangingCheckout(t, dir);
+  t.after(() => {
+    for (const run of runs) run.child.kill("SIGKILL");
+  });
+  await waitFor(() => results.filter(Boolean).length === 1, "the other config writer to be refused");
+
+  const winner = results.findIndex((result) => result === null);
+  assert.notEqual(winner, -1);
+  const loser = results[1 - winner];
+  assert.equal(loser.code, 1, loser.output);
+  assert.match(loser.output, /already running/);
+  assert.doesNotMatch(loser.output, /"event":"start"/, "the loser stopped before watcher side effects");
+  assert.equal(checkouts(), 1);
+  assert.deepEqual(hub.titles(), [attempting], "only the holder queried availability or notified");
+  assert.equal(fs.readFileSync(path.join(real, "seatgoblin.pid"), "utf8"), String(runs[winner].child.pid));
+
+  // Once the holder has loaded state, make it invalid. A third writer must hit
+  // the mutex first, not parse/reset the file or emit its own lifecycle posts.
+  const stateFile = path.join(real, "state.json");
+  fs.writeFileSync(stateFile, '{"seen":[');
+  const refused = await startWatcher(dir, hub, { config: path.join(alias, "c.json") }).exited;
+  assert.equal(refused.code, 1, refused.output);
+  assert.match(refused.output, /already running as pid \d+/);
+  assert.doesNotMatch(refused.output, /invalid JSON/);
+  assert.equal(fs.readFileSync(stateFile, "utf8"), '{"seen":[');
+  assert.deepEqual(hub.titles(), [attempting]);
+
+  runs[winner].child.kill("SIGTERM");
+  assert.equal((await runs[winner].exited).code, 143);
+  assert.equal(dead(checkoutPid), true);
+});
+
+test("state-file symlinks share one lock and survive ledger writes", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, checkouts } = setup(t, { booking: paidBooking });
+  const shared = path.join(dir, "shared-state.json");
+  fs.writeFileSync(shared, JSON.stringify({ seen: [], attempted: [], unknown: [] }));
+  const configs = [];
+  for (const name of ["one", "two"]) {
+    const subdir = path.join(dir, name);
+    fs.mkdirSync(subdir);
+    const file = path.join(subdir, "config.json");
+    fs.copyFileSync(path.join(dir, "config.json"), file);
+    fs.symlinkSync(shared, path.join(subdir, "state.json"));
+    configs.push(file);
+  }
+
+  const holder = startWatcher(dir, hub, { checkout: "hang", config: configs[0] });
+  t.after(() => holder.child.kill("SIGKILL"));
+  const checkoutPid = await hangingCheckout(t, dir);
+  const refused = await startWatcher(dir, hub, { config: configs[1] }).exited;
+  assert.equal(refused.code, 1, refused.output);
+  assert.match(refused.output, /already running/);
+  assert.equal(checkouts(), 1);
+  assert.equal(fs.lstatSync(path.join(dir, "one/state.json")).isSymbolicLink(), true, "saving did not replace the link");
+  assert.equal(fs.lstatSync(path.join(dir, "two/state.json")).isSymbolicLink(), true);
+  assert.equal(JSON.parse(fs.readFileSync(shared, "utf8")).attempted.length, 1);
+
+  holder.child.kill("SIGTERM");
+  assert.equal((await holder.exited).code, 143);
+  assert.equal(dead(checkoutPid), true);
+});
+
+test("dangling relative and absolute state symlink chains share one lock and persist through restart", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, checkouts } = setup(t, { booking: paidBooking });
+  const shared = path.join(dir, "shared-state.json");
+  const intermediate = path.join(dir, "intermediate-state.json");
+  fs.symlinkSync("shared-state.json", intermediate);
+  const configs = [];
+  for (const name of ["one", "two"]) {
+    const subdir = path.join(dir, name);
+    fs.mkdirSync(subdir);
+    const file = path.join(subdir, "config.json");
+    fs.copyFileSync(path.join(dir, "config.json"), file);
+    fs.symlinkSync(name === "one" ? "../intermediate-state.json" : shared, path.join(subdir, "state.json"));
+    configs.push(file);
+  }
+
+  const holder = startWatcher(dir, hub, { checkout: "hang", config: configs[0] });
+  t.after(() => holder.child.kill("SIGKILL"));
+  const checkoutPid = await hangingCheckout(t, dir);
+  const refused = await startWatcher(dir, hub, { config: configs[1] }).exited;
+  assert.equal(refused.code, 1, refused.output);
+  assert.match(refused.output, /already running/);
+  assert.equal(checkouts(), 1, "both dangling links resolve to the future shared target");
+
+  holder.child.kill("SIGTERM");
+  assert.equal((await holder.exited).code, 143);
+  assert.equal(dead(checkoutPid), true);
+  assert.equal(fs.lstatSync(path.join(dir, "one/state.json")).isSymbolicLink(), true);
+  assert.equal(fs.lstatSync(path.join(dir, "two/state.json")).isSymbolicLink(), true);
+  assert.equal(fs.lstatSync(intermediate).isSymbolicLink(), true);
+  assert.equal(JSON.parse(fs.readFileSync(shared, "utf8")).attempted.length, 1, "the atomic write renamed the resolved target");
+
+  hub.posts.length = 0;
+  const restart = await startWatcher(dir, hub, { checkout: "0", config: configs[1] }).exited;
+  assert.equal(restart.code, 0, restart.output);
+  assert.equal(checkouts(), 1, "the restart reads the attempt through the other link");
+  const persisted = JSON.parse(fs.readFileSync(shared, "utf8"));
+  assert.deepEqual(persisted.pending, []);
+  assert.equal(persisted.seen.length, 1);
+  assert.equal(fs.lstatSync(path.join(dir, "one/state.json")).isSymbolicLink(), true);
+  assert.equal(fs.lstatSync(path.join(dir, "two/state.json")).isSymbolicLink(), true);
+  assert.equal(fs.lstatSync(intermediate).isSymbolicLink(), true);
+});
+
+test("a dry one-shot run takes no lock", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir } = setup(t);
+  fs.writeFileSync(path.join(dir, "seatgoblin.pid"), String(process.pid));
+
+  const run = await startWatcher(dir, hub, { dry: true }).exited;
+  assert.equal(run.code, 0, run.output);
+  assert.match(run.output, /"dryRun":true/);
+  assert.deepEqual(hub.posts, []);
+  assert.equal(fs.readFileSync(path.join(dir, "seatgoblin.pid"), "utf8"), String(process.pid), "a dry run leaves even a stale pid alone");
+  assert.equal(fs.existsSync(path.join(dir, "state.json")), false, "a dry run writes no ledger");
+});
+
+test("systemd retains the failure backstop without restarting paid, stopAt, or intentional signal exits", () => {
+  const unit = fs.readFileSync(SERVICE, "utf8");
+  assert.match(unit, /^Restart=on-failure$/m);
+  assert.match(unit, /^SuccessExitStatus=130 143$/m);
+  assert.doesNotMatch(unit, /^Restart=always$/m);
+});

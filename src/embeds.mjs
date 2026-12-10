@@ -71,12 +71,16 @@ export function slotEmbed(slot, image) {
       waitlist ? " (waitlist)" : ""
     }`,
     url,
-    description: waitlist
-      ? "A waitlist seat just opened."
-      : shop.provider === "tabelog"
-        ? "A table just opened. Sign in to Tabelog to finish the booking."
-        : "A table just opened.",
-    color: waitlist ? COLORS.warn : COLORS.slot,
+    description: slot.unknown
+      ? "A previous paid checkout for this shop and date may have created a reservation or payment. Automatic booking is paused; use the booking link to check."
+      : slot.attempted
+        ? "Checkout was not confirmed; availability is unknown. Use the booking link to check."
+        : waitlist
+        ? "A waitlist seat just opened."
+        : shop.provider === "tabelog"
+          ? "A table just opened. Sign in to Tabelog to finish the booking."
+          : "A table just opened.",
+    color: waitlist || slot.attempted || slot.unknown ? COLORS.warn : COLORS.slot,
     thumbnail: image ? { url: image } : undefined,
     fields,
     footer: `${providerLabel(shop.provider)} · SeatGoblin`,

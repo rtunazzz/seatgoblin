@@ -745,7 +745,7 @@ export async function prepare(shop, slot, { session, dir }) {
     const secret = (await graphql(SECRET_QUERY, { id: shop.shop }, { session, dir }))?.secretAvailabilitySearch;
     seat = matchSession(secret, slot);
   }
-  if (!seat) throw new Error("that seat is gone (it was not in availability or secret availability)");
+  if (!seat) throw Object.assign(new Error("that seat is gone (it was not in availability or secret availability)"), { code: "SLOT_GONE" });
 
   const cards = (await graphql(CARDS_QUERY, { includeExpired: false }, { session, dir }))?.creditCardSearch;
   const card = pickCard(cards);

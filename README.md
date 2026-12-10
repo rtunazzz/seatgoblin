@@ -29,12 +29,13 @@ SeatGoblin watches five booking platforms and posts a Discord alert the moment a
 - **Filters what reaches you.** Date windows with `after` / `before`, several party sizes at once, meal service, price ceiling, waitlist off, and a minimum-notice cutoff.
 - **Burst-polls the release window.** Every 120 s by default, every 60 s from 08:55 to 09:15, with jitter, exponential backoff (max 15 min), and `Retry-After` support on 429s.
 - **Notifies once per slot.** Discord embeds with a booking link; `state.json` stops restarts from re-pinging.
-- **Runs on a schedule.** Sleeps outside `poll.from`–`poll.to`, exits at `stopAt`, and a pid file blocks a second run against the same config.
+- **Runs on a schedule.** Sleeps outside `poll.from`–`poll.to`, exits at `stopAt`, and a state-file lock blocks a second writer (`--once --dry-run` excepted).
 - **Read-only by default.** The optional checkout can hold and pay, but stays off until you enable it.
 
 ## Requirements
 
 - Node.js 18+ — no `npm install`, no account, no API key for watching
+- Linux for every run that writes state or notifies/books: the single-writer lock uses a Linux kernel abstract socket. Other platforms only support `--once --dry-run`; there is no lock-file fallback.
 - A Discord webhook (Server Settings → Integrations → Webhooks)
 - Optional: Playwright + Chromium, only when a card triggers 3-D Secure
 
@@ -68,7 +69,7 @@ Keep it running:
 nohup node src/watch.mjs --config config.json >> watcher.out 2>&1 & echo $!
 ```
 
-For a run you care about, use systemd instead: `deploy/seatgoblin.service` restarts the watcher after a crash or reboot and reads `.env` for the webhook. Copy it to `~/.config/systemd/user/`, fix `WorkingDirectory`, then `systemctl --user enable --now seatgoblin`.
+For a run you care about, use systemd instead: `deploy/seatgoblin.service` restarts the watcher after a crash or reboot and reads `.env` for the webhook. It stays stopped after a confirmed paid booking, `stopAt`, or an intentional `SIGINT`/`SIGTERM` exit. Copy it to `~/.config/systemd/user/`, fix `WorkingDirectory`, then `systemctl --user enable --now seatgoblin`.
 
 ## Config
 
@@ -156,7 +157,7 @@ Defaults are `timezone` `Asia/Tokyo`, a 08:00–22:00 window every 120 s ±10%, 
 
 ## Notifications
 
-One Discord embed per new slot: the shop photo as a thumbnail, name, date with a relative "in 3 days" stamp, time, party size, service, the matched window (only when you set one), and the provider in the footer. Waitlist seats are yellow; instant seats are green. Up to five slots per message carry a link button labelled with their time.
+One Discord embed per new slot: the shop photo as a thumbnail, name, date with a relative "in 3 days" stamp, time, party size, service, the matched window (only when you set one), and the provider in the footer. Waitlist seats and unconfirmed checkout attempts are yellow; new instant seats are green. Up to five slots per message carry a link button labelled with their time.
 
 On Tabelog the link goes straight to the checkout page for that date and time, with a note that signing in is required. Lifecycle embeds cover startup, fatal errors, and the stop time.
 
@@ -169,7 +170,7 @@ The webhook URL comes from the environment variable named by `notify.discordWebh
 | Flag / env | Meaning |
 |---|---|
 | `--config <file>` | Config JSON (default `config.json`) |
-| `--once` | One check, then exit (no startup test) |
+| `--once` | One check, then exit (no startup test); takes the state-file lock unless combined with `--dry-run` |
 | `--dry-run` | Print slots, never notify or book |
 | `--no-test` | Skip the startup lifecycle post |
 | `--log <file>` | Log file name inside the config directory |
@@ -216,13 +217,13 @@ RESY_EMAIL=you@example.com RESY_PASSWORD=... node tools/login.mjs --provider res
 node tools/login.mjs --provider tabelog --cookies "name=value; name2=value2"
 ```
 
-Pocket Concierge and Resy take credentials directly. Tabelog and Hot Pepper are cookie-walled: sign in in your browser, copy the site's `Cookie` request header, and pass it with `--cookies` (or `--cookie-file`). Sessions are written to `<config dir>/<provider>.session.json` with mode `0600` and are gitignored; the file only holds cookies/tokens, never a password. For Tabelog the session is optional: watching works anonymously, and the watcher sends the saved cookie when the file exists and drops it for the run if Tabelog rejects it. `--logout` removes it. When booking finds a missing or expired session it exits with code 3 and the alert tells you which login command to run.
+Pocket Concierge and Resy take credentials directly. Tabelog and Hot Pepper are cookie-walled: sign in in your browser, copy the site's `Cookie` request header, and pass it with `--cookies` (or `--cookie-file`). Sessions are written to `<config dir>/<provider>.session.json` with mode `0600` and are gitignored; the file only holds cookies/tokens, never a password. For Tabelog the session is optional: watching works anonymously, and the watcher sends the saved cookie when the file exists and drops it for the run if Tabelog rejects it. `--logout` removes it. When booking needs a sign-in before anything is written, the alert tells you which login command to run.
 
 Pocket Concierge signup is also HTTP: `--signup` creates the account, then `--confirm <token>` consumes the emailed confirmation token. Akamai occasionally challenges rapid account creation from one IP; the normal login flow is unaffected.
 
 ## Auto-checkout (optional)
 
-`src/book.mjs` books exactly one slot. It is off unless `booking.enabled` / `AUTO_BOOK=1` is set, and it makes at most one attempt per process so a bad card cannot create a string of holds.
+`src/book.mjs` books exactly one slot. It is off unless `booking.enabled` / `AUTO_BOOK=1` is set. [Watcher integration](docs/auto-checkout.md#watcher-integration) owns exit codes, attempt persistence, unknown paid outcomes, manual recovery, and shutdown behavior.
 
 **Legacy TableCheck** creates a real hold and pays through the GMO gateway. A browser opens **only** for a 3-D Secure challenge. V2 hub slots never enter this checkout path.
 

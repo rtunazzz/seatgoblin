@@ -1,17 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
+import net from "node:net";
+import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.mjs";
 import { createLogger } from "./log.mjs";
-import { openState } from "./state.mjs";
+import { earliestShopDate, openState } from "./state.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import { createTableCheckContext } from "./tablecheck.mjs";
-import { slotKey, mergePartySlots, wanted, passesFilters, bookingEnabled, bookingPay, pickBookingSlot } from "./gate.mjs";
+import { slotKey, slotIdentity, mergePartySlots, wanted, passesFilters, bookingEnabled, bookingPay, pickBookingSlot } from "./gate.mjs";
 import { slotEmbed, slotButtons } from "./embeds.mjs";
 import { shopImage } from "./shopimage.mjs";
 import { sendEmbeds, embed, COLORS } from "./notify.mjs";
-import { localParts, epochAt, addDays, parseClock, fmtClock } from "./time.mjs";
+import { nextPollDelay } from "./schedule.mjs";
+import { localParts, fmtClock } from "./time.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -35,34 +38,15 @@ try {
 }
 
 const log = createLogger(path.join(cfg.dir, arg("log") || "watcher.log"));
-const state = openState(path.join(cfg.dir, "state.json"));
+let state;
 const webhook = process.env[cfg.notify.discordWebhookEnv] || "";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let disabledWarned = false;
 const diagnosticWarned = new Set();
 const tableCheckShopUrls = new Map();
 
-const toMinutes = (hhmm) => parseClock(hhmm) / 60;
 const retryHint = (failures) => Math.max(0, ...failures.map((f) => f.retryAfterMs || 0));
 
-function nextPollDelay(now) {
-  const p = localParts(now, cfg.timezone);
-  const from = toMinutes(cfg.poll.from);
-  const to = toMinutes(cfg.poll.to);
-
-  if (p.minutes < from || p.minutes >= to) {
-    const wake = p.minutes < from
-      ? epochAt(p.date, cfg.poll.from, cfg.timezone)
-      : epochAt(addDays(p.date, 1), cfg.poll.from, cfg.timezone);
-    return Math.max(1000, wake - now);
-  }
-
-  const burst = cfg.poll.burst;
-  const inBurst = burst && p.minutes >= toMinutes(burst.from) && p.minutes <= toMinutes(burst.to);
-  const base = (inBurst ? burst.seconds : cfg.poll.seconds) * 1000;
-  const jitter = (Math.random() * 2 - 1) * cfg.poll.jitter * base;
-  return Math.max(5000, Math.round(base + jitter));
-}
 
 async function check() {
   const now = Date.now();
@@ -133,9 +117,13 @@ async function check() {
       if (slot.epoch * 1000 <= now) continue;
       if (!passesFilters(shop, { ...slot, epoch: slot.epoch }, now)) continue;
       const key = slotKey(shop.shop, target.date, seconds, slot.mode, size, result.value.source === "v2" ? slot.epoch : undefined);
+      const identity = slotIdentity(shop, target.date, seconds, slot.mode, result.value.source === "v2" ? slot.epoch : undefined);
+      const unknown = state.hasUnknown(shop, target.date);
+      const bookingBlocked = unknown || state.bookingBlocked(identity);
+      const attempted = state.wasAttempted(identity);
       if (state.has(key)) continue;
       if (found.some((f) => f.keys.includes(key))) continue;
-      found.push({ key, keys: [key], shop, date: target.date, party: size, parties: [size], ...slot, seconds });
+      found.push({ key, keys: [key], shop, date: target.date, party: size, parties: [size], attempted, bookingBlocked, unknown, ...slot, seconds });
     }
   });
 
@@ -176,7 +164,7 @@ async function check() {
 }
 
 async function notifySlots(found) {
-  if (!found.length) return;
+  if (!found.length) return 0;
   if (dryRun) {
     for (const slot of found) {
       log.info("slot", {
@@ -187,23 +175,54 @@ async function notifySlots(found) {
         dryRun: true,
       });
     }
-    return;
+    return 0;
   }
   if (!webhook) {
     log.error("notify-skipped", { reason: `${cfg.notify.discordWebhookEnv} is not set` });
-    return;
+    return 0;
   }
   const embeds = await Promise.all(found.map(async (slot) => slotEmbed(slot, await shopImage(slot.shop))));
   await sendEmbeds(webhook, embeds, { components: slotButtons(found) });
+  markAnnounced(found);
   for (const slot of found) {
-    for (const key of slot.keys) state.add(key);
     log.info("notified", { shop: slot.shop.shop, date: slot.date, time: fmtClock(slot.seconds) });
   }
-  state.prune(localParts(Date.now(), cfg.timezone).date);
+  return found.length;
+}
+
+function saveState() {
+  const now = Date.now();
+  state.prune(earliestShopDate(cfg.shops, now), now);
   state.save();
 }
 
+function markAnnounced(found) {
+  for (const slot of found) {
+    for (const key of slot.keys) state.add(key);
+    state.clearPending(slot);
+  }
+  saveState();
+}
+
+function markAttempted(slot) {
+  for (const key of slot.keys) state.attempt(key);
+  slot.attempted = true;
+  slot.bookingBlocked = true;
+  if (bookingPay(slot.shop)) {
+    state.startUnknown(slot);
+    slot.unknown = true;
+  }
+  state.deferNotification(slot);
+  saveState();
+}
+
 let bookingBlocked = false;
+// The checkout child while one runs, so a stop can end it before the watcher goes.
+let checkout = null;
+// The child a stop is already ending: a repeated signal kills it instead of waiting.
+let stopping = null;
+// How long a stopped checkout gets to exit on its own before it is killed.
+const STOP_GRACE_MS = 5000;
 
 function runBooking(slot) {
   return new Promise((resolve) => {
@@ -223,19 +242,87 @@ function runBooking(slot) {
       ],
       { cwd: cfg.dir, env: process.env, stdio: "inherit" },
     );
-    child.on("exit", (code) => resolve(code ?? 1));
+    checkout = { child, slot };
+    child.on("exit", (code) => {
+      checkout = null;
+      resolve(code ?? 1);
+    });
     child.on("error", (err) => {
       log.error("booking-spawn-failed", { shop: shop.shop, error: String(err) });
+      checkout = null;
       resolve(1);
     });
   });
 }
 
+// A stop ends the checkout before the watcher exits, so none outlives it.
+function shutdown(signal, code) {
+  if (stopping) return stopping.kill("SIGKILL");
+  const active = checkout;
+  if (!active) return process.exit(code);
+  const slot = { shop: active.slot.shop.shop, date: active.slot.date, epoch: active.slot.epoch };
+  stopping = active.child;
+  log.warn("booking-interrupted", slot);
+  active.child.once("exit", () => process.exit(code));
+  active.child.kill(signal);
+  setTimeout(() => {
+    log.warn("booking-killed", slot);
+    active.child.kill("SIGKILL");
+  }, STOP_GRACE_MS);
+}
+
+function sameSeating(a, b) {
+  return a.shop.provider === b.shop.provider &&
+    a.shop.shop === b.shop.shop &&
+    a.date === b.date &&
+    a.seconds === b.seconds &&
+    (a.mode || null) === (b.mode || null) &&
+    a.epoch === b.epoch;
+}
+
+function withPendingSlots(found) {
+  for (const pending of state.pendingSlots()) {
+    const visible = found.find((slot) => sameSeating(slot, pending));
+    if (!visible) {
+      found.push(pending);
+      continue;
+    }
+    // A pending party variant is the same alert, not another slot. Carry its
+    // keys into the visible merge so delivery records every represented party.
+    visible.keys = [...new Set([...visible.keys, ...pending.keys])];
+    visible.parties = [...new Set([...visible.parties, ...pending.parties])].sort((a, b) => a - b);
+    visible.party = Math.min(...visible.parties);
+    visible.attempted ||= pending.attempted;
+    visible.bookingBlocked ||= pending.bookingBlocked;
+    visible.unknown ||= pending.unknown;
+  }
+  return found.sort((a, b) => a.epoch - b.epoch);
+}
+
 async function handleFound(found) {
   if (!found.length) return;
 
+  const pending = state.pendingSlots();
+  if (!dryRun && pending.length && !webhook) {
+    throw new Error(`cannot deliver pending checkout alerts: ${cfg.notify.discordWebhookEnv} is not set`);
+  }
+
   const slot = pickBookingSlot(found);
+  // With no checkout to strand them, pending and fresh alerts retain their
+  // original single-batch delivery and merged party presentation.
   if (dryRun || bookingBlocked || !slot) return notifySlots(found);
+
+  // Retry durable alerts before a fresh checkout can exit and strand them.
+  // Match seating identity: the visible party keys need not equal the old ones.
+  if (pending.length) {
+    const retries = found.filter((slot) => pending.some((item) => sameSeating(slot, item)));
+    await notifySlots(retries);
+    found = found.filter((slot) => !pending.some((item) => sameSeating(slot, item)));
+    if (state.pendingSlots().length) {
+      bookingBlocked = true;
+      return notifySlots(found);
+    }
+  }
 
   await sendLifecycle(
     "Slot found — attempting checkout",
@@ -245,16 +332,30 @@ async function handleFound(found) {
     COLORS.warn,
   ).catch(() => {});
 
+  markAttempted(slot);
+  log.info("booking-attempt", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch });
+
   const code = await runBooking(slot);
-  state.add(slot.key);
-  state.prune(localParts(Date.now(), cfg.timezone).date);
-  state.save();
   log.info("booking-result", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch, code });
 
-  if (code === 0 && bookingPay(slot.shop)) {
-    log.info("booked", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch });
-    log.close();
-    process.exit(0);
+  if (code === 0) {
+    state.resolveUnknown(slot);
+    slot.unknown = false;
+    markAnnounced([slot]);
+    if (bookingPay(slot.shop)) {
+      log.info("booked", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch });
+      log.close();
+      process.exit(0);
+    }
+  }
+
+  if (code === 3 || code === 4) {
+    // Both codes are established without a payment: 3 before any provider
+    // write, 4 as a known-unpaid outcome. A session rejected by the confirm
+    // call itself is still 1, because that request may have gone through.
+    state.resolveUnknown(slot);
+    slot.unknown = false;
+    saveState();
   }
 
   if (code === 3) {
@@ -267,14 +368,15 @@ async function handleFound(found) {
 
   // One attempt per process: a bad card must not create a string of holds.
   bookingBlocked = true;
-  log.info(code === 0 ? "booking-prepared" : "booking-attempt-failed", {
-    shop: slot.shop.shop,
-    date: slot.date,
-    epoch: slot.epoch,
-  });
 
-  const rest = found.filter((item) => item.key !== slot.key);
-  if (rest.length) await notifySlots(rest);
+  if (code === 0) {
+    log.info("booking-prepared", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch });
+    found = found.filter((item) => item !== slot);
+  } else {
+    log.info("booking-attempt-failed", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch });
+  }
+
+  await notifySlots(found);
 }
 
 async function sendLifecycle(title, description, color) {
@@ -286,34 +388,111 @@ async function sendLifecycle(title, description, color) {
   await sendEmbeds(webhook, [embed({ title, description, color, url })]);
 }
 
-function acquireLock() {
-  const file = path.join(cfg.dir, "seatgoblin.pid");
+async function warnUnknownPaidAttempts() {
+  for (const attempt of state.unknown) {
+    const where = { provider: attempt.provider, shop: attempt.shop, date: attempt.date };
+    log.warn("paid-outcome-unknown", where);
+    await sendLifecycle(
+      "Automatic booking paused — payment outcome unknown",
+      `${attempt.provider}/${attempt.shop} on ${attempt.date}: a previous paid checkout may have created a reservation or payment. Automatic booking for this shop/date is paused. Verify the provider reservation and payment, then remove only this resolved entry from the state.json unknown array.`,
+      COLORS.warn,
+    ).catch(() => {});
+  }
+}
+
+let mutex;
+let stateFile = path.join(cfg.dir, "state.json");
+
+function canonicalStateFile(file) {
+  const absolute = path.resolve(file);
   try {
-    const old = Number(fs.readFileSync(file, "utf8"));
-    if (old && old !== process.pid) {
-      process.kill(old, 0);
-      console.error(`already running as pid ${old}`);
-      process.exit(1);
+    return fs.realpathSync(absolute);
+  } catch (err) {
+    if (err.code !== "ENOENT") throw new Error(`cannot resolve ${file}: ${err.message}`);
+  }
+
+  // realpath cannot follow a dangling link. Follow that link ourselves, then
+  // canonicalize its target even when the final state file does not exist yet.
+  try {
+    const target = fs.readlinkSync(absolute);
+    return canonicalStateFile(path.resolve(path.dirname(absolute), target));
+  } catch (err) {
+    if (err.code !== "EINVAL" && err.code !== "ENOENT") {
+      throw new Error(`cannot resolve ${file}: ${err.message}`);
     }
-  } catch {}
-  fs.writeFileSync(file, String(process.pid));
-  const cleanup = () => {
-    try {
-      if (Number(fs.readFileSync(file, "utf8")) === process.pid) fs.unlinkSync(file);
-    } catch {}
-  };
-  process.on("exit", cleanup);
-  process.on("SIGINT", () => process.exit(130));
-  process.on("SIGTERM", () => process.exit(143));
+  }
+
+  // Resolve every existing ancestor so directory links and relative links in a
+  // missing tail still produce the same identity for every config directory.
+  return path.join(canonicalStateFile(path.dirname(absolute)), path.basename(absolute));
+}
+
+function acquireLock() {
+  if (process.platform !== "linux") {
+    return Promise.reject(new Error(`watcher locking requires Linux abstract sockets; ${process.platform} is unsupported`));
+  }
+  const resolved = canonicalStateFile(stateFile);
+  stateFile = resolved;
+  const address = `\0seatgoblin-${createHash("sha256").update(resolved).digest("hex")}`;
+  const file = path.join(cfg.dir, "seatgoblin.pid");
+  const socket = net.createServer();
+
+  return new Promise((resolve, reject) => {
+    socket.on("error", (err) => {
+      if (err.code !== "EADDRINUSE") {
+        reject(new Error(`cannot acquire watcher lock: ${err.message}`));
+        return;
+      }
+      // The pid is only diagnostic. The kernel socket alone owns the lock.
+      let holder = "";
+      try {
+        holder = fs.readFileSync(file, "utf8").trim();
+      } catch {}
+      reject(new Error(/^\d+$/.test(holder) ? `already running as pid ${holder}` : `already running for ${resolved}`));
+    });
+    socket.listen(address, () => {
+      mutex = socket;
+      socket.unref();
+
+      // Replace stale information atomically; never unlink another lock.
+      const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+      try {
+        fs.writeFileSync(tmp, String(process.pid), { flag: "wx", mode: 0o600 });
+        fs.renameSync(tmp, file);
+      } catch (err) {
+        try {
+          fs.rmSync(tmp, { force: true });
+        } catch {}
+        socket.close();
+        reject(new Error(`cannot write ${file}: ${err.message}`));
+        return;
+      }
+      process.on("exit", () => {
+        try {
+          if (fs.readFileSync(file, "utf8") === String(process.pid)) fs.unlinkSync(file);
+        } catch {}
+      });
+      resolve();
+    });
+  });
 }
 
 async function main() {
+  // The kernel mutex precedes state reads and every externally visible effect.
+  // A one-shot dry run remains read-only and lock-free.
+  try {
+    if (!once || !dryRun) await acquireLock();
+    else stateFile = canonicalStateFile(stateFile);
+    state = openState(stateFile);
+  } catch (err) {
+    console.error(`Error: ${err.message}`);
+    process.exit(1);
+  }
+
   if (!dryRun && !webhook && !once) {
     log.error("fatal", { reason: `${cfg.notify.discordWebhookEnv} is not set` });
     process.exit(1);
   }
-
-  if (!once) acquireLock();
 
   log.info("start", {
     shops: cfg.shops.map((s) => ({ provider: s.provider, shop: s.shop, partySizes: s.partySizes, targets: s.targets.length })),
@@ -322,6 +501,8 @@ async function main() {
     once,
     dryRun,
   });
+
+  await warnUnknownPaidAttempts();
 
   if (!once && !skipStartupTest) {
     const dates = cfg.shops.reduce((n, s) => n + s.targets.length, 0);
@@ -333,9 +514,17 @@ async function main() {
   }
 
   if (once) {
-    const result = await check();
-    await handleFound(result.found);
-    if (!result.found.length) {
+    let result;
+    try {
+      result = await check();
+    } catch (err) {
+      if (!dryRun) await notifySlots(state.pendingSlots());
+      throw err;
+    }
+    // A failed alert survives even when checkout consumed the visible slot.
+    const found = dryRun ? result.found : withPendingSlots(result.found);
+    await handleFound(found);
+    if (!found.length) {
       await sendLifecycle(
         "No matching slots right now",
         `Checked ${cfg.shops.length} shop(s) for the configured dates.${
@@ -361,7 +550,7 @@ async function main() {
         log.info("no-target-dates", {});
         break;
       }
-      await handleFound(result.found);
+      await handleFound(dryRun ? result.found : withPendingSlots(result.found));
       // The shops that answered were alerted above; a 429 on any other shop still
       // holds the whole next cycle.
       retryAfter = Math.min(retryHint(result.failures), maxBackoff);
@@ -374,10 +563,11 @@ async function main() {
       retryAfter = 0;
       backoff = Math.min(Math.max(hint || 60_000, backoff ? backoff * 2 : 60_000), maxBackoff);
       log.warn("check-failed", { error: String(err), backoffMs: backoff });
+      if (!dryRun) await notifySlots(state.pendingSlots());
       await sendLifecycle("Check failed", String(err).slice(0, 500), COLORS.warn).catch(() => {});
     }
 
-    const next = nextPollDelay(Date.now());
+    const next = nextPollDelay(cfg, Date.now());
     let delay = Math.max(next, backoff, retryAfter);
     if (stopAt) delay = Math.min(delay, stopAt - Date.now());
     if (delay <= 0) break;
@@ -402,5 +592,7 @@ async function fatal(err, event) {
 // that dies silently at 08:50 looks exactly like "no seats today".
 process.on("uncaughtException", (err) => void fatal(err, "uncaught-exception"));
 process.on("unhandledRejection", (reason) => void fatal(reason, "unhandled-rejection"));
+process.on("SIGINT", () => shutdown("SIGINT", 130));
+process.on("SIGTERM", () => shutdown("SIGTERM", 143));
 
 main().catch((err) => fatal(err, "fatal"));

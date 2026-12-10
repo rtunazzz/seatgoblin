@@ -133,6 +133,15 @@ test("pickBookingSlot returns null when everything is a waitlist", () => {
 test("pickBookingSlot returns null when booking is off everywhere", () => {
   assert.equal(pickBookingSlot([slot({ key: "x" })], {}), null);
 });
+
+test("pickBookingSlot uses booking blocking separately from attempt presentation", () => {
+  const on = shop({ booking: { enabled: true } });
+  const blocked = slot({ key: "blocked", bookingBlocked: true, attempted: false, shop: on });
+  const fresh = slot({ key: "fresh", shop: on });
+  assert.equal(pickBookingSlot([blocked, fresh], {})?.key, "fresh");
+  assert.equal(pickBookingSlot([blocked], {}), null);
+});
+
 test("filters drop waitlists, meals, late notice, and expensive courses", () => {
   const now = 1_000_000;
   const base = { epoch: now / 1000 + 86_400, seconds: 70_200, mode: "instant", meal: "dinner", price: 9000 };

@@ -483,7 +483,9 @@ export function cardBrand(number) {
   if (/^35/.test(digits)) return "jcb";
   if (/^3(?:0[0-5]|[68])/.test(digits)) return "diners";
   if (/^(?:6011|65|64[4-9])/.test(digits)) return "discover";
-  throw new Error(`unsupported card brand (BIN ${digits.slice(0, 6)})`);
+  const err = new Error(`unsupported card brand (BIN ${digits.slice(0, 6)})`);
+  err.code = "CARD_VALIDATION";
+  throw err;
 }
 
 function isTableCheck(url) {
@@ -509,29 +511,100 @@ function jsRedirect(html) {
   return refresh ? refresh[1] : null;
 }
 
-export function paymentOutcome({ url, text }) {
-  if (/failed to create payment/i.test(text)) return { status: "failed", reason: "gateway rejected the payment", url };
-  if (/not yet booked/i.test(text)) return { status: "failed", reason: "payment was not created", url };
-  if (/payment.*(?:failed|declined)|card.*(?:failed|declined)/i.test(text)) {
-    return { status: "failed", reason: "payment declined", url };
+// Only provider-supported clauses from captures and regression evidence belong
+// here. Exact clause matching keeps negations and unfamiliar wording out of
+// both success and known-unpaid outcomes; a success-shaped URL is not evidence.
+const NEGATIVE_RESERVATION = new Set([
+  "your reservation is not yet booked",
+  "time remaining to confirm: 5:00 your reservation is not yet booked",
+  "your reservation is not confirmed",
+  "your booking was not confirmed",
+  "your booking has not been completed",
+  "your reservation could not be completed",
+  "your booking couldn't be completed",
+  "your reservation is incomplete",
+  "booking incomplete",
+  "your booking is unconfirmed",
+  "your reservation has not yet been confirmed",
+  "your booking has not yet been confirmed",
+  "your reservation hasn't been confirmed",
+  "your booking hasn't been confirmed",
+  "your reservation isn't confirmed",
+  "your booking isn't confirmed",
+  "your reservation wasn't confirmed",
+  "your booking wasn't confirmed",
+  "予約は未確定です",
+  "ご予約はまだ確定していません",
+  "ご予約は確定しておりません",
+  "予約は未完了です",
+  "予約はまだ完了していません",
+  "予約を完了できませんでした",
+  "予約を完了することができませんでした",
+  "ご予約が完了しませんでした",
+]);
+const AFFIRMATIVE_RESERVATION = new Set([
+  "your reservation is confirmed",
+  "your reservation has been confirmed",
+  "your reservation has now been confirmed",
+  "your reservation for two at 19:00 is confirmed",
+  "your booking is complete",
+  "your booking is now complete",
+  "your booking was successfully completed",
+  "reservation confirmed",
+  "thank you for your reservation",
+  "thank you for your booking",
+  "ご予約ありがとうございます",
+  "予約が完了しました",
+  "ご予約の手続きが完了しました",
+  "ご予約は確定いたしました",
+  "予約確定のお知らせ",
+  "予約完了",
+  "予約確定",
+]);
+const PAYMENT_FAILURE = new Map([
+  ["failed to create payment", "gateway rejected the payment"],
+  ["your payment failed", "payment declined or expired"],
+  ["your payment was declined", "payment declined or expired"],
+  ["your card has expired", "payment declined or expired"],
+  ["決済に失敗しました", "payment failed"],
+  ["お支払いに失敗しました", "payment failed"],
+  ["カードが拒否されました", "payment declined or expired"],
+]);
+
+function classifyOutcome({ url, text }) {
+  // innerText retains visual line breaks; evidence phrases are logical text.
+  const normalized = String(text || "").replace(/\s+/g, " ").trim();
+  const clauses = normalized
+    .split(/[.!?。！？]+/)
+    .map((clause) => clause.trim().toLowerCase())
+    .filter(Boolean);
+  const negative = clauses.some((clause) => NEGATIVE_RESERVATION.has(clause));
+  const confirmed = clauses.some((clause) => AFFIRMATIVE_RESERVATION.has(clause));
+  const failure = clauses.find((clause) => PAYMENT_FAILURE.has(clause));
+  const explicit = negative || confirmed || failure !== undefined;
+
+  // Explicit negative status and contradictory evidence never establish either
+  // a booking or a known-unpaid outcome, including on a completion URL.
+  if (negative || (confirmed && failure !== undefined)) return { outcome: { status: "unconfirmed", url }, explicit };
+  if (failure !== undefined) {
+    return { outcome: { status: "failed", definite: true, reason: PAYMENT_FAILURE.get(failure), url }, explicit };
   }
-  if (looks3ds(url, text) && !isTableCheck(url)) return { status: "3ds", url };
-  const booked =
-    /(?:reservation|booking).*(?:confirmed|complete)|thank you for your (?:reservation|booking)|ご予約ありがとう|予約.*(?:完了|確定)/i.test(text) ||
-    /\/(?:complete|completed|confirmed|done)(?:\/|$)/i.test(url);
-  if (booked) return { status: "booked", url };
-  return { status: "unconfirmed", url };
+  if (looks3ds(url, normalized) && !isTableCheck(url)) return { outcome: { status: "3ds", url }, explicit };
+  if (confirmed) return { outcome: { status: "booked", url }, explicit };
+  return { outcome: { status: "unconfirmed", url }, explicit };
+}
+
+export function paymentOutcome(input) {
+  return classifyOutcome(input).outcome;
 }
 
 function classifyPage(page, url) {
-  const text = stripTags(page.text);
-  if (/failed to create payment/i.test(text)) {
-    return { status: "failed", reason: "gateway rejected the payment", url };
-  }
+  const { outcome, explicit } = classifyOutcome({ url, text: stripTags(page.text) });
+  if (explicit || outcome.status !== "unconfirmed") return outcome;
   if (/id="resreview-form"/.test(page.text)) {
     return { status: "failed", reason: "still on the review page", url };
   }
-  return paymentOutcome({ url, text });
+  return outcome;
 }
 
 async function classifyPayment(session, response, timeoutMs) {

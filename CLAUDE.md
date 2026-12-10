@@ -26,9 +26,10 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `src/providers.mjs` — the provider map; each entry owns `parseShop`, `shopUrl`, `availability`, and optionally `booking`.
 - `src/auth.mjs` — 0600 session files (`*.session.json`) and cookie helpers.
 - `src/gate.mjs` — what counts as a slot match, the shop filters, and which slot may book (tested in `test/gate.test.mjs`).
+- `src/schedule.mjs` — the poll delay: day window, burst, jitter, and the provider pacing floor.
 - `src/embeds.mjs` — the slot and booking embeds, provider labels, and link buttons.
 - `src/shopimage.mjs` — per-shop photo for thumbnails, cached per process, 4 s timeout, null on failure.
-- `src/state.mjs` — slot dedupe keys and date pruning.
+- `src/state.mjs` — announced and attempted slot keys, safe pending checkout alerts, and the unknown paid-attempt ledger; a malformed file stops startup.
 - `src/checkout.mjs` — HTTP hold → review → GMO token → payment; 3-D Secure detection.
 - `src/gmo.mjs` — GMO/mul-pay tokenizer (AES-128-CBC, RSA-PKCS1, SHA-1 seal).
 - `src/book.mjs` — provider-dispatched checkout CLI; opens Playwright only for TableCheck 3-D Secure.
@@ -38,7 +39,7 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `tools/ops.mjs` — read-only JSON operations CLI; `src/operations.mjs` routes each command to the `operations` handlers a provider module exports (`docs/cli.md`).
 - `docs/providers/` — one page per platform (endpoint, quirks, checkout). README links here instead of repeating protocol detail.
 - `SECURITY.md` — what is stored where, and the private reporting path.
-- `deploy/seatgoblin.service` — systemd unit; `Restart=always` is the crash backstop, the process also posts an embed on uncaught errors.
+- `deploy/seatgoblin.service` — systemd unit; `Restart=on-failure` is the crash backstop, with clean paid/deadline and handled-signal exits excluded. The process also posts an embed on uncaught errors.
 
 ## Hard rules
 
@@ -47,7 +48,7 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - Tabelog and Hot Pepper are monitor-only. Never automate their sign-in or booking, and never commit a session file.
 - Login is HTTP-only. Never add a Playwright login capture; providers either take credentials or a pasted Cookie header.
 - Session files hold cookies/tokens only, never passwords, and are written 0600. They stay out of git.
-- A Tabelog shop forces `poll.seconds >= 120`; keep it there. The calendar is one request per shop per cycle, the vacancy call one per bookable target date.
+- A Tabelog shop forces `poll.seconds` and every computed poll delay to at least 120 s; keep it there. Process-start behavior belongs to `docs/providers/tabelog.md`. The calendar is one request per shop per cycle, the vacancy call one per bookable target date.
 - Never log or commit full card numbers, webhook URLs, session cookies, or `.env` files. The booking log only records the last four digits.
 - Protocol detail (endpoints, response shapes, pacing) lives in `docs/providers/` or `docs/auto-checkout.md`. README keeps config and behaviour only; do not restate the specs. It is the drift site.
 - Pocket Concierge booking uses the default card on file; never call addCard, setDefaultCard, or setup-intent. Refuse waitlist seats.
@@ -61,5 +62,5 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 ## Testing
 
 - Unit-test parsing, brand detection, payment classification, and the GMO seal (`test/`). The captured GMO request seal is a fixture and must keep matching.
-- Live probes are manual and opt-in; do not add live TableCheck calls to `node --test`.
+- Live probes are manual and opt-in; do not add live TableCheck calls to `node --test`. `test/watch.test.mjs` runs the real watcher against a local webhook and a stub checkout child; `test/book.test.mjs` runs the checkout CLI against fake providers. Nothing reaches a provider.
 - `AGENTS.md` is a symlink to this file.

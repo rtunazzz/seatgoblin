@@ -27,12 +27,19 @@ export function mergePartySlots(found) {
     }
     same.keys.push(slot.key);
     same.parties.push(slot.party);
+    same.attempted ||= slot.attempted;
+    same.bookingBlocked ||= slot.bookingBlocked;
+    same.unknown ||= slot.unknown;
     if (slot.party < same.party) {
       same.party = slot.party;
       same.key = slot.key;
     }
   }
   return merged;
+}
+
+export function slotIdentity(shop, date, seconds, mode, epoch) {
+  return { provider: shop.provider, shop: shop.shop, date, seconds, mode: mode || null, ...(epoch === undefined ? {} : { epoch }) };
 }
 
 export function wanted(shop, date, seconds) {
@@ -63,9 +70,9 @@ export function bookingPay(shop, env = process.env) {
   return shop.booking.pay || env.AUTO_PAY === "1";
 }
 
-/** The first slot allowed to attempt checkout: supported slot and provider, not a waitlist. */
+/** The first slot allowed to attempt checkout: supported, unblocked, and not a waitlist. */
 export function pickBookingSlot(found, env = process.env) {
   return found.find(
-    (item) => bookingEnabled(item.shop, env) && item.bookingSupported !== false && item.mode !== "waitlist",
+    (item) => !item.bookingBlocked && bookingEnabled(item.shop, env) && item.bookingSupported !== false && item.mode !== "waitlist",
   ) || null;
 }

@@ -43,7 +43,7 @@ Resy shows cancellations instantly, and venues with a deposit or a cancellation 
 
 ## What SeatGoblin does
 
-It polls `/4/find` per venue and date, filters by party size, and alerts on new times. With checkout enabled it calls `/3/details` for a `book_token` and the cancellation policy, then `/3/book` with the session's auth token. When the venue charges a fee, `RESY_PAYMENT_METHOD_ID` must name a saved card.
+It polls `/4/find` per venue and date, filters by party size, and alerts on new times. With checkout enabled it calls `/3/details` for a `book_token` and the cancellation policy, then `/3/book` with the session's auth token. When the venue charges a fee, `RESY_PAYMENT_METHOD_ID` must name a saved card. Only a response carrying a reservation id counts as booked.
 
 ## Status
 
