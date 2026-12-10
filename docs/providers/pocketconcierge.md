@@ -61,7 +61,7 @@ What was verified on 2026-12-10:
 
 It polls `availabilitySearch` per venue and date, keeps the sessions your party size accepts, and alerts on each new one. With checkout enabled, `prepare` re-reads availability, matches the seat by start time and course, falls back to the secret list when the public one no longer has it, pulls the default card and the restaurant's cancellation terms, and shows you the price and policy before anything is charged.
 
-`confirm` sends `reservationCreate`. Waitlist seats are refused. A missing or expired session exits `3` before any write.
+`confirm` sends `reservationCreate`. Waitlist seats are refused. A response without a reservation id is not treated as a confirmation.
 
 ## Status
 

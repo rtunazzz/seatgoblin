@@ -40,6 +40,40 @@ test("a waitlist slot is yellow and says so", () => {
   assert.deepEqual(e.thumbnail, { url: "https://img/1.jpg" });
 });
 
+test("a booking-blocked monitor slot without an attempt keeps ordinary wording and color", () => {
+  const e = slotEmbed(slot({ bookingBlocked: true, attempted: false }), null);
+  assert.equal(e.color, COLORS.slot);
+  assert.equal(e.description, "A table just opened.");
+});
+
+test("a booking-blocked Tabelog slot without an attempt keeps its sign-in hint", () => {
+  const e = slotEmbed(slot({ shop: shop({ provider: "tabelog" }), bookingBlocked: true, attempted: false }), null);
+  assert.equal(e.color, COLORS.slot);
+  assert.equal(e.description, "A table just opened. Sign in to Tabelog to finish the booking.");
+});
+
+test("a slot under a paid-unknown record warns even when its own seating was never attempted", () => {
+  const e = slotEmbed(slot({ bookingBlocked: true, attempted: false, unknown: true }), null);
+  assert.equal(e.color, COLORS.warn);
+  assert.match(e.description, /may have created a reservation or payment/);
+});
+
+test("an attempted slot warns that checkout and availability are unconfirmed", () => {
+  const e = slotEmbed(slot({ attempted: true }), null);
+  assert.equal(e.color, COLORS.warn);
+  assert.match(e.description, /Checkout was not confirmed; availability is unknown/);
+  assert.doesNotMatch(e.description, /just opened/);
+  assert.equal(e.url, slot().url);
+});
+
+test("an unknown paid outcome warns about a possible reservation or payment", () => {
+  const e = slotEmbed(slot({ attempted: true, unknown: true }), null);
+  assert.equal(e.color, COLORS.warn);
+  assert.match(e.description, /may have created a reservation or payment/);
+  assert.match(e.description, /Automatic booking is paused/);
+  assert.doesNotMatch(e.description, /just opened/);
+});
+
 test("the window field only appears when the target has one", () => {
   const plain = slotEmbed(slot(), null);
   assert.equal(plain.fields.some((f) => f.name === "Window"), false);

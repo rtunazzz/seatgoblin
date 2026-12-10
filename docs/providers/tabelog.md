@@ -76,4 +76,4 @@ Use a throwaway account: polling with a real account ties the traffic to it. Boo
 }
 ```
 
-The restaurant URL is enough; the numeric id is derived from it. A Tabelog shop in the config raises the global poll floor to 120 seconds.
+The restaurant URL is enough; the numeric id is derived from it. A Tabelog shop in the config holds every poll interval at 120 seconds or more: the default 60-second burst polls at 120 seconds, downward jitter and the sleep before the window opens are held there too. A process start polls at once, so each restart costs one request.

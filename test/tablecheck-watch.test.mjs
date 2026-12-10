@@ -24,6 +24,11 @@ const START = Date.parse("2027-01-10T00:00:00.000Z");
 // realm through --import.
 function mockLoader({ metadataStatus = 200, hubReplies = [{ body: calendar }], legacy = null, trace = false } = {}) {
   const source = `
+    import fs from "node:fs";
+    if (process.argv[1]?.endsWith('/book.mjs')) {
+      if (process.env.FAKE_BOOK_LOG) fs.appendFileSync(process.env.FAKE_BOOK_LOG, 'checkout\\n');
+      process.exit(1);
+    }
     const metadata = ${JSON.stringify(metadata)};
     const hubReplies = ${JSON.stringify(hubReplies)};
     const legacy = ${JSON.stringify(legacy)};
@@ -63,11 +68,11 @@ const hubShop = (targets, booking = false) => ({
 });
 const window = (date) => ({ date, after: "18:10", before: "18:20" });
 
-async function execute(script, configFile, loader, flags = ["--once", "--dry-run"]) {
+async function execute(script, configFile, loader, flags = ["--once", "--dry-run"], env = {}) {
   return run(
     process.execPath,
     ["--import", path.join(root, "test/helpers/clock.mjs"), "--import", loader, script, "--config", configFile, ...flags],
-    { cwd: root, env: { ...process.env, DISCORD_WEBHOOK_URL: "", SEATGOBLIN_TEST_NOW: String(START) } },
+    { cwd: root, env: { PATH: process.env.PATH, DISCORD_WEBHOOK_URL: "", SEATGOBLIN_TEST_NOW: String(START), ...env } },
   );
 }
 
@@ -90,6 +95,41 @@ test("watch dry-run preserves off-grid positives and reports partial coverage an
     assert.equal(lines.filter((line) => line.event === "slot" && line.time === "18:15").length, 2);
     assert.equal(lines.filter((line) => line.event === "availability-diagnostic" && line.code === "coverage-partial").length, 1);
     assert.equal(lines.filter((line) => line.event === "availability-diagnostic" && line.code === "checkout-unsupported").length, 1);
+  } finally {
+    fs.rmSync(cfg.dir, { recursive: true, force: true });
+  }
+});
+
+test("current-main epoch-qualified hub state still suppresses a duplicate after the safety rebase", async () => {
+  const cfg = config([hubShop([window("2027-01-10")])]);
+  try {
+    const epoch = Date.parse(stamp) / 1000;
+    const key = `fixture-hub|2027-01-10|65700|2|${epoch}`;
+    fs.writeFileSync(path.join(cfg.dir, "state.json"), JSON.stringify({ seen: [key] }));
+    const { stdout } = await execute("src/watch.mjs", cfg.file, mockLoader({ hubReplies: [{ body: available() }] }));
+    const lines = parseLines(stdout);
+    assert.equal(lines.find((line) => line.event === "check").open, 0);
+    assert.equal(lines.filter((line) => line.event === "slot").length, 0);
+  } finally {
+    fs.rmSync(cfg.dir, { recursive: true, force: true });
+  }
+});
+
+test("a booking-enabled hub-only watcher never spawns checkout", async () => {
+  const cfg = config([hubShop([window("2027-01-10")], true)]);
+  const checkoutLog = path.join(cfg.dir, "checkouts");
+  try {
+    const { stdout } = await execute(
+      "src/watch.mjs",
+      cfg.file,
+      mockLoader({ hubReplies: [{ body: available() }] }),
+      ["--once"],
+      { FAKE_BOOK_LOG: checkoutLog },
+    );
+    const lines = parseLines(stdout);
+    assert.equal(lines.filter((line) => line.event === "booking-attempt").length, 0);
+    assert.equal(lines.filter((line) => line.event === "notify-skipped").length, 1);
+    assert.equal(fs.existsSync(checkoutLog), false, "bookingSupported === false blocks the checkout child");
   } finally {
     fs.rmSync(cfg.dir, { recursive: true, force: true });
   }

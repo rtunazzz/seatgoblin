@@ -372,7 +372,7 @@ export async function prepare(shop, slot, { session }) {
       timezone: shop.timezone,
       url: shop,
     }).find((item) => item.epoch === slot.epoch);
-    if (!match) throw new Error("that Resy slot is gone");
+    if (!match) throw Object.assign(new Error("that Resy slot is gone"), { code: "SLOT_GONE" });
     configToken = match.configToken;
   }
 
@@ -396,16 +396,26 @@ export async function prepare(shop, slot, { session }) {
 }
 
 export async function confirm(shop, prepared, { session }) {
-  if (!prepared.bookToken) throw new Error("Resy details did not return a book token");
+  if (!prepared.bookToken) {
+    throw Object.assign(new Error("Resy details did not return a book token"), { code: "PRE_CONFIRM" });
+  }
   const payment = prepared.payment;
   const form = { book_token: prepared.bookToken, source_id: "resy.com-venue-details" };
   if (payment?.config?.type !== "free" && payment?.config?.type !== undefined) {
     const id = process.env.RESY_PAYMENT_METHOD_ID;
-    if (!id) throw new Error("Resy wants a payment method; set RESY_PAYMENT_METHOD_ID to your saved card id");
+    if (!id) {
+      throw Object.assign(new Error("Resy wants a payment method; set RESY_PAYMENT_METHOD_ID to your saved card id"), { code: "PRE_CONFIRM" });
+    }
     form.struct_payment_method = JSON.stringify({ id: Number(id) });
   }
   const body = await call("/3/book", { method: "POST", form, session });
-  return { status: "booked", url: shopUrl(shop), reservation: body?.reservation || body };
+  // A 200 without a reservation is not a confirmation: the booking may still be pending.
+  const rawId = body?.reservation_id;
+  const id = typeof rawId === "string" ? rawId.trim() : rawId;
+  if (!((typeof id === "number" && Number.isSafeInteger(id) && id > 0) || (typeof id === "string" && id))) {
+    throw new Error("Resy did not return a reservation id");
+  }
+  return { status: "booked", url: shopUrl(shop), reservation: { id } };
 }
 
 export function release() {

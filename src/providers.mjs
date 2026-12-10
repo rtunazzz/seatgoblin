@@ -31,7 +31,7 @@ export function detectProvider(value) {
 // when the provider cannot evaluate it.
 export const FEATURES = {
   tablecheck: { meal: true },
-  tabelog: {},
+  tabelog: { minPollSeconds: 120 },
   pocketconcierge: { meal: true, price: true, waitlist: true },
   hotpepper: { seats: true },
   resy: { waitlist: true },

@@ -6,7 +6,7 @@ import { loadConfig } from "./config.mjs";
 import { createLogger } from "./log.mjs";
 import { sendEmbeds, embed, COLORS } from "./notify.mjs";
 import { shopUrl as tablecheckUrl, USER_AGENT } from "./tablecheck.mjs";
-import { createHold, expireHold, payHold } from "./checkout.mjs";
+import { createHold, expireHold, payHold, paymentOutcome } from "./checkout.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import { bookingEmbed, bookingButtons } from "./embeds.mjs";
 import { shopImage } from "./shopimage.mjs";
@@ -103,11 +103,6 @@ async function notify(title, description, color) {
   );
 }
 
-const successText = (text) =>
-  /(?:reservation|booking).*(?:confirmed|complete)|thank you for your (?:reservation|booking)|ご予約ありがとう|予約.*(?:完了|確定)/i.test(
-    text,
-  );
-
 async function complete3ds(hold, target, { timeoutMs = 10 * 60 * 1000 } = {}) {
   let chromium;
   try {
@@ -145,12 +140,13 @@ async function complete3ds(hold, target, { timeoutMs = 10 * 60 * 1000 } = {}) {
       const current = page.url();
       if (!current.includes("tablecheck.com")) continue;
       const text = await page.evaluate(() => document.body.innerText).catch(() => "");
-      if (/failed to create payment|not yet booked|payment.*(?:failed|declined)/i.test(text)) {
-        return { status: "failed", reason: "payment failed after 3-D Secure", url: current };
+      const outcome = paymentOutcome({ url: current, text });
+      if (outcome.status === "failed" && outcome.definite) {
+        return { ...outcome, reason: "payment failed after 3-D Secure" };
       }
-      if (successText(text) || /\/(?:complete|completed|confirmed|done)(?:\/|$)/i.test(current)) {
-        return { status: "booked", url: current };
-      }
+      if (outcome.status === "booked") return outcome;
+      // Negative or contradictory text can be an intermediate page. Keep
+      // polling unless the gateway gives explicit, known-unpaid evidence.
     }
     return { status: "3ds-timeout", url: page.url() };
   } catch (err) {
@@ -165,12 +161,12 @@ async function runTableCheck() {
     const missing = ["first", "last", "phone", "email"].filter((k) => !customer[k]);
     if (missing.length) {
       console.error(`missing customer env: ${missing.map((k) => `CUSTOMER_${k.toUpperCase()}`).join(", ")}`);
-      process.exit(1);
+      process.exit(4);
     }
     const cardMissing = ["number", "month", "year", "cvc"].filter((k) => !card[k]);
     if (cardMissing.length) {
       console.error(`missing card env: ${cardMissing.map((k) => `CARD_${k.toUpperCase()}`).join(", ")}`);
-      process.exit(1);
+      process.exit(4);
     }
   }
 
@@ -202,7 +198,7 @@ async function runTableCheck() {
       log.info("slot-gone", { date, epoch });
       await notify("Slot already gone", `${date} at the watched time was taken before checkout.`, COLORS.warn);
       log.close();
-      process.exit(1);
+      process.exit(4);
     }
     log.error("create-failed", { error: String(err) });
     await notify("Checkout failed", String(err).slice(0, 500), COLORS.error);
@@ -234,7 +230,9 @@ async function runTableCheck() {
     await expireHold(hold);
     await notify("Payment failed", String(err).slice(0, 500), COLORS.error);
     log.close();
-    process.exit(1);
+    // Card validation throws before gateway/token/payment dispatch, so it is
+    // known-unpaid. Other payHold failures may follow a mutating request.
+    process.exit(err.code === "CARD_VALIDATION" ? 4 : 1);
   }
 
   if (result.status === "booked") {
@@ -267,7 +265,7 @@ async function runTableCheck() {
       COLORS.warn,
     );
     log.close();
-    process.exit(2);
+    process.exit(result.definite ? 4 : 2);
   }
 
   log.info("payment-failed", { status: result.status, reason: result.reason || null, url: result.url || null });
@@ -278,7 +276,7 @@ async function runTableCheck() {
     COLORS.error,
   );
   log.close();
-  process.exit(1);
+  process.exit(result.definite ? 4 : 1);
 }
 
 async function runProvider() {
@@ -320,12 +318,12 @@ async function runProvider() {
     }
     if (err.code === "WAITLIST") {
       await notify("Waitlist seat skipped", String(err), COLORS.warn);
-      log.close();
-      process.exit(1);
+    } else {
+      await notify("Checkout failed", String(err).slice(0, 500), COLORS.error);
     }
-    await notify("Checkout failed", String(err).slice(0, 500), COLORS.error);
     log.close();
-    process.exit(1);
+    // Provider prepare is read-only, so every non-auth failure is definite.
+    process.exit(4);
   }
 
   const summary = prepared.summary || {};
@@ -354,14 +352,11 @@ async function runProvider() {
   } catch (err) {
     log.error("confirm-failed", { error: String(err) });
     await booking.release?.(shop, prepared, { session, dir: cfg.dir });
-    if (err.auth) {
-      await notify("Sign-in expired", `Re-run: node tools/login.mjs --provider ${shop.provider}`, COLORS.warn);
-      log.close();
-      process.exit(3);
-    }
     await notify("Booking failed", String(err).slice(0, 500), COLORS.error);
     log.close();
-    process.exit(1);
+    // Only local validation before dispatch is definite. In particular, an
+    // auth rejection from reservationCreate or /3/book has an unknown outcome.
+    process.exit(err.code === "PRE_CONFIRM" ? 4 : 1);
   }
 
   if (result.status === "booked") {

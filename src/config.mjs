@@ -188,8 +188,11 @@ export function loadConfig(file) {
 
   if (global.poll.from >= global.poll.to) fail("poll.from must be earlier than poll.to");
   if (!Number.isInteger(global.poll.seconds) || global.poll.seconds < 15) fail("poll.seconds must be at least 15");
-  if (shops.some((s) => s.provider === "tabelog") && global.poll.seconds < 120) {
-    fail("poll.seconds must be at least 120 when a Tabelog shop is configured (Tabelog rate limits aggressively)");
+  const minPoll = (s) => FEATURES[s.provider].minPollSeconds || 0;
+  const slowest = shops.reduce((a, s) => (minPoll(s) > minPoll(a) ? s : a));
+  const floor = minPoll(slowest);
+  if (global.poll.seconds < floor) {
+    fail(`poll.seconds must be at least ${floor} when a ${slowest.provider} shop is configured (it rate limits hard)`);
   }
   if (global.poll.jitter < 0 || global.poll.jitter > 1) fail("poll.jitter must be between 0 and 1");
   if (global.poll.burst) {
@@ -206,7 +209,7 @@ export function loadConfig(file) {
   return {
     dir: global.dir,
     timezone: global.timezone,
-    poll: global.poll,
+    poll: { ...global.poll, floor },
     notify: global.notify,
     stopAt: global.stopAt,
     shops,
