@@ -201,7 +201,7 @@ Each entry in `shops[]` picks its own platform, so one process can watch all fiv
 Endpoints, response shapes, and rate limits live under `docs/providers/`; this section is only what changes the config.
 
 - **[TableCheck](docs/providers/tablecheck.md)** — the slug from the shop URL. Public timetable JSON, no login. Some shops use a newer `availability_v5` API and need an adapter.
-- **[Tabelog](docs/providers/tabelog.md)** — the restaurant URL; the numeric id is derived from it. Reads the English booking calendar and its ~82-day window. Monitor-only: the alert links to the checkout page.
+- **[Tabelog](docs/providers/tabelog.md)** — the restaurant URL; the numeric id is derived from it. Reads the English booking calendar and its ~82-day window. Monitor-only: the alert links to the checkout page. A saved session is optional and is sent when present.
 - **[Pocket Concierge](docs/providers/pocketconcierge.md)** — restaurant URL or numeric venue id, optional `course` filter. Instant and waitlist sessions are separate alerts.
 - **[Hot Pepper](docs/providers/hotpepper.md)** — shop id and `course` id; arrival times are read from the shop page unless you pin `times`. One request per time per cycle.
 - **[Resy](docs/providers/resy.md)** — venue URL or numeric id. In Tokyo, Resy is TableCheck inventory with no first-party slots; use the `tablecheck` provider there.
@@ -216,7 +216,7 @@ RESY_EMAIL=you@example.com RESY_PASSWORD=... node tools/login.mjs --provider res
 node tools/login.mjs --provider tabelog --cookies "name=value; name2=value2"
 ```
 
-Pocket Concierge and Resy take credentials directly. Tabelog and Hot Pepper are cookie-walled: sign in in your browser, copy the site's `Cookie` request header, and pass it with `--cookies` (or `--cookie-file`). Sessions are written to `<config dir>/<provider>.session.json` with mode `0600` and are gitignored; the file only holds cookies/tokens, never a password. `--logout` removes it. When booking finds a missing or expired session it exits with code 3 and the alert tells you which login command to run.
+Pocket Concierge and Resy take credentials directly. Tabelog and Hot Pepper are cookie-walled: sign in in your browser, copy the site's `Cookie` request header, and pass it with `--cookies` (or `--cookie-file`). Sessions are written to `<config dir>/<provider>.session.json` with mode `0600` and are gitignored; the file only holds cookies/tokens, never a password. For Tabelog the session is optional: watching works anonymously, and the watcher sends the saved cookie when the file exists and drops it for the run if Tabelog rejects it. `--logout` removes it. When booking finds a missing or expired session it exits with code 3 and the alert tells you which login command to run.
 
 Pocket Concierge signup is also HTTP: `--signup` creates the account, then `--confirm <token>` consumes the emailed confirmation token. Akamai occasionally challenges rapid account creation from one IP; the normal login flow is unaffected.
 
@@ -255,7 +255,7 @@ No for watching. Auto-checkout needs a provider session for Pocket Concierge or 
 
 - Not an OpenTable, Tock, or SevenRooms bot yet.
 - Resy's Tokyo catalogue is TableCheck inventory and returns no first-party slots; use the `tablecheck` provider there.
-- Tabelog monitoring reads the `/en/` calendar and its ~82-day booking window. The bare Japanese path serves the date list but refuses the vacancy call to anonymous clients, so the watcher uses the English path for the same restaurant id. Dates beyond the window read as unavailable.
+- Tabelog monitoring reads the `/en/` calendar and its ~82-day booking window. The bare Japanese path serves the date list but answers the vacancy call with a Cloudflare throttle page, so the watcher uses the English path for the same restaurant id. A login is not what exposes seats: on the shops compared, both calendars matched date for date. Dates beyond the window read as unavailable.
 - Tabelog and Hot Pepper booking are not automated yet; the alert links to the page and you sign in yourself.
 - Hot Pepper inventory is per course and arrival time, so a shop with no published course, or a time you did not list, cannot be watched.
 - Storefronts differ: the `available/timetable` client covers the common one, and a shop on `availability_v5` or another API needs an adapter in `src/tablecheck.mjs`.

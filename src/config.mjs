@@ -131,6 +131,7 @@ function normalizeShop(raw, global, index) {
   return {
     provider,
     ...identity,
+    dir: global.dir,
     name: raw.name || identity.shop,
     locale: raw.locale || identity.locale || global.locale,
     timezone,

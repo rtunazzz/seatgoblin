@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseShopUrl, mapCalendar, vacancySlots, mergeCookies } from "../src/tabelog.mjs";
+import { parseShopUrl, mapCalendar, vacancySlots, mergeCookies, availability } from "../src/tabelog.mjs";
 
 test("parseShopUrl accepts every locale and normalizes to the English page", () => {
   const expected = {
@@ -87,4 +87,72 @@ test("mergeCookies keeps the last value per name and ignores attributes", () => 
     ["session", "2"],
     ["__cf_bm", "abc"],
   ]);
+});
+test("a saved session rides along on the availability requests", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sg-tabelog-"));
+  fs.writeFileSync(
+    path.join(dir, "tabelog.session.json"),
+    JSON.stringify({ cookies: { SID: "abc123" } }),
+  );
+
+  const seen = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => {
+    seen.push({ url, cookie: opts.headers?.Cookie });
+    const body = String(url).includes("initial_vacancy")
+      ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 20, available: 2 }] } }
+      : { members: 1, selection: { 0: { time: "18:00", url: "/en/booking/form_course/new?member=1" } } };
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  };
+
+  try {
+    const slots = await availability(
+      { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/1/", rstId: "session-test", partySize: 1 },
+      { date: "2026-12-20" },
+    );
+    assert.equal(slots.status, "ok");
+    assert.equal(slots.slots.length, 1);
+    assert.equal(seen.length, 2);
+    for (const request of seen) assert.match(request.cookie, /SID=abc123/);
+  } finally {
+    globalThis.fetch = real;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a rejected session is dropped instead of blocking the watch", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sg-tabelog-"));
+  fs.writeFileSync(path.join(dir, "tabelog.session.json"), JSON.stringify({ cookies: { SID: "stale" } }));
+
+  const seen = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => {
+    const cookie = opts.headers?.Cookie || "";
+    seen.push({ url: String(url), cookie });
+    if (String(url).includes("/en/tokyo/")) return new Response("<html></html>", { status: 200 });
+    if (/SID=stale/.test(cookie)) return new Response("throttled", { status: 403 });
+    const body = String(url).includes("initial_vacancy")
+      ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 20, available: 2 }] } }
+      : { members: 1, selection: { 0: { time: "18:00", url: "/en/booking/form_course/new?member=1" } } };
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  };
+
+  try {
+    const slots = await availability(
+      { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/2/", rstId: "stale-session-test", partySize: 1 },
+      { date: "2026-12-20" },
+    );
+    assert.equal(slots.status, "ok");
+    assert.equal(slots.slots.length, 1);
+    assert.ok(seen.some((r) => !r.cookie), "should retry without the rejected cookies");
+  } finally {
+    globalThis.fetch = real;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

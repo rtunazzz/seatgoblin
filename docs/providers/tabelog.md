@@ -41,6 +41,18 @@ One calendar request per shop per cycle, then the vacancy call only for the date
 
 The alert links straight to the booking page for that date and time, with a note that signing in is required.
 
+## Sessions
+
+Watching needs no account. Tabelog serves availability anonymously on `/en/`, and the date lists behind the English and Japanese paths matched on every shop compared — so a login does not decide which seats exist. The bare Japanese path answers the vacancy call with Cloudflare's "access concentrated" page, not a login prompt; the restriction is anti-bot throttling, not membership.
+
+A saved session is optional and rides along when present:
+
+```bash
+node tools/login.mjs --provider tabelog --cookies "name=value; name2=value2"
+```
+
+The watcher sends those cookies on its requests and drops them for the rest of the run if Tabelog rejects them, so a stale session cannot hide seats that anonymous access shows. Use a throwaway account: polling with a real account ties the traffic to it. Booking still needs a signed-in browser session and stays manual.
+
 ## Status
 
 **Monitoring is automatic. Booking is manual.** SeatGoblin maps Tabelog's booking form — passwordless email code, guest details, card tokenization — but the final submit has not been verified against a live card, so it is not shipped. Until then the alert is the product.

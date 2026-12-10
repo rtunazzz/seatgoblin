@@ -1,5 +1,6 @@
 // Tabelog calendar client. Anonymous and read-only: never signs in, never books.
 // The booking flow needs a signed-in account, so this only watches availability.
+import { loadSession } from "./auth.mjs";
 import { USER_AGENT } from "./tablecheck.mjs";
 import { epochAt, parseClock } from "./time.mjs";
 
@@ -67,6 +68,35 @@ const calendars = new Map();
 let chain = Promise.resolve();
 let lastAt = 0;
 
+// A saved session is optional: availability is served anonymously. When one
+// exists its cookies ride along, and a 403 drops them for the rest of the run
+// rather than letting a stale session hide seats that anonymous access shows.
+const savedByDir = new Map();
+const rejected = new Set();
+const prepared = new Set();
+
+function savedCookies(dir) {
+  if (!dir || rejected.has(dir)) return null;
+  if (!savedByDir.has(dir)) {
+    const cookies = loadSession(dir, "tabelog")?.cookies;
+    savedByDir.set(dir, cookies && typeof cookies === "object" ? cookies : null);
+  }
+  return savedByDir.get(dir);
+}
+
+function resetJar(shop) {
+  jar.clear();
+  const saved = savedCookies(shop.dir);
+  if (saved) for (const [name, value] of Object.entries(saved)) jar.set(name, value);
+}
+
+/** Seed the saved session once per run; warmups keep whatever Cloudflare sets. */
+function prepare(shop) {
+  if (!shop.dir || prepared.has(shop.dir)) return;
+  prepared.add(shop.dir);
+  resetJar(shop);
+}
+
 function pace() {
   const run = chain.then(async () => {
     const wait = lastAt + SPACING_MS - Date.now();
@@ -132,7 +162,7 @@ async function getJson(url, referer) {
 
 /** Load the restaurant page once to pick up the session cookies Cloudflare expects. */
 async function warm(shop) {
-  jar.clear();
+  resetJar(shop);
   const res = await request(shop.url, { accept: HTML_ACCEPT });
   await res.text();
   if (!res.ok) throw new Error(`HTTP ${res.status} while opening the restaurant page`);
@@ -144,7 +174,14 @@ async function withWarmup(shop, run) {
   } catch (err) {
     if (!err.blocked) throw err;
     await warm(shop);
-    return run();
+    try {
+      return await run();
+    } catch (again) {
+      if (!again.blocked || !savedCookies(shop.dir)) throw again;
+      rejected.add(shop.dir);
+      await warm(shop);
+      return run();
+    }
   }
 }
 
@@ -160,6 +197,7 @@ export function mapCalendar(list) {
 
 // One calendar request per shop per minute; all target dates read from it.
 function calendar(shop) {
+  prepare(shop);
   const cached = calendars.get(shop.rstId);
   if (cached?.promise) return cached.promise;
   if (cached && Date.now() - cached.at < CALENDAR_TTL_MS) return Promise.resolve(cached.days);
@@ -205,6 +243,7 @@ export function vacancySlots(body, date, partySize, timezone) {
 }
 
 async function vacancy(shop, date, partySize) {
+  prepare(shop);
   const svd = date.replaceAll("-", "");
   const body = await withWarmup(shop, () =>
     getJson(
