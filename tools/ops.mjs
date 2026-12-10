@@ -1,0 +1,37 @@
+#!/usr/bin/env node
+import { execute, hasOperation, optionsFor } from "../src/operations.mjs";
+import { EXIT, OperationError, failure, invalid, success } from "../src/operations-contract.mjs";
+
+function parse(argv) {
+  const candidate = argv.length >= 2 ? `${argv[0]}.${argv[1]}` : null;
+  if (!hasOperation(candidate)) {
+    throw invalid("expected providers list, venues search, venues get, or availability search");
+  }
+  const grammar = optionsFor(candidate);
+  const options = {};
+  for (let i = 2; i < argv.length; i++) {
+    const token = argv[i];
+    const match = /^--([a-z][a-z0-9-]*)(?:=(.*))?$/.exec(token);
+    if (!match) throw invalid(`invalid argument for ${candidate}`);
+    const [, name, inline] = match;
+    if (!Object.hasOwn(grammar, name)) throw invalid(`unknown option --${name} for ${candidate}`);
+    if (Object.hasOwn(options, name)) throw invalid(`--${name} was provided more than once`);
+    const value = inline === undefined ? argv[++i] : inline;
+    if (value === undefined || value.startsWith("--") || !value.length) throw invalid(`--${name} requires a value`);
+    options[name] = value;
+  }
+  return { operation: candidate, options };
+}
+
+let operation = null;
+try {
+  const parsed = parse(process.argv.slice(2));
+  operation = parsed.operation;
+  const data = await execute(operation, parsed.options);
+  process.stdout.write(`${JSON.stringify(success(operation, data))}\n`);
+} catch (err) {
+  const result = failure(operation, err);
+  process.stdout.write(`${JSON.stringify(result)}\n`);
+  process.exitCode = err instanceof OperationError ? err.exit : EXIT.INTERNAL;
+  if (!(err instanceof OperationError)) process.stderr.write("internal error\n");
+}

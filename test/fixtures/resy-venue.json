@@ -1,0 +1,19 @@
+{
+  "id": { "resy": 63138 },
+  "url_slug": "motunabe-ooyama-ginza",
+  "name": "Motunabe Ooyama Ginza 博多もつ鍋おおやま 銀座",
+  "type": "Japanese",
+  "price_range_id": 2,
+  "locale": {
+    "time_zone": "Asia/Tokyo"
+  },
+  "location": {
+    "url_slug": "tokyo-japan",
+    "locality": "Chuo-ku 中央区",
+    "region": "Tokyo 東京都",
+    "country": "Japan",
+    "neighborhood": "Chuo-ku"
+  },
+  "configToken": "detail-config-secret",
+  "book_token": { "value": "detail-book-secret" }
+}

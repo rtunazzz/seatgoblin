@@ -23,9 +23,13 @@ GET /4/find?day=YYYY-MM-DD&party_size=N&venue_id=<id>
     Authorization: ResyAPI api_key="<public client key>"
 ```
 
-The response groups slots by venue, each with a time, a party range, and a configuration token that identifies the seating. Venue slugs resolve through `venuesearch/search`, so a pasted `resy.com` URL works.
+The response groups slots by venue, each with a time, a party range, and a configuration token that identifies the seating. Venue slugs resolve through `POST /3/venuesearch/search`, so a pasted `resy.com` URL works. Search returns at most the first 20 hits; the operations CLI exposes that limit explicitly and does not invent a pagination cursor. `GET /3/venue?slug=<slug>` was anonymously probed on 2026-12-10 and rejected with HTTP 400 (`id: missing`), so a full search page without an exact slug is an inconclusive lookup, not proof of a missing venue.
+
+Numeric venue details use anonymous `GET /3/venue?id=<id>`. Its detail shape differs from search: timezone, price range, and cuisine come from `locale.time_zone`, `price_range_id`, and `type`, respectively.
 
 The key is an application identifier, not a user secret: it is sent by the public site. It can still rotate, so it is overridable with `RESY_API_KEY`.
+
+The read-only operations CLI uses only venue search, numeric venue details, and `/4/find`. It requires an exact slug match, rejects duplicate exact matches, projects unknown venue fields as `null`, and strips configuration and booking tokens from slot output. It never calls `/3/details` or `/3/book`.
 
 ## Tokyo is not Resy inventory
 

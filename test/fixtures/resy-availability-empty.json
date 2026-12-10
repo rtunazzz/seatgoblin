@@ -1,0 +1,15 @@
+{
+  "results": {
+    "venues": [
+      {
+        "venue": {
+          "id": { "resy": 101 },
+          "url_slug": "demo",
+          "name": "Demo",
+          "location": { "url_slug": "new-york-ny", "time_zone": "America/New_York" }
+        },
+        "slots": []
+      }
+    ]
+  }
+}

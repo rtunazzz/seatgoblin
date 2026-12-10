@@ -13,6 +13,7 @@
     "discover": "node tools/discover.mjs",
     "book": "node src/book.mjs",
     "login": "node tools/login.mjs",
+    "ops": "node tools/ops.mjs",
     "test": "node --test"
   },
   "license": "MIT",

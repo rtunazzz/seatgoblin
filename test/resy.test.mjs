@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseShop, shopUrl, availabilitySlots } from "../src/resy.mjs";
+import { parseShop, shopUrl, availability, availabilityDetails, availabilitySlots } from "../src/resy.mjs";
 
 test("parseShop accepts a venue id or a Resy URL", () => {
   assert.deepEqual(parseShop({ shop: "63138" }), { shop: "63138" });
@@ -46,15 +46,75 @@ test("availabilitySlots reads the find payload and filters by party size", () =>
   assert.equal(slots.length, 1);
   assert.equal(slots[0].epoch, Date.parse("2026-12-20T17:00:00+09:00") / 1000);
   assert.equal(slots[0].note, "Counter");
+  assert.equal(slots[0].date, "2026-12-20");
+  assert.equal(slots[0].time, "17:00");
+  assert.equal(slots[0].timezone, "Asia/Tokyo");
+  assert.equal(slots[0].course, "Counter");
+  assert.equal(slots[0].price, null);
+  assert.equal(slots[0].cancellationFee, null);
   assert.equal(slots[0].configToken, "rgs://demo/1");
   assert.equal(slots[0].url, "https://resy.com/cities/tokyo-japan/venues/demo");
 
   const large = availabilitySlots(venues, { partySize: 5, timezone: "Asia/Tokyo", url: {} });
   assert.equal(large.length, 1);
   assert.match(large[0].note, /fee 5000/);
+  assert.equal(large[0].price, "5000");
 });
 
-test("availabilitySlots refuses an unparseable slot time", () => {
-  const venues = [{ venue: {}, slots: [{ date: { start: "nope" }, config: { token: "x" } }] }];
-  assert.throws(() => availabilitySlots(venues, { partySize: 2, timezone: "Asia/Tokyo", url: {} }), /unexpected Resy slot time/);
+test("availabilitySlots rejects malformed slots as provider schema errors", () => {
+  const malformed = [
+    {},
+    null,
+    { date: null },
+    { date: {} },
+    { date: { start: 123 } },
+    { date: { start: "nope" } },
+    { date: { start: "2026-12-20 25:00:00" } },
+    {
+      date: { start: "2026-12-20 17:00:00" },
+      size: { min: 5 },
+      payment: { deposit_fee: { amount: { token: "secret" } } },
+    },
+  ];
+  for (const slot of malformed) {
+    assert.throws(
+      () => availabilitySlots([{ venue: {}, slots: [slot] }], { partySize: 2, timezone: "Asia/Tokyo", url: { shop: "101" } }),
+      (err) => err.code === "PROVIDER_RESPONSE_INVALID" && err.message === "provider returned an invalid response",
+    );
+  }
+});
+
+test("availabilitySlots requires a valid venue timezone", () => {
+  const venues = [
+    {
+      venue: { location: { time_zone: "Not/A_Zone" } },
+      slots: [{ date: { start: "2026-12-20 17:00:00" }, size: { min: 1, max: 4 } }],
+    },
+  ];
+  assert.throws(
+    () => availabilitySlots(venues, { partySize: 2, timezone: "Asia/Tokyo", url: {} }),
+    /provider returned an invalid response/,
+  );
+});
+
+test("null slots stay disabled for the watcher but strict for the CLI", async (t) => {
+  const body = {
+    results: {
+      venues: [{
+        venue: { url_slug: "demo", location: { time_zone: "America/New_York" } },
+        slots: null,
+      }],
+    },
+  };
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  }));
+  const shop = { shop: "101", partySize: 2 };
+  const target = { date: "2026-12-23" };
+  assert.deepEqual(await availability(shop, target), { status: "disabled", slots: [] });
+  await assert.rejects(
+    availabilityDetails(shop, target),
+    (err) => err.code === "AVAILABILITY_DISABLED" && err.message === "availability is disabled for this venue",
+  );
 });
