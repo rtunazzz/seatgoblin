@@ -22,6 +22,14 @@ test("a site-wide preview is not a shop photo", () => {
   assert.equal(parseImage("resy", `<meta property="og:image" content="https://s3.amazonaws.com/resy.com/images/social/facebook-preview.png">`), null);
 });
 
+test("tablecheck reads the shop header image from its CDN path", () => {
+  const html = `<img src="https://cdn2.tablecheck.com/shops/6a959ad38e6176579132edaf/tc_header_images/lg/8b7dc607.png?1788193504">`;
+  assert.equal(
+    parseImage("tablecheck", html),
+    "https://cdn2.tablecheck.com/shops/6a959ad38e6176579132edaf/tc_header_images/lg/8b7dc607.png?1788193504",
+  );
+});
+
 test("a page with no photo yields null", () => {
   assert.equal(parseImage("tablecheck", "<html><body>nothing</body></html>"), null);
 });

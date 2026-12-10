@@ -10,6 +10,9 @@ const GENERIC = /facebook-preview\.png/i;
 const OG_A = /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i;
 const OG_B = /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i;
 const RST_PHOTO = /class="p-main-photos__slider-image"[^>]*src="([^"]+)"/i;
+// TableCheck's reserve page is a shell with no og:image; the header photo is
+// referenced from its CDN directly.
+const TC_HEADER = /https:\/\/cdn\d\.tablecheck\.com\/shops\/[a-f0-9]{20,26}\/tc_header_images\/[a-z]+\/[^"'\s<>]+/i;
 
 const decode = (value) =>
   String(value || "")
@@ -22,6 +25,10 @@ const usable = (url) => !!url && !/\{\{|\{%/.test(url) && !GENERIC.test(url);
 
 /** The shop photo in a page's HTML, or null when it only has a site preview. */
 export function parseImage(provider, html) {
+  if (provider === "tablecheck") {
+    const header = decode((TC_HEADER.exec(html) || [])[0]);
+    if (header) return header;
+  }
   const og = decode((OG_A.exec(html) || OG_B.exec(html))?.[1]);
   if (usable(og)) return og;
   if (provider === "tabelog") {
