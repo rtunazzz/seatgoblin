@@ -14,6 +14,16 @@ const LABELS = {
 
 export const providerLabel = (provider) => LABELS[provider] || provider;
 
+// Where a signed-in user finds the booking when the provider gives no direct
+// reservation URL. Resy's route comes from its own bundle; Pocket Concierge's
+// member area is the Rails /mypage tree.
+const RESERVATIONS = {
+  resy: "https://resy.com/account/reservations",
+  pocketconcierge: "https://www.pocket-concierge.jp/mypage/reservations",
+};
+
+const shopName = (shop) => shop.name || shop.shop;
+
 const trim = (value, max) => {
   const text = String(value).replace(/\s+/g, " ").trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -49,7 +59,7 @@ export function slotEmbed(slot, image) {
   if (slot.note) fields.push({ name: "Option", value: trim(slot.note, 200), inline: true });
 
   return embed({
-    title: `${shop.name}: ${humanDate(slot.date, shop.timezone)} ${time} — party of ${shop.partySize}${
+    title: `${shopName(shop)}: ${humanDate(slot.date, shop.timezone)} ${time} — party of ${shop.partySize}${
       waitlist ? " (waitlist)" : ""
     }`,
     url,
@@ -94,10 +104,15 @@ function reservationId(result) {
 export function bookingEmbed({ shop, slot, summary = {}, result = {}, image }) {
   const date = summary.date || slot.date;
   const time = summary.time || slot.time;
-  const url = result.url || null;
+  const direct = result.url || null;
+  const url = direct || RESERVATIONS[shop.provider] || null;
 
   const fields = [
-    { name: "Date", value: `${weekday(date, shop.timezone)} ${date}`, inline: true },
+    {
+      name: "Date",
+      value: `${weekday(date, shop.timezone)} ${date}${slot.epoch ? ` · <t:${slot.epoch}:R>` : ""}`,
+      inline: true,
+    },
     { name: "Time", value: `${time} (${shop.timezone})`, inline: true },
     { name: "Party", value: String(summary.party || shop.partySize), inline: true },
   ];
@@ -111,7 +126,7 @@ export function bookingEmbed({ shop, slot, summary = {}, result = {}, image }) {
   if (summary.cancelPolicy) fields.push({ name: "Cancellation", value: trim(summary.cancelPolicy, 500), inline: false });
 
   return embed({
-    title: `Booked: ${shop.name}`,
+    title: `Booked: ${shopName(shop)}`,
     url,
     description: `Reservation confirmed for ${date} at ${time}, party of ${summary.party || shop.partySize}.`,
     color: COLORS.booked,
@@ -121,7 +136,8 @@ export function bookingEmbed({ shop, slot, summary = {}, result = {}, image }) {
   });
 }
 
-export function bookingButtons(url, label = "View reservation") {
+export function bookingButtons(url, label) {
   if (!url) return undefined;
-  return [{ type: 1, components: [{ type: 2, style: 5, label, url }] }];
+  const text = label || (url.includes("/account/") || url.includes("/mypage") ? "Your reservations" : "View reservation");
+  return [{ type: 1, components: [{ type: 2, style: 5, label: text, url }] }];
 }

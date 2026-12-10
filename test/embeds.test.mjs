@@ -81,6 +81,19 @@ test("a booking embed is green, names the restaurant, and formats the details", 
   assert.deepEqual(e.thumbnail, { url: "https://img/2.jpg" });
 });
 
+test("a booking falls back to the provider's reservation list and a relative date", () => {
+  const e = bookingEmbed({ shop: shop({ provider: "resy", shop: "87134", name: "Chop House" }), slot: slot(), summary: {}, result: {} });
+  assert.equal(e.title, "Booked: Chop House");
+  assert.equal(e.url, "https://resy.com/account/reservations");
+  assert.match(e.fields[0].value, /<t:1797762600:R>/);
+  assert.equal(bookingButtons(e.url)[0].components[0].label, "Your reservations");
+});
+
+test("a shop without a name falls back to its id", () => {
+  const e = slotEmbed(slot({ shop: shop({ name: "" }) }), null);
+  assert.match(e.title, /^ginza-x:/);
+});
+
 test("a booking without a url has no button", () => {
   const e = bookingEmbed({ shop: shop(), slot: slot(), summary: {}, result: {} });
   assert.equal(e.url, undefined);
