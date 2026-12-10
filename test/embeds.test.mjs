@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { slotEmbed, slotButtons, bookingEmbed, bookingButtons } from "../src/embeds.mjs";
+import { slotEmbed, slotButtons, bookingEmbed, bookingButtons, partyText } from "../src/embeds.mjs";
 import { COLORS } from "../src/notify.mjs";
 
 const shop = (over = {}) => ({
@@ -99,4 +99,15 @@ test("a booking without a url has no button", () => {
   assert.equal(e.url, undefined);
   assert.equal(bookingButtons(e.url), undefined);
   assert.equal(bookingButtons("https://example.test/x")[0].components[0].label, "View reservation");
+});
+test("party text collapses several matching sizes into one label", () => {
+  assert.equal(partyText({ party: 2 }, { partySize: 2 }), "2");
+  assert.equal(partyText({ party: 1, parties: [1, 2] }, { partySize: 1 }), "1 or 2");
+  assert.equal(partyText({ party: 1, parties: [1, 2, 3, 4] }, { partySize: 1 }), "1–4");
+  assert.equal(partyText({}, { partySize: 3 }), "3");
+});
+
+test("a multi-size slot says so in the title", () => {
+  const e = slotEmbed(slot({ party: 1, parties: [1, 2] }), null);
+  assert.match(e.title, /party of 1 or 2/);
 });

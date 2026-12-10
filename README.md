@@ -124,12 +124,33 @@ For a run you care about, use systemd instead: `deploy/seatgoblin.service` resta
 | `shops[].name` | Display name in Discord; defaults to the slug |
 | `shops[].locale` | `en`, `ja`, etc. |
 | `shops[].timezone` | Shop timezone, used for date rollover and slot labels |
-| `shops[].partySize` | Number of adults to query, 1–20 |
+| `shops[].partySize` | Adults to query, 1–20. One size, an array (`[1, 2]`), or a range (`{ "min": 1, "max": 3 }`) — each is watched separately |
 | `shops[].targets[].date` | `YYYY-MM-DD` |
 | `shops[].targets[].before` / `after` | Local `HH:MM` window; both optional |
 | `stopAt` | ISO timestamp with offset; the watcher exits at or after it |
 | `poll` | Day window, normal interval, burst interval, jitter fraction |
+| `shops[].filter` | Optional `{ waitlist, meal, maxPrice, minNoticeHours }`, global or per shop |
 | `booking` | Optional `{ "enabled": true, "pay": false, "courseId": null }`, global or per shop |
+
+### Filtering
+
+`filter` runs before anything is alerted or booked. A filter the provider cannot evaluate is a config error, not a silent no-op.
+
+| Key | Drops | Providers |
+|---|---|---|
+| `waitlist` | waitlist seats when `false` (default `true`) | Pocket Concierge, Resy |
+| `meal` | any service not listed, e.g. `"dinner"` or `["lunch", "dinner"]` | TableCheck, Pocket Concierge |
+| `maxPrice` | courses above this price | Pocket Concierge |
+| `minNoticeHours` | seats sooner than this, e.g. `24` | all |
+
+```json
+{
+  "partySize": [1, 2],
+  "filter": { "meal": "dinner", "waitlist": false, "minNoticeHours": 2, "maxPrice": 15000 }
+}
+```
+
+`maxPrice` on Tabelog, Hot Pepper, or Resy fails at startup because their availability carries no price — check those on the provider's page.
 
 Defaults are `timezone` `Asia/Tokyo`, a 08:00–22:00 window every 120 s ±10%, and a 08:55–09:15 burst every 60 s. Poll windows follow the global `timezone`, not per-shop ones. Outside the window the watcher sleeps until the next `poll.from`; `stopAt` caps every sleep. A single top-level `shop` / `targets` config is still accepted and normalized to one shop.
 

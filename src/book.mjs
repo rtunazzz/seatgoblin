@@ -35,6 +35,9 @@ if (!shop) {
   process.exit(1);
 }
 
+const party = Number(arg("party")) || shop.partySize;
+shop.partySize = party;
+
 const api = PROVIDERS[shop.provider];
 const date = arg("date");
 const epoch = Number(arg("epoch"));
@@ -377,7 +380,7 @@ async function runProvider() {
 async function main() {
   if (!date || !epoch) {
     console.error(
-      "usage: node src/book.mjs --shop <id> --date YYYY-MM-DD --epoch <unix> [--mode instant|waitlist] [--pay] [--mock]",
+      "usage: node src/book.mjs --shop <id> --date YYYY-MM-DD --epoch <unix> [--party N] [--mode instant|waitlist] [--pay] [--mock]",
     );
     process.exit(1);
   }

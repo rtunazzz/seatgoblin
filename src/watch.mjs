@@ -6,7 +6,7 @@ import { loadConfig } from "./config.mjs";
 import { createLogger } from "./log.mjs";
 import { openState } from "./state.mjs";
 import { PROVIDERS } from "./providers.mjs";
-import { slotKey, wanted, bookingPay, pickBookingSlot } from "./gate.mjs";
+import { slotKey, wanted, passesFilters, bookingPay, pickBookingSlot } from "./gate.mjs";
 import { slotEmbed, slotButtons } from "./embeds.mjs";
 import { shopImage } from "./shopimage.mjs";
 import { sendEmbeds, embed, COLORS } from "./notify.mjs";
@@ -67,7 +67,10 @@ async function check() {
   for (const shop of cfg.shops) {
     const today = localParts(now, shop.timezone).date;
     for (const target of shop.targets) {
-      if (target.date >= today) jobs.push({ shop, target, api: PROVIDERS[shop.provider] });
+      if (target.date < today) continue;
+      for (const size of shop.partySizes || [shop.partySize]) {
+        jobs.push({ shop: { ...shop, partySize: size }, target, size, api: PROVIDERS[shop.provider] });
+      }
     }
   }
   if (!jobs.length) return { empty: true, found: [] };
@@ -81,7 +84,7 @@ async function check() {
   );
 
   results.forEach((result, i) => {
-    const { shop, target } = jobs[i];
+    const { shop, target, size } = jobs[i];
     if (result.status === "rejected") {
       failures.push({
         shop: shop.shop,
@@ -102,14 +105,38 @@ async function check() {
         : localParts(slot.epoch * 1000, shop.timezone).seconds;
       if (!wanted(shop, target.date, seconds)) continue;
       if (slot.epoch * 1000 <= now) continue;
-      const key = slotKey(shop.shop, target.date, seconds, slot.mode);
+      if (!passesFilters(shop, { ...slot, epoch: slot.epoch }, now)) continue;
+      const key = slotKey(shop.shop, target.date, seconds, slot.mode, size);
       if (state.has(key)) continue;
-      if (found.some((f) => f.key === key)) continue;
-      found.push({ key, shop, date: target.date, ...slot, seconds });
+      if (found.some((f) => f.keys.includes(key))) continue;
+      found.push({ key, keys: [key], shop, date: target.date, party: size, parties: [size], ...slot, seconds });
     }
   });
 
+  // One restaurant-time is one alert even when several party sizes fit.
   found.sort((a, b) => a.epoch - b.epoch);
+  const merged = [];
+  for (const slot of found) {
+    const same = merged.find(
+      (m) =>
+        m.shop.shop === slot.shop.shop &&
+        m.date === slot.date &&
+        m.seconds === slot.seconds &&
+        (m.mode || null) === (slot.mode || null),
+    );
+    if (!same) {
+      merged.push(slot);
+      continue;
+    }
+    same.keys.push(slot.key);
+    same.parties.push(slot.party);
+    if (slot.party < same.party) {
+      same.party = slot.party;
+      same.key = slot.key;
+    }
+  }
+  found.length = 0;
+  found.push(...merged);
   log.info("check", {
     shops: cfg.shops.length,
     dates: jobs.length,
@@ -142,6 +169,7 @@ async function notifySlots(found) {
         shop: slot.shop.shop,
         date: slot.date,
         time: fmtClock(slot.seconds),
+        party: slot.parties,
         dryRun: true,
       });
     }
@@ -154,7 +182,7 @@ async function notifySlots(found) {
   const embeds = await Promise.all(found.map(async (slot) => slotEmbed(slot, await shopImage(slot.shop))));
   await sendEmbeds(webhook, embeds, { components: slotButtons(found) });
   for (const slot of found) {
-    state.add(slot.key);
+    for (const key of slot.keys) state.add(key);
     log.info("notified", { shop: slot.shop.shop, date: slot.date, time: fmtClock(slot.seconds) });
   }
   state.prune(localParts(Date.now(), cfg.timezone).date);
@@ -174,6 +202,7 @@ function runBooking(slot) {
         "--shop", shop.shop,
         "--date", slot.date,
         "--epoch", String(slot.epoch),
+        "--party", String(slot.party || shop.partySize),
         ...(slot.mode ? ["--mode", slot.mode] : []),
         ...(shop.booking.courseId || shop.course ? ["--course", shop.booking.courseId || shop.course] : []),
         ...(bookingPay(shop) ? ["--pay"] : []),
@@ -271,7 +300,7 @@ async function main() {
   if (!once) acquireLock();
 
   log.info("start", {
-    shops: cfg.shops.map((s) => ({ provider: s.provider, shop: s.shop, partySize: s.partySize, targets: s.targets.length })),
+    shops: cfg.shops.map((s) => ({ provider: s.provider, shop: s.shop, partySizes: s.partySizes, targets: s.targets.length })),
     timezone: cfg.timezone,
     stopAt: cfg.stopAt || null,
     once,

@@ -27,6 +27,16 @@ export function detectProvider(value) {
   return HOSTS.find(([re]) => re.test(url.hostname))?.[1] || null;
 }
 
+// What a platform can answer at watch time. A filter is rejected at config time
+// when the provider cannot evaluate it.
+export const FEATURES = {
+  tablecheck: { meal: true },
+  tabelog: {},
+  pocketconcierge: { meal: true, price: true, waitlist: true },
+  hotpepper: { seats: true },
+  resy: { waitlist: true },
+};
+
 const TABLE_CHECK_URL = /^https?:\/\/(?:www\.)?tablecheck\.com\/(?:([a-z]{2}(?:-[a-z]{2})?)\/)?shops\/([a-z0-9][a-z0-9-]*)(?:[/?#]|$)/i;
 
 export const PROVIDERS = {

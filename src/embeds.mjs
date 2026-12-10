@@ -24,6 +24,14 @@ const RESERVATIONS = {
 
 const shopName = (shop) => shop.name || shop.shop;
 
+/** "2", or "1 or 2" when several sizes fit the same seating. */
+export function partyText(slot, shop) {
+  const list = [...new Set((slot.parties && slot.parties.length ? slot.parties : [slot.party || shop.partySize]))].sort((a, b) => a - b);
+  if (list.length <= 1) return String(list[0] ?? shop.partySize);
+  if (list.length === 2) return `${list[0]} or ${list[1]}`;
+  return `${list[0]}–${list[list.length - 1]}`;
+}
+
 const trim = (value, max) => {
   const text = String(value).replace(/\s+/g, " ").trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -59,7 +67,7 @@ export function slotEmbed(slot, image) {
   if (slot.note) fields.push({ name: "Option", value: trim(slot.note, 200), inline: true });
 
   return embed({
-    title: `${shopName(shop)}: ${humanDate(slot.date, shop.timezone)} ${time} — party of ${shop.partySize}${
+    title: `${shopName(shop)}: ${humanDate(slot.date, shop.timezone)} ${time} — party of ${partyText(slot, shop)}${
       waitlist ? " (waitlist)" : ""
     }`,
     url,
@@ -114,7 +122,7 @@ export function bookingEmbed({ shop, slot, summary = {}, result = {}, image }) {
       inline: true,
     },
     { name: "Time", value: `${time} (${shop.timezone})`, inline: true },
-    { name: "Party", value: String(summary.party || shop.partySize), inline: true },
+    { name: "Party", value: String(summary.party || partyText(slot, shop)), inline: true },
   ];
 
   if (summary.course) fields.push({ name: "Course", value: trim(summary.course, 250), inline: false });
@@ -128,7 +136,7 @@ export function bookingEmbed({ shop, slot, summary = {}, result = {}, image }) {
   return embed({
     title: `Booked: ${shopName(shop)}`,
     url,
-    description: `Reservation confirmed for ${date} at ${time}, party of ${summary.party || shop.partySize}.`,
+    description: `Reservation confirmed for ${date} at ${time}, party of ${summary.party || partyText(slot, shop)}.`,
     color: COLORS.booked,
     thumbnail: image ? { url: image } : undefined,
     fields,

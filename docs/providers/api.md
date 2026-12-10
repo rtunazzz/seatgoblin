@@ -59,7 +59,7 @@ Statuses `0`/`3`/`4` mean nothing is bookable online and are reported as no slot
 | `creditCardSearch` | query | session |
 | `reservationCreate(input)` | mutation | session |
 
-`availabilitySearch` returns `ReservableAvailability` (instant) and `WaitlistableAvailability` (waitlist) as separate entries. Session auth is the returned `access-token` / `uid` / `client` / `expiry` tuple plus the browser cookies and `x-csrf-token`.
+`availabilitySearch` returns `ReservableAvailability` (instant) and `WaitlistableAvailability` (waitlist) as separate entries. The course node carries `serviceType`, `fixedPrice`/`costPerGuest`, and the course id, which is what makes `filter.meal` and `filter.maxPrice` possible for this provider and not for the others. Session auth is the returned `access-token` / `uid` / `client` / `expiry` tuple plus the browser cookies and `x-csrf-token`.
 
 ## Hot Pepper
 

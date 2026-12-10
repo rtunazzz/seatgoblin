@@ -157,12 +157,16 @@ export function availabilitySlots(sessions, { partySize, course, url }) {
       if (Number.isNaN(start.getTime())) throw new Error("unexpected session time");
       // Tabelog and Pocket Concierge both publish Japan time with a +09:00 offset.
       const hhmm = session.startTime.slice(11, 16);
+      const course = session.course || {};
+      const price = Number(course.fixedPrice ?? course.costPerGuest);
       return {
         epoch: Math.floor(start.getTime() / 1000),
         seconds: Number(hhmm.slice(0, 2)) * 3600 + Number(hhmm.slice(3, 5)) * 60,
-        meal: null,
+        meal: course.serviceType ? String(course.serviceType).toLowerCase() : null,
         mode: session.__typename === "ReservableAvailability" ? "instant" : "waitlist",
-        note: [session.course?.name, session.seatingType].filter(Boolean).join(" · ") || null,
+        note: [course.name, session.seatingType].filter(Boolean).join(" · ") || null,
+        course: course.id ? String(course.id) : null,
+        price: Number.isFinite(price) && price > 0 ? price : null,
         url,
       };
     })

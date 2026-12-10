@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { PROVIDERS, detectProvider } from "./providers.mjs";
+import { PROVIDERS, FEATURES, detectProvider } from "./providers.mjs";
 
 const DEFAULTS = {
   locale: "en",
@@ -15,7 +15,58 @@ const DEFAULTS = {
   },
   notify: { discordWebhookEnv: "DISCORD_WEBHOOK_URL" },
   booking: { enabled: false, pay: false },
+  filter: { waitlist: true, meal: null, maxPrice: null, minNoticeHours: 0 },
 };
+
+function partyList(value, where) {
+  const raw = Array.isArray(value)
+    ? value
+    : value && typeof value === "object"
+      ? (() => {
+          const { min = 1, max = 2 } = value;
+          if (!Number.isInteger(min) || !Number.isInteger(max) || min > max) {
+            fail(`${where}: partySize range must be { min, max } with min <= max`);
+          }
+          return Array.from({ length: max - min + 1 }, (_, i) => min + i);
+        })()
+      : [value];
+  const list = [...new Set(raw.map(Number))];
+  if (!list.length) fail(`${where}: partySize must name at least one size`);
+  for (const n of list) {
+    if (!Number.isInteger(n) || n < 1 || n > 20) fail(`${where}.partySize must be an integer from 1 to 20`);
+  }
+  return list.sort((a, b) => a - b);
+}
+
+function normalizeFilter(raw, global, provider, where) {
+  const merged = { ...DEFAULTS.filter, ...(global.filter || {}), ...(raw || {}) };
+  const features = FEATURES[provider] || {};
+
+  let meal = merged.meal;
+  if (meal !== null && meal !== undefined) {
+    meal = (Array.isArray(meal) ? meal : [meal]).map((m) => String(m).toLowerCase());
+    if (!meal.length || meal.some((m) => !m)) fail(`${where}.filter.meal must name a service, e.g. "dinner"`);
+    if (!features.meal) fail(`${where}.filter.meal: ${provider} does not expose a meal service`);
+  } else {
+    meal = null;
+  }
+
+  let maxPrice = merged.maxPrice;
+  if (maxPrice !== null && maxPrice !== undefined) {
+    if (typeof maxPrice !== "number" || !Number.isFinite(maxPrice) || maxPrice <= 0) {
+      fail(`${where}.filter.maxPrice must be a positive number`);
+    }
+    if (!features.price) fail(`${where}.filter.maxPrice: ${provider} does not expose a price`);
+  } else {
+    maxPrice = null;
+  }
+
+  if (typeof merged.waitlist !== "boolean") fail(`${where}.filter.waitlist must be true or false`);
+  const hours = merged.minNoticeHours ?? 0;
+  if (!Number.isInteger(hours) || hours < 0) fail(`${where}.filter.minNoticeHours must be a whole number`);
+
+  return { waitlist: merged.waitlist, meal, maxPrice, minNoticeHours: hours };
+}
 
 const fail = (msg) => {
   throw new Error(`config: ${msg}`);
@@ -68,10 +119,8 @@ function normalizeShop(raw, global, index) {
   const timezone = raw.timezone || global.timezone;
   validateTimezone(timezone, where);
 
-  const partySize = raw.partySize ?? global.partySize;
-  if (!Number.isInteger(partySize) || partySize < 1 || partySize > 20) {
-    fail(`${where}.partySize must be an integer from 1 to 20`);
-  }
+  const partySizes = partyList(raw.partySize ?? global.partySize, where);
+  const filter = normalizeFilter(raw.filter, global, provider, where);
 
   const targets = raw.targets;
   const booking = { ...global.booking, ...(raw.booking || {}) };
@@ -85,7 +134,9 @@ function normalizeShop(raw, global, index) {
     name: raw.name || identity.shop,
     locale: raw.locale || identity.locale || global.locale,
     timezone,
-    partySize,
+    partySize: partySizes[0],
+    partySizes,
+    filter,
     targets: validateTargets(targets, where),
     booking,
   };
@@ -107,6 +158,7 @@ export function loadConfig(file) {
     timezone: raw.timezone || DEFAULTS.timezone,
     partySize: raw.partySize ?? DEFAULTS.partySize,
     booking: { ...DEFAULTS.booking, ...(raw.booking || {}) },
+    filter: raw.filter || {},
     poll: {
       ...DEFAULTS.poll,
       ...(raw.poll || {}),
@@ -118,9 +170,7 @@ export function loadConfig(file) {
   };
 
   validateTimezone(global.timezone, "timezone");
-  if (!Number.isInteger(global.partySize) || global.partySize < 1 || global.partySize > 20) {
-    fail("partySize must be an integer from 1 to 20");
-  }
+  partyList(global.partySize, "partySize");
 
   const rawShops = Array.isArray(raw.shops) ? raw.shops : raw.shop ? [raw] : null;
   if (!rawShops || rawShops.length === 0) {

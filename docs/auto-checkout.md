@@ -98,7 +98,7 @@ Real card:
 ```bash
 CUSTOMER_FIRST=... CUSTOMER_LAST=... CUSTOMER_PHONE=... CUSTOMER_EMAIL=... \
 CARD_NUMBER=... CARD_EXP_MONTH=12 CARD_EXP_YEAR=2030 CARD_CVC=123 CARD_NAME="..." \
-node src/book.mjs --config config.json --shop your-shop-slug --date 2026-12-08 --epoch 1796698800 --pay
+node src/book.mjs --config config.json --shop your-shop-slug --date 2026-12-08 --epoch 1796698800 --party 2 --pay
 ```
 
 `--shop` defaults to the first configured shop. Course selection, party size, and booking settings come from that shop's entry. `CARD_COUNTRY` and `CARD_POSTAL_CODE` override the billing fields when needed.

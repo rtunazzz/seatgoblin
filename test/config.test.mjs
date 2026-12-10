@@ -232,3 +232,45 @@ test("an unknown URL host is rejected instead of silently defaulting", () => {
   assert.throws(() => loadConfig(file), /not a known platform/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("partySize accepts a range and watches each size", () => {
+  const { file, dir } = writeConfig({
+    shops: [{ shop: "ginza-x", partySize: { min: 1, max: 3 }, targets: [target] }],
+  });
+  const cfg = loadConfig(file);
+  assert.deepEqual(cfg.shops[0].partySizes, [1, 2, 3]);
+  assert.equal(cfg.shops[0].partySize, 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("partySize accepts an array and dedupes it", () => {
+  const { file, dir } = writeConfig({ shops: [{ shop: "ginza-x", partySize: [2, 1, 2], targets: [target] }] });
+  assert.deepEqual(loadConfig(file).shops[0].partySizes, [1, 2]);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("filters merge global into shop and reject what the provider cannot evaluate", () => {
+  const { file, dir } = writeConfig({
+    filter: { minNoticeHours: 2 },
+    shops: [
+      { provider: "pocketconcierge", shop: "245550", filter: { meal: "dinner", maxPrice: 15000 }, targets: [target] },
+    ],
+  });
+  const filter = loadConfig(file).shops[0].filter;
+  assert.deepEqual(filter.meal, ["dinner"]);
+  assert.equal(filter.maxPrice, 15000);
+  assert.equal(filter.minNoticeHours, 2);
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  const bad = writeConfig({
+    shops: [{ provider: "tabelog", shop: "https://tabelog.com/en/tokyo/A1301/A130101/13277198/", filter: { meal: "dinner" }, targets: [target] }],
+  });
+  assert.throws(() => loadConfig(bad.file), /does not expose a meal service/);
+  fs.rmSync(bad.dir, { recursive: true, force: true });
+
+  const price = writeConfig({
+    shops: [{ provider: "resy", shop: "https://resy.com/venues/87134", filter: { maxPrice: 100 }, targets: [target] }],
+  });
+  assert.throws(() => loadConfig(price.file), /does not expose a price/);
+  fs.rmSync(price.dir, { recursive: true, force: true });
+});

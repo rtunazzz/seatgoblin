@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { slotKey, wanted, bookingEnabled, bookingPay, pickBookingSlot } from "../src/gate.mjs";
+import { slotKey, wanted, passesFilters, bookingEnabled, bookingPay, pickBookingSlot } from "../src/gate.mjs";
 
 const shop = (over = {}) => ({
   provider: "tablecheck",
@@ -24,9 +24,10 @@ test("wanted honours after and before, exclusive at before", () => {
   assert.equal(wanted(s, "2026-12-20", 21 * 3600), false);
 });
 
-test("slotKey separates a waitlist from an instant seat at the same time", () => {
-  assert.equal(slotKey("s", "2026-12-20", 36_000), "s|2026-12-20|36000");
-  assert.notEqual(slotKey("s", "2026-12-20", 36_000), slotKey("s", "2026-12-20", 36_000, "waitlist"));
+test("slotKey separates a waitlist from an instant seat and a party size from another", () => {
+  assert.equal(slotKey("s", "2026-12-20", 36_000, null, 2), "s|2026-12-20|36000|2");
+  assert.notEqual(slotKey("s", "2026-12-20", 36_000, null, 2), slotKey("s", "2026-12-20", 36_000, "waitlist", 2));
+  assert.notEqual(slotKey("s", "2026-12-20", 36_000, null, 2), slotKey("s", "2026-12-20", 36_000, null, 1));
 });
 
 test("booking is off unless the shop enables it or AUTO_BOOK is set", () => {
@@ -67,4 +68,23 @@ test("pickBookingSlot returns null when everything is a waitlist", () => {
 
 test("pickBookingSlot returns null when booking is off everywhere", () => {
   assert.equal(pickBookingSlot([slot({ key: "x" })], {}), null);
+});
+test("filters drop waitlists, meals, late notice, and expensive courses", () => {
+  const now = 1_000_000;
+  const base = { epoch: now / 1000 + 86_400, seconds: 70_200, mode: "instant", meal: "dinner", price: 9000 };
+  const shop = (filter) => ({ filter });
+
+  assert.equal(passesFilters(shop({ waitlist: true }), { ...base, mode: "waitlist" }, now), true);
+  assert.equal(passesFilters(shop({ waitlist: false }), { ...base, mode: "waitlist" }, now), false);
+
+  assert.equal(passesFilters(shop({ meal: ["dinner"] }), base, now), true);
+  assert.equal(passesFilters(shop({ meal: ["lunch"] }), base, now), false);
+  assert.equal(passesFilters(shop({ meal: ["lunch"] }), { ...base, meal: null }, now), false);
+
+  assert.equal(passesFilters(shop({ minNoticeHours: 12 }), base, now), true);
+  assert.equal(passesFilters(shop({ minNoticeHours: 48 }), base, now), false);
+
+  assert.equal(passesFilters(shop({ maxPrice: 9000 }), base, now), true);
+  assert.equal(passesFilters(shop({ maxPrice: 5000 }), base, now), false);
+  assert.equal(passesFilters(shop({ maxPrice: 5000 }), { ...base, price: null }, now), true);
 });

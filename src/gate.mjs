@@ -4,8 +4,8 @@
 import { parseClock } from "./time.mjs";
 import { PROVIDERS } from "./providers.mjs";
 
-export function slotKey(shop, date, seconds, mode) {
-  return `${shop}|${date}|${seconds}${mode ? `|${mode}` : ""}`;
+export function slotKey(shop, date, seconds, mode, party) {
+  return `${shop}|${date}|${seconds}|${party}${mode ? `|${mode}` : ""}`;
 }
 
 export function wanted(shop, date, seconds) {
@@ -13,6 +13,18 @@ export function wanted(shop, date, seconds) {
   if (!target) return false;
   if (target.after !== undefined && seconds < parseClock(target.after)) return false;
   if (target.before !== undefined && seconds >= parseClock(target.before)) return false;
+  return true;
+}
+
+/** Filters a slot must pass before it is worth an alert. */
+export function passesFilters(shop, slot, now) {
+  const f = shop.filter || {};
+  if (f.waitlist === false && slot.mode === "waitlist") return false;
+  if (f.meal && !(slot.meal && f.meal.includes(String(slot.meal).toLowerCase()))) return false;
+  if (f.minNoticeHours && slot.epoch * 1000 < now + f.minNoticeHours * 3_600_000) return false;
+  if (f.maxPrice !== null && f.maxPrice !== undefined && slot.price !== null && slot.price !== undefined) {
+    if (slot.price > f.maxPrice) return false;
+  }
   return true;
 }
 

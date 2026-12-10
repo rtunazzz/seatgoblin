@@ -25,7 +25,7 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `src/resy.mjs` — Resy `/4/find`, `/3/details`, `/3/book`; venue slug resolution via `venuesearch/search`.
 - `src/providers.mjs` — the provider map; each entry owns `parseShop`, `shopUrl`, `availability`, and optionally `booking`.
 - `src/auth.mjs` — 0600 session files (`*.session.json`) and cookie helpers.
-- `src/gate.mjs` — what counts as a slot match and which slot may book (tested in `test/gate.test.mjs`).
+- `src/gate.mjs` — what counts as a slot match, the shop filters, and which slot may book (tested in `test/gate.test.mjs`).
 - `src/embeds.mjs` — the slot and booking embeds, provider labels, and link buttons.
 - `src/shopimage.mjs` — per-shop photo for thumbnails, cached per process, 4 s timeout, null on failure.
 - `src/state.mjs` — slot dedupe keys and date pruning.
