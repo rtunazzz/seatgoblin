@@ -1,37 +1,59 @@
 ---
 layout: default
-title: "Tabelog Monitor: Availability Alerts for Tabelog Restaurants"
-description: "A Tabelog monitor that watches the English booking calendar for open seats and sends Discord alerts — session cookies, request pacing, and the 82-day window."
+title: "Tabelog Monitor, Bot & Sniper: Availability Alerts"
+description: "A Tabelog monitor that watches the English booking calendar for open seats and sends Discord alerts — release windows, cancellation cutoffs, request pacing, and the 82-day limit."
 permalink: /providers/tabelog/
+faq:
+  - q: "Can SeatGoblin book on Tabelog automatically?"
+    a: "Not yet. It watches and alerts, and the alert opens the booking page for that exact date and time. The booking form itself is mapped — email code, guest details, card — but the last submit is still unverified, so it stays manual."
+  - q: "Why does a Tabelog date show as unavailable when the restaurant is open?"
+    a: "Tabelog only shows dates a restaurant has released, and the calendar covers roughly 82 days. Beyond that window, or for a Japanese-only course, the date reads as unavailable rather than sold out."
+  - q: "How often does it check?"
+    a: "Once per shop per cycle, with at least 120 seconds between cycles. Tabelog rate limits hard and expects a Cloudflare session, so faster polling gets blocked rather than rewarded."
 ---
 
 # Tabelog monitor
 
-Tabelog's booking page reads its availability from the same JSON under `/en/booking/calendar/` that SeatGoblin does:
+Tabelog is Japan's restaurant directory, and its ネット予約 (online reservation) program covers a subset of restaurants with a real-time seat calendar. SeatGoblin reads that calendar and posts a Discord alert the moment a date and time become bookable — including the cancellations that reappear without warning.
+
+## How the inventory works
+
+Tabelog's booking page is driven by one calendar endpoint rather than a list of slots:
 
 ```
 GET /en/booking/calendar/initial_vacancy?rst_id=<id>                     # every date, ~82 days
 GET /en/booking/calendar/find_vacancy?rst_id=<id>&svd=YYYYMMDD&svps=N    # open times
 ```
 
-The watcher reads one calendar per shop per cycle, then the times only for target dates Tabelog marks bookable. Statuses `0`/`3`/`4` mean nothing is bookable online (closed, phone-only, or not offered) and are reported as no slots — never as "sold out".
+The first call marks each date bookable or not; the second returns the times for one date and party size. Statuses `0`, `3`, and `4` mean nothing is bookable online — closed, phone-only, or not offered — and SeatGoblin reports those as no slots, never as "sold out".
 
-## Session and pacing
+The window is the thing to understand: Tabelog publishes dates about 82 days ahead, so a date that looks empty may simply not exist yet. It opens at a fixed time per restaurant, and a released table can be taken within seconds by someone refreshing the page.
 
-Cloudflare expects a session, so the client opens the restaurant page once, keeps the cookies in memory, and re-warms on a `403`. Requests are serialized 1.5 s apart, and a Tabelog shop forces `poll.seconds` to at least 120.
+## Why seats reappear
 
-## Coverage
+Most Tabelog restaurants release their tables at a fixed time each day — often midnight or mid-morning — and cancellations return to the calendar the moment someone releases them. There is no notification, no queue, and no grace period: the seat exists in one poll and is gone in the next.
 
-The English channel and the ~82-day booking window only. Dates beyond it read as unavailable, and Japanese-only courses are not covered.
+The cancellation policy matters more than it looks. A restaurant that charges 50% from seven days out will see most cancellations happen *just before* that line, so the free-seat window tends to cluster a week ahead of the date rather than the night before.
 
-## Booking
+## What SeatGoblin does
 
-Monitor-only for now: the alert links to the checkout page for that date and time, and you finish it. Configure the shop with its restaurant URL; the numeric id is derived from it.
+One calendar request per shop per cycle, then the vacancy call only for the dates you configured. It keeps a Cloudflare session warm, re-warms it on a `403`, spaces requests 1.5 seconds apart, and forces a 120-second poll floor.
+
+The alert links straight to the booking page for that date and time, with a note that signing in is required.
+
+## Status
+
+**Monitoring is automatic. Booking is manual.** SeatGoblin maps Tabelog's booking form — passwordless email code, guest details, card tokenization — but the final submit has not been verified against a live card, so it is not shipped. Until then the alert is the product.
 
 ## Config
 
 ```json
-{ "provider": "tabelog", "shop": "https://tabelog.com/en/tokyo/A1301/A130101/13277198/", "partySize": 2 }
+{
+  "provider": "tabelog",
+  "shop": "https://tabelog.com/en/tokyo/A1301/A130101/13277198/",
+  "partySize": [1, 2],
+  "targets": [{ "date": "2026-12-20", "after": "18:00" }]
+}
 ```
 
-Every request this provider exposes is listed in [Provider APIs]({{ site.baseurl }}/providers/api/). Set it up with the [README](https://github.com/rtunazzz/seatgoblin#readme); see the [other platforms]({{ site.baseurl }}/providers/) or the [monitor overview]({{ site.baseurl }}/) for the alert flow.
+The restaurant URL is enough; the numeric id is derived from it. A Tabelog shop in the config raises the global poll floor to 120 seconds.

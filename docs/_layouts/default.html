@@ -68,6 +68,28 @@
     <img class="cover" src="{{ site.baseurl }}/assets/social.png" alt="">
     {% endif %}
     {{ content }}
+    {% if page.faq %}
+    <h2>FAQ</h2>
+    {% for item in page.faq %}
+    <h3>{{ item.q | escape }}</h3>
+    <p>{{ item.a | escape }}</p>
+    {% endfor %}
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      "mainEntity": [
+        {% for item in page.faq %}
+        {
+          "@type": "Question",
+          "name": {{ item.q | jsonify }},
+          "acceptedAnswer": { "@type": "Answer", "text": {{ item.a | jsonify }} }
+        }{% unless forloop.last %},{% endunless %}
+        {% endfor %}
+      ]
+    }
+    </script>
+    {% endif %}
   </main>
   <footer class="site-footer">
     <p>SeatGoblin — restaurant availability monitor and sniper. MIT licensed.</p>

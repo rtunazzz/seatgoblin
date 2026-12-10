@@ -1,32 +1,60 @@
 ---
 layout: default
-title: "Hot Pepper Gourmet Monitor: Course Seat Availability"
-description: "A Hot Pepper Gourmet monitor that checks course seats per date, time, and party size and sends Discord alerts — course ids, arrival times, and why booking stays manual."
+title: "Hot Pepper Monitor: Gourmet Seat Availability Alerts"
+description: "A Hot Pepper Gourmet monitor that checks course seats per date, time, and party size and sends Discord alerts — course ids, arrival times, cancellation cutoffs, and why booking stays manual."
 permalink: /providers/hotpepper/
+faq:
+  - q: "Can SeatGoblin book on Hot Pepper automatically?"
+    a: "Not yet. The reserve link needs a signed-in Recruit ID session, and the booking form is behind that login. SeatGoblin watches seats and links you to the page; the signup itself should be done in a browser."
+  - q: "Why does a Hot Pepper shop need a course id?"
+    a: "Hot Pepper checks seats per course, not per restaurant. A shop can have several courses with separate calendars, so the watcher needs to know which one you would book."
+  - q: "Do I have to list arrival times?"
+    a: "No. SeatGoblin reads the times the shop accepts from its booking page. Listing them yourself is still worth doing on a busy shop, because each time is one request per cycle."
 ---
 
-# Hot Pepper Gourmet
+# Hot Pepper Gourmet monitor
 
-Hot Pepper checks seats for one course, date, **time**, and party size at a time, from the course calendar widget (`/CSP/imrCourseCalendar/ajaxCourseFullDateStock`). A shop therefore needs a `course` id and a set of arrival times; the watcher makes one request per time per cycle and reports the seat types that came back.
+Hot Pepper Gourmet is Recruit's restaurant booking arm and the largest in Japan by venue count. Its seat calendar is per course rather than per restaurant, which is the one thing that trips people up: a shop can have a 2,000-yen lunch course and a 12,000-yen kaiseki course with completely separate availability.
 
-Pick the course from the shop's course page (`/str<shop>/course/`). Arrival times are read once per shop from the `RTM` select on its booking page, so `times` can be omitted; pin them when you want to cut the number of requests. Times outside a target's `after`/`before` window are never requested, which is the cheapest way to narrow a shop that accepts bookings all evening.
+## How the inventory works
 
-## Limits
+A shop's course page loads availability one date, one time, and one party size at a time:
 
-- A shop with no published course, or a time you did not list, cannot be watched.
-- The reserve link needs a signed-in Recruit ID, so booking is not automated yet: the alert links to the page.
-- Do not script the signup. Hot Pepper scores registration by IP, phone number, and email domain; several attempts from one host, or one phone reused across accounts, get the account blocked from booking even after it exists. Create the account in a browser and hand SeatGoblin the session.
+```
+GET /CSP/imrCourseCalendar/ajaxCourseFullDateStock
+    ?SP=<shop>&RDT=YYYYMMDD&CN=<course>&CB=&RTM=HHMM&RPN=<party>
+```
+
+The answer is an HTML fragment: a card per seat type with a reserve link, or `seatListNotFoundTitle` for "no seats". Seat types matter — counter, table, private room, and terrace are booked separately and priced differently.
+
+Arrival times are read from the shop's own booking page (`<select id="RTM">`), and the date-level calendar (`/CSP/psi060/ajaxCalendar`) marks each day ◎ available, TEL phone-only, 休 closed, or □ few seats. That calendar does not carry times; it is a coarse "is this day worth checking" signal.
+
+## Why seats reappear
+
+Hot Pepper shows cancellations live, and most restaurants accept bookings from roughly two months out. Cancellation fees usually start a few days before arrival — commonly 30–50% from two to seven days, then 100% on the day — so the free-seat cluster sits just before that cutoff.
+
+Because availability is per course and per time, a sold-out restaurant can still have seats on a course you did not ask about, and a full 19:00 can be open at 19:30.
+
+## What SeatGoblin does
+
+One request per arrival time per cycle, with 1.5-second pacing and a `Retry-After` backoff on `429`. It reads the arrival times from the shop page once and reuses them, and the target's `after`/`before` window limits which times are requested at all — a shop with 25 arrival times costs 25 requests unless you narrow it.
+
+Seats come through with their type in the alert, so a counter seat and a private room are distinguishable before you click.
+
+## Status
+
+**Monitoring is automatic. Booking is manual.** The reserve link redirects to a Recruit ID login, and the signed-in form is not mapped. Do the account signup in a browser: registration is scored by IP, phone number, and email domain, and a scripted new account from a cloud IP gets blocked from booking even after it exists.
 
 ## Config
 
 ```json
 {
   "provider": "hotpepper",
-  "shop": "J001266228",
+  "shop": "https://www.hotpepper.jp/strJ001266228/",
   "course": "d04",
-  "times": ["18:00", "19:00"],
-  "partySize": 2
+  "partySize": 2,
+  "targets": [{ "date": "2026-12-26", "after": "18:00", "before": "21:00" }]
 }
 ```
 
-Every request this provider exposes is listed in [Provider APIs]({{ site.baseurl }}/providers/api/). Set it up with the [README](https://github.com/rtunazzz/seatgoblin#readme); see the [other platforms]({{ site.baseurl }}/providers/) or the [monitor overview]({{ site.baseurl }}/) for the alert flow.
+`course` is the only required extra: it is the id from the shop's course page (`/str<shop>/course_cnod04/`).

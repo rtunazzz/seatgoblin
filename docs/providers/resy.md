@@ -1,32 +1,59 @@
 ---
 layout: default
-title: "Resy Monitor: Availability Alerts and Auto-Booking"
-description: "A Resy monitor over the /4/find API with optional booking from a saved payment method — venue slug resolution, and why Tokyo venues are TableCheck inventory."
+title: "Resy Monitor & Auto-Booking: Availability Alerts"
+description: "A Resy monitor over the /4/find API with optional booking from a saved payment method — venue slug resolution, book tokens, and why Tokyo venues are TableCheck inventory."
 permalink: /providers/resy/
+faq:
+  - q: "Why does a Tokyo venue show no availability on Resy?"
+    a: "Because Resy is a distribution channel for TableCheck there, not an independent system. All 286 Tokyo venues report TableCheck as the source and return no first-party slots. Use the TableCheck provider with the same restaurant instead."
+  - q: "Does booking need a card in SeatGoblin?"
+    a: "No card is entered. If the venue charges a deposit or cancellation fee, booking needs RESY_PAYMENT_METHOD_ID naming a card already saved on the Resy account."
+  - q: "Is the Resy integration verified?"
+    a: "Availability is verified live. Booking calls the right endpoints with a session token, but the login path could not be tested end to end without a real account, so treat it as best-effort until you run it once."
 ---
 
-# Resy
+# Resy monitor
 
-Resy answers availability from `GET api.resy.com/4/find` with a public client key, so a venue is a normal HTTP shop:
+Resy is the large US booking platform (New York, Los Angeles, London, and others) with a public availability API behind a client key. It answers over plain HTTP, which makes it a normal shop in SeatGoblin — availability, booking, and alerts all work without a browser.
 
-```json
-{ "provider": "resy", "shop": "https://resy.com/cities/tokyo-japan/venues/example", "partySize": 2 }
+## How the inventory works
+
+```
+GET /4/find?day=YYYY-MM-DD&party_size=N&venue_id=<id>
+    Authorization: ResyAPI api_key="<public client key>"
 ```
 
-A numeric venue id works too. URL slugs resolve through `venuesearch/search`.
+The response groups slots by venue, each with a time, a party range, and a configuration token that identifies the seating. Venue slugs resolve through `venuesearch/search`, so a pasted `resy.com` URL works.
 
-## Tokyo is TableCheck
+The key is an application identifier, not a user secret: it is sent by the public site. It can still rotate, so it is overridable with `RESY_API_KEY`.
 
-In Tokyo, Resy is a TableCheck distribution channel: its 286 Tokyo venues all report `source: TableCheck` and return no first-party slots from `/4/find`. Use the `tablecheck` provider with the same restaurant's TableCheck slug instead. Resy's own inventory (New York, London, and others) works normally.
+## Tokyo is not Resy inventory
 
-## Booking
+This is the one thing worth knowing before configuring a Japanese restaurant. Resy's Tokyo catalogue is TableCheck inventory exposed through Resy: 286 venues, every one reporting `source: TableCheck`, and `/4/find` returns zero slots for all of them. Watching Tokyo on Resy silently watches nothing. Use the `tablecheck` provider with the restaurant's TableCheck slug.
 
-`prepare` calls `/3/details` for a short-lived `book_token` and the cancellation policy; `confirm` posts it to `/3/book`. If the booking requires a payment method, `RESY_PAYMENT_METHOD_ID` must name an existing saved card.
+Resy's own markets — New York, London, and the rest — behave normally and return real first-party availability.
 
-Set `RESY_API_KEY` if Resy rotates the public client key; it is an app identifier, not a account secret.
+## Why seats reappear
 
-## Signing in
+Resy shows cancellations instantly, and venues with a deposit or a cancellation fee typically see releases just before that fee starts. The slot's configuration token is short-lived: it identifies a specific seating and is only good for a few minutes, which is why the checkout takes the token from `/3/details` and confirms immediately.
 
-`RESY_EMAIL` / `RESY_PASSWORD` with `tools/login.mjs --provider resy`. Signup itself needs a phone number and a captcha, so an existing account is the practical path.
+## What SeatGoblin does
 
-Every request this provider exposes is listed in [Provider APIs]({{ site.baseurl }}/providers/api/). Set it up with the [README](https://github.com/rtunazzz/seatgoblin#readme); see the [other platforms]({{ site.baseurl }}/providers/) or the [monitor overview]({{ site.baseurl }}/) for the alert flow.
+It polls `/4/find` per venue and date, filters by party size, and alerts on new times. With checkout enabled it calls `/3/details` for a `book_token` and the cancellation policy, then `/3/book` with the session's auth token. When the venue charges a fee, `RESY_PAYMENT_METHOD_ID` must name a saved card.
+
+## Status
+
+**Availability is verified live. Booking is implemented but unverified end to end** — the login endpoints need a real account, and a bogus one returns `500`, so there is no way to tell "wrong password" from "wrong request" without one.
+
+## Config
+
+```json
+{
+  "provider": "resy",
+  "shop": "https://resy.com/venues/87134",
+  "partySize": 2,
+  "targets": [{ "date": "2026-12-12" }]
+}
+```
+
+A numeric venue id works as well as the URL.

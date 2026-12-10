@@ -56,6 +56,8 @@ node src/watch.mjs --config config.json
 
 ## Blog
 
+- [Set Up a Restaurant Availability Bot Without Writing Code]({{ site.baseurl }}/blog/set-up-a-restaurant-availability-bot/) — no programming needed.
+- [When Booked-Out Tables Reappear]({{ site.baseurl }}/blog/when-booked-out-tables-reappear/) — release windows and cancellation cutoffs.
 - [How I Built a TableCheck Monitor and Finally Got a Seat at a Booked-Out Restaurant]({{ site.baseurl }}/blog/how-i-built-a-tablecheck-monitor/)
 
 ## Reference
