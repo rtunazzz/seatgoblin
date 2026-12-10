@@ -17,4 +17,6 @@ SeatGoblin watches one platform per shop entry. Each page covers the endpoint, t
 | [Hot Pepper]({{ site.baseurl }}/providers/hotpepper/) | shop id | monitor only |
 | [Resy]({{ site.baseurl }}/providers/resy/) | venue URL or id | yes, optional |
 
+Every request each platform exposes — method, auth, response shape — is in [Provider APIs]({{ site.baseurl }}/providers/api/).
+
 Setup, the config reference, and the CLI live in the [README](https://github.com/rtunazzz/seatgoblin#readme). Checkout mechanics and exit codes are in [Auto-checkout notes]({{ site.baseurl }}/auto-checkout/).

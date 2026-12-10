@@ -1,0 +1,107 @@
+---
+layout: default
+title: "Provider APIs: endpoints each platform exposes"
+description: "The HTTP endpoints SeatGoblin calls per platform — TableCheck timetable, Tabelog calendar, Pocket Concierge GraphQL, Hot Pepper stock, and Resy find — with method, auth, and what each returns."
+permalink: /providers/api/
+---
+
+# Provider APIs
+
+Every provider below is plain HTTP. This page is the reference for what each one exposes — the exact endpoint, the auth it needs, and the shape of the answer. It is the detail behind the per-provider notes, not a second config manual.
+
+## TableCheck
+
+**Availability — anonymous.**
+
+```
+GET /<locale>/shops/<slug>/available/timetable
+    ?reservation[start_date]=YYYY-MM-DD
+    &reservation[num_people_adult]=N
+```
+
+`data.slots[date][epoch] = { available, seconds, meal }`. `available: true` is bookable; `rr_available` is a request, not a seat. `num_people_adult` is required — without it the endpoint answers `{"status":"disabled"}`. Some storefronts return a rolling 7-day window, so dates are requested one at a time. `availability_v5` shops need an adapter.
+
+**Checkout — anonymous, then held by session cookies.**
+
+```
+GET  /<locale>/shops/<slug>/reserve          → form, courses, questions
+GET  /<locale>/shops/<slug>/menu_items       → courses for date + party
+POST /<locale>/shops/<slug>/reserve/create   → 302 /reserve/review, ~5 min hold
+GET  /<locale>/shops/<slug>/payment_gateways_v2?brand=visa → gmo, public key, is_3ds
+PUT  /reserve/review                          → submit tokenized card
+POST /<locale>/shops/<slug>/reserve/expire    → release the hold
+```
+
+The review URL is session-bound: a clean browser is redirected back to `/reserve`. Card data is tokenized client-side with the gateways' public key (`src/gmo.mjs`); no secret is involved.
+
+## Tabelog
+
+**Availability — anonymous with a Cloudflare session cookie.**
+
+```
+GET /en/booking/calendar/initial_vacancy?rst_id=<id>                    → every date, ~82 days
+GET /en/booking/calendar/find_vacancy?rst_id=<id>&svd=YYYYMMDD&svps=N   → open times
+```
+
+Statuses `0`/`3`/`4` mean nothing is bookable online and are reported as no slots, never as "sold out". The client warms a session from the restaurant page, re-warms on `403`, and spaces requests 1.5 s apart.
+
+**Booking — email code, no password.** The chain is documented in [Auto-checkout notes](../auto-checkout/) because the last step is unverified.
+
+## Pocket Concierge
+
+**One GraphQL endpoint, `POST /graphql`** (site origin required in `Origin`).
+
+| Operation | Kind | Auth |
+|---|---|---|
+| `availabilitySearch(venueId, date)` | query | anonymous |
+| `secretAvailabilitySearch(venueId)` | query | anonymous |
+| `userLogin` | mutation | email + password |
+| `creditCardSearch` | query | session |
+| `reservationCreate(input)` | mutation | session |
+
+`availabilitySearch` returns `ReservableAvailability` (instant) and `WaitlistableAvailability` (waitlist) as separate entries. Session auth is the returned `access-token` / `uid` / `client` / `expiry` tuple plus the browser cookies and `x-csrf-token`.
+
+## Hot Pepper
+
+**Seats — anonymous, XMLHttpRequest shape.**
+
+```
+GET /CSP/imrCourseCalendar/ajaxCourseFullDateStock
+    ?SP=<shop>&RDT=YYYYMMDD&CN=<course>&CB=&RTM=HHMM&RPN=<party>
+```
+
+Returns the seat cards as an HTML fragment; `<li>` with a seat type and a `/yoyaku/reserve/<date>_<time>_rpn<party>_cno<course>_rsi<seat>/` link, or `seatListNotFoundTitle` for "none". One request per time.
+
+**Arrival times — anonymous.**
+
+```
+GET /str<shop>/yoyaku/   → <select id="RTM"> options are the bookable times
+```
+
+**Calendar — anonymous, date-level only.**
+
+```
+GET /CSP/psi060/ajaxCalendar?CDT=YYYYMM&RPN=<party>&RTM=HHMM&SP=<shop>
+```
+
+Marks each date ◎ available, TEL phone-only, 休 closed, □ few seats. It does not carry times.
+
+## Resy
+
+**Availability — anonymous with the public client key.**
+
+```
+GET /4/find?lat=0&long=0&day=YYYY-MM-DD&party_size=N&venue_id=<id>
+    Authorization: ResyAPI api_key="<public key>"
+```
+
+Slugs resolve through `POST /3/venuesearch/search`. Tokyo venues report `source: TableCheck` and return no slots; use the `tablecheck` provider there.
+
+**Booking — needs a session token.**
+
+```
+POST /3/details → short-lived book_token, cancellation policy, payment type
+POST /3/book    → x-resy-auth-token and, when the venue charges, struct_payment_method
+```
+
+`/3/auth/*` returns 500 to a scripted login from this box, so a real account is still required to verify it end to end.

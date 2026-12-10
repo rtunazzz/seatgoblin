@@ -24,4 +24,4 @@ The watcher reads the public timetable JSON the booking page itself uses; no log
 { "provider": "tablecheck", "shop": "your-shop-slug", "partySize": 2, "targets": [{ "date": "2026-12-20" }] }
 ```
 
-Set it up with the [README](https://github.com/rtunazzz/seatgoblin#readme); see the [other platforms]({{ site.baseurl }}/providers/) or the [monitor overview]({{ site.baseurl }}/) for the alert flow.
+Every request this provider exposes is listed in [Provider APIs]({{ site.baseurl }}/providers/api/). Set it up with the [README](https://github.com/rtunazzz/seatgoblin#readme); see the [other platforms]({{ site.baseurl }}/providers/) or the [monitor overview]({{ site.baseurl }}/) for the alert flow.

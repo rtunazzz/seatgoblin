@@ -23,9 +23,9 @@
 
 ## What it does
 
-A **TableCheck monitor** watches availability and tells you when something opens; a **bot** acts on it; a **sniper** acts within seconds of a release. SeatGoblin does all three, and works as a plain watcher if you leave checkout off.
+SeatGoblin is a **TableCheck monitor, bot, and sniper** that watches four other platforms too. A monitor tells you when something opens, a bot acts on it, a sniper acts within seconds of a release — the same process does all three, on any mix of platforms, and works as a plain watcher if you leave checkout off.
 
-- **Watches many shops from one process.** TableCheck, Tabelog, Pocket Concierge, Hot Pepper, or Resy, each shop with its own party size, timezone, and date targets.
+- **Watches many shops and platforms from one process.** TableCheck, Tabelog, Pocket Concierge, Hot Pepper, or Resy per entry, each with its own party size, timezone, and date targets.
 - **Filters by date, time window, and party size.** Targets take an optional `after` / `before` in local time.
 - **Burst-polls the release window.** Every 120 s by default, every 60 s from 08:55 to 09:15, with jitter, exponential backoff (max 15 min), and `Retry-After` support on 429s.
 - **Notifies once per slot.** Discord embeds with a booking link; `state.json` stops restarts from re-pinging.

@@ -1,5 +1,7 @@
 // Discord webhook notifier. Batches embeds into Discord's 10-per-message limit.
 const MAX_EMBEDS = 10;
+// Discord will not take the SVG; this is the published PNG.
+const ICON_URL = "https://rtunazzz.github.io/seatgoblin/assets/icon.png";
 
 async function post(webhook, payload, { attempts = 3, timeoutMs = 15000 } = {}) {
   let lastError;
@@ -42,7 +44,7 @@ export function embed({ title, url, description, color = 0xed4245, fields = [], 
     ...(thumbnail ? { thumbnail } : {}),
     ...(fields.length ? { fields } : {}),
     timestamp: new Date().toISOString(),
-    footer: { text: footer || "SeatGoblin" },
+    footer: { text: footer || "SeatGoblin", icon_url: ICON_URL },
   };
 }
 

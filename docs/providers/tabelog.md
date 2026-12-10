@@ -34,4 +34,4 @@ Monitor-only for now: the alert links to the checkout page for that date and tim
 { "provider": "tabelog", "shop": "https://tabelog.com/en/tokyo/A1301/A130101/13277198/", "partySize": 2 }
 ```
 
-Set it up with the [README](https://github.com/rtunazzz/seatgoblin#readme); see the [other platforms]({{ site.baseurl }}/providers/) or the [monitor overview]({{ site.baseurl }}/) for the alert flow.
+Every request this provider exposes is listed in [Provider APIs]({{ site.baseurl }}/providers/api/). Set it up with the [README](https://github.com/rtunazzz/seatgoblin#readme); see the [other platforms]({{ site.baseurl }}/providers/) or the [monitor overview]({{ site.baseurl }}/) for the alert flow.

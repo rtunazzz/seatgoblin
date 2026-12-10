@@ -29,4 +29,4 @@ Set `RESY_API_KEY` if Resy rotates the public client key; it is an app identifie
 
 `RESY_EMAIL` / `RESY_PASSWORD` with `tools/login.mjs --provider resy`. Signup itself needs a phone number and a captcha, so an existing account is the practical path.
 
-Set it up with the [README](https://github.com/rtunazzz/seatgoblin#readme); see the [other platforms]({{ site.baseurl }}/providers/) or the [monitor overview]({{ site.baseurl }}/) for the alert flow.
+Every request this provider exposes is listed in [Provider APIs]({{ site.baseurl }}/providers/api/). Set it up with the [README](https://github.com/rtunazzz/seatgoblin#readme); see the [other platforms]({{ site.baseurl }}/providers/) or the [monitor overview]({{ site.baseurl }}/) for the alert flow.

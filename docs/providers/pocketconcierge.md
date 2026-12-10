@@ -23,4 +23,4 @@ Two kinds of session appear, and the alert says which: `ReservableAvailability` 
 { "provider": "pocketconcierge", "shop": "https://www.pocket-concierge.jp/restaurants/245550", "course": "12345", "partySize": 2 }
 ```
 
-Set it up with the [README](https://github.com/rtunazzz/seatgoblin#readme); see the [other platforms]({{ site.baseurl }}/providers/) or the [monitor overview]({{ site.baseurl }}/) for the alert flow.
+Every request this provider exposes is listed in [Provider APIs]({{ site.baseurl }}/providers/api/). Set it up with the [README](https://github.com/rtunazzz/seatgoblin#readme); see the [other platforms]({{ site.baseurl }}/providers/) or the [monitor overview]({{ site.baseurl }}/) for the alert flow.
