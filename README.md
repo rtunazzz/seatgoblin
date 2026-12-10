@@ -200,7 +200,7 @@ Each entry in `shops[]` picks its own platform, so one process can watch all fiv
 
 Endpoints, response shapes, and rate limits live under `docs/providers/`; this section is only what changes the config.
 
-- **[TableCheck](docs/providers/tablecheck.md)** — the slug from the shop URL. Public timetable JSON, no login. Some shops use a newer `availability_v5` API and need an adapter.
+- **[TableCheck](docs/providers/tablecheck.md)** — the slug, legacy shop URL, or exact v2 landing URL. Public legacy and verified v2 hub availability, no login. V2 hub alerts are monitor-only, explicitly partial coverage, and do not support meal or course/menu selection.
 - **[Tabelog](docs/providers/tabelog.md)** — the restaurant URL; the numeric id is derived from it. Reads the English booking calendar and its ~82-day window. Monitor-only: the alert links to the checkout page. A saved session is optional and is sent when present.
 - **[Pocket Concierge](docs/providers/pocketconcierge.md)** — restaurant URL or numeric venue id, optional `course` filter. Instant and waitlist sessions are separate alerts.
 - **[Hot Pepper](docs/providers/hotpepper.md)** — shop id and `course` id; arrival times are read from the shop page unless you pin `times`. One request per time per cycle.
@@ -224,7 +224,7 @@ Pocket Concierge signup is also HTTP: `--signup` creates the account, then `--co
 
 `src/book.mjs` books exactly one slot. It is off unless `booking.enabled` / `AUTO_BOOK=1` is set, and it makes at most one attempt per process so a bad card cannot create a string of holds.
 
-**TableCheck** creates a real hold and pays through the GMO gateway. A browser opens **only** for a 3-D Secure challenge.
+**Legacy TableCheck** creates a real hold and pays through the GMO gateway. A browser opens **only** for a 3-D Secure challenge. V2 hub slots never enter this checkout path.
 
 **Pocket Concierge** books the matched seat with the default card on file and refuses waitlists.
 
@@ -238,7 +238,7 @@ Read [docs/auto-checkout.md](docs/auto-checkout.md) before enabling it. Without 
 node tools/discover.mjs --shop your-shop-slug --date 2026-12-08 --party 2
 ```
 
-It probes the common storefront over HTTP: the reserve form and course list, the `available/timetable` JSON, the `menu_items` courses for that date, and the script bundle names. It prints a summary and saves the full report under `data/`. Use it for a new shop, another locale, or when a TableCheck change makes the default request fail. No browser is required.
+It probes the common storefront over HTTP: the reserve form and course list, timetable JSON, courses for that date, and script bundle names. When the timetable is disabled, it also verifies v2 shop metadata and prints normalized hub positives, partial-coverage diagnostics, and the working reservation link. Hub errors are reported without aborting the saved report. It saves the full report under `data/`. No browser is required.
 
 ## FAQ
 
@@ -246,7 +246,7 @@ It probes the common storefront over HTTP: the reserve form and course list, the
 It can snipe released or cancelled slots by polling fast around the release window and, optionally, creating the hold and paying. 3-D Secure may require a human.
 
 **Does it work with any TableCheck restaurant?**
-It supports the common TableCheck storefront. Shops on a different availability or checkout API need an adapter; see [Limitations](#limitations).
+It monitors the common legacy storefront and positively identified v2 hub shops. Auto-checkout remains legacy-only. Other availability or checkout APIs need an adapter; see [Limitations](#limitations).
 
 **Do I need an account?**
 No for watching. Auto-checkout needs a provider session for Pocket Concierge or Resy (see [Signing in](#signing-in)); TableCheck checkout takes customer details and a card directly. Tabelog and Hot Pepper are monitor-only, so you finish those on the provider's site.
@@ -258,7 +258,7 @@ No for watching. Auto-checkout needs a provider session for Pocket Concierge or 
 - Tabelog monitoring merges the English and Japanese date lists, because the English one can mark a date unbookable while the Japanese one still lists seats (2 of 81 dates on one shop; four others matched exactly). Times come from the English vacancy call, which is what anonymous clients are served. With a saved session the watcher also asks the Japanese vacancy call when the English one returns nothing. That path is throttled by IP rather than by login: from a datacenter address it answered 403 every time, while random Japanese residential addresses passed about half the time, with or without the saved cookies. When it did answer, it returned the same times as the English path on the dates compared. Dates beyond the ~82-day window read as unavailable.
 - Tabelog and Hot Pepper booking are not automated yet; the alert links to the page and you sign in yourself.
 - Hot Pepper inventory is per course and arrival time, so a shop with no published course, or a time you did not list, cannot be watched.
-- Storefronts differ: the `available/timetable` client covers the common one, and a shop on `availability_v5` or another API needs an adapter in `src/tablecheck.mjs`.
+- TableCheck v2 hub monitoring preserves normal and alternate off-grid positives, but the API does not establish exhaustive off-grid coverage. Every hub result is therefore marked partial; an empty hub result is not proof that no seat exists. Meal and course/menu selection, `booking_page_mode: both`, and v2 checkout are unsupported and produce a once-per-shop diagnostic. If legacy is disabled but metadata cannot be fetched or validated, the check fails and retries rather than reporting the shop as disabled or empty.
 - Auto-checkout automates the common storefront and required checkbox questions. Shops with a different checkout flow, a non-GMO gateway, or required free-text/radio questions fail with a clear error instead of guessing.
 - There is no guarantee a slot is still open when you tap the link.
 - Booking and payment are best-effort: card declines, gateway changes, and 3-D Secure can stop them. The script never claims success without a confirmed result page.

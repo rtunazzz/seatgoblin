@@ -6,7 +6,8 @@ import { loadConfig } from "./config.mjs";
 import { createLogger } from "./log.mjs";
 import { openState } from "./state.mjs";
 import { PROVIDERS } from "./providers.mjs";
-import { slotKey, wanted, passesFilters, bookingPay, pickBookingSlot } from "./gate.mjs";
+import { createTableCheckContext } from "./tablecheck.mjs";
+import { slotKey, mergePartySlots, wanted, passesFilters, bookingEnabled, bookingPay, pickBookingSlot } from "./gate.mjs";
 import { slotEmbed, slotButtons } from "./embeds.mjs";
 import { shopImage } from "./shopimage.mjs";
 import { sendEmbeds, embed, COLORS } from "./notify.mjs";
@@ -38,8 +39,11 @@ const state = openState(path.join(cfg.dir, "state.json"));
 const webhook = process.env[cfg.notify.discordWebhookEnv] || "";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let disabledWarned = false;
+const diagnosticWarned = new Set();
+const tableCheckShopUrls = new Map();
 
 const toMinutes = (hhmm) => parseClock(hhmm) / 60;
+const retryHint = (failures) => Math.max(0, ...failures.map((f) => f.retryAfterMs || 0));
 
 function nextPollDelay(now) {
   const p = localParts(now, cfg.timezone);
@@ -77,10 +81,14 @@ async function check() {
 
   const found = [];
   const failures = [];
+  const diagnostics = [];
   let disabled = 0;
+  let incomplete = 0;
+  let unsupported = 0;
+  const hubContext = createTableCheckContext();
 
   const results = await Promise.allSettled(
-    jobs.map(({ shop, target, api }) => api.availability(shop, target)),
+    jobs.map(({ shop, target, api }) => api.availability(shop, target, { hubContext })),
   );
 
   results.forEach((result, i) => {
@@ -94,8 +102,26 @@ async function check() {
       });
       return;
     }
+    if (result.value.source === "v2") {
+      shop.v2Url = result.value.url;
+      tableCheckShopUrls.set(shop.shop, result.value.url);
+      if (bookingEnabled(shop)) {
+        diagnostics.push({ shop: shop.shop, code: "checkout-unsupported", message: "TableCheck v2 slots are monitor-only; disable booking for this shop" });
+      }
+    }
+    for (const message of result.value.diagnostics || []) {
+      diagnostics.push({ shop: shop.shop, code: "unsupported", message });
+    }
+    if (result.value.coverage === "partial") {
+      incomplete++;
+      diagnostics.push({ shop: shop.shop, code: "coverage-partial", message: result.value.coverageDetail });
+    }
     if (result.value.status === "disabled") {
       disabled++;
+      return;
+    }
+    if (result.value.status === "unsupported") {
+      unsupported++;
       return;
     }
 
@@ -106,35 +132,15 @@ async function check() {
       if (!wanted(shop, target.date, seconds)) continue;
       if (slot.epoch * 1000 <= now) continue;
       if (!passesFilters(shop, { ...slot, epoch: slot.epoch }, now)) continue;
-      const key = slotKey(shop.shop, target.date, seconds, slot.mode, size);
+      const key = slotKey(shop.shop, target.date, seconds, slot.mode, size, result.value.source === "v2" ? slot.epoch : undefined);
       if (state.has(key)) continue;
       if (found.some((f) => f.keys.includes(key))) continue;
       found.push({ key, keys: [key], shop, date: target.date, party: size, parties: [size], ...slot, seconds });
     }
   });
 
-  // One restaurant-time is one alert even when several party sizes fit.
   found.sort((a, b) => a.epoch - b.epoch);
-  const merged = [];
-  for (const slot of found) {
-    const same = merged.find(
-      (m) =>
-        m.shop.shop === slot.shop.shop &&
-        m.date === slot.date &&
-        m.seconds === slot.seconds &&
-        (m.mode || null) === (slot.mode || null),
-    );
-    if (!same) {
-      merged.push(slot);
-      continue;
-    }
-    same.keys.push(slot.key);
-    same.parties.push(slot.party);
-    if (slot.party < same.party) {
-      same.party = slot.party;
-      same.key = slot.key;
-    }
-  }
+  const merged = mergePartySlots(found);
   found.length = 0;
   found.push(...merged);
   log.info("check", {
@@ -143,7 +149,15 @@ async function check() {
     open: found.length,
     failed: failures.length,
     disabled,
+    incomplete,
+    unsupported,
   });
+  for (const diagnostic of diagnostics) {
+    const key = `${diagnostic.shop}:${diagnostic.code}`;
+    if (diagnosticWarned.has(key)) continue;
+    diagnosticWarned.add(key);
+    log.warn("availability-diagnostic", diagnostic);
+  }
 
   if (disabled === jobs.length) {
     if (!disabledWarned) log.warn("all-dates-disabled", { dates: jobs.length });
@@ -158,7 +172,7 @@ async function check() {
     throw err;
   }
 
-  return { found, failures, disabled, empty: false };
+  return { found, failures, disabled, incomplete, unsupported, empty: false };
 }
 
 async function notifySlots(found) {
@@ -266,7 +280,9 @@ async function handleFound(found) {
 async function sendLifecycle(title, description, color) {
   if (dryRun || !webhook) return;
   const only = cfg.shops.length === 1 ? cfg.shops[0] : null;
-  const url = only ? PROVIDERS[only.provider].shopUrl(only) : undefined;
+  const url = only
+    ? PROVIDERS[only.provider].shopUrl({ ...only, v2Url: tableCheckShopUrls.get(only.shop) })
+    : undefined;
   await sendEmbeds(webhook, [embed({ title, description, color, url })]);
 }
 
@@ -322,7 +338,9 @@ async function main() {
     if (!result.found.length) {
       await sendLifecycle(
         "No matching slots right now",
-        `Checked ${cfg.shops.length} shop(s) for the configured dates.`,
+        `Checked ${cfg.shops.length} shop(s) for the configured dates.${
+          result.incomplete ? ` Availability is incomplete for ${result.incomplete} target(s); this is not a confirmed empty result.` : ""
+        }${result.unsupported ? ` ${result.unsupported} target(s) have unsupported v2 options; see the diagnostic log.` : ""}`,
         COLORS.info,
       );
     }
@@ -332,7 +350,9 @@ async function main() {
   }
 
   const stopAt = cfg.stopAt ? Date.parse(cfg.stopAt) : null;
+  const maxBackoff = 900_000;
   let backoff = 0;
+  let retryAfter = 0;
 
   while (!stopAt || Date.now() < stopAt) {
     try {
@@ -342,16 +362,23 @@ async function main() {
         break;
       }
       await handleFound(result.found);
+      // The shops that answered were alerted above; a 429 on any other shop still
+      // holds the whole next cycle.
+      retryAfter = Math.min(retryHint(result.failures), maxBackoff);
       backoff = 0;
+      if (retryAfter) {
+        log.warn("check-partial-failed", { errors: result.failures.map((f) => f.error), retryAfterMs: retryAfter });
+      }
     } catch (err) {
-      const hint = Math.max(0, ...(err.failures || []).map((f) => f.retryAfterMs || 0));
-      backoff = Math.min(Math.max(hint || 60_000, backoff ? backoff * 2 : 60_000), 900_000);
+      const hint = retryHint(err.failures || []);
+      retryAfter = 0;
+      backoff = Math.min(Math.max(hint || 60_000, backoff ? backoff * 2 : 60_000), maxBackoff);
       log.warn("check-failed", { error: String(err), backoffMs: backoff });
       await sendLifecycle("Check failed", String(err).slice(0, 500), COLORS.warn).catch(() => {});
     }
 
     const next = nextPollDelay(Date.now());
-    let delay = backoff ? Math.max(backoff, next) : next;
+    let delay = Math.max(next, backoff, retryAfter);
     if (stopAt) delay = Math.min(delay, stopAt - Date.now());
     if (delay <= 0) break;
 

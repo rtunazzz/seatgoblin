@@ -1,0 +1,20 @@
+{
+  "availability_calendar": {
+    "type": "success",
+    "time_zone": "Asia/Tokyo",
+    "closed_dates": [],
+    "data": {
+      "2026-12-20": {
+        "2026-12-19T22:00:00.000Z": { "is_available": false },
+        "2026-12-19T22:30:00.000Z": { "is_available": true },
+        "2026-12-19T23:00:00.000Z": { "is_available": false },
+        "2026-12-19T23:30:00.000Z": { "is_available": false },
+        "2026-12-20T00:00:00.000Z": { "is_available": false },
+        "2026-12-20T00:30:00.000Z": { "is_available": true },
+        "2026-12-20T01:00:00.000Z": { "is_available": false },
+        "2026-12-20T01:30:00.000Z": { "is_available": true },
+        "2026-12-20T02:00:00.000Z": { "is_available": false }
+      }
+    }
+  }
+}

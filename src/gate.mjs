@@ -4,8 +4,35 @@
 import { parseClock } from "./time.mjs";
 import { PROVIDERS } from "./providers.mjs";
 
-export function slotKey(shop, date, seconds, mode, party) {
-  return `${shop}|${date}|${seconds}|${party}${mode ? `|${mode}` : ""}`;
+export function slotKey(shop, date, seconds, mode, party, epoch) {
+  return `${shop}|${date}|${seconds}|${party}${mode ? `|${mode}` : ""}${epoch === undefined ? "" : `|${epoch}`}`;
+}
+
+// Merge party sizes only for the same instant and checkout eligibility.
+export function mergePartySlots(found) {
+  const merged = [];
+  for (const slot of found) {
+    const same = merged.find(
+      (m) =>
+        m.shop.shop === slot.shop.shop &&
+        m.date === slot.date &&
+        m.seconds === slot.seconds &&
+        m.epoch === slot.epoch &&
+        (m.mode || null) === (slot.mode || null) &&
+        (m.bookingSupported === false) === (slot.bookingSupported === false),
+    );
+    if (!same) {
+      merged.push(slot);
+      continue;
+    }
+    same.keys.push(slot.key);
+    same.parties.push(slot.party);
+    if (slot.party < same.party) {
+      same.party = slot.party;
+      same.key = slot.key;
+    }
+  }
+  return merged;
 }
 
 export function wanted(shop, date, seconds) {
@@ -36,7 +63,9 @@ export function bookingPay(shop, env = process.env) {
   return shop.booking.pay || env.AUTO_PAY === "1";
 }
 
-/** The first slot allowed to attempt checkout: bookable provider, not a waitlist. */
+/** The first slot allowed to attempt checkout: supported slot and provider, not a waitlist. */
 export function pickBookingSlot(found, env = process.env) {
-  return found.find((item) => bookingEnabled(item.shop, env) && item.mode !== "waitlist") || null;
+  return found.find(
+    (item) => bookingEnabled(item.shop, env) && item.bookingSupported !== false && item.mode !== "waitlist",
+  ) || null;
 }

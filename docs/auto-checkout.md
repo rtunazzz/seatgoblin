@@ -49,7 +49,7 @@ On a live TableCheck restaurant (prepaid courses, GMO gateway):
 
 These are shop/gateway-dependent. Treat them as behavior to test, not a contract.
 
-Only the common storefront is automated. Shops on `availability_v5`, a non-GMO gateway, or with required free-text/radio questions fail with a clear error instead of guessing.
+Only the common legacy storefront is automated. Slots detected through the v2 hub are monitoring-only and cannot enter this checkout path. A non-GMO gateway or required free-text/radio questions fail with a clear error instead of guessing.
 
 ## Flow
 

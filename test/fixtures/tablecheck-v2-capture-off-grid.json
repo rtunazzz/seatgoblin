@@ -1,0 +1,21 @@
+{
+  "availability_calendar": {
+    "type": "success",
+    "time_zone": "Asia/Tokyo",
+    "closed_dates": [],
+    "data": {
+      "2026-12-12": {
+        "2026-12-12T04:15:00.000Z": { "tc_points_rate": null, "is_variable_rate": false, "fixed_amount": null, "is_available": false },
+        "2026-12-12T04:45:00.000Z": { "tc_points_rate": null, "is_variable_rate": false, "fixed_amount": null, "is_available": false },
+        "2026-12-12T05:15:00.000Z": { "tc_points_rate": null, "is_variable_rate": false, "fixed_amount": null, "is_available": false },
+        "2026-12-12T05:45:00.000Z": { "tc_points_rate": null, "is_variable_rate": false, "fixed_amount": null, "is_available": false },
+        "2026-12-12T06:15:00.000Z": { "tc_points_rate": null, "is_variable_rate": false, "fixed_amount": null, "is_available": true },
+        "2026-12-12T06:45:00.000Z": { "tc_points_rate": null, "is_variable_rate": false, "fixed_amount": null, "is_available": false },
+        "2026-12-12T07:15:00.000Z": { "tc_points_rate": null, "is_variable_rate": false, "fixed_amount": null, "is_available": false },
+        "2026-12-12T07:45:00.000Z": { "tc_points_rate": null, "is_variable_rate": false, "fixed_amount": null, "is_available": false },
+        "2026-12-12T08:15:00.000Z": { "tc_points_rate": null, "is_variable_rate": false, "fixed_amount": null, "is_available": false }
+      }
+    },
+    "alternate_timeslots": {}
+  }
+}
