@@ -33,29 +33,32 @@ async function post(webhook, payload, { attempts = 3, timeoutMs = 15000 } = {}) 
   throw new Error(`discord post failed: ${lastError}`);
 }
 
-export function embed({ title, url, description, color = 0xed4245, fields = [] }) {
+export function embed({ title, url, description, color = 0xed4245, fields = [], thumbnail, footer }) {
   return {
     title,
     ...(url ? { url } : {}),
     description,
     color,
+    ...(thumbnail ? { thumbnail } : {}),
     ...(fields.length ? { fields } : {}),
     timestamp: new Date().toISOString(),
-    footer: { text: "SeatGoblin" },
+    footer: { text: footer || "SeatGoblin" },
   };
 }
 
-export async function sendEmbeds(webhook, embeds, username = "SeatGoblin") {
+export async function sendEmbeds(webhook, embeds, { username = "SeatGoblin", components } = {}) {
   for (let i = 0; i < embeds.length; i += MAX_EMBEDS) {
     await post(webhook, {
       username,
       allowed_mentions: { parse: [] },
       embeds: embeds.slice(i, i + MAX_EMBEDS),
+      ...(i === 0 && components?.length ? { components } : {}),
     });
   }
 }
 
 export const COLORS = {
+  booked: 0x39ff14, // bright green: confirmed reservation
   slot: 0x57f287, // green: a new bookable slot
   info: 0x5865f2, // blue: lifecycle
   warn: 0xfee75c, // yellow: degraded

@@ -135,7 +135,11 @@ Defaults are `timezone` `Asia/Tokyo`, a 08:00–22:00 window every 120 s ±10%, 
 
 ## Notifications
 
-One Discord embed per new slot: shop name, date, time, party size, service, the matched window, and a link. On Tabelog the link goes straight to the checkout page for that date and time, with a note that signing in is required. Lifecycle embeds cover startup, fatal errors, and the stop time.
+One Discord embed per new slot: the shop photo as a thumbnail, name, date with a relative "in 3 days" stamp, time, party size, service, the matched window (only when you set one), and the provider in the footer. Waitlist seats are yellow; instant seats are green. Up to five slots per message carry a link button labelled with their time.
+
+On Tabelog the link goes straight to the checkout page for that date and time, with a note that signing in is required. Lifecycle embeds cover startup, fatal errors, and the stop time.
+
+A confirmed booking gets its own embed: restaurant, date, time, party, course, price, card last four, reservation id when the provider returns one, the cancellation policy, and a link button to the reservation. It is sent by `book.mjs`, so it only appears when a webhook is configured.
 
 The webhook URL comes from the environment variable named by `notify.discordWebhookEnv`; [SECURITY.md](SECURITY.md) covers what is stored and what is not.
 

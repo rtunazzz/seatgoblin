@@ -8,6 +8,8 @@ import { sendEmbeds, embed, COLORS } from "./notify.mjs";
 import { shopUrl as tablecheckUrl, USER_AGENT } from "./tablecheck.mjs";
 import { createHold, expireHold, payHold } from "./checkout.mjs";
 import { PROVIDERS } from "./providers.mjs";
+import { bookingEmbed, bookingButtons } from "./embeds.mjs";
+import { shopImage } from "./shopimage.mjs";
 
 const args = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -78,6 +80,17 @@ const card = mock
 
 function url() {
   return api.shopUrl(shop);
+}
+
+async function notifyBooked({ summary = {}, result = {} } = {}) {
+  if (noNotify || !webhook) return;
+  try {
+    const image = await shopImage(shop);
+    const payload = bookingEmbed({ shop, slot, summary, result, image });
+    await sendEmbeds(webhook, [payload], { components: bookingButtons(payload.url) });
+  } catch (err) {
+    log.error("booked-notify-failed", { error: String(err) });
+  }
 }
 
 async function notify(title, description, color) {
@@ -223,7 +236,10 @@ async function runTableCheck() {
 
   if (result.status === "booked") {
     log.info("booked", { url: result.url });
-    await notify("Booked", `${date} is confirmed. ${result.url || ""}`.trim(), COLORS.slot);
+    await notifyBooked({
+      summary: { date, time: slot.time, party: shop.partySize, course: courseId || null },
+      result,
+    });
     log.close();
     process.exit(0);
   }
@@ -233,7 +249,10 @@ async function runTableCheck() {
     result = await complete3ds(hold, result);
     if (result.status === "booked") {
       log.info("booked", { via: "3ds-browser", url: result.url });
-      await notify("Booked", `${date} is confirmed after 3-D Secure. ${result.url || ""}`.trim(), COLORS.slot);
+      await notifyBooked({
+        summary: { date, time: slot.time, party: shop.partySize, course: courseId || null },
+        result,
+      });
       log.close();
       process.exit(0);
     }
@@ -344,7 +363,7 @@ async function runProvider() {
 
   if (result.status === "booked") {
     log.info("booked", { url: result.url, reservation: result.reservation || null });
-    await notify("Booked", `${detail}\n${result.url || ""}`.trim(), COLORS.slot);
+    await notifyBooked({ summary, result });
     log.close();
     process.exit(0);
   }

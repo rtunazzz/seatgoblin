@@ -1,0 +1,89 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { slotEmbed, slotButtons, bookingEmbed, bookingButtons } from "../src/embeds.mjs";
+import { COLORS } from "../src/notify.mjs";
+
+const shop = (over = {}) => ({
+  provider: "tablecheck",
+  shop: "ginza-x",
+  locale: "en",
+  name: "Ginza X",
+  timezone: "Asia/Tokyo",
+  partySize: 2,
+  targets: [{ date: "2026-12-20" }],
+  ...over,
+});
+
+const slot = (over = {}) => ({
+  key: "k",
+  shop: shop(),
+  date: "2026-12-20",
+  epoch: 1797762600,
+  seconds: 70_200,
+  url: "https://www.tablecheck.com/en/shops/ginza-x/reserve",
+  ...over,
+});
+
+test("a slot embed is green, carries the provider footer, and shows a relative time", () => {
+  const e = slotEmbed(slot(), null);
+  assert.equal(e.color, COLORS.slot);
+  assert.equal(e.footer.text, "TableCheck · SeatGoblin");
+  assert.match(e.fields[0].value, /<t:1797762600:R>/);
+  assert.equal(e.thumbnail, undefined);
+  assert.doesNotMatch(e.description, /https?:/);
+});
+
+test("a waitlist slot is yellow and says so", () => {
+  const e = slotEmbed(slot({ mode: "waitlist" }), "https://img/1.jpg");
+  assert.equal(e.color, COLORS.warn);
+  assert.match(e.title, /waitlist/);
+  assert.deepEqual(e.thumbnail, { url: "https://img/1.jpg" });
+});
+
+test("the window field only appears when the target has one", () => {
+  const plain = slotEmbed(slot(), null);
+  assert.equal(plain.fields.some((f) => f.name === "Window"), false);
+
+  const windowed = slotEmbed(
+    slot({ shop: shop({ targets: [{ date: "2026-12-20", after: "18:00", before: "21:00" }] }) }),
+    null,
+  );
+  assert.equal(windowed.fields.find((f) => f.name === "Window").value, "between 18:00 and 21:00");
+});
+
+test("slot buttons map one per slot and refuse a batch over five", () => {
+  const buttons = slotButtons([slot({ url: "https://a" }), slot({ url: "https://b", seconds: 72_900 })]);
+  assert.equal(buttons.length, 1);
+  assert.deepEqual(
+    buttons[0].components.map((c) => c.label),
+    ["19:30", "20:15"],
+  );
+  assert.equal(slotButtons(Array.from({ length: 6 }, () => slot())), undefined);
+  assert.equal(slotButtons([slot({ url: null })]), undefined);
+});
+
+test("a booking embed is green, names the restaurant, and formats the details", () => {
+  const e = bookingEmbed({
+    shop: shop({ provider: "pocketconcierge", shop: "245550", name: "Yakitori Matsumoto" }),
+    slot: slot(),
+    summary: { date: "2026-12-20", time: "19:30", party: 2, course: "Premium", price: 12000, card: "visa ****1111", cancelPolicy: "50% from 3 days before" },
+    result: { url: "https://www.pocket-concierge.jp/restaurants/245550", reservation: { id: 98765 } },
+    image: "https://img/2.jpg",
+  });
+  assert.equal(e.color, COLORS.booked);
+  assert.equal(e.title, "Booked: Yakitori Matsumoto");
+  assert.equal(e.footer.text, "Pocket Concierge · SeatGoblin");
+  const byName = Object.fromEntries(e.fields.map((f) => [f.name, f.value]));
+  assert.equal(byName.Price, "¥12,000");
+  assert.equal(byName.Reservation, "98765");
+  assert.equal(byName.Party, "2");
+  assert.match(byName.Cancellation, /50%/);
+  assert.deepEqual(e.thumbnail, { url: "https://img/2.jpg" });
+});
+
+test("a booking without a url has no button", () => {
+  const e = bookingEmbed({ shop: shop(), slot: slot(), summary: {}, result: {} });
+  assert.equal(e.url, undefined);
+  assert.equal(bookingButtons(e.url), undefined);
+  assert.equal(bookingButtons("https://example.test/x")[0].components[0].label, "View reservation");
+});

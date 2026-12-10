@@ -7,8 +7,10 @@ import { createLogger } from "./log.mjs";
 import { openState } from "./state.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import { slotKey, wanted, bookingPay, pickBookingSlot } from "./gate.mjs";
+import { slotEmbed, slotButtons } from "./embeds.mjs";
+import { shopImage } from "./shopimage.mjs";
 import { sendEmbeds, embed, COLORS } from "./notify.mjs";
-import { localParts, epochAt, addDays, parseClock, fmtClock, humanDate, weekday } from "./time.mjs";
+import { localParts, epochAt, addDays, parseClock, fmtClock } from "./time.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -132,36 +134,6 @@ async function check() {
   return { found, failures, disabled, empty: false };
 }
 
-function slotEmbed(slot) {
-  const shop = slot.shop;
-  const time = fmtClock(slot.seconds);
-  const target = shop.targets.find((t) => t.date === slot.date);
-  const window = target?.before
-    ? `before ${target.before}`
-    : target?.after
-      ? `after ${target.after}`
-      : "any time";
-  const url = slot.url || PROVIDERS[shop.provider].shopUrl(shop);
-
-  return embed({
-    title: `${shop.name}: ${humanDate(slot.date, shop.timezone)} ${time}${
-      slot.mode === "waitlist" ? " (waitlist)" : ""
-    } — party of ${shop.partySize}`,
-    url,
-    description: `**A table just opened at ${shop.name}.**\nBook now: ${url}${
-      shop.provider === "tabelog" ? "\nTabelog sign-in is required to finish the booking." : ""
-    }`,
-    color: COLORS.slot,
-    fields: [
-      { name: "Date", value: `${weekday(slot.date, shop.timezone)} ${slot.date}`, inline: true },
-      { name: "Time", value: `${time} (${shop.timezone})`, inline: true },
-      { name: "Window", value: window, inline: true },
-      ...(slot.meal ? [{ name: "Service", value: slot.meal, inline: true }] : []),
-      ...(slot.note ? [{ name: "Option", value: slot.note, inline: true }] : []),
-    ],
-  });
-}
-
 async function notifySlots(found) {
   if (!found.length) return;
   if (dryRun) {
@@ -179,7 +151,8 @@ async function notifySlots(found) {
     log.error("notify-skipped", { reason: `${cfg.notify.discordWebhookEnv} is not set` });
     return;
   }
-  await sendEmbeds(webhook, found.map(slotEmbed));
+  const embeds = await Promise.all(found.map(async (slot) => slotEmbed(slot, await shopImage(slot.shop))));
+  await sendEmbeds(webhook, embeds, { components: slotButtons(found) });
   for (const slot of found) {
     state.add(slot.key);
     log.info("notified", { shop: slot.shop.shop, date: slot.date, time: fmtClock(slot.seconds) });

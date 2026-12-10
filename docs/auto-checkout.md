@@ -109,6 +109,12 @@ Environment variables:
 
 Keep them in a chmod-600 env file, not in the repo. The script never logs the full card number.
 
+## Confirmation embed
+
+A confirmed booking posts one embed from `book.mjs`: restaurant name, date, time, party, course, price, card last four, the provider's reservation id when it returns one, the cancellation policy, the shop photo as a thumbnail, and a link button to the reservation. Bright green, footer names the platform.
+
+It is sent only when the webhook env var is set, and only after the provider confirms — a hold or a prepared booking still gets the warning embed, not this one.
+
 ## Exit codes
 
 - `0` — confirmed with `--pay`, or a hold was created without `--pay`.
