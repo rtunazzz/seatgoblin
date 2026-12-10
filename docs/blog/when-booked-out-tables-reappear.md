@@ -44,14 +44,14 @@ Several platforms separate "instant confirmation" from "waitlist" or "request". 
 
 ## Per-platform notes
 
-- **[TableCheck](/providers/tablecheck/)** — rolling windows per shop; holds are real and short; cancellations return instantly.
-- **[Tabelog](/providers/tabelog/)** — ~82-day window, released at a fixed time per restaurant; English channel only in SeatGoblin, so Japanese-only courses are out of reach.
-- **[Pocket Concierge](/providers/pocketconcierge/)** — course-based inventory with explicit fees; the only one that exposes a price, so price filtering works here.
-- **[Hot Pepper](/providers/hotpepper/)** — per course and per arrival time; a fully booked shop can still have seats on another course.
-- **[Resy](/providers/resy/)** — live cancellations; in Tokyo it is TableCheck inventory, so watch it on TableCheck instead.
+- **[TableCheck]({{ site.baseurl }}/providers/tablecheck/)** — rolling windows per shop; holds are real and short; cancellations return instantly.
+- **[Tabelog]({{ site.baseurl }}/providers/tabelog/)** — ~82-day window, released at a fixed time per restaurant; the watcher reads the English path because the Japanese one refuses anonymous requests.
+- **[Pocket Concierge]({{ site.baseurl }}/providers/pocketconcierge/)** — course-based inventory with explicit fees; the only one that exposes a price, so price filtering works here.
+- **[Hot Pepper]({{ site.baseurl }}/providers/hotpepper/)** — per course and per arrival time; a fully booked shop can still have seats on another course.
+- **[Resy]({{ site.baseurl }}/providers/resy/)** — live cancellations; in Tokyo it is TableCheck inventory, so watch it on TableCheck instead.
 
 ## When to watch
 
 Set your watch window around the release time and the fee deadline, not around the date itself. Then leave it running — the alert is the cheap part, and the table is what you were after.
 
-[Set up the watcher](/blog/set-up-a-restaurant-availability-bot/) if you have not already, or read how the [checkout](/auto-checkout/) works when you are ready to let it book.
+[Set up the watcher]({{ site.baseurl }}/blog/set-up-a-restaurant-availability-bot/) if you have not already, or read how the [checkout]({{ site.baseurl }}/auto-checkout/) works when you are ready to let it book.

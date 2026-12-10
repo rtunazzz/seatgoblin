@@ -24,3 +24,14 @@ docker run --rm "${flags[@]}" \
   -e PATH=/gems/bin:/usr/local/bin:/usr/bin:/bin \
   -w /site \
   ruby:3.3 bash -c "gem list -i jekyll >/dev/null || gem install jekyll jekyll-sitemap --no-document -q; $cmd"
+
+# A root-relative link ignores the baseurl and 404s on the published site.
+if [ "${1:-}" != "--serve" ]; then
+  bad=$(grep -rEho '(href|src)="/[^/][^"]*"' "$root/.site" --include='*.html' |
+    grep -v '"/seatgoblin' | sed 's/.*="//;s/"$//' | sort -u || true)
+  if [ -n "$bad" ]; then
+    echo "links escape the baseurl (use {{ site.baseurl }}):" >&2
+    printf '  %s\n' $bad >&2
+    exit 1
+  fi
+fi

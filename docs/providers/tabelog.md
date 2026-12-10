@@ -7,7 +7,7 @@ faq:
   - q: "Can SeatGoblin book on Tabelog automatically?"
     a: "Not yet. It watches and alerts, and the alert opens the booking page for that exact date and time. The booking form itself is mapped — email code, guest details, card — but the last submit is still unverified, so it stays manual."
   - q: "Why does a Tabelog date show as unavailable when the restaurant is open?"
-    a: "Tabelog only shows dates a restaurant has released, and the calendar covers roughly 82 days. Beyond that window, or for a Japanese-only course, the date reads as unavailable rather than sold out."
+    a: "Tabelog only shows dates a restaurant has released, and the calendar covers roughly 82 days. Beyond that window the date reads as unavailable rather than sold out."
   - q: "How often does it check?"
     a: "Once per shop per cycle, with at least 120 seconds between cycles. Tabelog rate limits hard and expects a Cloudflare session, so faster polling gets blocked rather than rewarded."
 ---
@@ -25,7 +25,7 @@ GET /en/booking/calendar/initial_vacancy?rst_id=<id>                     # every
 GET /en/booking/calendar/find_vacancy?rst_id=<id>&svd=YYYYMMDD&svps=N    # open times
 ```
 
-The first call marks each date bookable or not; the second returns the times for one date and party size. Statuses `0`, `3`, and `4` mean nothing is bookable online — closed, phone-only, or not offered — and SeatGoblin reports those as no slots, never as "sold out".
+The first call marks each date bookable or not; the second returns the times for one date and party size. Both are requested under `/en/`: Tabelog answers anonymous clients on its locale-prefixed paths and returns 403 on the bare Japanese one. Statuses `0`, `3`, and `4` mean nothing is bookable online — closed, phone-only, or not offered — and SeatGoblin reports those as no slots, never as "sold out".
 
 The window is the thing to understand: Tabelog publishes dates about 82 days ahead, so a date that looks empty may simply not exist yet. It opens at a fixed time per restaurant, and a released table can be taken within seconds by someone refreshing the page.
 

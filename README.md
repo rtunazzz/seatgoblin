@@ -255,7 +255,7 @@ No for watching. Auto-checkout needs a provider session for Pocket Concierge or 
 
 - Not an OpenTable, Tock, or SevenRooms bot yet.
 - Resy's Tokyo catalogue is TableCheck inventory and returns no first-party slots; use the `tablecheck` provider there.
-- Tabelog monitoring reads the English channel and the ~82-day booking window. Dates beyond it read as unavailable, and Japanese-only courses are not covered.
+- Tabelog monitoring reads the `/en/` calendar and its ~82-day booking window. The bare Japanese path answers 403 to anonymous clients; the locale-prefixed one is what Tabelog serves. Dates beyond the window read as unavailable.
 - Tabelog and Hot Pepper booking are not automated yet; the alert links to the page and you sign in yourself.
 - Hot Pepper inventory is per course and arrival time, so a shop with no published course, or a time you did not list, cannot be watched.
 - Storefronts differ: the `available/timetable` client covers the common one, and a shop on `availability_v5` or another API needs an adapter in `src/tablecheck.mjs`.
