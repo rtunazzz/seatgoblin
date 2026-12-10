@@ -21,7 +21,7 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `src/tablecheck.mjs` — TableCheck timetable client and shop URLs.
 - `src/tabelog.mjs` — Tabelog calendar client: session cookies, 1.5 s request spacing, single-flight calendar.
 - `src/pocketconcierge.mjs` — Pocket Concierge GraphQL availability and booking (login, secret seats, reservationCreate).
-- `src/hotpepper.mjs` — Hot Pepper course-calendar seat checks (one request per configured time).
+- `src/hotpepper.mjs` — Hot Pepper day-calendar prefilter, then course-calendar seat checks (one request per arrival time on a date the calendar leaves open).
 - `src/resy.mjs` — Resy `/4/find`, `/3/details`, `/3/book`; venue slug resolution via `venuesearch/search`.
 - `src/providers.mjs` — the provider map; each entry owns `parseShop`, `shopUrl`, `availability`, and optionally `booking`.
 - `src/auth.mjs` — 0600 session files (`*.session.json`) and cookie helpers.

@@ -203,7 +203,7 @@ Endpoints, response shapes, and rate limits live under `docs/providers/`; this s
 - **[TableCheck](docs/providers/tablecheck.md)** — the slug from the shop URL. Public timetable JSON, no login. Some shops use a newer `availability_v5` API and need an adapter.
 - **[Tabelog](docs/providers/tabelog.md)** — the restaurant URL; the numeric id is derived from it. Reads the English booking calendar and its ~82-day window. Monitor-only: the alert links to the checkout page. A saved session is optional and is sent when present.
 - **[Pocket Concierge](docs/providers/pocketconcierge.md)** — restaurant URL or numeric venue id, optional `course` filter. Instant and waitlist sessions are separate alerts.
-- **[Hot Pepper](docs/providers/hotpepper.md)** — shop id and `course` id; arrival times are read from the shop page unless you pin `times`. One request per time per cycle.
+- **[Hot Pepper](docs/providers/hotpepper.md)** — shop id and `course` id; arrival times are read from the shop page unless you pin `times`. The shop's day calendar is read first, so a closed or phone-only date costs no seat requests; every other date costs one request per arrival time.
 - **[Resy](docs/providers/resy.md)** — venue URL or numeric id. In Tokyo, Resy is TableCheck inventory with no first-party slots; use the `tablecheck` provider there.
 
 ## Signing in
