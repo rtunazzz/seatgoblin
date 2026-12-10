@@ -4,8 +4,8 @@ import { USER_AGENT } from "./tablecheck.mjs";
 import { epochAt, parseClock } from "./time.mjs";
 
 const ORIGIN = "https://tabelog.com";
-// The locale-prefixed paths are the ones served to anonymous clients; the bare
-// Japanese path answers 403 to the same request.
+// The bare Japanese path serves the date list but refuses find_vacancy to
+// anonymous clients; the locale-prefixed paths serve both for the same rst_id.
 const API = `${ORIGIN}/en/booking/calendar`;
 const SHOP_PATH = /^\/(?:(?:en|cn|tw|kr|th)\/)?([a-z]+)\/A\d{4}\/A\d{6}\/(\d{4,9})\/?$/;
 const JSON_ACCEPT = "application/json, text/javascript, */*; q=0.01";

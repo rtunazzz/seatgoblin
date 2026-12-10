@@ -25,7 +25,7 @@ GET /en/booking/calendar/initial_vacancy?rst_id=<id>                     # every
 GET /en/booking/calendar/find_vacancy?rst_id=<id>&svd=YYYYMMDD&svps=N    # open times
 ```
 
-The first call marks each date bookable or not; the second returns the times for one date and party size. Both are requested under `/en/`: Tabelog answers anonymous clients on its locale-prefixed paths and returns 403 on the bare Japanese one. Statuses `0`, `3`, and `4` mean nothing is bookable online — closed, phone-only, or not offered — and SeatGoblin reports those as no slots, never as "sold out".
+The first call marks each date bookable or not; the second returns the times for one date and party size. Both are requested under `/en/`. The bare Japanese path serves the date list but answers 403 to the vacancy call without a signed-in session, and the restaurant id is the same under every locale. Statuses `0`, `3`, and `4` mean nothing is bookable online — closed, phone-only, or not offered — and SeatGoblin reports those as no slots, never as "sold out".
 
 The window is the thing to understand: Tabelog publishes dates about 82 days ahead, so a date that looks empty may simply not exist yet. It opens at a fixed time per restaurant, and a released table can be taken within seconds by someone refreshing the page.
 
