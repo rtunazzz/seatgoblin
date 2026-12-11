@@ -4,7 +4,7 @@ import net from "node:net";
 import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "./config.mjs";
+import { loadConfig, checkBudget } from "./config.mjs";
 import { createLogger } from "./log.mjs";
 import { earliestShopDate, openState } from "./state.mjs";
 import { PROVIDERS } from "./providers.mjs";
@@ -15,6 +15,8 @@ import { shopImage } from "./shopimage.mjs";
 import { sendEmbeds, embed, COLORS } from "./notify.mjs";
 import { nextPollDelay } from "./schedule.mjs";
 import { localParts, fmtClock } from "./time.mjs";
+import { expandTargets, isRolling } from "./targets.mjs";
+import { mapLimit } from "./maplimit.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -41,6 +43,10 @@ const log = createLogger(path.join(cfg.dir, arg("log") || "watcher.log"));
 let state;
 const webhook = process.env[cfg.notify.discordWebhookEnv] || "";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// How many availability requests may be in flight at once, across every shop.
+// A large config is worked through over a longer cycle instead of arriving at
+// the providers all at once. Providers that pace themselves still do.
+const AVAILABILITY_CONCURRENCY = 4;
 let disabledWarned = false;
 const diagnosticWarned = new Set();
 const tableCheckShopUrls = new Map();
@@ -48,20 +54,29 @@ const tableCheckShopUrls = new Map();
 const retryHint = (failures) => Math.max(0, ...failures.map((f) => f.retryAfterMs || 0));
 
 
+/** The dates a shop is watching at `now`, by its own calendar. */
+function shopTargets(shop, now) {
+  return expandTargets(shop.targets, localParts(now, shop.timezone).date);
+}
+
 async function check() {
   const now = Date.now();
   const jobs = [];
 
-  for (const shop of cfg.shops) {
-    const today = localParts(now, shop.timezone).date;
-    for (const target of shop.targets) {
-      if (target.date < today) continue;
+  for (const [i, shop] of cfg.shops.entries()) {
+    // One expansion per check is the snapshot for the whole cycle: gating and
+    // the alerts read the same dates, whatever the clock does meanwhile.
+    const targets = shopTargets(shop, now);
+    checkBudget(`shops[${i}]`, targets, shop.partySizes || [shop.partySize]);
+    for (const target of targets) {
       for (const size of shop.partySizes || [shop.partySize]) {
-        jobs.push({ shop: { ...shop, partySize: size }, target, size, api: PROVIDERS[shop.provider] });
+        jobs.push({ shop: { ...shop, partySize: size, targets }, target, size, api: PROVIDERS[shop.provider] });
       }
     }
   }
-  if (!jobs.length) return { empty: true, found: [] };
+  // A rolling shop with nothing today still has dates coming; a shop whose
+  // last date passed is done.
+  if (!jobs.length) return { empty: true, exhausted: !cfg.shops.some(isRolling), found: [], failures: [] };
 
   const found = [];
   const failures = [];
@@ -71,9 +86,7 @@ async function check() {
   let unsupported = 0;
   const hubContext = createTableCheckContext();
 
-  const results = await Promise.allSettled(
-    jobs.map(({ shop, target, api }) => api.availability(shop, target, { hubContext })),
-  );
+  const results = await mapLimit(jobs, AVAILABILITY_CONCURRENCY, ({ shop, target, api }) => api.availability(shop, target, { hubContext }));
 
   results.forEach((result, i) => {
     const { shop, target, size } = jobs[i];
@@ -494,8 +507,9 @@ async function main() {
     process.exit(1);
   }
 
+  const watched = cfg.shops.map((s) => shopTargets(s, Date.now()).length);
   log.info("start", {
-    shops: cfg.shops.map((s) => ({ provider: s.provider, shop: s.shop, partySizes: s.partySizes, targets: s.targets.length })),
+    shops: cfg.shops.map((s, i) => ({ provider: s.provider, shop: s.shop, partySizes: s.partySizes, targets: watched[i] })),
     timezone: cfg.timezone,
     stopAt: cfg.stopAt || null,
     once,
@@ -505,7 +519,7 @@ async function main() {
   await warnUnknownPaidAttempts();
 
   if (!once && !skipStartupTest) {
-    const dates = cfg.shops.reduce((n, s) => n + s.targets.length, 0);
+    const dates = watched.reduce((n, count) => n + count, 0);
     await sendLifecycle(
       "Watcher started",
       `Watching **${cfg.shops.length}** shop(s) across **${dates}** date target(s).`,
@@ -542,13 +556,20 @@ async function main() {
   const maxBackoff = 900_000;
   let backoff = 0;
   let retryAfter = 0;
+  let ending = { reason: "deadline", note: "Reached the configured stop time." };
 
   while (!stopAt || Date.now() < stopAt) {
     try {
       const result = await check();
       if (result.empty) {
-        log.info("no-target-dates", {});
-        break;
+        if (result.exhausted) {
+          log.info("no-target-dates", {});
+          ending = { reason: "no-target-dates", note: "Every configured date has passed." };
+          break;
+        }
+        // A weekday filter can leave a rolling window empty until the shop's
+        // next day: nothing to ask now, and not finished either.
+        log.debug("no-target-dates", { waiting: true });
       }
       await handleFound(dryRun ? result.found : withPendingSlots(result.found));
       // The shops that answered were alerted above; a 429 on any other shop still
@@ -576,8 +597,8 @@ async function main() {
     await sleep(delay);
   }
 
-  await sendLifecycle("Watcher finished", "Reached the configured stop time.", COLORS.info).catch(() => {});
-  log.info("stop", { reason: "deadline" });
+  await sendLifecycle("Watcher finished", ending.note, COLORS.info).catch(() => {});
+  log.info("stop", { reason: ending.reason });
   log.close();
 }
 
