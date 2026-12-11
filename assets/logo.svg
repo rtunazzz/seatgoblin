@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" role="img" aria-label="SeatGoblin — TableCheck availability, watched">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" role="img" aria-label="SeatGoblin — restaurant availability, watched">
   <rect width="1200" height="320" rx="56" fill="#0B1F17"/>
   <g transform="translate(40 22) scale(0.54)">
     <rect width="512" height="512" rx="112" fill="#123326"/>
@@ -17,5 +17,5 @@
     <rect x="72" y="424" width="368" height="10" rx="5" fill="#C99A2E"/>
   </g>
   <text x="340" y="152" fill="#E8F5EC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="92" font-weight="800" letter-spacing="-3">SeatGoblin</text>
-  <text x="344" y="212" fill="#9DBFA9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="29" font-weight="500">TableCheck availability, watched.</text>
+  <text x="344" y="212" fill="#9DBFA9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="29" font-weight="500">Restaurant availability, watched.</text>
 </svg>

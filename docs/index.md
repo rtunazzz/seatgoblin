@@ -1,14 +1,14 @@
 ---
 layout: default
-title: "TableCheck Monitor, Bot & Sniper"
-description: "A TableCheck monitor, bot, and sniper for open seats, plus Tabelog, Pocket Concierge, Hot Pepper, and Resy. Discord alerts, date/time windows, burst polling, and optional checkout."
+title: "Restaurant Availability Monitor, Bot & Sniper"
+description: "A restaurant availability monitor, bot, and sniper for open seats on TableCheck, Tabelog, Pocket Concierge, Hot Pepper, and Resy. Discord alerts, date/time windows, burst polling, and optional checkout."
 permalink: /
 ---
 
 <div class="hero">
   <img class="hero-logo" src="{{ site.baseurl }}/assets/icon.svg" alt="SeatGoblin">
   <h1>SeatGoblin</h1>
-  <p class="tagline">A TableCheck monitor, bot, and sniper for open seats. Get a Discord alert the moment a reservation appears — and optionally check out.</p>
+  <p class="tagline">A restaurant availability monitor, bot, and sniper for open seats. Get a Discord alert the moment a reservation appears — and optionally check out.</p>
   <div class="buttons">
     <a class="button" href="https://github.com/rtunazzz/seatgoblin">View on GitHub</a>
     <a class="button secondary" href="{{ site.baseurl }}/blog/how-i-built-a-tablecheck-monitor/">Read the story</a>
@@ -70,7 +70,7 @@ node src/watch.mjs --config config.json
 ## FAQ
 
 **Is SeatGoblin a TableCheck bot?**
-It is a TableCheck monitor and bot: it watches availability, sends Discord alerts, and can optionally create a hold and pay. It also watches Tabelog, Pocket Concierge, Hot Pepper, and Resy.
+It works as a TableCheck monitor and bot — it watches availability, sends Discord alerts, and can optionally create a hold and pay — and it also watches Tabelog, Pocket Concierge, Hot Pepper, and Resy.
 
 **Can it snipe a TableCheck reservation?**
 It can poll fast around a release window and attempt the hold and payment. If the card requires 3-D Secure, a human has to finish the challenge.
