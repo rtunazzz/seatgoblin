@@ -11,6 +11,7 @@ const cli = path.join(root, "tools/ops.mjs");
 const transports = {
   resy: ["resy-fetch.mjs", "SEATGOBLIN_TEST_RESY_LOG"],
   pocketconcierge: ["pocketconcierge-fetch.mjs", "SEATGOBLIN_TEST_POCKETCONCIERGE_LOG"],
+  tablecheck: ["tablecheck-fetch.mjs", "SEATGOBLIN_TEST_TABLECHECK_LOG"],
 };
 
 // Runs the real CLI. A transport swaps fetch for that provider's fixtures, so no test reaches the network.

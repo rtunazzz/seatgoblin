@@ -1,0 +1,194 @@
+{
+ "shops": [
+  {
+   "country": "SG",
+   "enable_request_any_datetime": false,
+   "use_menu_show_locales": false,
+   "search_image": "https://cdn0.tablecheck.com/images/66a85f630388c883eea7b8e9/images/md/1e517785.jpg?1722310499",
+   "translation_locales": [
+    "en"
+   ],
+   "request_policy_require_confirm": true,
+   "slug": "artyzen-singapore-the-roof-garden",
+   "location_kana_name": "",
+   "express_booking_enabled": false,
+   "tags": [
+    "drinks",
+    "vibrant",
+    "views"
+   ],
+   "request_policy_placement": "popup",
+   "cuisines": [],
+   "phone": "+6598512037",
+   "shop_universe_ids": [
+    "5f570b47129d0d00075da5d8"
+   ],
+   "name": [
+    "The Roof Garden"
+   ],
+   "budget_dinner_max": "70.0",
+   "enable_points_redemption": false,
+   "service_modes": [
+    "dining"
+   ],
+   "locale": "en",
+   "budget_dinner_min": "20.0",
+   "budget_dinner_avg": "45.0",
+   "tc_input_service_category": "required",
+   "is_smartpay": false,
+   "name_translations": [
+    {
+     "translation": "The Roof Garden",
+     "locale": "en"
+    }
+   ],
+   "enable_promo_code": true,
+   "default_locale": "en",
+   "currency": "SGD",
+   "phone_natl": "9851 2037",
+   "content_title_translations": [
+    {
+     "translation": "Escape Where Tranquillity Meets the Skyline",
+     "locale": "en"
+    }
+   ],
+   "affluent_program_venue": false,
+   "service_categories": [],
+   "address": {
+    "country": "SG",
+    "city": "Singapore",
+    "street": "The Roof Garden, 9 Cuscaden Road",
+    "id": "64eda2b6d2fd7600fa176589",
+    "tag": "none",
+    "street2": "Rooftop, Artyzen Singapore",
+    "region": "Singapore",
+    "postal_code": "249719"
+   },
+   "enable_points_issuance": false,
+   "time_zone": "Asia/Singapore",
+   "url": "https://www.artyzen.com/en/hotels-artyzen-singapore-dining/",
+   "request_policy_translations": [],
+   "booking_page_mode": "v2",
+   "content_body_translations": [
+    {
+     "translation": "The Roof Garden is a tranquil oasis overlooking the city skyline. Surrounded by lush greenery, it’s the perfect spot to unwind with light bites and refreshing drinks, or to host intimate gatherings. Enjoy the serene atmosphere and panoramic views while indulging in a curated selection of delectable offerings.",
+     "locale": "en"
+    }
+   ],
+   "geocode": {
+    "lon": 103.827012,
+    "lat": 1.305764
+   },
+   "_id": "64eda2b6d2fd7600fa17657f",
+   "search_after": "WzEwMjYyMzAyLjA5MTY2NDMyNSwiYXJ0eXplbi1zaW5nYXBvcmUtdGhlLXJv\nb2YtZ2FyZGVuIl0=",
+   "stations": [
+    {
+     "name_translations": [
+      {
+       "translation": "Orchard",
+       "locale": "en"
+      },
+      {
+       "translation": null,
+       "locale": "ja"
+      },
+      {
+       "translation": "Orchard",
+       "locale": "ko"
+      },
+      {
+       "translation": null,
+       "locale": "zh-CN"
+      },
+      {
+       "translation": null,
+       "locale": "zh-TW"
+      },
+      {
+       "translation": "Orchard",
+       "locale": "de"
+      },
+      {
+       "translation": "Orchard",
+       "locale": "es"
+      },
+      {
+       "translation": "Station de Verger",
+       "locale": "fr"
+      },
+      {
+       "translation": null,
+       "locale": "nl"
+      },
+      {
+       "translation": "Orchard",
+       "locale": "it"
+      },
+      {
+       "translation": null,
+       "locale": "pt"
+      },
+      {
+       "translation": null,
+       "locale": "tr"
+      },
+      {
+       "translation": null,
+       "locale": "ru"
+      },
+      {
+       "translation": null,
+       "locale": "id"
+      },
+      {
+       "translation": "Orchard",
+       "locale": "ms"
+      },
+      {
+       "translation": null,
+       "locale": "tl"
+      },
+      {
+       "translation": null,
+       "locale": "th"
+      },
+      {
+       "translation": null,
+       "locale": "lo"
+      },
+      {
+       "translation": null,
+       "locale": "km"
+      },
+      {
+       "translation": null,
+       "locale": "vi"
+      },
+      {
+       "translation": null,
+       "locale": "ar"
+      },
+      {
+       "translation": null,
+       "locale": "he"
+      },
+      {
+       "translation": null,
+       "locale": "hi"
+      }
+     ],
+     "distance": 570.9536537129774,
+     "geocode": {
+      "lon": 103.831939,
+      "lat": 1.304314
+     }
+    }
+   ]
+  }
+ ],
+ "meta": {
+  "record_count": 1,
+  "search_after": "WzEwMjYyMzAyLjA5MTY2NDMyNSwiYXJ0eXplbi1zaW5nYXBvcmUtdGhlLXJv\nb2YtZ2FyZGVuIl0=",
+  "last_page": true
+ }
+}

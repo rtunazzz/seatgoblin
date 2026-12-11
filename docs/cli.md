@@ -1,7 +1,7 @@
 ---
 layout: default
 title: "Machine-readable operations CLI"
-description: "Versioned JSON provider capabilities, Resy and Pocket Concierge venue discovery, and read-only availability with stable errors and exit codes."
+description: "Versioned JSON provider capabilities, Resy, Pocket Concierge and TableCheck venue discovery, and read-only availability with stable errors and exit codes."
 permalink: /cli/
 ---
 
@@ -22,6 +22,10 @@ node tools/ops.mjs venues search --provider pocketconcierge \
 node tools/ops.mjs venues get --provider pocketconcierge --id 245375
 node tools/ops.mjs availability search --url "https://www.pocket-concierge.jp/restaurants/245375" \
   --date 2026-12-20 --party 2
+node tools/ops.mjs venues search --provider tablecheck \
+  --lat 35.681236 --lon 139.767125 --radius 3000 --cuisine sushi
+node tools/ops.mjs venues get --provider tablecheck --slug sushi-tokyo81
+node tools/ops.mjs availability search --provider tablecheck --slug sushi-tokyo81 --date 2026-12-20 --party 2
 ```
 
 ## Commands
@@ -33,11 +37,13 @@ node tools/ops.mjs availability search --url "https://www.pocket-concierge.jp/re
 | `venues search` (Pocket Concierge) | `--provider pocketconcierge` | `--query TEXT`, `--area` (repeatable), `--cuisine` (repeatable), `--page N` |
 | `venues get` (Resy) | exactly one of `--id ID`, `--slug SLUG`, `--url URL` | `--provider resy` |
 | `venues get` (Pocket Concierge) | exactly one of `--id ID`, `--url URL` | `--provider pocketconcierge` |
+| `venues search` (TableCheck) | `--provider tablecheck` | `--cuisine` (repeatable), `--lat`, `--lon`, `--radius`, `--cursor CURSOR` |
+| `venues get` (TableCheck) | exactly one of `--slug SLUG`, `--url URL` | `--provider tablecheck` |
 | `availability search` | one venue selector that provider's `venues get` accepts, `--date YYYY-MM-DD`, `--party N` | `--provider NAME`, `--after HH:MM`, `--before HH:MM` |
 
-Search always requires an explicit provider. Get and availability can infer the provider from a recognized venue URL; an explicit provider that conflicts with the URL is invalid. TableCheck, Tabelog, and Hot Pepper have no operations yet and return `UNSUPPORTED_CAPABILITY` rather than pretending to return an empty result.
+Search always requires an explicit provider. Get and availability can infer the provider from a recognized venue URL; an explicit provider that conflicts with the URL is invalid. Tabelog and Hot Pepper have no operations yet and return `UNSUPPORTED_CAPABILITY` rather than pretending to return an empty result.
 
-Options use `--name value` or `--name=value`. Unknown, duplicate, conflicting, and unsupported options are rejected before any provider request. An option that only some providers accept is `UNSUPPORTED_OPTION` for the others. `--area` and `--cuisine` are the only options that may repeat, for Pocket Concierge search; each value is one filter. Dates must be real calendar dates, party sizes are 1–20, and clocks use 24-hour `HH:MM`. `after` is inclusive and `before` is exclusive.
+Options use `--name value` or `--name=value`. Unknown, duplicate, conflicting, and unsupported options are rejected before any provider request. An option that only some providers accept is `UNSUPPORTED_OPTION` for the others. `--area` and `--cuisine` are the only options that may repeat, for Pocket Concierge search, and `--cuisine` for TableCheck search; each value is one filter. Dates must be real calendar dates, party sizes are 1–20, and clocks use 24-hour `HH:MM`. `after` is inclusive and `before` is exclusive.
 
 `providers list` prints, offline, which operations each provider supports, the options each one takes, and its limitations.
 
@@ -78,7 +84,7 @@ Failures use the same envelope:
 | 4 | Venue not found | `NOT_FOUND` |
 | 5 | Provider, network, response-schema, disabled, block, or rate-limit failure | `PROVIDER_REQUEST_FAILED`, `PROVIDER_RESPONSE_INVALID`, `AVAILABILITY_DISABLED`, `AVAILABILITY_INCOMPLETE` |
 
-For Resy, only HTTP 404 or an established `{venue:null}` detail response means `NOT_FOUND`. For Pocket Concierge, only a GraphQL `NOT_FOUND_ERROR` does. JSON `null`, an empty body, non-JSON, and JSON parse failures are `PROVIDER_RESPONSE_INVALID`.
+For Resy, only HTTP 404 or an established `{venue:null}` detail response means `NOT_FOUND`. For Pocket Concierge, only a GraphQL `NOT_FOUND_ERROR` does. For TableCheck, only an empty shop detail page does. JSON `null`, an empty body, non-JSON, and JSON parse failures are `PROVIDER_RESPONSE_INVALID`.
 
 Error messages are fixed and safe: provider response bodies, request headers, and network error details are not copied into JSON output.
 
@@ -95,3 +101,18 @@ Pocket Concierge reads are anonymous and send no cookie or credential. How the c
 - A session without integer `minPartySize` and `maxPartySize`, without a known session type, or with a `seatingType` that is not a string, makes the whole response `PROVIDER_RESPONSE_INVALID` (exit 5), also when a filter would have left that session out.
 - A venue or course field that is present with another type than the ones above makes the whole response `PROVIDER_RESPONSE_INVALID` (exit 5): an id, a name, an area, a prefecture, a town, a price range, and in the detail every text and map field. Such a field is never returned as `null` or `[object Object]`; a field that is absent stays `null`.
 - Venue and course names come back in Japanese. Course ids differ per locale, and reads keep the locale the watcher uses, so a course id from `venues get` is one the watcher can show.
+
+## TableCheck
+
+TableCheck reads are anonymous: no cookie, account, or card. How the catalogue and the availability endpoints answer is documented in [TableCheck]({{ site.baseurl }}/providers/tablecheck/).
+
+- `venues search` reads TableCheck's public catalogue. Without a filter it returns the first page of the whole catalogue. The filters are `--cuisine`, which repeats and takes a TableCheck cuisine key such as `sushi`, and `--lat`, `--lon` and `--radius` (metres), which must be given together. There is no area, name, budget, or page option. Cuisine keys cannot be listed, because TableCheck removed its cuisine endpoint: a key is sent as given, and an unknown key is not checked.
+- One call returns one page of up to 100 venues. Search data adds `totalCount`, `hasMore` and `nextCursor` to the fields above, and its `limitations` are the same three on every page, an empty one included. A page with no cursor is the last one. A page longer than 100 venues is `PROVIDER_RESPONSE_INVALID` (exit 5); it is never truncated.
+- `--cursor` takes the `nextCursor` of the previous page. The cursor is opaque and valid only for the filters of the search that returned it. The same filters in another order or spelling continue: a repeated cuisine key counts once, and a location is compared by its numbers. A cursor used with other filters, or one that is damaged, edited or not issued by the CLI, is `INVALID_ARGUMENT` (exit 2) before any request.
+- A venue has `id`, `slug`, `name`, `names` by locale, `url`, `timezone`, `cuisines`, `tags`, `latitude`, `longitude`, `budget` with a dinner and lunch `min`, `average` and `max`, `bookingPageMode`, and in search the provider's `distance` from the search point. `url` is the page a guest reserves on: `/shops/<slug>/reserve` for a `v1` storefront and `/<slug>/reserve/landing` for a `v2` one. It is `null` for any other mode.
+- Absence from search does not prove a venue does not exist. Search covers the public catalogue only, while `venues get` resolves any venue by `--slug` or by a shop URL the watcher accepts. A venue outside the catalogue is returned with `inCatalogue: false`.
+- `venues get` adds `inCatalogue`, `country`, `address` and `altAddress`, `phone`, `websiteUrl`, `description`, `stations` with their `distance`, and `serviceCategories` with their `id` and `names`. `--id` is not a selector: the detail endpoint takes a slug only. The `id` in the output is the stable TableCheck id, which is what the v2 hub reads.
+- `availability search` takes a slug or shop URL and the usual date, party, and clock options. It reads the legacy timetable first. When legacy booking is disabled, it reads the verified v2 hub instead, exactly as the watcher does.
+- Availability data adds `source` and `coverage`. A timetable answer has `source: "timetable"` and `coverage: "full"`. A hub answer has `source: "hub"` and `coverage: "partial"`: the hub does not establish exhaustive coverage, so its slots are real but its silence is not. Slots carry `meal` on the timetable and `null` on the hub. The timetable does not name the venue's timezone, so its slots have `timezone: null`; their `time` is the provider's own local time.
+- `course`, `price`, and `cancellationFee` are always `null`: neither availability read exposes a course or a price, and the v2 venue detail exposes no course list.
+- `AVAILABILITY_DISABLED` (exit 5) means legacy booking is off and the venue is not on the v2 hub. `AVAILABILITY_INCOMPLETE` (exit 5) means a timetable that does not list the requested date, which a rolling window can hide, or a hub answer with no slot. Neither is reported as an empty day. A venue with `booking_page_mode: both` is `UNSUPPORTED_CAPABILITY` (exit 3).

@@ -9,7 +9,7 @@ test("providers list is an offline capability matrix", async () => {
   assert.equal(result.body.operation, "providers.list");
   const providers = Object.fromEntries(result.body.data.providers.map((item) => [item.provider, item.capabilities]));
   assert.deepEqual(Object.keys(providers), ["tablecheck", "tabelog", "pocketconcierge", "hotpepper", "resy"]);
-  assert.equal(providers.tablecheck["venues.search"].supported, false);
+  assert.equal(providers.tablecheck["venues.search"].supported, true);
   assert.equal(providers.resy["venues.search"].supported, true);
   assert.match(providers.resy["venues.search"].limitations[0], /first 20/);
   assert.match(providers.resy["venues.get"].limitations[0], /direct slug detail is unsupported/);
@@ -30,18 +30,19 @@ test("command grammar and provider requirements have stable errors", async () =>
     { args: [], code: 2, error: "INVALID_ARGUMENT" },
     { args: ["venues", "search", "--query", "demo"], code: 3, error: "MISSING_REQUIREMENT" },
     { args: ["venues", "search", "--provider", "unknown", "--query", "demo"], code: 2, error: "INVALID_ARGUMENT" },
-    { args: ["venues", "search", "--provider", "tablecheck", "--query", "demo"], code: 3, error: "UNSUPPORTED_CAPABILITY" },
+    { args: ["venues", "search", "--provider", "tablecheck", "--query", "demo"], code: 3, error: "UNSUPPORTED_OPTION" },
     { args: ["venues", "get", "--provider", "resy"], code: 3, error: "MISSING_REQUIREMENT" },
     { args: ["venues", "get", "--provider", "resy", "--id", "101", "--slug", "demo"], code: 2, error: "INVALID_ARGUMENT" },
     { args: ["venues", "get", "--url", "https://unknown.example/venue"], code: 3, error: "MISSING_REQUIREMENT" },
     { args: ["venues", "get", "--url", "https://tabelog.com/en/"], code: 3, error: "UNSUPPORTED_CAPABILITY" },
+    { args: ["venues", "get", "--provider", "tablecheck", "--id", "647ea7571d18a9019778a695"], code: 3, error: "UNSUPPORTED_OPTION" },
     {
       args: ["venues", "get", "--provider", "tablecheck", "--url", "https://resy.com/venues/demo"],
       code: 2,
       error: "INVALID_ARGUMENT",
     },
     { args: ["venues", "get", "--provider", "resy", "--slug", "demo", "--slug", "demo"], code: 2, error: "INVALID_ARGUMENT" },
-    { args: ["venues", "search", "--provider", "resy", "--query", "demo", "--cursor", "x"], code: 2, error: "INVALID_ARGUMENT" },
+    { args: ["venues", "search", "--provider", "resy", "--query", "demo", "--budget-min", "5000"], code: 2, error: "INVALID_ARGUMENT" },
     { args: ["venues", "search", "--provider", "pocketconcierge", "--area", "4", "--slug", "demo"], code: 2, error: "INVALID_ARGUMENT" },
     { args: ["providers", "list", "--provider", "resy"], code: 2, error: "INVALID_ARGUMENT" },
   ];
@@ -70,6 +71,8 @@ test("a flag another provider accepts is UNSUPPORTED_OPTION for Resy, before any
     [["--area=4"], "--area"],
     [["--cuisine", "sushi"], "--cuisine"],
     [["--page", "2"], "--page"],
+    [["--cursor", "x"], "--cursor"],
+    [["--lat", "35.68", "--lon", "139.77", "--radius", "1000"], "--lat"],
     [["--area", "4", "--area", "10"], "--area"],
   ];
   for (const [flag, option] of flags) {

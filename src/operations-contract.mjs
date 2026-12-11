@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+
 export const CONTRACT_VERSION = 1;
 
 export const EXIT = {
@@ -91,4 +94,50 @@ export function validTimezone(value) {
   } catch {
     return false;
   }
+}
+
+// A cursor the CLI issues is `1.<payload>.<checksum>` in base64url. The payload
+// holds the normalized filters it was issued for and the provider's own page
+// cursor. The checksum catches a damaged or edited cursor; it is not a
+// signature, so a cursor rebuilt with a recomputed checksum is accepted for
+// the filters it names.
+const CLIENT_CURSOR = /^1\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/;
+const checksum = (payload) => createHash("sha256").update(payload).digest("base64url");
+
+function cursorPayload(segment) {
+  try {
+    const { filters, value } = JSON.parse(Buffer.from(segment, "base64url").toString());
+    return filters && typeof filters === "object" && !Array.isArray(filters) && typeof value === "string" && value ? { filters, value } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A cursor that stays valid only while a search repeats `filters`, which must already be normalized. */
+export function encodeCursor(filters, value) {
+  const payload = Buffer.from(JSON.stringify({ filters, value })).toString("base64url");
+  return `1.${payload}.${checksum(payload)}`;
+}
+
+/** The provider cursor inside one issued for `filters`. */
+export function decodeCursor(cursor, filters) {
+  const match = typeof cursor === "string" ? CLIENT_CURSOR.exec(cursor) : null;
+  // A cursor of another shape or version, damaged, or edited is not one this CLI issued.
+  const payload = match && checksum(match[1]) === match[2] ? cursorPayload(match[1]) : null;
+  if (!payload) throw invalid("--cursor must be the opaque cursor a previous search returned");
+  if (!isDeepStrictEqual(payload.filters, filters)) throw invalid("--cursor was issued for different filters; continue with the filters of the search that returned it");
+  return payload.value;
+}
+
+/** The --date, --party, --after and --before every availability read shares. `after` is inclusive, `before` exclusive. */
+export function availabilityTarget(args) {
+  if (!validDate(args.date)) throw invalid("--date must be a real date in YYYY-MM-DD form");
+  if (!/^\d+$/.test(args.party)) throw invalid("--party must be an integer from 1 to 20");
+  const partySize = Number(args.party);
+  if (partySize < 1 || partySize > 20) throw invalid("--party must be an integer from 1 to 20");
+  for (const key of ["after", "before"]) {
+    if (args[key] !== undefined && !validClock(args[key])) throw invalid(`--${key} must be HH:MM`);
+  }
+  if (args.after && args.before && args.after >= args.before) throw invalid("--after must be earlier than --before");
+  return { date: args.date, partySize, after: args.after, before: args.before };
 }
