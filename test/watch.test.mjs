@@ -17,32 +17,42 @@ const SERVICE = fileURLToPath(new URL("../deploy/seatgoblin.service", import.met
 // Preloaded into the watcher and into the checkout it spawns. Every request
 // goes to the hub below, and book.mjs is replaced by a stub that counts its
 // runs, reports its pid and exits as the test asks: no provider is called, no
-// hold is created.
+// hold is created. FAKE_NOW moves the clock to a fixed instant, so a date
+// rollover is reproduced instead of waited for. An x-fake-rewind header on a
+// hub reply steps the clock back, as a system clock adjustment would. Each
+// checkout records the flags it was given.
 const PRELOAD = `data:text/javascript,${encodeURIComponent(String.raw`
 import fs from "node:fs";
 
 const origin = process.env.FAKE_ORIGIN;
 if (!origin) throw new Error("FAKE_ORIGIN is not set; refusing to reach a live provider");
 
-const realFetch = globalThis.fetch;
-globalThis.fetch = (url, options) => realFetch(String(url).replace(/^https?:\/\/[^/]+/, origin), options);
+// The clock keeps running from the given instant: sleeps and timeouts still elapse.
+const RealDate = Date;
+let offset = process.env.FAKE_NOW ? RealDate.parse(process.env.FAKE_NOW) - RealDate.now() : 0;
+globalThis.Date = class extends RealDate {
+  constructor(...args) {
+    super(...(args.length ? args : [RealDate.now() + offset]));
+  }
+  static now() {
+    return RealDate.now() + offset;
+  }
+};
 
-// FAKE_NOW pins the clock where a test needs a specific wall-clock time.
-if (process.env.FAKE_NOW) {
-  const fixed = Number(process.env.FAKE_NOW);
-  const RealDate = Date;
-  globalThis.Date = class extends RealDate {
-    constructor(...args) {
-      super(...(args.length ? args : [fixed]));
-    }
-    static now() {
-      return fixed;
-    }
-  };
-}
+const realFetch = globalThis.fetch;
+let rewound = false;
+globalThis.fetch = async (url, options) => {
+  const res = await realFetch(String(url).replace(/^https?:\/\/[^/]+/, origin), options);
+  const rewind = res.headers.get("x-fake-rewind");
+  if (rewind && !rewound) {
+    rewound = true;
+    offset = RealDate.parse(rewind) - RealDate.now();
+  }
+  return res;
+};
 
 if (process.argv[1]?.endsWith("/book.mjs")) {
-  fs.appendFileSync(process.env.FAKE_CHECKOUT_LOG, "checkout\n");
+  fs.appendFileSync(process.env.FAKE_CHECKOUT_LOG, "checkout " + process.argv.slice(2).join(" ") + "\n");
   fs.writeFileSync(process.env.FAKE_CHECKOUT_PID, String(process.pid));
   const exit = process.env.FAKE_CHECKOUT_EXIT;
   if (exit === "hang" || exit === "ignore") {
@@ -60,57 +70,87 @@ const date = localParts(Date.now() + 86_400_000, "Asia/Tokyo").date;
 const day = humanDate(date, "Asia/Tokyo");
 const key = (party, time) => slotKey(SHOP, date, parseClock(time), null, party);
 
-// `zones` maps a shop slug to the timezone its timetable is answered in.
-async function startHub(times = ["19:00"], zones = {}) {
+// `on` is the date, or dates, the shop has seats: tomorrow in Tokyo unless said.
+// `times` may be a function, asked again for each request. `zones` maps a shop
+// slug to the timezone its timetable is answered in.
+async function startHub(times = ["19:00"], { on = date, zones = {} } = {}) {
+  // Every timetable request, as the shop and date it asked about.
+  const queries = [];
   const posts = [];
   // `reply` is switched by a test: an error status, or `null` to leave the
-  // request hanging so the watcher is stuck inside a delivery.
-  const hub = { reply: 204 };
+  // request hanging so the watcher is stuck inside a delivery. `rewind` puts the
+  // clock header on every reply. `delayMs` holds each timetable reply, and
+  // `fail` names the (date, party) checks to answer with an error.
+  const hub = { reply: 204, rewind: null, delayMs: 0, fail: null, inFlight: 0, maxInFlight: 0 };
   const server = http.createServer((req, res) => {
     if (req.method === "POST") {
       let body = "";
       req.on("data", (chunk) => (body += chunk));
       req.on("end", () => {
         posts.push(JSON.parse(body));
-        if (hub.reply !== null) res.writeHead(hub.reply).end();
+        if (hub.reply === null) return;
+        if (hub.rewind) res.setHeader("x-fake-rewind", hub.rewind);
+        res.writeHead(hub.reply).end();
       });
       return;
     }
     if (req.url.includes("/available/timetable")) {
-      const url = new URL(req.url, "http://fake");
-      const requestDate = url.searchParams.get("reservation[start_date]");
-      const requestShop = url.pathname.match(/\/shops\/([^/]+)/)?.[1];
-      const party = Number(url.searchParams.get("reservation[num_people_adult]"));
-      const open = typeof times === "function" ? times({ date: requestDate, shop: requestShop, party }) : times;
-      const slots = Object.fromEntries(
-        open.map((time) => [epochAt(requestDate, time, zones[requestShop] || "Asia/Tokyo") / 1000, { available: true, seconds: parseClock(time) }]),
-      );
-      res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ data: { slots: { [requestDate]: slots } } }));
+      const url = new URL(req.url, "http://x");
+      const query = {
+        shop: url.pathname.split("/shops/")[1].split("/")[0],
+        date: url.searchParams.get("reservation[start_date]"),
+        party: Number(url.searchParams.get("reservation[num_people_adult]")),
+      };
+      queries.push(query);
+      hub.inFlight++;
+      hub.maxInFlight = Math.max(hub.maxInFlight, hub.inFlight);
+      const reply = () => {
+        hub.inFlight--;
+        if (hub.fail?.(query.date, query.party)) return res.writeHead(500).end();
+        const serving = typeof times === "function" ? times(query) : times;
+        const open = Object.fromEntries(
+          [on].flat().map((day) => [
+            day,
+            Object.fromEntries(
+              serving.map((time) => [epochAt(day, time, zones[query.shop] || "Asia/Tokyo") / 1000, { available: true, seconds: parseClock(time) }]),
+            ),
+          ]),
+        );
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ data: { slots: open } }));
+      };
+      // A held reply is what keeps several checks in flight at once.
+      if (hub.delayMs) setTimeout(reply, hub.delayMs);
+      else reply();
       return;
     }
     res.writeHead(404).end();
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return {
+  return Object.assign(hub, {
     origin: `http://127.0.0.1:${server.address().port}`,
     posts,
-    reply: (status) => (hub.reply = status),
     titles: () => posts.map((post) => post.embeds[0].title),
+    // Every embed of every post, since one delivery carries several alerts.
+    alerts: () => posts.flatMap((post) => post.embeds.map((item) => item.title)),
+    // The dates a shop was asked about, in order.
+    asked: (shop) => queries.filter((q) => q.shop === shop).map((q) => q.date).sort(),
+    // The (date, party) checks a shop was asked about, sorted.
+    checks: (shop) => queries.filter((q) => q.shop === shop).map((q) => `${q.date} ${q.party}`).sort(),
     close: () =>
       new Promise((resolve) => {
         server.closeAllConnections?.();
         server.close(resolve);
       }),
-  };
+  });
 }
 
-function setup(t, { partySize = 2, booking } = {}) {
+function setup(t, { partySize = 2, booking, targets = [{ date }], shops } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sg-watch-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(
     path.join(dir, "config.json"),
-    JSON.stringify({ timezone: "Asia/Tokyo", partySize, booking, shops: [{ shop: SHOP, name: "Fake Shop", targets: [{ date }] }] }),
+    JSON.stringify({ timezone: "Asia/Tokyo", partySize, booking, shops: shops || [{ shop: SHOP, name: "Fake Shop", targets }] }),
   );
   const state = () => JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8"));
   return {
@@ -121,6 +161,12 @@ function setup(t, { partySize = 2, booking } = {}) {
     pending: () => state().pending,
     state,
     checkouts: () => fs.existsSync(path.join(dir, "checkouts")) ? fs.readFileSync(path.join(dir, "checkouts"), "utf8").split("\n").length - 1 : 0,
+    // What each checkout was asked to book, without the config path.
+    dispatched: () =>
+      (fs.existsSync(path.join(dir, "checkouts")) ? fs.readFileSync(path.join(dir, "checkouts"), "utf8") : "")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => line.replace(/^checkout --config \S+ /, "")),
   };
 }
 
@@ -137,7 +183,7 @@ function startWatcher(dir, hub, { checkout = "1", once = true, webhook = true, d
         FAKE_CHECKOUT_PID: path.join(dir, "checkout.pid"),
         FAKE_CHECKOUT_LOG: path.join(dir, "checkouts"),
         FAKE_CHECKOUT_EXIT: checkout,
-        ...(now ? { FAKE_NOW: String(now) } : {}),
+        ...(now ? { FAKE_NOW: now } : {}),
         ...(webhook ? { DISCORD_WEBHOOK_URL: `${hub.origin}/webhook` } : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -380,9 +426,9 @@ test("a party that opens after another party was announced cannot check out the 
 
 test("a Tokyo global date cannot prune New York's current-day attempt", async (t) => {
   // 00:30 on Dec 12 in Tokyo is still 10:30 on Dec 11 in New York.
-  const now = Date.parse("2026-12-11T15:30:00Z");
+  const now = "2026-12-11T15:30:00Z";
   const ny = "ny-shop";
-  const hub = await startHub(() => ["19:00"], { [ny]: "America/New_York" });
+  const hub = await startHub(() => ["19:00"], { zones: { [ny]: "America/New_York" } });
   t.after(() => hub.close());
   const { dir, checkouts, state } = setup(t, { booking });
   const attemptedKey = slotKey(ny, "2026-12-11", parseClock("19:00"), null, 2);
@@ -624,7 +670,7 @@ test("an unknown paid attempt warns on startup even when its slot is absent", as
 
 test("an unknown paid attempt leaves another date eligible", async (t) => {
   const otherDate = localParts(Date.now() + 2 * 86_400_000, "Asia/Tokyo").date;
-  const hub = await startHub();
+  const hub = await startHub(["19:00"], { on: [date, otherDate] });
   t.after(() => hub.close());
   const { dir, seen, unknown, checkouts } = setup(t, { booking: paidBooking });
   seedUnknown(dir);
@@ -679,14 +725,14 @@ test("a rejected failed-checkout alert retries after restart without a second ch
   t.after(() => hub.close());
   const { dir, seen, attempted, checkouts } = setup(t, { booking });
 
-  hub.reply(404);
+  hub.reply = 404;
   const run = await startWatcher(dir, hub).exited;
   assert.equal(run.code, 1, run.output);
   assert.deepEqual(hub.titles(), [attempting, `Fake Shop: ${day} 19:00 — party of 2`, "Watcher crashed"]);
   assert.deepEqual(seen(), []);
   assert.deepEqual(attempted(), [key(2, "19:00")]);
 
-  hub.reply(204);
+  hub.reply = 204;
   hub.posts.length = 0;
   await startWatcher(dir, hub).exited;
   assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
@@ -706,7 +752,7 @@ test("a failed checkout alert retries after its slot closes and clears only afte
   t.after(() => hub.close());
   const { dir, seen, attempted, pending, checkouts } = setup(t, { booking });
 
-  hub.reply(404);
+  hub.reply = 404;
   const first = await startWatcher(dir, hub).exited;
   assert.equal(first.code, 1, first.output);
   assert.equal(checkouts(), 1);
@@ -718,7 +764,7 @@ test("a failed checkout alert retries after its slot closes and clears only afte
   // Checkout consumed the only visible slot. The durable warning must not rely
   // on another availability positive to be delivered.
   open = [];
-  hub.reply(204);
+  hub.reply = 204;
   hub.posts.length = 0;
   const retry = await startWatcher(dir, hub).exited;
   assert.equal(retry.code, 0, retry.output);
@@ -745,7 +791,7 @@ test("a disappeared shop's pending alert is delivered before another shop's paid
   t.after(() => hub.close());
   const { dir, state, checkouts } = setup(t, { booking: paidBooking });
 
-  hub.reply(404);
+  hub.reply = 404;
   const first = await startWatcher(dir, hub, { checkout: "1" }).exited;
   assert.equal(first.code, 1, first.output);
   assert.equal(checkouts(), 1);
@@ -767,7 +813,7 @@ test("a disappeared shop's pending alert is delivered before another shop's paid
   assert.equal(state().pending.length, 1);
   assert.equal(state().unknown.length, 1);
 
-  hub.reply(204);
+  hub.reply = 204;
   hub.posts.length = 0;
   const delivered = await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(delivered.code, 0, delivered.output);
@@ -802,7 +848,7 @@ test("a changed-party pending retry merges its seating and still checks out fres
   config.shops.push({ shop: other, name: "Other Shop", targets: [{ date }] });
   fs.writeFileSync(configFile, JSON.stringify(config));
 
-  hub.reply(404);
+  hub.reply = 404;
   const first = await startWatcher(dir, hub, { checkout: "1" }).exited;
   assert.equal(first.code, 1, first.output);
   assert.equal(checkouts(), 1);
@@ -814,7 +860,7 @@ test("a changed-party pending retry merges its seating and still checks out fres
   // Only A's party 2 is visible now. Its party-1 pending alert must merge into
   // that seating, while B remains a fresh, eligible paid checkout.
   firstRun = false;
-  hub.reply(204);
+  hub.reply = 204;
   hub.posts.length = 0;
   const retry = await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(retry.code, 0, retry.output);
@@ -855,7 +901,7 @@ test("a missing webhook fails a persisted pending retry without dispatching fres
   config.shops.push({ shop: other, name: "Other Shop", targets: [{ date }] });
   fs.writeFileSync(configFile, JSON.stringify(config));
 
-  hub.reply(404);
+  hub.reply = 404;
   const first = await startWatcher(dir, hub, { checkout: "1" }).exited;
   assert.equal(first.code, 1, first.output);
   assert.equal(checkouts(), 1);
@@ -883,7 +929,7 @@ test("SIGTERM during a failed checkout's alert leaves it eligible for alert retr
   // The checkout is over and its slot is not yet announced when the stop lands.
   const run = startWatcher(dir, hub);
   await waitFor(() => hub.posts.length >= 1, "the checkout attempt");
-  hub.reply(null);
+  hub.reply = null;
   await waitFor(() => hub.posts.length >= 2, "the slot alert");
   run.child.kill("SIGTERM");
   const { code, output } = await run.exited;
@@ -891,7 +937,7 @@ test("SIGTERM during a failed checkout's alert leaves it eligible for alert retr
   assert.deepEqual(seen(), []);
   assert.deepEqual(attempted(), [key(2, "19:00")]);
 
-  hub.reply(204);
+  hub.reply = 204;
   hub.posts.length = 0;
   await startWatcher(dir, hub).exited;
   assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
@@ -1212,4 +1258,251 @@ test("systemd retains the failure backstop without restarting paid, stopAt, or i
   assert.match(unit, /^Restart=on-failure$/m);
   assert.match(unit, /^SuccessExitStatus=130 143$/m);
   assert.doesNotMatch(unit, /^Restart=always$/m);
+});
+
+// 15:30 UTC on the 11th is already the 12th in Tokyo and still the 11th in Los Angeles.
+const straddle = "2026-12-11T15:30:00Z";
+
+test("a rolling window follows each shop's own calendar day", async (t) => {
+  const hub = await startHub(["19:00"], { on: "2026-12-12" });
+  t.after(() => hub.close());
+  const { dir } = setup(t, {
+    shops: [
+      { shop: SHOP, name: "Fake Shop", timezone: "Asia/Tokyo", targets: [{ days: 2 }] },
+      { shop: "fake-shop-la", name: "LA Shop", timezone: "America/Los_Angeles", targets: [{ days: 2 }] },
+    ],
+  });
+
+  const { code, output } = await startWatcher(dir, hub, { now: straddle }).exited;
+  assert.equal(code, 0, output);
+  assert.deepEqual(hub.asked(SHOP), ["2026-12-12", "2026-12-13"]);
+  assert.deepEqual(hub.asked("fake-shop-la"), ["2026-12-11", "2026-12-12"]);
+  // The 12th is open and lies in both windows, so both shops announce it.
+  assert.deepEqual(hub.posts[0].embeds.map((post) => post.title), [
+    `Fake Shop: ${humanDate("2026-12-12", "Asia/Tokyo")} 19:00 — party of 2`,
+    `LA Shop: ${humanDate("2026-12-12", "America/Los_Angeles")} 19:00 — party of 2`,
+  ]);
+});
+
+test("a window comes from the first selector that names the date", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  // The general rule starts at 20:00; the exact date before it opens at 18:00.
+  const { dir } = setup(t, { targets: [{ date, after: "18:00" }, { days: 3, after: "20:00" }] });
+
+  const { code, output } = await startWatcher(dir, hub).exited;
+  assert.equal(code, 0, output);
+  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
+  const window = hub.posts[0].embeds[0].fields.find((field) => field.name === "Window");
+  assert.equal(window.value, "after 18:00");
+});
+
+test("a rolling window moves on at the shop's midnight and never asks for a passed date again", async (t) => {
+  const hub = await startHub(["19:00"], { on: ["2026-12-12", "2026-12-13"] });
+  t.after(() => hub.close());
+  const { dir, seen } = setup(t, { targets: [{ days: 1 }] });
+
+  // 18:00 in Tokyo on the 12th, then on the 13th: the same watch, one day on.
+  const first = await startWatcher(dir, hub, { now: "2026-12-12T09:00:00Z" }).exited;
+  assert.equal(first.code, 0, first.output);
+  assert.deepEqual(hub.asked(SHOP), ["2026-12-12"]);
+  assert.deepEqual(hub.titles(), [`Fake Shop: ${humanDate("2026-12-12", "Asia/Tokyo")} 19:00 — party of 2`]);
+  assert.deepEqual(seen(), [slotKey(SHOP, "2026-12-12", parseClock("19:00"), null, 2)]);
+
+  hub.posts.length = 0;
+  const second = await startWatcher(dir, hub, { now: "2026-12-13T09:00:00Z" }).exited;
+  assert.equal(second.code, 0, second.output);
+  assert.deepEqual(hub.asked(SHOP), ["2026-12-12", "2026-12-13"]);
+  assert.deepEqual(hub.titles(), [`Fake Shop: ${humanDate("2026-12-13", "Asia/Tokyo")} 19:00 — party of 2`]);
+  // The alert for the 13th is new, and the passed 12th no longer needs a record.
+  assert.deepEqual(seen(), [slotKey(SHOP, "2026-12-13", parseClock("19:00"), null, 2)]);
+});
+
+test("a shop whose last date has passed ends the watch", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir } = setup(t, { targets: [{ from: "2020-01-01", to: "2020-01-03" }] });
+
+  const { code, output } = await startWatcher(dir, hub, { once: false }).exited;
+  assert.equal(code, 0, output);
+  assert.deepEqual(hub.titles(), ["Watcher started", "Watcher finished"]);
+  assert.match(hub.posts[1].embeds[0].description, /Every configured date has passed/);
+  assert.equal(hub.asked(SHOP).length, 0);
+});
+
+test("a rolling window with nothing to ask today keeps waiting", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  // A Thursday in Tokyo: the window holds today only, and today is not a Saturday.
+  const { dir } = setup(t, { targets: [{ days: 1, weekdays: ["sat"] }] });
+
+  const run = startWatcher(dir, hub, { once: false, now: "2026-12-10T03:00:00Z" });
+  await waitFor(() => hub.titles().includes("Watcher started"), "the startup embed");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(run.child.exitCode, null, "the watcher left a watch that still has dates coming");
+  assert.equal(hub.asked(SHOP).length, 0);
+
+  run.child.kill("SIGINT");
+  assert.equal((await run.exited).code, 130);
+  assert.deepEqual(hub.titles(), ["Watcher started"]);
+});
+
+// Noon in Tokyo on Thursday 2026-12-10: every window below starts on that day.
+const noon = "2026-12-10T03:00:00Z";
+const december = (day) => `2026-12-${day}`;
+
+test("at most four availability checks are in flight at once, and every one of them runs", async (t) => {
+  const hub = await startHub([]);
+  hub.delayMs = 20;
+  t.after(() => hub.close());
+  const { dir } = setup(t, { partySize: [1, 2, 3, 4], targets: [{ days: 10 }] });
+
+  const { code, output } = await startWatcher(dir, hub, { now: noon }).exited;
+  assert.equal(code, 0, output);
+  // Every date from the 10th to the 19th, for each party size, exactly once.
+  const expected = Array.from({ length: 10 }, (_, d) => Array.from({ length: 4 }, (_, party) => `${december(10 + d)} ${party + 1}`)).flat();
+  assert.equal(new Set(hub.checks(SHOP)).size, 40, "a check ran twice");
+  assert.deepEqual(hub.checks(SHOP), expected.sort(), "a check was skipped");
+  assert.ok(hub.maxInFlight > 1, "the checks did not overlap");
+  assert.ok(hub.maxInFlight <= 4, `${hub.maxInFlight} checks were in flight at once`);
+});
+
+test("a failed check is counted in its own place: the rest keep their date and party size", async (t) => {
+  const hub = await startHub(["19:00"], { on: ["2026-12-11", "2026-12-14"] });
+  hub.delayMs = 10;
+  t.after(() => hub.close());
+  const failed = new Set(["2026-12-10 1", "2026-12-11 2", "2026-12-13 1", "2026-12-14 1", "2026-12-15 2"]);
+  hub.fail = (date, party) => failed.has(`${date} ${party}`);
+  const { dir } = setup(t, { partySize: [1, 2], targets: [{ days: 6 }] });
+
+  const { code, output } = await startWatcher(dir, hub, { now: noon }).exited;
+  assert.equal(code, 0, output);
+  // The 11th lost its party of 2 to a failure, and the 14th its party of 1.
+  assert.deepEqual(
+    hub.posts[0].embeds.map((post) => post.title),
+    [
+      `Fake Shop: ${humanDate("2026-12-11", "Asia/Tokyo")} 19:00 — party of 1`,
+      `Fake Shop: ${humanDate("2026-12-14", "Asia/Tokyo")} 19:00 — party of 2`,
+    ],
+  );
+  assert.match(output, /"failed":5/);
+});
+
+test("a check that has grown past the shop's limit is refused before any request", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  // Loaded on the 10th, the 10th of December 2027 is the year-long window's last day: 366 checks.
+  const { dir } = setup(t, { targets: [{ days: 366 }, { date: "2027-12-10" }] });
+  // The clock steps back a day: the window leaves that date behind, for 367.
+  hub.rewind = "2026-12-09T03:00:00Z";
+
+  const run = startWatcher(dir, hub, { once: false, now: noon });
+  await waitFor(() => hub.titles().includes("Check failed"), "the refused check");
+  run.child.kill("SIGINT");
+  assert.equal((await run.exited).code, 130);
+  assert.equal(hub.asked(SHOP).length, 0);
+  assert.match(
+    hub.posts[1].embeds[0].description,
+    /shops\[0\]: targets make 367 checks per cycle \(367 dates × 1 party sizes\); at most 366/,
+  );
+});
+
+const evening = (day) => String(epochAt(day, "19:00", "Asia/Tokyo") / 1000);
+const seat = (day) => slotKey(SHOP, day, parseClock("19:00"), null, 2);
+const eveningTitle = (day) => `Fake Shop: ${humanDate(day, "Asia/Tokyo")} 19:00 — party of 2`;
+
+test("checkout follows a rolling window as its dates come due, and attempts a date once", async (t) => {
+  let open = ["2026-12-11", "2026-12-12"];
+  const hub = await startHub(({ date: asked }) => (open.includes(asked) ? ["19:00"] : []), { on: ["2026-12-11", "2026-12-12", "2026-12-13"] });
+  t.after(() => hub.close());
+  const { dir, seen, attempted, checkouts, dispatched } = setup(t, { booking, targets: [{ days: 3 }] });
+
+  // Noon on the 10th: the window holds the 10th, the 11th and the 12th. The
+  // earliest open date is the one checked out; the rest are announced with it.
+  const first = await startWatcher(dir, hub, { now: noon }).exited;
+  assert.equal(first.code, 0, first.output);
+  assert.deepEqual(hub.asked(SHOP), ["2026-12-10", "2026-12-11", "2026-12-12"]);
+  assert.deepEqual(hub.alerts(), [attempting, eveningTitle("2026-12-11"), eveningTitle("2026-12-12")]);
+  assertUnknownAlert(hub.posts[1]);
+  assert.equal(hub.posts[1].embeds[1].color, COLORS.slot, "the 12th is an ordinary open-slot alert");
+  assert.deepEqual(dispatched(), [`--shop ${SHOP} --date 2026-12-11 --epoch ${evening("2026-12-11")} --party 2`]);
+  assert.deepEqual(attempted(), [seat("2026-12-11")]);
+  assert.deepEqual(seen(), [seat("2026-12-11"), seat("2026-12-12")]);
+
+  // The same day again: every date was announced or attempted.
+  hub.posts.length = 0;
+  const again = await startWatcher(dir, hub, { now: noon }).exited;
+  assert.equal(again.code, 0, again.output);
+  assert.deepEqual(hub.titles(), [noMatch]);
+  assert.equal(checkouts(), 1);
+
+  // Noon on the 11th: the 13th has come due and is the only date left to attempt.
+  open = [...open, "2026-12-13"];
+  hub.posts.length = 0;
+  const nextDay = await startWatcher(dir, hub, { now: "2026-12-11T03:00:00Z" }).exited;
+  assert.equal(nextDay.code, 0, nextDay.output);
+  assert.deepEqual(hub.asked(SHOP), [
+    "2026-12-10", "2026-12-10",
+    "2026-12-11", "2026-12-11", "2026-12-11",
+    "2026-12-12", "2026-12-12", "2026-12-12",
+    "2026-12-13",
+  ]);
+  assert.deepEqual(hub.titles(), [attempting, eveningTitle("2026-12-13")]);
+  assertUnknownAlert(hub.posts[1]);
+  assert.deepEqual(dispatched(), [
+    `--shop ${SHOP} --date 2026-12-11 --epoch ${evening("2026-12-11")} --party 2`,
+    `--shop ${SHOP} --date 2026-12-13 --epoch ${evening("2026-12-13")} --party 2`,
+  ]);
+  assert.equal(checkouts(), 2, "the 11th was not attempted twice");
+  assert.deepEqual(attempted(), [seat("2026-12-11"), seat("2026-12-13")]);
+  assert.deepEqual(seen(), [seat("2026-12-11"), seat("2026-12-12"), seat("2026-12-13")]);
+});
+
+test("checkout follows a range's remaining dates, after an undelivered warning", async (t) => {
+  let open = ["2026-12-10", "2026-12-11"];
+  const hub = await startHub(({ date: asked }) => (open.includes(asked) ? ["12:00", "19:00"] : []), { on: ["2026-12-10", "2026-12-11", "2026-12-12"] });
+  t.after(() => hub.close());
+  // The window applies to every date the range stands for: lunch is never a slot.
+  const { dir, seen, attempted, pending, checkouts, dispatched } = setup(t, {
+    booking,
+    targets: [{ from: "2026-12-10", to: "2026-12-12", after: "18:00" }],
+  });
+
+  // Noon on the 10th. The checkout fails, and Discord rejects the warning.
+  hub.reply = 404;
+  const first = await startWatcher(dir, hub, { now: noon }).exited;
+  assert.equal(first.code, 1, first.output);
+  assert.deepEqual(hub.asked(SHOP), ["2026-12-10", "2026-12-11", "2026-12-12"]);
+  assert.deepEqual(hub.alerts(), [attempting, eveningTitle("2026-12-10"), eveningTitle("2026-12-11"), "Watcher crashed"]);
+  assertUnknownAlert(hub.posts[1]);
+  assert.deepEqual(dispatched(), [`--shop ${SHOP} --date 2026-12-10 --epoch ${evening("2026-12-10")} --party 2`]);
+  assert.deepEqual(attempted(), [seat("2026-12-10")]);
+  assert.deepEqual(pending().map((record) => record.date), ["2026-12-10"]);
+
+  // Noon on the 11th: the 10th is no longer asked for, the 11th has lost its
+  // seat, the 12th has one, and the warning left over from the 10th is
+  // delivered before that checkout.
+  hub.reply = 204;
+  open = ["2026-12-12"];
+  hub.posts.length = 0;
+  const nextDay = await startWatcher(dir, hub, { now: "2026-12-11T03:00:00Z" }).exited;
+  assert.equal(nextDay.code, 0, nextDay.output);
+  assert.deepEqual(hub.asked(SHOP), ["2026-12-10", "2026-12-11", "2026-12-11", "2026-12-12", "2026-12-12"]);
+  assert.deepEqual(hub.titles(), [eveningTitle("2026-12-10"), attempting, eveningTitle("2026-12-12")]);
+  assertUnknownAlert(hub.posts[0]);
+  assertUnknownAlert(hub.posts[2]);
+  assert.deepEqual(dispatched(), [
+    `--shop ${SHOP} --date 2026-12-10 --epoch ${evening("2026-12-10")} --party 2`,
+    `--shop ${SHOP} --date 2026-12-12 --epoch ${evening("2026-12-12")} --party 2`,
+  ]);
+  assert.deepEqual(pending(), []);
+  // The passed 10th leaves the ledger once its warning is delivered.
+  assert.deepEqual(attempted(), [seat("2026-12-12")]);
+  assert.deepEqual(seen(), [seat("2026-12-12")]);
+
+  hub.posts.length = 0;
+  const again = await startWatcher(dir, hub, { now: "2026-12-11T03:00:00Z" }).exited;
+  assert.equal(again.code, 0, again.output);
+  assert.deepEqual(hub.titles(), [noMatch], "neither the warning nor the attempt repeats");
+  assert.equal(checkouts(), 2);
 });

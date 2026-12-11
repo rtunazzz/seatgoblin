@@ -21,14 +21,14 @@
       "targets": [
         { "date": "2026-12-08" },
         { "date": "2026-12-09", "before": "16:00" },
-        { "date": "2026-12-10", "after": "11:00", "before": "13:00" }
+        { "from": "2026-12-10", "to": "2026-12-12", "after": "11:00", "before": "13:00" }
       ]
     },
     {
       "shop": "your-second-shop-slug",
       "name": "Second Shop",
       "partySize": 1,
-      "targets": [{ "date": "2026-12-09" }]
+      "targets": [{ "days": 14, "weekdays": ["sat", "sun"] }]
     }
   ]
 }

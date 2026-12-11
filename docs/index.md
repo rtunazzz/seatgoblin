@@ -18,7 +18,7 @@ permalink: /
 ## What it does
 
 - Watches one or many restaurants on TableCheck, Tabelog, Pocket Concierge, Hot Pepper, or Resy.
-- Filters by date, time window, and party size.
+- Filters by date (exact, a range, or a rolling window), time window, and party size.
 - Polls harder around the daily release window.
 - Sends Discord embeds with a booking link.
 - Deduplicates slots so restarts do not re-ping.

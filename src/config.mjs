@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PROVIDERS, FEATURES, detectProvider } from "./providers.mjs";
+import { MAX_TARGET_DATES, MAX_SHOP_CHECKS, WEEKDAYS, isCalendarDate, daysBetween, expandTargets } from "./targets.mjs";
+import { localParts } from "./time.mjs";
 
 const DEFAULTS = {
   locale: "en",
@@ -80,20 +82,99 @@ function validateTimezone(tz, where) {
   }
 }
 
-function validateTargets(targets, where) {
+const SHAPES_KEYS = ["date", "from", "to", "days"];
+const WINDOW_KEYS = ["after", "before"];
+const SHAPES = { date: ["date"], range: ["from", "to"], rolling: ["days"] };
+
+function calendarDate(value, at) {
+  if (!isCalendarDate(value)) fail(`${at} "${value}" must be a real date, YYYY-MM-DD`);
+}
+
+// One target is an exact date, an inclusive range, or a rolling window. A
+// window and, for the last two, a weekday list narrow it. Unknown keys are an
+// error: a mistyped "befor" would otherwise widen a window in silence.
+function normalizeTarget(raw, at) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) fail(`${at} must be an object`);
+
+  const given = SHAPES_KEYS.filter((key) => raw[key] !== undefined);
+  const kind = Object.keys(SHAPES).find((name) => [...given].sort().join() === [...SHAPES[name]].sort().join());
+  if (!kind) fail(`${at}: needs "date", "from" with "to", or "days" (got ${given.join(", ") || "none"})`);
+
+  const allowed = [...SHAPES[kind], ...WINDOW_KEYS, ...(kind === "date" ? [] : ["weekdays"])];
+  const unknown = Object.keys(raw).filter((key) => !allowed.includes(key));
+  if (unknown.length) {
+    const key = unknown[0];
+    fail(
+      key === "weekdays"
+        ? `${at}: "weekdays" narrows a range or a rolling window, not one date`
+        : `${at}: unknown key "${key}"`,
+    );
+  }
+
+  const target = {};
+  if (kind === "date") {
+    calendarDate(raw.date, `${at}.date`);
+    target.date = raw.date;
+  } else if (kind === "range") {
+    calendarDate(raw.from, `${at}.from`);
+    calendarDate(raw.to, `${at}.to`);
+    if (raw.from > raw.to) fail(`${at}: from must not be later than to`);
+    if (daysBetween(raw.from, raw.to) + 1 > MAX_TARGET_DATES) fail(`${at}: a range may span at most ${MAX_TARGET_DATES} days`);
+    target.from = raw.from;
+    target.to = raw.to;
+  } else {
+    if (!Number.isInteger(raw.days) || raw.days < 1 || raw.days > MAX_TARGET_DATES) {
+      fail(`${at}.days must be a whole number from 1 to ${MAX_TARGET_DATES}`);
+    }
+    target.days = raw.days;
+  }
+
+  if (raw.weekdays !== undefined) {
+    if (!Array.isArray(raw.weekdays) || !raw.weekdays.length) fail(`${at}.weekdays must be a non-empty array`);
+    const names = raw.weekdays.map((day) => String(day).toLowerCase());
+    const unknownDay = names.find((day) => !WEEKDAYS.includes(day));
+    if (unknownDay) fail(`${at}.weekdays: unknown weekday "${unknownDay}" (${WEEKDAYS.join(", ")})`);
+    target.weekdays = WEEKDAYS.filter((day) => names.includes(day));
+  }
+
+  for (const key of WINDOW_KEYS) {
+    if (raw[key] === undefined) continue;
+    const [hour, minute] = String(raw[key]).split(":").map(Number);
+    if (!/^\d{2}:\d{2}$/.test(raw[key]) || hour > 23 || minute > 59) {
+      fail(`${at}.${key} "${raw[key]}" must be HH:MM from 00:00 to 23:59`);
+    }
+    target[key] = raw[key];
+  }
+  if (target.before && target.after && target.after >= target.before) fail(`${at}: after must be earlier than before`);
+  return target;
+}
+
+function normalizeTargets(targets, where) {
   if (!Array.isArray(targets) || targets.length === 0) fail(`${where}: targets must be a non-empty array`);
 
   const seen = new Set();
-  for (const t of targets) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(t.date || "")) fail(`${where}: target date "${t.date}" must be YYYY-MM-DD`);
-    if (seen.has(t.date)) fail(`${where}: duplicate target date ${t.date}`);
-    seen.add(t.date);
-    for (const key of ["before", "after"]) {
-      if (t[key] !== undefined && !/^\d{2}:\d{2}$/.test(t[key])) fail(`${where}: ${t.date} ${key} must be HH:MM`);
+  return targets.map((raw, i) => {
+    const target = normalizeTarget(raw, `${where}[${i}]`);
+    // Two exact entries for one day are a mistake; an exact date inside a range
+    // is the exception that wins.
+    if (target.date) {
+      if (seen.has(target.date)) fail(`${where}: duplicate target date ${target.date}`);
+      seen.add(target.date);
     }
-    if (t.before && t.after && t.after >= t.before) fail(`${where}: ${t.date} after must be earlier than before`);
+    return target;
+  });
+}
+
+/**
+ * A shop's dates, once expanded, make one check per date and party size. The
+ * watcher repeats this at every check: a rolling window's dates are only known
+ * then, and a clock that steps back can bring passed ones back.
+ */
+export function checkBudget(where, targets, partySizes) {
+  const checks = targets.length * partySizes.length;
+  if (checks > MAX_SHOP_CHECKS) {
+    fail(`${where}: targets make ${checks} checks per cycle (${targets.length} dates × ${partySizes.length} party sizes); at most ${MAX_SHOP_CHECKS}`);
   }
-  return targets;
 }
 
 function normalizeShop(raw, global, index) {
@@ -122,7 +203,9 @@ function normalizeShop(raw, global, index) {
   const partySizes = partyList(raw.partySize ?? global.partySize, where);
   const filter = normalizeFilter(raw.filter, global, provider, where);
 
-  const targets = raw.targets;
+  const targets = normalizeTargets(raw.targets, where);
+  // A shop never asks for more than on the day it is loaded: dates only pass.
+  checkBudget(where, expandTargets(targets, localParts(Date.now(), timezone).date), partySizes);
   const booking = { ...global.booking, ...(raw.booking || {}) };
   if (booking.enabled && !PROVIDERS[provider].booking) {
     fail(`${where}.booking.enabled is not available for ${provider} yet (monitor-only)`);
@@ -138,7 +221,7 @@ function normalizeShop(raw, global, index) {
     partySize: partySizes[0],
     partySizes,
     filter,
-    targets: validateTargets(targets, where),
+    targets,
     booking,
   };
 }

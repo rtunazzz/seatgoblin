@@ -6,7 +6,8 @@ import fs from "node:fs";
 import { loadConfig } from "../src/config.mjs";
 import { shopUrl, timetableUrl, openSlots, fetchHubAvailability, USER_AGENT } from "../src/tablecheck.mjs";
 import { parseMenuItems, parseQuestions } from "../src/checkout.mjs";
-import { fmtClock } from "../src/time.mjs";
+import { fmtClock, localParts } from "../src/time.mjs";
+import { expandTargets } from "../src/targets.mjs";
 
 const args = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -28,7 +29,11 @@ if (!shop) {
   process.exit(1);
 }
 
-const date = arg("date", shop.targets[0]?.date);
+const today = localParts(Date.now(), shop.timezone).date;
+// The first date the shop is watching today, for a config of ranges or rolling
+// windows too. A range that has passed keeps its own first day, as a probe of
+// a finished watch still names a date.
+const date = arg("date", expandTargets(shop.targets, today)[0]?.date ?? shop.targets[0].from ?? shop.targets[0].date);
 const partySize = Number(arg("party", shop.partySize));
 if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "")) {
   console.error("Error: --date must be YYYY-MM-DD");

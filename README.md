@@ -26,7 +26,7 @@
 SeatGoblin watches five booking platforms and posts a Discord alert the moment a seat opens. A monitor tells you when something opens, a bot acts on it, a sniper acts within seconds of a release — the same process does all three, on any mix of platforms, and works as a plain watcher if you leave checkout off.
 
 - **Watches many shops and platforms from one process.** TableCheck, Tabelog, Pocket Concierge, Hot Pepper, or Resy per entry, each with its own party size, timezone, and date targets.
-- **Filters what reaches you.** Date windows with `after` / `before`, several party sizes at once, meal service, price ceiling, waitlist off, and a minimum-notice cutoff.
+- **Filters what reaches you.** Exact dates, inclusive ranges, or a rolling window with weekday filters, narrowed by `after` / `before`; several party sizes at once, meal service, price ceiling, waitlist off, and a minimum-notice cutoff.
 - **Burst-polls the release window.** Every 120 s by default, every 60 s from 08:55 to 09:15, with jitter, exponential backoff (max 15 min), and `Retry-After` support on 429s.
 - **Notifies once per slot.** Discord embeds with a booking link; `state.json` stops restarts from re-pinging.
 - **Runs on a schedule.** Sleeps outside `poll.from`–`poll.to`, exits at `stopAt`, and a state-file lock blocks a second writer (`--once --dry-run` excepted).
@@ -96,14 +96,14 @@ For a run you care about, use systemd instead: `deploy/seatgoblin.service` resta
       "targets": [
         { "date": "2026-12-08" },
         { "date": "2026-12-09", "before": "16:00" },
-        { "date": "2026-12-10", "after": "11:00", "before": "13:00" }
+        { "from": "2026-12-10", "to": "2026-12-12", "after": "11:00", "before": "13:00" }
       ]
     },
     {
       "shop": "your-second-shop-slug",
       "name": "Second Shop",
       "partySize": 1,
-      "targets": [{ "date": "2026-12-09" }]
+      "targets": [{ "days": 14, "weekdays": ["sat", "sun"] }]
     },
     {
       "provider": "tabelog",
@@ -126,7 +126,10 @@ For a run you care about, use systemd instead: `deploy/seatgoblin.service` resta
 | `shops[].locale` | `en`, `ja`, etc. |
 | `shops[].timezone` | Shop timezone, used for date rollover and slot labels |
 | `shops[].partySize` | Adults to query, 1–20. One size, an array (`[1, 2]`), or a range (`{ "min": 1, "max": 3 }`) — each is watched separately |
-| `shops[].targets[].date` | `YYYY-MM-DD` |
+| `shops[].targets[].date` | One day, `YYYY-MM-DD` |
+| `shops[].targets[].from` / `to` | An inclusive range of days, in place of `date`; at most 366 |
+| `shops[].targets[].days` | A rolling window in place of `date`: today through N−1 days ahead by the shop's calendar |
+| `shops[].targets[].weekdays` | For a range or window only: keep these days, `mon` to `sun` |
 | `shops[].targets[].before` / `after` | Local `HH:MM` window; both optional |
 | `stopAt` | ISO timestamp with offset; the watcher exits at or after it |
 | `poll` | Day window, normal interval, burst interval, jitter fraction |
@@ -154,6 +157,33 @@ For a run you care about, use systemd instead: `deploy/seatgoblin.service` resta
 `maxPrice` on Tabelog, Hot Pepper, or Resy fails at startup because their availability carries no price — check those on the provider's page.
 
 Defaults are `timezone` `Asia/Tokyo`, a 08:00–22:00 window every 120 s ±10%, and a 08:55–09:15 burst every 60 s. Poll windows follow the global `timezone`, not per-shop ones. Outside the window the watcher sleeps until the next `poll.from`; `stopAt` caps every sleep. A single top-level `shop` / `targets` config is still accepted and normalized to one shop.
+
+### Date targets
+
+Each `targets[]` entry is one of three shapes, and any of them may carry an `after` / `before` window in the shop's local time.
+
+| Shape | Watches |
+|---|---|
+| `{ "date": "2026-12-20" }` | That one day |
+| `{ "from": "2026-12-20", "to": "2026-12-27" }` | Every day from `from` through `to`, both included. At most 366 days |
+| `{ "days": 14 }` | Today and the following 13 days by the shop's calendar, read again at every check |
+
+A range or a rolling window can add `"weekdays": ["sat", "sun"]` to keep only those days (`mon` to `sun`).
+
+Entries may overlap. A date takes the window of the first entry that names it, so an exception goes above the rule it carves out of. This watches every evening for a month from 17:00, and Christmas Eve only until 16:00:
+
+```json
+"targets": [
+  { "date": "2026-12-24", "before": "16:00" },
+  { "days": 30, "after": "17:00" }
+]
+```
+
+A date that has passed is not asked for again. A shop of exact dates and ranges is finished once its last date has, and the watcher exits when every shop is. A shop with a rolling window never finishes: it moves on at the shop's midnight, and when its weekday filter leaves nothing for today it waits. A range or window is checked one date at a time, the same as if its dates were listed by hand.
+
+Each check is one date for one party size, and a shop may make at most 366 per cycle, counted over all its entries together: days named by two entries count once, and passed days not at all. So two disjoint year-long ranges, or a 366-day window with two party sizes, are refused as a config error, for exact dates and ranges as much as for a rolling window. Shorten the window or drop party sizes. The count is taken when the config loads and again at every check.
+
+Requests go out at most four at a time across every shop, so a large watch takes a longer cycle instead of reaching the booking sites all at once.
 
 ## Notifications
 

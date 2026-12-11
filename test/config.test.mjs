@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadConfig } from "../src/config.mjs";
+import { addDays, localParts } from "../src/time.mjs";
 
 function writeConfig(body) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-"));
@@ -304,4 +305,173 @@ test("filters merge global into shop and reject what the provider cannot evaluat
   });
   assert.throws(() => loadConfig(price.file), /does not expose a price/);
   fs.rmSync(price.dir, { recursive: true, force: true });
+});
+
+function load(t, targets) {
+  const { file, dir } = writeConfig({ shops: [{ shop: "one", targets }] });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return loadConfig(file).shops[0].targets;
+}
+
+test("an exact date keeps its window and gains nothing else", (t) => {
+  assert.deepEqual(load(t, [target]), [{ date: "2026-12-08" }]);
+  assert.deepEqual(load(t, [{ date: "2026-12-08", after: "11:00", before: "13:00" }]), [
+    { date: "2026-12-08", after: "11:00", before: "13:00" },
+  ]);
+});
+
+test("a range is normalized with its window and weekday list", (t) => {
+  assert.deepEqual(load(t, [{ from: "2026-12-24", to: "2026-12-26" }]), [{ from: "2026-12-24", to: "2026-12-26" }]);
+  // Weekdays come out lowercase, unique and in week order whatever the input order.
+  assert.deepEqual(
+    load(t, [{ from: "2026-12-01", to: "2026-12-31", weekdays: ["Sun", "sat", "sun"], after: "18:00" }]),
+    [{ from: "2026-12-01", to: "2026-12-31", weekdays: ["sat", "sun"], after: "18:00" }],
+  );
+});
+
+test("a rolling window is normalized with its horizon, weekdays and window", (t) => {
+  assert.deepEqual(load(t, [{ days: 14 }]), [{ days: 14 }]);
+  assert.deepEqual(load(t, [{ days: 366, weekdays: ["fri"], before: "21:00" }]), [
+    { days: 366, weekdays: ["fri"], before: "21:00" },
+  ]);
+});
+
+test("an exact date inside a range is the exception; a repeated one is a mistake", (t) => {
+  const selectors = [{ date: "2026-12-25", before: "16:00" }, { from: "2026-12-24", to: "2026-12-26" }];
+  assert.deepEqual(load(t, selectors), selectors);
+  assert.throws(() => load(t, [target, { date: "2026-12-08", after: "18:00" }]), 'shops[0]: duplicate target date 2026-12-08');
+});
+
+test("a target is exactly one of a date, a range, and a rolling window", (t) => {
+  const cases = [
+    [{}, 'targets[0]: needs "date", "from" with "to", or "days" (got none)'],
+    [{ from: "2026-12-01" }, "(got from)"],
+    [{ to: "2026-12-01" }, "(got to)"],
+    [{ date: "2026-12-01", days: 3 }, "(got date, days)"],
+    [{ from: "2026-12-01", to: "2026-12-03", days: 3 }, "(got from, to, days)"],
+    [{ date: "2026-12-01", from: "2026-12-01", to: "2026-12-03" }, 'targets[0]: needs "date"'],
+    [{ date: "2026-12-01", from: "2026-12-01" }, "(got date, from)"],
+  ];
+  for (const [shape, message] of cases) {
+    assert.throws(() => load(t, shape), message);
+  }
+});
+
+test("a date that does not exist is rejected, leap day included", (t) => {
+  assert.throws(() => load(t, [{ date: "2026-02-30" }]), 'targets[0].date "2026-02-30" must be a real date, YYYY-MM-DD');
+  assert.throws(() => load(t, [{ date: "2026-02-29" }]), "must be a real date");
+  assert.throws(() => load(t, [{ from: "2027-02-29", to: "2027-03-01" }]), 'targets[0].from "2027-02-29" must be a real date');
+  assert.throws(() => load(t, [{ from: "2027-03-01", to: "2026-13-01" }]), 'targets[0].to "2026-13-01" must be a real date');
+  assert.deepEqual(load(t, [{ date: "2028-02-29" }]), [{ date: "2028-02-29" }]);
+  assert.deepEqual(load(t, [{ from: "2024-02-29", to: "2024-02-29" }]), [{ from: "2024-02-29", to: "2024-02-29" }]);
+});
+
+test("a range must run forward and span at most 366 days", (t) => {
+  assert.throws(() => load(t, [{ from: "2026-12-05", to: "2026-12-04" }]), "targets[0]: from must not be later than to");
+  assert.equal(load(t, [{ from: "2026-01-01", to: "2027-01-01" }]).length, 1);
+  assert.throws(() => load(t, [{ from: "2026-01-01", to: "2027-01-02" }]), "targets[0]: a range may span at most 366 days");
+});
+
+test("a rolling horizon is a whole number from 1 to 366", (t) => {
+  for (const days of [0, -1, 367, 2.5, "7", null]) {
+    assert.throws(() => load(t, [{ days }]), "targets[0].days must be a whole number from 1 to 366");
+  }
+});
+
+test("weekdays name days of the week, and narrow only a range or a rolling window", (t) => {
+  assert.throws(
+    () => load(t, [{ days: 7, weekdays: ["sat", "son"] }]),
+    'targets[0].weekdays: unknown weekday "son" (mon, tue, wed, thu, fri, sat, sun)',
+  );
+  assert.throws(() => load(t, [{ days: 7, weekdays: [] }]), "targets[0].weekdays must be a non-empty array");
+  assert.throws(() => load(t, [{ days: 7, weekdays: "sat" }]), "weekdays must be a non-empty array");
+  assert.throws(
+    () => load(t, [{ date: "2026-12-08", weekdays: ["tue"] }]),
+    'targets[0]: "weekdays" narrows a range or a rolling window, not one date',
+  );
+});
+
+test("a mistyped key is an error, not a silently wider target", (t) => {
+  assert.throws(() => load(t, [{ date: "2026-12-08", befor: "16:00" }]), 'targets[0]: unknown key "befor"');
+  assert.throws(() => load(t, [{ days: 3, weekday: ["sat"] }]), 'targets[0]: unknown key "weekday"');
+});
+
+test("a window is a real local time, with after earlier than before", (t) => {
+  for (const bad of ["24:00", "12:60", "9:00", "noon"]) {
+    assert.throws(() => load(t, [{ days: 3, before: bad }]), `targets[0].before "${bad}" must be HH:MM from 00:00 to 23:59`);
+    assert.throws(() => load(t, [{ from: "2026-12-01", to: "2026-12-03", after: bad }]), `targets[0].after "${bad}" must be`);
+  }
+  assert.throws(
+    () => load(t, [{ from: "2026-12-01", to: "2026-12-03", after: "20:00", before: "20:00" }]),
+    "targets[0]: after must be earlier than before",
+  );
+  assert.deepEqual(load(t, [{ days: 3, after: "00:00", before: "23:59" }]), [{ days: 3, after: "00:00", before: "23:59" }]);
+});
+
+test("validation leaves the config file's targets as they were", (t) => {
+  const { file, dir } = writeConfig({
+    shops: [{ shop: "one", targets: [{ from: "2026-12-01", to: "2026-12-03", weekdays: ["SAT"], after: "18:00" }] }],
+  });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const before = fs.readFileSync(file, "utf8");
+  loadConfig(file);
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+});
+
+// The checks a shop makes are its dates, once expanded, times its party sizes.
+const today = localParts(Date.now(), "Asia/Tokyo").date;
+const coming = (count, from = 0) => Array.from({ length: count }, (_, i) => ({ date: addDays(today, from + i) }));
+const over = (checks, dates, parties) =>
+  new RegExp(`shops\\[0\\]: targets make ${checks} checks per cycle \\(${dates} dates × ${parties} party sizes\\); at most 366`);
+
+// A config of one shop with these targets, to load once.
+function shop(targets, partySize) {
+  const { file, dir } = writeConfig({ shops: [{ shop: "one", targets, partySize }] });
+  return () => {
+    try {
+      return loadConfig(file).shops[0];
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+}
+
+test("a shop makes at most 366 checks per cycle, one per date and party size", () => {
+  assert.doesNotThrow(shop(coming(366), 1));
+  assert.throws(shop(coming(367), 1), over(367, 367, 1));
+
+  // Eighteen dates at twenty party sizes fit; nineteen do not.
+  assert.doesNotThrow(shop(coming(18), { min: 1, max: 20 }));
+  assert.throws(shop(coming(19), { min: 1, max: 20 }), over(380, 19, 20));
+});
+
+test("a rolling window is held to the same limit as exact dates", () => {
+  assert.doesNotThrow(shop([{ days: 366 }], 1));
+  assert.throws(shop([{ days: 366 }], [1, 2]), over(732, 366, 2));
+  assert.doesNotThrow(shop([{ days: 183 }], [1, 2]));
+  assert.throws(shop([{ days: 184 }], [1, 2]), over(368, 184, 2));
+});
+
+test("the limit is on what a shop's entries add up to", () => {
+  // Two disjoint half-years make a year; a day more is over.
+  const halves = [
+    { from: today, to: addDays(today, 182) },
+    { from: addDays(today, 183), to: addDays(today, 365) },
+  ];
+  assert.doesNotThrow(shop(halves, 1));
+  assert.throws(shop([...halves, coming(1, 366)[0]], 1), over(367, 367, 1));
+  const year = (from) => ({ from, to: addDays(from, 365) });
+  assert.throws(shop([year(today), year(addDays(today, 366))], 1), over(732, 732, 1));
+});
+
+test("overlapping entries count once, and passed dates not at all", () => {
+  assert.doesNotThrow(
+    shop([{ days: 366 }, { from: today, to: addDays(today, 30) }, coming(1, 100)[0]], 1),
+    "a date inside the window adds no check",
+  );
+  const passed = [
+    { from: "2020-01-01", to: "2020-12-31" },
+    { from: "2021-01-01", to: "2021-12-31" },
+  ];
+  assert.doesNotThrow(shop([...passed, ...coming(366)], 1));
 });
