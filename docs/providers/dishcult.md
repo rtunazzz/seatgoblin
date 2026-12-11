@@ -1,21 +1,22 @@
 ---
 layout: default
-title: "Dish Cult / ResDiary API research"
-description: "Read-only probe of the anonymous ResDiary availability API behind Czech Dish Cult restaurant pages."
+title: "Dish Cult Monitor: ResDiary Availability Alerts"
+description: "A Dish Cult monitor over ResDiary's anonymous widget API — restaurant slugs, Setup and AvailabilitySearch, timezones, promotion links, and what the provider cannot tell apart."
 permalink: /providers/dishcult-research/
 sitemap: false
 ---
 
-# Dish Cult / ResDiary API research
+# Dish Cult monitor
 
-> **Research only, probed 10 December 2026.** There is no `dishcult` entry in SeatGoblin’s provider registry yet.
-> These were anonymous read-only requests; no booking, login, or payment
-> flow was attempted.
+> **Monitor-only provider.** `dishcult` is in SeatGoblin’s provider registry.
+> The API was probed read-only on 10 December 2026 and the provider was
+> exercised live on 11 December 2026. Watching is anonymous; no booking,
+> login, or payment flow is attempted.
 
 ## Result
 
-**A dependency-free watcher is feasible, but it must call ResDiary’s
-widget API rather than the Dish Cult frontend.**
+**SeatGoblin calls ResDiary’s widget API rather than the Dish Cult
+frontend.**
 
 | Surface | Transport result |
 |---|---|
@@ -38,7 +39,9 @@ https://dishcult.com/restaurant/Stangl
 API paths accept either case. There is no reliable public Czech venue
 directory: the Dish Cult sitemap and geo/search operations did not
 enumerate the known inventory. Shop URLs or microsite names therefore
-need to be supplied explicitly.
+need to be supplied explicitly: paste the `dishcult.com/restaurant/…`
+URL, or set `provider` to `dishcult` next to a bare microsite name (a
+bare string otherwise defaults to TableCheck).
 
 ## Setup and booking rules
 
@@ -80,7 +83,15 @@ Party limits and the advance-window value are integers. Service times
 are `HH:mm:ss` strings. `Setup` also carries restaurant contact details, terms, and
 an optional no-availability message. Cache it per shop rather than
 requesting it on every slot poll; an empty `Services` list means online service is not configured, which
-plain slot responses cannot distinguish from a full restaurant.
+plain slot responses cannot distinguish from a full restaurant, so the
+provider reports such a venue as disabled.
+
+A read-only probe on 11 December 2026 found `Services` and `CurrencyCode`
+unchanged for the requested `date`: Štangl answered the same breakfast and
+dinner services and `CZK` for nine dates from the same day to 5 March 2027,
+including 25 December, when `AvailabilitySearch` returned no slots, and
+La Degustation did the same for four. Two venues over a few dates do not prove
+the fields never vary, which is why the per-shop cache above stands.
 
 ## Exact slots for one date
 
@@ -141,8 +152,10 @@ research did not enter checkout to resolve the exact per-booking rule.
 
 Closed days, past dates, an unknown area, and a party above the online
 maximum all returned HTTP 200 with empty `TimeSlots`. They are not distinct machine-readable states. An
-unknown slug or missing required parameters returned a 500 error
-envelope; an invalid `availabilityType` returned
+unknown slug returned a 500 error envelope; a request without `date`
+returned 500 on the first probe and an empty answer on a re-check, so a
+missing answer is never treated as a closed day by the provider itself.
+An invalid `availabilityType` returned
 a 400 validation response. Unexpected payloads should still fail the
 watcher rather than silently becoming “sold out”.
 
@@ -235,12 +248,47 @@ its responses must not be mixed with the widget API parser.
 No mutation operation was called. Cloudflare behavior on this host also
 makes it unsuitable for SeatGoblin’s dependency-free watcher.
 
-## Implementation implications
+## What the SeatGoblin provider does
 
-A future `dishcult` provider can use `Setup` once per shop and one `AvailabilitySearch` per configured date. It needs no session file or
-runtime dependency. Slot alerts can include the exact Dish Cult
-date/time/party link and any fee/promotion metadata.
+The `dishcult` provider reads `Setup` once per shop per process and
+sends one `AvailabilitySearch` per configured date and party size. It
+needs no session file or runtime dependency.
+
+* A time with standard seats is one slot. A time that is promotion-only
+  is one slot for its first promotion, and its link carries that
+  `promotionId`.
+* The alert carries the venue's own facts: a standard fee, a promotion's
+  base price and fee, and "card may be required" when the venue or the
+  promotion sets that flag. Nothing is totalled or inferred, and no price
+  is written to the slot, because the per-person or per-booking meaning
+  of a promotion price was not established.
+* The service label is the one `Setup.Services` window that contains the
+  slot's time. The names are the venue's own text (`Dinner`,
+  `Snídaně`), so `filter.meal` and `filter.maxPrice` are rejected for
+  this provider.
+* Times are restaurant-local with no offset. A shop without a
+  `timezone` uses `Europe/Prague`; set `timezone` for a venue elsewhere,
+  since Dish Cult also operates in the UK, Ireland, Australia, and New
+  Zealand.
+* An unexpected payload or a non-2xx answer fails the check. An empty
+  `TimeSlots` list stays an empty day, and a slot timed after midnight
+  belongs to the next calendar date, so it is left out of this one.
 
 The remaining product limitations are slug discovery, the lack of a
 remaining-seat count, and the inability to distinguish
-closed/full/out-of-range from the slot response alone.
+closed/full/out-of-range from the slot response alone. Booking is not
+automated: the alert links to Dish Cult for the exact date, time, and
+party.
+
+## Config
+
+```json
+{
+  "provider": "dishcult",
+  "shop": "https://dishcult.com/restaurant/Stangl",
+  "partySize": 2,
+  "targets": [{ "date": "2026-12-12", "after": "18:00" }]
+}
+```
+
+Booking cannot be enabled for this provider.

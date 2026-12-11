@@ -1,7 +1,7 @@
 ---
 layout: default
-title: "Providers: TableCheck, Tabelog, Pocket Concierge, Hot Pepper, Resy"
-description: "Endpoint and behaviour notes for every platform SeatGoblin watches: TableCheck, Tabelog, Pocket Concierge, Hot Pepper, and Resy."
+title: "Providers: TableCheck, Tabelog, Pocket Concierge, Hot Pepper, Resy, Dish Cult, RestaurantWeek"
+description: "Endpoint and behaviour notes for every platform SeatGoblin watches: TableCheck, Tabelog, Pocket Concierge, Hot Pepper, Resy, Dish Cult, and RestaurantWeek."
 permalink: /providers/
 ---
 
@@ -16,6 +16,8 @@ SeatGoblin watches one platform per shop entry. Each page covers the endpoint, t
 | [Pocket Concierge]({{ site.baseurl }}/providers/pocketconcierge/) | restaurant URL or venue id | yes, optional |
 | [Hot Pepper]({{ site.baseurl }}/providers/hotpepper/) | shop id | monitor only |
 | [Resy]({{ site.baseurl }}/providers/resy/) | venue URL or id | yes, optional |
+| [Dish Cult]({{ site.baseurl }}/providers/dishcult-research/) | restaurant URL or microsite name | monitor only |
+| [RestaurantWeek]({{ site.baseurl }}/providers/restaurantweek-research/) | restaurant slug or page URL | monitor only |
 
 Every request each platform exposes — method, auth, response shape — is in [Provider APIs]({{ site.baseurl }}/providers/api/).
 

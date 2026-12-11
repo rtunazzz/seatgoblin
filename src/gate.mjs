@@ -4,21 +4,29 @@
 import { parseClock } from "./time.mjs";
 import { PROVIDERS } from "./providers.mjs";
 
+/**
+ * The alert identity of one party size at one slot, `provider:shop|date|time|party`,
+ * so two platforms sharing a shop id never suppress each other's alerts. A
+ * `shop` without a provider gives the bare `shop|…` form of state written
+ * before keys carried the platform.
+ */
 export function slotKey(shop, date, seconds, mode, party, epoch) {
-  return `${shop}|${date}|${seconds}|${party}${mode ? `|${mode}` : ""}${epoch === undefined ? "" : `|${epoch}`}`;
+  return `${shop.provider ? `${shop.provider}:` : ""}${shop.shop}|${date}|${seconds}|${party}${mode ? `|${mode}` : ""}${epoch === undefined ? "" : `|${epoch}`}`;
 }
 
-// Merge party sizes only for the same instant and checkout eligibility.
+// Merge party sizes only for the same shop's instant, offer, and checkout eligibility.
 export function mergePartySlots(found) {
   const merged = [];
   for (const slot of found) {
     const same = merged.find(
       (m) =>
+        m.shop.provider === slot.shop.provider &&
         m.shop.shop === slot.shop.shop &&
         m.date === slot.date &&
         m.seconds === slot.seconds &&
         m.epoch === slot.epoch &&
         (m.mode || null) === (slot.mode || null) &&
+        (m.offerKey || null) === (slot.offerKey || null) &&
         (m.bookingSupported === false) === (slot.bookingSupported === false),
     );
     if (!same) {

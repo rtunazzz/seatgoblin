@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Restaurant reservation monitor and sniper for TableCheck, Tabelog, Pocket Concierge, Hot Pepper, and Resy: watch for open seats and get Discord alerts.",
+  "description": "Restaurant reservation monitor and sniper for TableCheck, Tabelog, Pocket Concierge, Hot Pepper, Resy, Dish Cult, and RestaurantWeek: watch for open seats and get Discord alerts.",
   "engines": {
     "node": ">=18"
   },
@@ -47,6 +47,14 @@
     "resy",
     "resy-bot",
     "resy-monitor",
+    "dishcult",
+    "dishcult-monitor",
+    "resdiary",
+    "resdiary-availability",
+    "restaurantweek",
+    "restaurantweek-monitor",
+    "prague",
+    "czech",
     "nodejs",
     "japan"
   ],

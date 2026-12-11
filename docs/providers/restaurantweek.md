@@ -1,22 +1,23 @@
 ---
 layout: default
-title: "RestaurantWeek Czech Republic GraphQL API research"
-description: "Read-only probe of RestaurantWeek's anonymous GraphQL API for editions, restaurant catalogs, discounted menus, availability, and slots."
+title: "RestaurantWeek Monitor: Festival Edition Availability"
+description: "A RestaurantWeek monitor over the festival's anonymous GraphQL API — current edition, per-edition catalog rows, slot grids and party sizes, deep links, and the live validation still due when the sale opens."
 permalink: /providers/restaurantweek-research/
 sitemap: false
 ---
 
-# RestaurantWeek Czech Republic API research
+# RestaurantWeek monitor
 
-> **Research only, probed 10 December 2026.** RestaurantWeek is not in
-> SeatGoblin’s provider registry. No account, voucher purchase,
-> reservation, or payment flow was used.
+> **Monitor-only provider.** `restaurantweek` is in SeatGoblin’s provider
+> registry. The API was probed read-only on 10 December 2026 and the
+> provider was exercised live on 11 December 2026. No account, voucher
+> purchase, reservation, or payment flow is used.
 
 ## Result
 
-**A dependency-free seasonal watcher is feasible.** RestaurantWeek has
-an anonymous GraphQL API covering edition state, restaurant catalogs,
-menus, availability labels, and slot grids. No browser, cookies, login,
+**SeatGoblin watches RestaurantWeek through its anonymous GraphQL API.** It
+covers edition state, restaurant catalogs, menus, availability labels,
+and slot grids. No browser, cookies, login,
 special origin, TLS fingerprint, or proxy are needed.
 
 The current caveat is timing: the Spring 2027 catalog is not populated
@@ -58,7 +59,8 @@ Festival                  id=1, code=rw, slug=restaurant-week
 A restaurant gets a different FER for each edition. For example,
 `ferId=669` is Le Petit Beefbar in **edition
 15**, while its underlying restaurant ID is 240. A watcher’s restaurant
-identity must therefore include `(festivalEditionId, ferId)`.
+identity must therefore include `(festivalEditionId, ferId)`: a `ferId`
+pasted from an earlier edition is history, not identity.
 
 Observed Czech region IDs are `1` Praha, `2` Brno, `4` Ostrava, and `5` Plzeň. Resolve them through `regions(visible:
 true)` rather than treating them as portable
@@ -216,6 +218,16 @@ The last published catalog, edition 15, had 103 FERs: Praha 69, Brno 17,
 Ostrava 17, and Plzeň 0. It is useful for schema/behavior research but
 is now ended.
 
+The slug is the only reliable way from a configured restaurant to its row.
+Checked against the 103 archived slugs of edition 15 on 11 December 2026,
+`search(text: <slug>)` missed 16 of them and `restaurants(name: <slug>)`
+missed 13, so neither can resolve a slug. Listing the edition’s catalog with
+`region_id` omitted, `first: 150`, and `after: <endCursor>` returns every
+region page by page, and that is where the row with a matching
+`restaurant.slug` is found. GraphQL variables must be declared with the
+non-null types the schema requires (`String!`, `ID!`, `Date!`); nullable
+declarations are rejected with a nullability-mismatch error.
+
 ## One restaurant and its menus
 
 ```graphql
@@ -338,24 +350,63 @@ https://restaurant-week.cz/restaurant-festival-menu/regions/{regionId}/{restaura
 ```
 
 While the edition is in `VOUCHER` state,
-restaurant/catalog routes redirect to the voucher page. These links
-should be rechecked when the sale opens.
+restaurant/catalog routes redirect to the voucher page. SeatGoblin builds
+the restaurant link for the slot it reports. These links should be
+rechecked when the sale opens.
 
-## Watcher implications and cautions
+## What the SeatGoblin provider does
 
-A seasonal implementation can poll `currentFestivalEdition` for phase changes, query the catalog with a
-party/date filter and `with_availability: true`,
-and call `slots` only for restaurants that need
-exact times. Use at least a 60-second interval during a sale and
-serialize requests.
+The `restaurantweek` provider resolves a restaurant and reads exact
+times. A found catalog row and the edition used to find it are cached
+together for one minute; a missing row is retried on the next check:
 
-Recommended identity is `(festivalEditionId, ferId, date, slot,
-partySize)`. Treat `totalCount: 0` before publication as “not published”, not sold
-out. Do not use the rolling `reservableFrom`
-value as the start of the edition window.
+1. `currentFestivalEdition(code: rw)` names the current edition. No
+   edition id or `ferId` is hardcoded.
+2. That edition’s catalog is listed over every region until the page that
+   holds the configured slug. No row for the slug means the catalog is not
+   published yet: the check reports no slots, not an error and not sold
+   out, and asks again on the next check.
+3. `slots` is asked for the target date. A slot is reported only when the
+   answer lists the watched party size in `sizes`; an empty `sizes` holds
+   nothing for anyone.
 
-The remaining validation checkpoint is **2–3 February 2027**: confirm
-populated FERs, nonempty `sizes` on bookable
-slots, `hours` filtering, live prime-time fees,
-deep links, and availability transitions. Until then, this is a strong
-documented candidate rather than a fully live-verified provider.
+One request answers the whole day for every party size, so narrowing the
+time window saves no requests. Party jobs for the same restaurant and
+date share an in-flight grid request; a completed grid is not retained
+for the next poll. Use a poll interval of at least 60 seconds during a
+sale. The rolling `reservableFrom` value is never used as the start of
+the edition window.
+
+A GraphQL `errors` array fails the check even on HTTP 200, and so does a
+non-2xx answer or a payload missing an expected list. The provider never
+requests `menusCount` or the auth-blocked capacity fields.
+
+`filter.meal` and `filter.maxPrice` are rejected for this provider,
+because a slot’s `price`, `primeTimeFee`, and `discount` have not been
+seen in a live sale. The alert states them as the API returns them: the
+per-guest menu price, a prime-time surcharge, the reservation fee, and
+whether a voucher is required or the slot is running out.
+
+## Config
+
+```json
+{
+  "provider": "restaurantweek",
+  "shop": "le-petit-beefbar-au-grand-cafe",
+  "partySize": 2,
+  "targets": [{ "date": "2027-03-12", "after": "18:00" }]
+}
+```
+
+The shop is the restaurant slug, or its `restaurant-week.cz/<slug>` page
+URL once the sale is open. Shops without a `timezone` use
+`Europe/Prague`. Booking cannot be enabled for this provider.
+
+## Live validation still due
+
+**2–3 February 2027 is the remaining checkpoint**: confirm populated
+FERs, nonempty `sizes` on bookable slots, `hours` filtering, live
+prime-time fees, deep links, and availability transitions. Until then,
+the provider is exercised against the live API only for what the closed
+season exposes (edition, search, empty catalog, empty slot grid); its
+slot conversion is checked against the schema and the archived grid.

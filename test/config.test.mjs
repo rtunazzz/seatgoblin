@@ -88,7 +88,7 @@ test("providers mix in one config", () => {
 
 test("unknown providers are rejected", () => {
   const { file, dir } = writeConfig({ shops: [{ provider: "opentable", shop: "x", targets: [target] }] });
-  assert.throws(() => loadConfig(file), /unknown \(tablecheck, tabelog, pocketconcierge, hotpepper, resy\)/);
+  assert.throws(() => loadConfig(file), /unknown \(tablecheck, tabelog, pocketconcierge, hotpepper, resy, dishcult, restaurantweek\)/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -474,4 +474,57 @@ test("overlapping entries count once, and passed dates not at all", () => {
     { from: "2021-01-01", to: "2021-12-31" },
   ];
   assert.doesNotThrow(shop([...passed, ...coming(366)], 1));
+});
+
+test("Czech platforms default to Europe/Prague for the shop and the poll window", () => {
+  const { file, dir } = writeConfig({
+    shops: [
+      { shop: "https://dishcult.com/restaurant/Stangl", partySize: 2, targets: [target] },
+      { shop: "https://restaurant-week.cz/le-petit-beefbar-au-grand-cafe", partySize: 2, targets: [target] },
+    ],
+  });
+  const cfg = loadConfig(file);
+  assert.deepEqual(cfg.shops.map((s) => [s.provider, s.shop, s.timezone]), [
+    ["dishcult", "stangl", "Europe/Prague"],
+    ["restaurantweek", "le-petit-beefbar-au-grand-cafe", "Europe/Prague"],
+  ]);
+  assert.equal(cfg.timezone, "Europe/Prague");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("an explicit timezone still wins over the platform default", () => {
+  const { file, dir } = writeConfig({
+    timezone: "Europe/London",
+    shops: [
+      { provider: "dishcult", shop: "demo", targets: [target] },
+      { provider: "restaurantweek", shop: "demo-restaurant", timezone: "Europe/Prague", targets: [target] },
+    ],
+  });
+  const cfg = loadConfig(file);
+  assert.equal(cfg.timezone, "Europe/London");
+  assert.deepEqual(cfg.shops.map((s) => s.timezone), ["Europe/London", "Europe/Prague"]);
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  // Mixed platforms without a global timezone keep the default for the poll window.
+  const mixed = writeConfig({ shops: [{ shop: "one", targets: [target] }, { provider: "restaurantweek", shop: "demo", targets: [target] }] });
+  const mixedCfg = loadConfig(mixed.file);
+  assert.equal(mixedCfg.timezone, "Asia/Tokyo");
+  assert.deepEqual(mixedCfg.shops.map((s) => s.timezone), ["Asia/Tokyo", "Europe/Prague"]);
+  fs.rmSync(mixed.dir, { recursive: true, force: true });
+});
+
+test("Czech platforms cannot enable checkout and reject what their filters cannot evaluate", () => {
+  const { file, dir } = writeConfig({
+    shops: [{ provider: "dishcult", shop: "demo", booking: { enabled: true }, targets: [target] }],
+  });
+  assert.throws(() => loadConfig(file), /not available for dishcult/);
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  for (const provider of ["dishcult", "restaurantweek"]) {
+    for (const filter of [{ meal: "dinner" }, { maxPrice: 1000 }]) {
+      const czech = writeConfig({ shops: [{ provider, shop: "demo-restaurant", filter, targets: [target] }] });
+      assert.throws(() => loadConfig(czech.file), /does not expose a (meal service|price)/);
+      fs.rmSync(czech.dir, { recursive: true, force: true });
+    }
+  }
 });

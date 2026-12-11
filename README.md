@@ -5,7 +5,7 @@
 <h1 align="center">SeatGoblin</h1>
 
 <p align="center">
-  SeatGoblin is a <strong>restaurant availability monitor and sniper</strong> for TableCheck, Tabelog, Pocket Concierge, Hot Pepper, and Resy: watch for open seats, cancellations, and availability, and get a Discord alert the moment a reservation appears.
+  SeatGoblin is a <strong>restaurant availability monitor and sniper</strong> for TableCheck, Tabelog, Pocket Concierge, Hot Pepper, Resy, Dish Cult, and RestaurantWeek: watch for open seats, cancellations, and availability, and get a Discord alert the moment a reservation appears.
   <br>
   Any mix of platforms in one process, date and time windows, party-size ranges, filters, burst polling, dedupe, and optional HTTP checkout on TableCheck, Pocket Concierge, and Resy.
 </p>
@@ -23,9 +23,9 @@
 
 ## What it does
 
-SeatGoblin watches five booking platforms and posts a Discord alert the moment a seat opens. A monitor tells you when something opens, a bot acts on it, a sniper acts within seconds of a release — the same process does all three, on any mix of platforms, and works as a plain watcher if you leave checkout off.
+SeatGoblin watches seven booking platforms and posts a Discord alert the moment a seat opens. A monitor tells you when something opens, a bot acts on it, a sniper acts within seconds of a release — the same process does all three, on any mix of platforms, and works as a plain watcher if you leave checkout off.
 
-- **Watches many shops and platforms from one process.** TableCheck, Tabelog, Pocket Concierge, Hot Pepper, or Resy per entry, each with its own party size, timezone, and date targets.
+- **Watches many shops and platforms from one process.** TableCheck, Tabelog, Pocket Concierge, Hot Pepper, Resy, Dish Cult, or RestaurantWeek per entry, each with its own party size, timezone, and date targets.
 - **Filters what reaches you.** Exact dates, inclusive ranges, or a rolling window with weekday filters, narrowed by `after` / `before`; several party sizes at once, meal service, price ceiling, waitlist off, and a minimum-notice cutoff.
 - **Burst-polls the release window.** Every 120 s by default, every 60 s from 08:55 to 09:15, with jitter, exponential backoff (max 15 min), and `Retry-After` support on 429s.
 - **Notifies once per slot.** Discord embeds with a booking link; `state.json` stops restarts from re-pinging.
@@ -49,7 +49,7 @@ export DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/...'
 node src/watch.mjs --config config.json
 ```
 
-`provider` picks the platform — `tablecheck` (default), `tabelog`, `pocketconcierge`, `hotpepper`, or `resy`. Each page under `docs/providers/` lists that provider's fields; the rest of the config is the same.
+`provider` picks the platform — `tablecheck` (default), `tabelog`, `pocketconcierge`, `hotpepper`, `resy`, `dishcult`, or `restaurantweek`. Each page under `docs/providers/` lists that provider's fields; the rest of the config is the same.
 
 Run one check without notifying or booking:
 
@@ -118,13 +118,13 @@ For a run you care about, use systemd instead: `deploy/seatgoblin.service` resta
 
 | Field | Meaning |
 |---|---|
-| `shops[].provider` | Optional: inferred from a shop URL, else `tablecheck`. One of `tablecheck`, `tabelog`, `pocketconcierge`, `hotpepper`, `resy` |
-| `shops[].shop` | The shop: a TableCheck slug or shop URL, Tabelog restaurant URL, Pocket Concierge URL/id, Hot Pepper shop id, or Resy venue URL/id |
+| `shops[].provider` | Optional: inferred from a shop URL, else `tablecheck`. One of `tablecheck`, `tabelog`, `pocketconcierge`, `hotpepper`, `resy`, `dishcult`, `restaurantweek` |
+| `shops[].shop` | The shop: a TableCheck slug or shop URL, Tabelog restaurant URL, Pocket Concierge URL/id, Hot Pepper shop id, Resy venue URL/id, Dish Cult restaurant URL or microsite name, or RestaurantWeek restaurant slug |
 | `shops[].course` | Pocket Concierge course id (optional filter); Hot Pepper course id (required) |
 | `shops[].times` | Hot Pepper arrival times, e.g. `["18:00", "18:30"]`. Optional: read from the shop page when omitted, narrowed by the target window |
 | `shops[].name` | Display name in Discord; defaults to the slug |
 | `shops[].locale` | `en`, `ja`, etc. |
-| `shops[].timezone` | Shop timezone, used for date rollover and slot labels |
+| `shops[].timezone` | Shop timezone, used for date rollover and slot labels. Dish Cult and RestaurantWeek shops default to `Europe/Prague` |
 | `shops[].partySize` | Adults to query, 1–20. One size, an array (`[1, 2]`), or a range (`{ "min": 1, "max": 3 }`) — each is watched separately |
 | `shops[].targets[].date` | One day, `YYYY-MM-DD` |
 | `shops[].targets[].from` / `to` | An inclusive range of days, in place of `date`; at most 366 |
@@ -154,9 +154,9 @@ For a run you care about, use systemd instead: `deploy/seatgoblin.service` resta
 }
 ```
 
-`maxPrice` on Tabelog, Hot Pepper, or Resy fails at startup because their availability carries no price — check those on the provider's page.
+`meal` and `maxPrice` on Tabelog, Hot Pepper, Resy, Dish Cult, or RestaurantWeek fail at startup — check what each provider can filter on its page.
 
-Defaults are `timezone` `Asia/Tokyo`, a 08:00–22:00 window every 120 s ±10%, and a 08:55–09:15 burst every 60 s. Poll windows follow the global `timezone`, not per-shop ones. Outside the window the watcher sleeps until the next `poll.from`; `stopAt` caps every sleep. A single top-level `shop` / `targets` config is still accepted and normalized to one shop.
+Defaults are `timezone` `Asia/Tokyo`, a 08:00–22:00 window every 120 s ±10%, and a 08:55–09:15 burst every 60 s. Poll windows follow the global `timezone`, not per-shop ones. A Dish Cult shop outside Czechia needs its own `timezone`, because Dish Cult also operates in the UK, Ireland, Australia, and New Zealand. A config made only of Dish Cult and RestaurantWeek shops polls on `Europe/Prague` unless `timezone` is set. Outside the window the watcher sleeps until the next `poll.from`; `stopAt` caps every sleep. A single top-level `shop` / `targets` config is still accepted and normalized to one shop.
 
 ### Date targets
 
@@ -215,7 +215,7 @@ The webhook URL comes from the environment variable named by `notify.discordWebh
 
 ## Mixing platforms
 
-Each entry in `shops[]` picks its own platform, so one process can watch all five at once. Paste the URL you are looking at and the provider is inferred; set `provider` when the value is a bare id.
+Each entry in `shops[]` picks its own platform, so one process can watch all of them at once. Paste the URL you are looking at and the provider is inferred; set `provider` when the value is a bare id.
 
 ```json
 {
@@ -236,6 +236,8 @@ Endpoints, response shapes, and rate limits live under `docs/providers/`; this s
 - **[Pocket Concierge](docs/providers/pocketconcierge.md)** — restaurant URL or numeric venue id, optional `course` filter. Instant and waitlist sessions are separate alerts.
 - **[Hot Pepper](docs/providers/hotpepper.md)** — shop id and `course` id; arrival times are read from the shop page unless you pin `times`. The shop's day calendar is read first, so a closed or phone-only date costs no seat requests; every other date costs one request per arrival time.
 - **[Resy](docs/providers/resy.md)** — venue URL or numeric id. In Tokyo, Resy is TableCheck inventory with no first-party slots; use the `tablecheck` provider there.
+- **[Dish Cult](docs/providers/dishcult.md)** — restaurant URL or ResDiary microsite name; there is no venue directory to search. One request per date, anonymous. Monitor-only: the alert links to Dish Cult for that time and party and repeats the venue's fee and card warning.
+- **[RestaurantWeek](docs/providers/restaurantweek.md)** — restaurant slug. Anonymous and seasonal: it watches the edition on sale and reports a slot only for a party size the festival lists. Monitor-only; vouchers are bought on the festival's site.
 
 ## Signing in
 
@@ -280,7 +282,7 @@ It can snipe released or cancelled slots by polling fast around the release wind
 It monitors the common legacy storefront and positively identified v2 hub shops. Auto-checkout remains legacy-only. Other availability or checkout APIs need an adapter; see [Limitations](#limitations).
 
 **Do I need an account?**
-No for watching. Auto-checkout needs a provider session for Pocket Concierge or Resy (see [Signing in](#signing-in)); TableCheck checkout takes customer details and a card directly. Tabelog and Hot Pepper are monitor-only, so you finish those on the provider's site.
+No for watching. Auto-checkout needs a provider session for Pocket Concierge or Resy (see [Signing in](#signing-in)); TableCheck checkout takes customer details and a card directly. Tabelog, Hot Pepper, Dish Cult, and RestaurantWeek are monitor-only, so you finish those on the provider's site.
 
 ## Limitations
 
@@ -288,6 +290,8 @@ No for watching. Auto-checkout needs a provider session for Pocket Concierge or 
 - Resy's Tokyo catalogue is TableCheck inventory and returns no first-party slots; use the `tablecheck` provider there.
 - Tabelog monitoring merges the English and Japanese date lists, because the English one can mark a date unbookable while the Japanese one still lists seats (2 of 81 dates on one shop; four others matched exactly). Times come from the English vacancy call, which is what anonymous clients are served. With a saved session the watcher also asks the Japanese vacancy call when the English one returns nothing. That path is throttled by IP rather than by login: from a datacenter address it answered 403 every time, while random Japanese residential addresses passed about half the time, with or without the saved cookies. When it did answer, it returned the same times as the English path on the dates compared. Dates beyond the ~82-day window read as unavailable.
 - Tabelog and Hot Pepper booking are not automated yet; the alert links to the page and you sign in yourself.
+- Dish Cult cannot tell a closed day from a full one: both return no slots. Its `filter.meal` and `filter.maxPrice` are rejected, and its slugs have to come from a Dish Cult URL.
+- RestaurantWeek slot availability has only been checked against the closed season: a live sale opens on 3 February 2027, and party sizes, surcharges, and links are confirmed then.
 - Hot Pepper inventory is per course and arrival time, so a shop with no published course, or a time you did not list, cannot be watched.
 - TableCheck v2 hub monitoring preserves normal and alternate off-grid positives, but the API does not establish exhaustive off-grid coverage. Every hub result is therefore marked partial; an empty hub result is not proof that no seat exists. Meal and course/menu selection, `booking_page_mode: both`, and v2 checkout are unsupported and produce a once-per-shop diagnostic. If legacy is disabled but metadata cannot be fetched or validated, the check fails and retries rather than reporting the shop as disabled or empty.
 - Auto-checkout automates the common storefront and required checkbox questions. Shops with a different checkout flow, a non-GMO gateway, or required free-text/radio questions fail with a clear error instead of guessing.

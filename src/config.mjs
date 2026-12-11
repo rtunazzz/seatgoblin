@@ -197,7 +197,7 @@ function normalizeShop(raw, global, index) {
     fail(`${where}: ${err.message}`);
   }
 
-  const timezone = raw.timezone || global.timezone;
+  const timezone = raw.timezone || global.timezone || api.timezone || DEFAULTS.timezone;
   validateTimezone(timezone, where);
 
   const partySizes = partyList(raw.partySize ?? global.partySize, where);
@@ -239,7 +239,7 @@ export function loadConfig(file) {
 
   const global = {
     locale: raw.locale || DEFAULTS.locale,
-    timezone: raw.timezone || DEFAULTS.timezone,
+    timezone: raw.timezone,
     partySize: raw.partySize ?? DEFAULTS.partySize,
     booking: { ...DEFAULTS.booking, ...(raw.booking || {}) },
     filter: raw.filter || {},
@@ -253,7 +253,7 @@ export function loadConfig(file) {
     dir: path.dirname(full),
   };
 
-  validateTimezone(global.timezone, "timezone");
+  if (global.timezone) validateTimezone(global.timezone, "timezone");
   partyList(global.partySize, "partySize");
 
   const rawShops = Array.isArray(raw.shops) ? raw.shops : raw.shop ? [raw] : null;
@@ -289,9 +289,13 @@ export function loadConfig(file) {
   }
   if (global.stopAt && Number.isNaN(Date.parse(global.stopAt))) fail("stopAt must be an ISO timestamp with an offset");
 
+  // A config of one default-timezone platform polls on that platform's clock too.
+  const platformZones = [...new Set(shops.map((s) => PROVIDERS[s.provider].timezone))];
+  const timezone = global.timezone || (platformZones.length === 1 && platformZones[0]) || DEFAULTS.timezone;
+
   return {
     dir: global.dir,
-    timezone: global.timezone,
+    timezone,
     poll: { ...global.poll, floor },
     notify: global.notify,
     stopAt: global.stopAt,

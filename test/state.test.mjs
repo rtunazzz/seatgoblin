@@ -100,6 +100,7 @@ test("all current and legacy slot-key grammars remain accepted", () => {
     "shop|2024-02-29|39600|2|waitlist",
     "shop|2024-02-29|39600|2|1709164800",
     "shop|2024-02-29|39600|2|instant|1709164800",
+    "dishcult:stangl|2024-02-29|39600|2|instant",
   ];
   const { file, dir } = stateFile(keys);
   const state = openState(file);
@@ -158,6 +159,31 @@ test("attempted and announced persist independently and match seating across par
   state = openState(file);
   assert.equal(state.has(retry), true);
   assert.equal(state.wasAttempted(identity), true);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a provider-qualified key matches its own provider only, and a bare key matches every provider sharing the shop id", () => {
+  const tablecheck = { provider: "tablecheck", shop: "shared", date: "2026-12-20", seconds: 39600, mode: null };
+  const dishcult = { ...tablecheck, provider: "dishcult" };
+  const own = "tablecheck:shared|2026-12-20|39600|2";
+  const { file, dir } = stateFile([own]);
+  let state = openState(file);
+  assert.equal(state.has(own), true);
+  assert.equal(state.bookingBlocked(tablecheck), true);
+  assert.equal(state.bookingBlocked(dishcult), false, "another provider's slot is not this seating");
+
+  state.attempt("dishcult:shared|2026-12-20|39600|2");
+  state.save();
+  state = openState(file);
+  assert.equal(state.wasAttempted(dishcult), true);
+  assert.equal(state.wasAttempted(tablecheck), false, "an announced slot is not an attempt");
+
+  state.add("shared|2026-12-20|39600|4");
+  state.save();
+  state = openState(file);
+  assert.equal(state.bookingBlocked(dishcult), true, "a bare key blocks the same shop id on any provider");
+  assert.equal(state.bookingBlocked(tablecheck), true);
+  assert.equal(state.wasAttempted(tablecheck), false, "a bare announced key still does not prove a checkout ran");
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

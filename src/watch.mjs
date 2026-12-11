@@ -129,12 +129,14 @@ async function check() {
       if (!wanted(shop, target.date, seconds)) continue;
       if (slot.epoch * 1000 <= now) continue;
       if (!passesFilters(shop, { ...slot, epoch: slot.epoch }, now)) continue;
-      const key = slotKey(shop.shop, target.date, seconds, slot.mode, size, result.value.source === "v2" ? slot.epoch : undefined);
-      const identity = slotIdentity(shop, target.date, seconds, slot.mode, result.value.source === "v2" ? slot.epoch : undefined);
+      const epoch = result.value.source === "v2" ? slot.epoch : undefined;
+      const key = slotKey(shop, target.date, seconds, slot.mode, size, epoch);
+      const identity = slotIdentity(shop, target.date, seconds, slot.mode, epoch);
       const unknown = state.hasUnknown(shop, target.date);
       const bookingBlocked = unknown || state.bookingBlocked(identity);
       const attempted = state.wasAttempted(identity);
-      if (state.has(key)) continue;
+      // State written before keys carried the provider announced this slot under its bare key.
+      if (state.has(key) || state.has(slotKey({ shop: shop.shop }, target.date, seconds, slot.mode, size, epoch))) continue;
       if (found.some((f) => f.keys.includes(key))) continue;
       found.push({ key, keys: [key], shop, date: target.date, party: size, parties: [size], attempted, bookingBlocked, unknown, ...slot, seconds });
     }

@@ -68,12 +68,12 @@ const SHOP = "fake-shop";
 const LINK = `https://www.tablecheck.com/en/shops/${SHOP}/reserve`;
 const date = localParts(Date.now() + 86_400_000, "Asia/Tokyo").date;
 const day = humanDate(date, "Asia/Tokyo");
-const key = (party, time) => slotKey(SHOP, date, parseClock(time), null, party);
+const key = (party, time) => slotKey({ provider: "tablecheck", shop: SHOP }, date, parseClock(time), null, party);
 
 // `on` is the date, or dates, the shop has seats: tomorrow in Tokyo unless said.
 // `times` may be a function, asked again for each request. `zones` maps a shop
 // slug to the timezone its timetable is answered in.
-async function startHub(times = ["19:00"], { on = date, zones = {} } = {}) {
+async function startHub(times = ["19:00"], { on = date, zones = {}, cult = [] } = {}) {
   // Every timetable request, as the shop and date it asked about.
   const queries = [];
   const posts = [];
@@ -122,6 +122,18 @@ async function startHub(times = ["19:00"], { on = date, zones = {} } = {}) {
       // A held reply is what keeps several checks in flight at once.
       if (hub.delayMs) setTimeout(reply, hub.delayMs);
       else reply();
+      return;
+    }
+    // Dish Cult: the Setup read once per process, then one AvailabilitySearch per date.
+    if (req.url.includes("/api/Restaurant/")) {
+      const url = new URL(req.url, "http://x");
+      const [, , , slug, operation] = url.pathname.split("/");
+      const date = url.searchParams.get("date");
+      queries.push({ shop: slug, date, party: Number(url.searchParams.get("covers")) });
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(operation === "Setup"
+        ? { CurrencyCode: "CZK", Services: [{ Name: "Dinner", TimeFrom: "18:00:00", LastBookingTime: "23:00:00", TimeSlotInterval: 15 }] }
+        : { TimeSlots: cult.map((time) => ({ TimeSlot: `${date}T${time}:00`, HasStandardAvailability: true, AvailablePromotions: [], StandardAvailabilityFeeAmount: 0 })) }));
       return;
     }
     res.writeHead(404).end();
@@ -431,7 +443,7 @@ test("a Tokyo global date cannot prune New York's current-day attempt", async (t
   const hub = await startHub(() => ["19:00"], { zones: { [ny]: "America/New_York" } });
   t.after(() => hub.close());
   const { dir, checkouts, state } = setup(t, { booking });
-  const attemptedKey = slotKey(ny, "2026-12-11", parseClock("19:00"), null, 2);
+  const attemptedKey = slotKey({ provider: "tablecheck", shop: ny }, "2026-12-11", parseClock("19:00"), null, 2);
   fs.writeFileSync(
     path.join(dir, "config.json"),
     JSON.stringify({
@@ -457,7 +469,7 @@ test("a Tokyo global date cannot prune New York's current-day attempt", async (t
       "New York's slot is neither re-announced nor re-attempted",
     );
     assert.equal(checkouts(), 1);
-    assert.deepEqual(state().attempted, [slotKey(SHOP, "2026-12-12", parseClock("19:00"), null, 2), attemptedKey]);
+    assert.deepEqual(state().attempted, [slotKey({ provider: "tablecheck", shop: SHOP }, "2026-12-12", parseClock("19:00"), null, 2), attemptedKey]);
   }
 });
 
@@ -476,6 +488,93 @@ test("a legacy seen key blocks checkout but keeps the ordinary alert", async (t)
   assert.equal(hub.posts[0].embeds[0].color, COLORS.slot);
   assert.equal(hub.posts[0].embeds[0].description, "A table just opened.");
   assert.equal(hub.posts[0].embeds[0].url, LINK);
+});
+
+// A key as written before providers qualified them: the bare shop id.
+const bareKey = (party, time) => slotKey({ shop: SHOP }, date, parseClock(time), null, party);
+const CULT = { provider: "dishcult", shop: SHOP, name: "Fake Cult", targets: [{ date }] };
+const seatTitle = (name, party) => `${name}: ${day} 19:00 — party of ${party}`;
+
+test("the same shop id, date, time, and party on two providers alert and persist separately", async (t) => {
+  const hub = await startHub(["19:00"], { cult: ["19:00"] });
+  t.after(() => hub.close());
+  const { dir, seen, attempted } = setup(t, { shops: [{ shop: SHOP, name: "Fake Shop", targets: [{ date }] }, CULT] });
+
+  const run = await startWatcher(dir, hub).exited;
+  assert.equal(run.code, 0, run.output);
+  assert.deepEqual(hub.alerts(), [seatTitle("Fake Shop", 2), seatTitle("Fake Cult", 2)]);
+  assert.deepEqual(seen(), [`dishcult:${bareKey(2, "19:00")}|instant`, key(2, "19:00")]);
+  assert.deepEqual(attempted(), []);
+
+  hub.posts.length = 0;
+  await startWatcher(dir, hub).exited;
+  assert.deepEqual(hub.alerts(), [noMatch]);
+});
+
+test("a bare key from before providers qualified them still suppresses its party without re-alerting", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen, checkouts } = setup(t, { partySize: [2, 4], booking });
+  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ seen: [bareKey(2, "19:00")], attempted: [] }));
+
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+  // Party 2 is already announced. Party 4 is a new alert of the same seating,
+  // which the bare key keeps from a checkout as before the upgrade.
+  assert.deepEqual(hub.alerts(), [seatTitle("Fake Shop", 4)]);
+  assert.equal(checkouts(), 0);
+  assert.deepEqual(seen(), [bareKey(2, "19:00"), key(4, "19:00")]);
+});
+
+test("a provider-qualified key blocks checkout and a second alert like a bare key", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen, attempted, checkouts } = setup(t, { booking });
+  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ seen: [], attempted: [key(2, "19:00")], unknown: [] }));
+
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(checkouts(), 0);
+  assert.deepEqual(hub.titles(), [seatTitle("Fake Shop", 2)]);
+  assertUnknownAlert(hub.posts[0]);
+  assert.deepEqual(attempted(), [key(2, "19:00")]);
+
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.deepEqual(hub.alerts(), [noMatch]);
+  assert.equal(checkouts(), 0);
+  assert.deepEqual(seen(), [key(2, "19:00")]);
+});
+
+test("a pending checkout alert recorded with bare keys is delivered again and never re-attempted", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen, attempted, pending, checkouts } = setup(t, { booking });
+  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({
+    seen: [],
+    attempted: [bareKey(2, "19:00")],
+    unknown: [],
+    pending: [{
+      keys: [bareKey(2, "19:00")],
+      provider: "tablecheck",
+      shop: SHOP,
+      name: "Fake Shop",
+      date,
+      seconds: parseClock("19:00"),
+      mode: null,
+      epoch: epochAt(date, "19:00", "Asia/Tokyo") / 1000,
+      parties: [2],
+      timezone: "Asia/Tokyo",
+      url: LINK,
+      unknown: false,
+    }],
+  }));
+
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(checkouts(), 0);
+  assert.deepEqual(hub.titles(), [seatTitle("Fake Shop", 2)]);
+  assertUnknownAlert(hub.posts[0]);
+  assert.deepEqual(pending(), []);
+  assert.deepEqual(attempted(), [bareKey(2, "19:00")]);
+  assert.deepEqual(seen(), [bareKey(2, "19:00"), key(2, "19:00")]);
 });
 
 test("a paid booking is on record before the watcher exits, so a restart does not pay again", async (t) => {
@@ -681,7 +780,7 @@ test("an unknown paid attempt leaves another date eligible", async (t) => {
 
   await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(checkouts(), 1);
-  assert.ok(seen().includes(slotKey(SHOP, otherDate, parseClock("19:00"), null, 2)));
+  assert.ok(seen().includes(slotKey({ provider: "tablecheck", shop: SHOP }, otherDate, parseClock("19:00"), null, 2)));
   assert.equal(unknown().length, 1, "success on another date cannot resolve this attempt");
 });
 
@@ -697,7 +796,7 @@ test("an unknown paid attempt leaves another shop eligible", async (t) => {
 
   await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(checkouts(), 1);
-  assert.ok(seen().includes(slotKey("other-shop", date, parseClock("19:00"), null, 2)));
+  assert.ok(seen().includes(slotKey({ provider: "tablecheck", shop: "other-shop" }, date, parseClock("19:00"), null, 2)));
   assert.equal(unknown().length, 1, "success at another shop cannot resolve this attempt");
 });
 
@@ -823,7 +922,7 @@ test("a disappeared shop's pending alert is delivered before another shop's paid
   assert.deepEqual(state().pending, []);
   assert.equal(state().unknown.length, 1, "B's success does not resolve A's unknown payment");
   assert.ok(state().seen.includes(key(2, "19:00")));
-  assert.ok(state().seen.includes(slotKey(other, date, parseClock("20:00"), null, 2)));
+  assert.ok(state().seen.includes(slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 2)));
 
   hub.posts.length = 0;
   const quiet = await startWatcher(dir, hub, { checkout: "0" }).exited;
@@ -870,11 +969,11 @@ test("a changed-party pending retry merges its seating and still checks out fres
   assert.deepEqual(state().pending, []);
   assert.deepEqual(state().seen, [
     key(1, "19:00"), key(2, "19:00"),
-    slotKey(other, date, parseClock("20:00"), null, 1), slotKey(other, date, parseClock("20:00"), null, 2),
+    slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 1), slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 2),
   ]);
   assert.deepEqual(state().attempted, [
     key(1, "19:00"),
-    slotKey(other, date, parseClock("20:00"), null, 1), slotKey(other, date, parseClock("20:00"), null, 2),
+    slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 1), slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 2),
   ]);
   assert.deepEqual(state().unknown.map((record) => record.shop), [SHOP], "B's success does not resolve A's unknown payment");
 
@@ -1307,7 +1406,7 @@ test("a rolling window moves on at the shop's midnight and never asks for a pass
   assert.equal(first.code, 0, first.output);
   assert.deepEqual(hub.asked(SHOP), ["2026-12-12"]);
   assert.deepEqual(hub.titles(), [`Fake Shop: ${humanDate("2026-12-12", "Asia/Tokyo")} 19:00 — party of 2`]);
-  assert.deepEqual(seen(), [slotKey(SHOP, "2026-12-12", parseClock("19:00"), null, 2)]);
+  assert.deepEqual(seen(), [slotKey({ provider: "tablecheck", shop: SHOP }, "2026-12-12", parseClock("19:00"), null, 2)]);
 
   hub.posts.length = 0;
   const second = await startWatcher(dir, hub, { now: "2026-12-13T09:00:00Z" }).exited;
@@ -1315,7 +1414,7 @@ test("a rolling window moves on at the shop's midnight and never asks for a pass
   assert.deepEqual(hub.asked(SHOP), ["2026-12-12", "2026-12-13"]);
   assert.deepEqual(hub.titles(), [`Fake Shop: ${humanDate("2026-12-13", "Asia/Tokyo")} 19:00 — party of 2`]);
   // The alert for the 13th is new, and the passed 12th no longer needs a record.
-  assert.deepEqual(seen(), [slotKey(SHOP, "2026-12-13", parseClock("19:00"), null, 2)]);
+  assert.deepEqual(seen(), [slotKey({ provider: "tablecheck", shop: SHOP }, "2026-12-13", parseClock("19:00"), null, 2)]);
 });
 
 test("a shop whose last date has passed ends the watch", async (t) => {
@@ -1408,7 +1507,7 @@ test("a check that has grown past the shop's limit is refused before any request
 });
 
 const evening = (day) => String(epochAt(day, "19:00", "Asia/Tokyo") / 1000);
-const seat = (day) => slotKey(SHOP, day, parseClock("19:00"), null, 2);
+const seat = (day) => slotKey({ provider: "tablecheck", shop: SHOP }, day, parseClock("19:00"), null, 2);
 const eveningTitle = (day) => `Fake Shop: ${humanDate(day, "Asia/Tokyo")} 19:00 — party of 2`;
 
 test("checkout follows a rolling window as its dates come due, and attempts a date once", async (t) => {
