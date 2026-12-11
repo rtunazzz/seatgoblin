@@ -1,7 +1,7 @@
 ---
 layout: default
 title: "Provider APIs: endpoints each platform exposes"
-description: "The HTTP endpoints SeatGoblin calls per platform — TableCheck timetable, Tabelog calendar, Pocket Concierge GraphQL, Hot Pepper stock, and Resy find — with method, auth, and what each returns."
+description: "The HTTP endpoints SeatGoblin calls per platform — TableCheck timetable and catalogue, Tabelog calendar, Pocket Concierge GraphQL, Hot Pepper stock, and Resy find — with method, auth, and what each returns."
 permalink: /providers/api/
 ---
 
@@ -20,6 +20,15 @@ GET /<locale>/shops/<slug>/available/timetable
 ```
 
 `data.slots[date][epoch] = { available, seconds, meal }`. `available: true` is bookable; `rr_available` is a request, not a seat. `num_people_adult` is required — without it the endpoint answers `{"status":"disabled"}`. Some storefronts return a rolling 7-day window, so dates are requested one at a time.
+
+**Catalogue — anonymous, read by `tools/ops.mjs`.**
+
+```
+GET https://production.tablecheck.com/v2/shop_search?shop_universe_id=…&per_page=…&search_after=…
+GET https://production.tablecheck.com/v2/shops/<slug>?locale=<locale>
+```
+
+Search covers one public catalogue and pages through an opaque `search_after` cursor; a venue outside the catalogue is absent from search but resolves in the detail. The old cuisine and autocomplete endpoints are gone.
 
 Only that `disabled` answer triggers verified v2 detection:
 

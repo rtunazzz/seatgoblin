@@ -1,16 +1,16 @@
 import { PROVIDERS, detectProvider } from "./providers.mjs";
 import * as resy from "./resy.mjs";
 import * as pocketconcierge from "./pocketconcierge.mjs";
+import * as tablecheck from "./tablecheck.mjs";
 import {
   OperationError,
+  availabilityTarget,
   invalid,
   missing,
   notFound,
   providerFailure,
   unsupported,
   unsupportedOption,
-  validClock,
-  validDate,
 } from "./operations-contract.mjs";
 
 const READ_OPERATIONS = ["venues.search", "venues.get", "availability.search"];
@@ -30,18 +30,6 @@ function venueIdentity(args) {
     if (err instanceof OperationError) throw err;
     throw invalid("invalid Resy venue selector");
   }
-}
-
-function availabilityTarget(args) {
-  if (!validDate(args.date)) throw invalid("--date must be a real date in YYYY-MM-DD form");
-  if (!/^\d+$/.test(args.party)) throw invalid("--party must be an integer from 1 to 20");
-  const party = Number(args.party);
-  if (party < 1 || party > 20) throw invalid("--party must be an integer from 1 to 20");
-  for (const key of ["after", "before"]) {
-    if (args[key] !== undefined && !validClock(args[key])) throw invalid(`--${key} must be HH:MM`);
-  }
-  if (args.after && args.before && args.after >= args.before) throw invalid("--after must be earlier than --before");
-  return { date: args.date, after: args.after, before: args.before };
 }
 
 const adapters = {
@@ -77,6 +65,8 @@ const adapters = {
     },
   },
   pocketconcierge: pocketconcierge.operations,
+  // TableCheck's shop URL parser belongs to the provider registry.
+  tablecheck: tablecheck.operations({ parseShop: PROVIDERS.tablecheck.parseShop }),
 };
 
 export function hasOperation(operation) {

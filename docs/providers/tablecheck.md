@@ -55,6 +55,19 @@ All v2 results have `coverage: "partial"`: the portal does not establish exhaust
 
 The hub's meal and course/menu semantics are not established. Unsupported filters, timezone mismatches, and requested v2 checkout produce one diagnostic per shop rather than one failure per target. The configured timezone must match the shop metadata so target dates and alert times stay aligned.
 
+## Catalogue
+
+`tools/ops.mjs` also reads two anonymous catalogue endpoints, for `venues search` and `venues get`:
+
+```
+GET https://production.tablecheck.com/v2/shop_search
+    ?shop_universe_id=<public catalogue>&service_mode=dining&venue_type=tc
+    &per_page=100&include_ids=true[&cuisines[]=sushi][&geo_latitude=&geo_longitude=&geo_distance=][&search_after=]
+GET https://production.tablecheck.com/v2/shops/<slug>?locale=<locale>
+```
+
+The search answers `{shops, meta: {record_count, search_after, last_page}}` and covers one public catalogue only: a contracted venue can be absent from search and still resolve by slug, which is why a search miss is not a missing venue. TableCheck ignores its area parameters, and its cuisine endpoint is gone, so the CLI offers only a cuisine key, a caller-supplied latitude, longitude and radius, and the `search_after` cursor. The CLI returns that cursor wrapped with the filters it was issued for and sends the provider's own cursor back, so a cursor is refused when it is used with other filters. Whether TableCheck's cursor depends on the filters was not tested. The detail answers the same envelope with the address, phone, website, stations and service categories. The options and output are described in [the operations CLI]({{ site.baseurl }}/cli/#tablecheck).
+
 ## Why seats disappear
 
 A legacy TableCheck hold is real: `POST /reserve/create` reserves the table for about five minutes while the guest pays, and the slot vanishes from the timetable for everyone else until the hold expires or the payment completes. That is why a seat can appear in one poll and be gone in the next, and why the alert links straight to the reservation page rather than to the restaurant.

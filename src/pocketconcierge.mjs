@@ -2,14 +2,7 @@
 // userLogin + availabilitySearch/secretAvailabilitySearch + reservationCreate
 // for the signed-in flow. No browser.
 import { absorbCookies, clearSession, cookieHeader, loadSession as readSession, saveSession } from "./auth.mjs";
-import {
-  invalid,
-  notFound,
-  providerFailure,
-  providerSchema,
-  validClock,
-  validDate,
-} from "./operations-contract.mjs";
+import { availabilityTarget, invalid, notFound, providerFailure, providerSchema } from "./operations-contract.mjs";
 import { fmtClock, localParts, parseClock } from "./time.mjs";
 
 const ENDPOINT = "https://www.pocket-concierge.jp/graphql";
@@ -567,15 +560,7 @@ async function catalogueAvailability(args) {
     throw invalid("--id must be a numeric Pocket Concierge venue id");
   }
   const id = venueKey(args);
-  if (!validDate(args.date)) throw invalid("--date must be a real date in YYYY-MM-DD form");
-  if (!/^\d+$/.test(args.party ?? "") || Number(args.party) < 1 || Number(args.party) > 20) {
-    throw invalid("--party must be an integer from 1 to 20");
-  }
-  for (const key of ["after", "before"]) {
-    if (args[key] !== undefined && !validClock(args[key])) throw invalid(`--${key} must be HH:MM`);
-  }
-  if (args.after && args.before && args.after >= args.before) throw invalid("--after must be earlier than --before");
-  const partySize = Number(args.party);
+  const partySize = availabilityTarget(args).partySize;
   const url = `https://www.pocket-concierge.jp/restaurants/${id}`;
 
   const sessions = (await guest(SLOTS_QUERY, { id, date: args.date }))?.availabilitySearch;
