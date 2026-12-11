@@ -1,60 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const cli = path.join(root, "tools/ops.mjs");
-const mockFetch = path.join(root, "test/helpers/resy-fetch.mjs");
-
-function run(args, { mock = false, log = null } = {}) {
-  const nodeArgs = [...(mock ? ["--import", mockFetch] : []), cli, ...args];
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, nodeArgs, {
-      cwd: root,
-      env: { ...process.env, ...(log ? { SEATGOBLIN_TEST_RESY_LOG: log } : {}) },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.stderr.on("data", (chunk) => (stderr += chunk));
-    child.on("error", reject);
-    child.on("close", (code) => {
-      try {
-        assert.equal(stderr, "");
-        assert.match(stdout, /^\{.*\}\n$/s);
-        assert.equal(stdout.indexOf("\n"), stdout.length - 1);
-        resolve({ code, body: JSON.parse(stdout), stdout });
-      } catch (err) {
-        reject(err);
-      }
-    });
-  });
-}
-
-function expectError(result, code, errorCode) {
-  assert.equal(result.code, code, result.stdout);
-  assert.equal(result.body.version, 1);
-  assert.equal(result.body.ok, false);
-  assert.equal(result.body.error.code, errorCode);
-  assert.equal(typeof result.body.error.message, "string");
-}
-
-function mockLog(t) {
-  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "seatgoblin-ops-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return path.join(dir, "calls.json");
-}
-
-function calls(file) {
-  return JSON.parse(fs.readFileSync(file, "utf8"));
-}
+import { run, expectError, mockLog, calls } from "./helpers/cli.mjs";
 
 test("providers list is an offline capability matrix", async () => {
   const result = await run(["providers", "list"]);
@@ -67,6 +13,16 @@ test("providers list is an offline capability matrix", async () => {
   assert.equal(providers.resy["venues.search"].supported, true);
   assert.match(providers.resy["venues.search"].limitations[0], /first 20/);
   assert.match(providers.resy["venues.get"].limitations[0], /direct slug detail is unsupported/);
+  assert.deepEqual(providers.pocketconcierge["venues.search"], {
+    supported: true,
+    options: ["query", "area", "cuisine", "page"],
+    limitations: [
+      "Only one page of up to 50 Pocket Concierge venues is returned per call; continue with --page. Absence from search does not prove a venue does not exist.",
+      "Unpublished venues are returned with a limitedScopeHash and a null url. They have no public page, and the watcher cannot select one by hash: a numeric id is accepted, and availability reads do not check the published flag.",
+    ],
+  });
+  assert.deepEqual(providers.pocketconcierge["venues.get"].options, ["id", "url"]);
+  assert.equal(providers.pocketconcierge["availability.search"].supported, true);
 });
 
 test("command grammar and provider requirements have stable errors", async () => {
@@ -86,9 +42,43 @@ test("command grammar and provider requirements have stable errors", async () =>
     },
     { args: ["venues", "get", "--provider", "resy", "--slug", "demo", "--slug", "demo"], code: 2, error: "INVALID_ARGUMENT" },
     { args: ["venues", "search", "--provider", "resy", "--query", "demo", "--cursor", "x"], code: 2, error: "INVALID_ARGUMENT" },
+    { args: ["venues", "search", "--provider", "pocketconcierge", "--area", "4", "--slug", "demo"], code: 2, error: "INVALID_ARGUMENT" },
     { args: ["providers", "list", "--provider", "resy"], code: 2, error: "INVALID_ARGUMENT" },
   ];
   for (const item of cases) expectError(await run(item.args), item.code, item.error);
+});
+
+test("a flag that is not repeatable is rejected the second time, before any provider request", async (t) => {
+  const cases = [
+    ["venues", "search", "--provider", "resy", "--query", "demo", "--query=demo"],
+    ["venues", "get", "--provider", "resy", "--slug", "demo", "--slug", "other"],
+    ["venues", "get", "--provider", "resy", "--id", "101", "--id=102"],
+    ["availability", "search", "--provider", "resy", "--id", "101", "--date", "2026-12-20", "--date", "2026-12-21", "--party", "2"],
+  ];
+  for (const args of cases) {
+    const log = mockLog(t);
+    const result = await run(args, { mock: "resy", log });
+    expectError(result, 2, "INVALID_ARGUMENT");
+    assert.match(result.body.error.message, /was provided more than once$/);
+    assert.deepEqual(calls(log), []);
+  }
+});
+
+test("a flag another provider accepts is UNSUPPORTED_OPTION for Resy, before any provider request", async (t) => {
+  const flags = [
+    [["--area", "4"], "--area"],
+    [["--area=4"], "--area"],
+    [["--cuisine", "sushi"], "--cuisine"],
+    [["--page", "2"], "--page"],
+    [["--area", "4", "--area", "10"], "--area"],
+  ];
+  for (const [flag, option] of flags) {
+    const log = mockLog(t);
+    const result = await run(["venues", "search", "--provider", "resy", "--query", "demo", ...flag], { mock: "resy", log });
+    expectError(result, 3, "UNSUPPORTED_OPTION");
+    assert.equal(result.body.error.message, `resy does not support ${option}`);
+    assert.deepEqual(calls(log), []);
+  }
 });
 
 test("invalid availability arguments and unknown flags fail before network", async (t) => {
@@ -101,18 +91,18 @@ test("invalid availability arguments and unknown flags fail before network", asy
   ];
   for (const args of cases) {
     const log = mockLog(t);
-    expectError(await run(args, { mock: true, log }), 2, "INVALID_ARGUMENT");
+    expectError(await run(args, { mock: "resy", log }), 2, "INVALID_ARGUMENT");
     assert.deepEqual(calls(log), []);
   }
 });
 
 test("Resy search is bounded, empty search succeeds, and fields are projected", async () => {
-  const empty = await run(["venues", "search", "--provider", "resy", "--query", "empty"], { mock: true });
+  const empty = await run(["venues", "search", "--provider", "resy", "--query", "empty"], { mock: "resy" });
   assert.equal(empty.code, 0);
   assert.deepEqual(empty.body.data.venues, []);
   assert.equal(empty.body.data.count, 0);
 
-  const result = await run(["venues", "search", "--provider=resy", "--query=demo"], { mock: true });
+  const result = await run(["venues", "search", "--provider=resy", "--query=demo"], { mock: "resy" });
   assert.equal(result.code, 0);
   assert.equal(result.body.data.count, 3);
   assert.equal(result.body.data.limit, 20);
@@ -122,35 +112,35 @@ test("Resy search is bounded, empty search succeeds, and fields are projected", 
   assert.deepEqual(result.body.data.venues[0].cuisines, ["Japanese", "Sushi"]);
   assert.equal(result.body.data.venues[1].country, null);
 
-  const limited = await run(["venues", "search", "--provider", "resy", "--query", "limit"], { mock: true });
+  const limited = await run(["venues", "search", "--provider", "resy", "--query", "limit"], { mock: "resy" });
   assert.equal(limited.body.data.count, 20);
   assert.equal(limited.body.data.venues.at(-1).id, "20");
 });
 
 test("Resy get requires an exact slug and rejects ambiguity", async () => {
-  const exact = await run(["venues", "get", "--provider", "resy", "--slug", "demo"], { mock: true });
+  const exact = await run(["venues", "get", "--provider", "resy", "--slug", "demo"], { mock: "resy" });
   assert.equal(exact.code, 0);
   assert.equal(exact.body.data.venue.id, "101");
   assert.equal(exact.body.data.venue.slug, "demo");
 
-  const fuzzy = await run(["venues", "get", "--provider", "resy", "--slug", "dem"], { mock: true });
+  const fuzzy = await run(["venues", "get", "--provider", "resy", "--slug", "dem"], { mock: "resy" });
   expectError(fuzzy, 4, "NOT_FOUND");
 
-  const ambiguous = await run(["venues", "get", "--provider", "resy", "--slug", "ambiguous"], { mock: true });
+  const ambiguous = await run(["venues", "get", "--provider", "resy", "--slug", "ambiguous"], { mock: "resy" });
   expectError(ambiguous, 2, "AMBIGUOUS_VENUE");
 
-  const limited = await run(["venues", "get", "--provider", "resy", "--slug", "limited"], { mock: true });
+  const limited = await run(["venues", "get", "--provider", "resy", "--slug", "limited"], { mock: "resy" });
   expectError(limited, 3, "VENUE_LOOKUP_LIMITED");
   assert.match(limited.body.error.message, /inconclusive/);
 
-  const beyondLimit = await run(["venues", "get", "--provider", "resy", "--slug", "truncated-exact"], { mock: true });
+  const beyondLimit = await run(["venues", "get", "--provider", "resy", "--slug", "truncated-exact"], { mock: "resy" });
   assert.equal(beyondLimit.code, 0, beyondLimit.stdout);
   assert.equal(beyondLimit.body.data.venue.id, "999");
 
-  const duplicateBeyondLimit = await run(["venues", "get", "--provider", "resy", "--slug", "truncated-ambiguous"], { mock: true });
+  const duplicateBeyondLimit = await run(["venues", "get", "--provider", "resy", "--slug", "truncated-ambiguous"], { mock: "resy" });
   expectError(duplicateBeyondLimit, 2, "AMBIGUOUS_VENUE");
 
-  const inferred = await run(["venues", "get", "--url", "https://resy.com/cities/new-york-ny/venues/demo"], { mock: true });
+  const inferred = await run(["venues", "get", "--url", "https://resy.com/cities/new-york-ny/venues/demo"], { mock: "resy" });
   assert.equal(inferred.code, 0);
   assert.equal(inferred.body.data.provider, "resy");
   assert.equal(inferred.body.data.venue.id, "101");
@@ -159,33 +149,33 @@ test("Resy get requires an exact slug and rejects ambiguity", async () => {
 test("Resy exact slug lookup treats a malformed search page as invalid, never missing or limited", async (t) => {
   const pages = ["empty-hit", "null-slug", "numeric-slug", "full-empty-hit", "full-numeric-slug", "beside-exact"];
   for (const name of pages) {
-    const result = await run(["venues", "get", "--provider", "resy", "--slug", `malformed-${name}`], { mock: true });
+    const result = await run(["venues", "get", "--provider", "resy", "--slug", `malformed-${name}`], { mock: "resy" });
     assert.equal(result.code, 5, `${name}: ${result.stdout}`);
     expectError(result, 5, "PROVIDER_RESPONSE_INVALID");
     assert.equal(result.body.error.message, "provider returned an invalid response");
     assert.doesNotMatch(result.stdout, /private-malformed-hit-token/);
   }
 
-  const byUrl = await run(["venues", "get", "--url", "https://resy.com/venues/malformed-empty-hit"], { mock: true });
+  const byUrl = await run(["venues", "get", "--url", "https://resy.com/venues/malformed-empty-hit"], { mock: "resy" });
   expectError(byUrl, 5, "PROVIDER_RESPONSE_INVALID");
 
   const log = mockLog(t);
   const byAvailability = await run(
     ["availability", "search", "--provider", "resy", "--slug", "malformed-full-numeric-slug", "--date", "2026-12-20", "--party", "2"],
-    { mock: true, log },
+    { mock: "resy", log },
   );
   expectError(byAvailability, 5, "PROVIDER_RESPONSE_INVALID");
   assert.deepEqual(calls(log).map((call) => call.path), ["/3/venuesearch/search"]);
 
   // Search only projects hits, so a slug-less hit stays a null field there.
-  const search = await run(["venues", "search", "--provider", "resy", "--query", "malformed-beside-exact"], { mock: true });
+  const search = await run(["venues", "search", "--provider", "resy", "--query", "malformed-beside-exact"], { mock: "resy" });
   assert.equal(search.code, 0, search.stdout);
   assert.equal(search.body.data.count, 2);
   assert.doesNotMatch(search.stdout, /private-malformed-hit-token/);
 });
 
 test("Resy numeric detail uses its real locale, price range, and cuisine fields", async () => {
-  const result = await run(["venues", "get", "--provider", "resy", "--id", "63138"], { mock: true });
+  const result = await run(["venues", "get", "--provider", "resy", "--id", "63138"], { mock: "resy" });
   assert.equal(result.code, 0);
   assert.equal(result.body.data.venue.id, "63138");
   assert.equal(result.body.data.venue.name, "Motunabe Ooyama Ginza 博多もつ鍋おおやま 銀座");
@@ -198,20 +188,20 @@ test("Resy numeric detail uses its real locale, price range, and cuisine fields"
 
 test("Resy get distinguishes missing venues from invalid and failed responses", async () => {
   for (const id of ["404", "209"]) {
-    const missing = await run(["venues", "get", "--provider", "resy", "--id", id], { mock: true });
+    const missing = await run(["venues", "get", "--provider", "resy", "--id", id], { mock: "resy" });
     expectError(missing, 4, "NOT_FOUND");
     assert.equal(missing.body.error.message, "venue not found");
     assert.doesNotMatch(missing.stdout, /private missing detail/);
   }
 
   for (const id of ["205", "206", "207", "208"]) {
-    const invalid = await run(["venues", "get", "--provider", "resy", "--id", id], { mock: true });
+    const invalid = await run(["venues", "get", "--provider", "resy", "--id", id], { mock: "resy" });
     expectError(invalid, 5, "PROVIDER_RESPONSE_INVALID");
     assert.equal(invalid.body.error.message, "provider returned an invalid response");
     assert.doesNotMatch(invalid.stdout, /private non-json detail|private":/);
   }
 
-  const failed = await run(["venues", "get", "--provider", "resy", "--id", "500"], { mock: true });
+  const failed = await run(["venues", "get", "--provider", "resy", "--id", "500"], { mock: "resy" });
   expectError(failed, 5, "PROVIDER_REQUEST_FAILED");
   assert.doesNotMatch(failed.stdout, /private provider detail/);
 });
@@ -219,7 +209,7 @@ test("Resy get distinguishes missing venues from invalid and failed responses", 
 test("Resy availability emits local times, epochs, prices, and safe URLs only", async () => {
   const result = await run(
     ["availability", "search", "--provider", "resy", "--id", "101", "--date", "2026-12-20", "--party", "2"],
-    { mock: true },
+    { mock: "resy" },
   );
   assert.equal(result.code, 0, result.stdout);
   assert.equal(result.body.data.slots.length, 3);
@@ -248,13 +238,13 @@ test("Resy availability filters party size and the after-inclusive/before-exclus
       "availability", "search", "--provider", "resy", "--id", "101", "--date", "2026-12-20", "--party", "2",
       "--after", "18:00", "--before", "20:00",
     ],
-    { mock: true },
+    { mock: "resy" },
   );
   assert.deepEqual(window.body.data.slots.map((slot) => slot.time), ["19:00"]);
 
   const solo = await run(
     ["availability", "search", "--provider", "resy", "--id", "101", "--date", "2026-12-20", "--party", "1"],
-    { mock: true },
+    { mock: "resy" },
   );
   assert.deepEqual(solo.body.data.slots.map((slot) => slot.time), ["17:00", "20:00"]);
 });
@@ -279,7 +269,7 @@ test("empty, malformed, disabled, incomplete, rate-limited, and failed availabil
   for (const item of cases) {
     const result = await run(
       ["availability", "search", "--provider", "resy", "--id", "101", "--date", item.date, "--party", "2"],
-      { mock: true },
+      { mock: "resy" },
     );
     assert.equal(result.code, item.code, result.stdout);
     if (item.error) expectError(result, item.code, item.error);
@@ -307,7 +297,7 @@ test("all read operations avoid Resy booking endpoints", async (t) => {
   ];
   for (const args of commands) {
     const log = mockLog(t);
-    const result = await run(args, { mock: true, log });
+    const result = await run(args, { mock: "resy", log });
     assert.equal(result.code, 0, result.stdout);
     const paths = calls(log).map((call) => call.path);
     assert.ok(paths.length > 0);
