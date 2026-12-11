@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { slotEmbed, slotButtons, bookingEmbed, bookingButtons, partyText } from "../src/embeds.mjs";
+import { slotEmbed, slotButtons, bookingEmbed, bookingButtons, partyText, offerEmbed, offerButtons } from "../src/embeds.mjs";
 import { COLORS } from "../src/notify.mjs";
 
 const shop = (over = {}) => ({
@@ -144,4 +144,32 @@ test("party text collapses several matching sizes into one label", () => {
 test("a multi-size slot says so in the title", () => {
   const e = slotEmbed(slot({ party: 1, parties: [1, 2] }), null);
   assert.match(e.title, /party of 1 or 2/);
+});
+
+const offer = (over = {}) => ({
+  kind: "offer",
+  shop: shop({ provider: "nesnezeno", shop: "50.0755,14.4378", name: "Prague", timezone: "Europe/Prague" }),
+  name: "Mix bag",
+  vendor: "Bakery",
+  stock: 3,
+  previous: 1,
+  change: "restock",
+  price: 99,
+  originalPrice: 198,
+  pickupDate: "2026-12-12",
+  pickupWindow: "17:00 - 19:45",
+  url: "https://shop.nesnezeno.eco/product/mix-bag",
+  ...over,
+});
+
+test("offer alerts describe stock, CZK prices and pickup without table or party wording", () => {
+  const e = offerEmbed(offer());
+  assert.match(e.description, /restocked: 1 → 3/);
+  const fields = Object.fromEntries(e.fields.map((field) => [field.name, field.value]));
+  assert.equal(fields.Stock, "3 available");
+  assert.equal(fields.Price, "99 CZK (was 198 CZK)");
+  assert.match(fields["Pickup window"], /2026-12-12 · 17:00 - 19:45/);
+  assert.doesNotMatch(JSON.stringify(e), /table|party/i);
+  assert.equal(offerButtons([offer()])[0].components[0].label, "View offer");
+  assert.equal(offerButtons(Array.from({ length: 6 }, offer)), undefined);
 });

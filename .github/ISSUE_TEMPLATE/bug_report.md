@@ -7,7 +7,7 @@ assignees: ""
 ---
 
 **Provider and shop**
-<!-- tablecheck | tabelog | pocketconcierge | hotpepper | resy | dishcult | restaurantweek, plus the slug/URL/id -->
+<!-- tablecheck | tabelog | pocketconcierge | hotpepper | resy | dishcult | restaurantweek | nesnezeno, plus the slug/URL/id/coordinates -->
 
 **What happened**
 <!-- one slot, one cycle, one command -->

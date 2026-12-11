@@ -8,7 +8,7 @@ test("providers list is an offline capability matrix", async () => {
   assert.equal(result.body.ok, true);
   assert.equal(result.body.operation, "providers.list");
   const providers = Object.fromEntries(result.body.data.providers.map((item) => [item.provider, item.capabilities]));
-  assert.deepEqual(Object.keys(providers), ["tablecheck", "tabelog", "pocketconcierge", "hotpepper", "resy", "dishcult", "restaurantweek"]);
+  assert.deepEqual(Object.keys(providers), ["tablecheck", "tabelog", "pocketconcierge", "hotpepper", "resy", "dishcult", "restaurantweek", "nesnezeno"]);
   assert.equal(providers.tablecheck["venues.search"].supported, true);
   assert.equal(providers.resy["venues.search"].supported, true);
   assert.match(providers.resy["venues.search"].limitations[0], /first 20/);

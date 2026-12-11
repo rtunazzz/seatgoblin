@@ -43,8 +43,8 @@ contains the same information and is the safer complete source for deal
 details. A random `?_rsc=` query parameter
 without the header does not select this representation.
 
-Listings have 24 venue cards per page. An out-of-range page returns an
-empty grid with HTTP 200 rather than 404. Useful card fields are:
+Listings have 24 venue cards per page. An out-of-range page returned HTTP
+404 in the final live check. Useful card fields are:
 
 ```json
 {

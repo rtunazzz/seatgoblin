@@ -46,7 +46,7 @@ Several platforms separate "instant confirmation" from "waitlist" or "request". 
 
 - **[TableCheck]({{ site.baseurl }}/providers/tablecheck/)** — rolling windows per shop; holds are real and short; cancellations return instantly.
 - **[Tabelog]({{ site.baseurl }}/providers/tabelog/)** — ~82-day window, released at a fixed time per restaurant; the watcher merges the English and Japanese date lists and reads times from the English path, which Tabelog serves anonymously.
-- **[Pocket Concierge]({{ site.baseurl }}/providers/pocketconcierge/)** — course-based inventory with explicit fees; the only one that exposes a price, so price filtering works here.
+- **[Pocket Concierge]({{ site.baseurl }}/providers/pocketconcierge/)** — course-based inventory with explicit fees; supports both meal and price filters.
 - **[Hot Pepper]({{ site.baseurl }}/providers/hotpepper/)** — per course and per arrival time; a fully booked shop can still have seats on another course.
 - **[Resy]({{ site.baseurl }}/providers/resy/)** — live cancellations; in Tokyo it is TableCheck inventory, so watch it on TableCheck instead.
 

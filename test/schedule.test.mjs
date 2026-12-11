@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { describe, before, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -55,4 +55,44 @@ test("jitter cannot pull a Tabelog poll under the floor", (t) => {
     assert.ok(delays(cfg, now).every((delay) => delay >= 120_000), String(now));
   }
   assert.ok(delays(cfg, midDay).some((delay) => delay > 120_000));
+});
+
+// Nesnězeno's 60 s floor, like Tabelog's 120 s, is applied after jitter.
+describe("a Nesnezeno area", () => {
+  const area = { provider: "nesnezeno", shop: "50.0755,14.4378", targets: [] };
+  const poll = { seconds: 60, burst: { from: "08:55", to: "09:15", seconds: 60 }, jitter: 1 };
+  // 09:05 and 12:00 in Prague, the zone a Nesnězeno shop keeps by default.
+  const inBurst = Date.parse("2026-12-10T08:05:00Z");
+  const noon = Date.parse("2026-12-10T11:00:00Z");
+  let cfg;
+  let random;
+
+  before(() => {
+    // The lowest jitter there is: the full interval comes off every poll.
+    random = Math.random;
+    Math.random = () => 0;
+  });
+  after(() => {
+    Math.random = random;
+  });
+  beforeEach((t) => {
+    cfg = config(t, [area], poll);
+  });
+
+  test("sets the floor the schedule keeps to in the burst and at midday", () => {
+    assert.equal(cfg.poll.floor, 60);
+    assert.equal(nextPollDelay(cfg, inBurst), 60_000);
+    assert.equal(nextPollDelay(cfg, noon), 60_000);
+  });
+
+  test("waits out the floor before the window opens", () => {
+    // 07:59:30 in Prague: the opening is 30 s away, shorter than the floor.
+    assert.equal(nextPollDelay(cfg, Date.parse("2026-12-10T06:59:30Z")), 60_000);
+  });
+
+  test("is held to 60 s by the default burst interval too", (t) => {
+    const defaults = config(t, [area], { seconds: 120, jitter: 0.1 });
+    assert.equal(defaults.poll.burst.seconds, 60);
+    assert.ok(nextPollDelay(defaults, inBurst) >= 60_000);
+  });
 });

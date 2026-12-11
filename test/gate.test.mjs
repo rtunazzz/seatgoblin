@@ -144,6 +144,11 @@ test("pickBookingSlot takes the first bookable slot, not merely the first slot",
   assert.equal(pickBookingSlot([off, waitlist, instant], {})?.key, "on");
 });
 
+test("offers never enter checkout even when AUTO_BOOK is global", () => {
+  const on = shop({ booking: { enabled: true } });
+  assert.equal(pickBookingSlot([{ ...slot({ key: "offer", shop: on }), kind: "offer" }], { AUTO_BOOK: "1" }), null);
+});
+
 test("pickBookingSlot skips monitoring-only v2 hub slots but retains legacy checkout", () => {
   const on = shop({ booking: { enabled: true } });
   const hub = slot({ key: "hub", shop: on, bookingSupported: false });

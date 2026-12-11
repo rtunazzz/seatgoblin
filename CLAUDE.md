@@ -26,12 +26,13 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `src/dishcult.mjs` — Dish Cult monitor over ResDiary's widget API: `Setup` cached per shop, one `AvailabilitySearch` per date.
 - `src/restaurantweek.mjs` — RestaurantWeek monitor: current edition, the restaurant's catalog row, then `slots` for a date.
 - `src/providers.mjs` — the provider map; each entry owns `parseShop`, `shopUrl`, `availability`, and optionally `booking`.
+- `src/nesnezeno.mjs` — dateless offer stock scans; `src/observations.mjs` owns the silent baseline and new/restock change semantics.
 - `src/auth.mjs` — 0600 session files (`*.session.json`) and cookie helpers.
 - `src/gate.mjs` — what counts as a slot match, the shop filters, and which slot may book (tested in `test/gate.test.mjs`).
 - `src/schedule.mjs` — the poll delay: day window, burst, jitter, and the provider pacing floor.
-- `src/embeds.mjs` — the slot and booking embeds, provider labels, and link buttons.
+- `src/embeds.mjs` — the slot, offer, and booking embeds, provider labels, and link buttons.
 - `src/shopimage.mjs` — per-shop photo for thumbnails, cached per process, 4 s timeout, null on failure.
-- `src/state.mjs` — announced and attempted slot keys, safe pending checkout alerts, and the unknown paid-attempt ledger; a malformed file stops startup.
+- `src/state.mjs` — announced and attempted slot keys, offer observation values, safe pending checkout alerts, and the unknown paid-attempt ledger; a malformed file stops startup.
 - `src/targets.mjs` — the date target selectors (exact, range, rolling) and their expansion into the concrete `{ date, after, before }` a provider is asked for.
 - `src/maplimit.mjs` — `allSettled` with a cap on how many run at once.
 - `src/checkout.mjs` — HTTP hold → review → GMO token → payment; 3-D Secure detection.
@@ -50,6 +51,7 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - Watching has no runtime dependencies. Playwright is dynamically imported only for 3-D Secure; never make it a required dependency.
 - Auto-checkout is off by default. Never enable it, use a real card, or submit a real payment while testing. Use `--mock` / `MOCK_CARD=1`.
 - Tabelog and Hot Pepper are monitor-only. Never automate their sign-in or booking, and never commit a session file.
+- Nesnězeno is monitor-only. Never activate, claim, or redeem an offer; the provider does not report tables.
 - Login is HTTP-only. Never add a Playwright login capture; providers either take credentials or a pasted Cookie header.
 - Session files hold cookies/tokens only, never passwords, and are written 0600. They stay out of git.
 - A Tabelog shop forces `poll.seconds` and every computed poll delay to at least 120 s; keep it there. Process-start behavior belongs to `docs/providers/tabelog.md`. The calendar is one request per shop per cycle, the vacancy call one per bookable target date.

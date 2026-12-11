@@ -1,0 +1,113 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { openState } from "../src/state.mjs";
+import { observeScan, commitObservations } from "../src/observations.mjs";
+import { availabilityJobs } from "../src/jobs.mjs";
+
+const memoryState = () => openState(path.join(process.env.TMPDIR || "/tmp", `unused-${Math.random()}.json`));
+
+function offerScan(stock, { key = "area|2026-12-12|p1|17:00 - 18:00", price = 50 } = {}) {
+  const item = { kind: "offer", stateKey: key, name: "Bag", stock, price };
+  return {
+    kind: "offer",
+    prefix: "area",
+    baselineKey: "area|baseline",
+    items: [item],
+    values: { [key]: stock },
+  };
+}
+
+test("the first complete offer scan baselines silently, then new and restocked stock alerts", () => {
+  const state = memoryState();
+  assert.deepEqual(observeScan(state, offerScan(3)), []);
+  assert.equal(state.getValue("area|baseline"), true);
+  assert.equal(state.getValue("area|2026-12-12|p1|17:00 - 18:00"), 3);
+
+  assert.deepEqual(observeScan(state, offerScan(2)), []);
+  assert.equal(state.getValue("area|2026-12-12|p1|17:00 - 18:00"), 2);
+  assert.deepEqual(observeScan(state, offerScan(2)), []);
+
+  const restock = observeScan(state, offerScan(5));
+  assert.equal(restock.length, 1);
+  assert.equal(restock[0].change, "restock");
+  assert.equal(restock[0].previous, 2);
+  assert.equal(state.getValue(restock[0].stateKey), 2, "delivery has not committed the restock yet");
+  commitObservations(state, restock);
+  assert.equal(state.getValue(restock[0].stateKey), 5);
+
+  assert.deepEqual(observeScan(state, offerScan(0)), []);
+  const restored = observeScan(state, offerScan(5));
+  assert.equal(restored[0].change, "restock", "zero stock resets the old high-water mark");
+  assert.equal(restored[0].previous, 0);
+});
+
+test("a new zero-stock offer is silent and a new day has a distinct identity", () => {
+  const state = memoryState();
+  observeScan(state, offerScan(0));
+  assert.deepEqual(observeScan(state, offerScan(0, { key: "area|2026-12-12|p2|17:00 - 18:00" })), []);
+  const tomorrow = observeScan(state, offerScan(3, { key: "area|2026-12-13|p1|17:00 - 18:00" }));
+  assert.equal(tomorrow.length, 1);
+  assert.equal(tomorrow[0].change, "new");
+});
+
+test("an over-price restock updates its observation without an alert", () => {
+  const state = memoryState();
+  observeScan(state, offerScan(1));
+  const found = observeScan(state, offerScan(4, { price: 150 }), { eligible: (item) => item.price <= 100 });
+  assert.deepEqual(found, []);
+  assert.equal(state.getValue("area|2026-12-12|p1|17:00 - 18:00"), 4);
+});
+
+test("global slot pruning cannot delete a still-active Prague offer observation", () => {
+  const state = memoryState();
+  observeScan(state, offerScan(3), { today: "2026-12-11" });
+  // Tokyo has reached 2026-12-13 while the Prague 2026-12-12 pickup is active.
+  state.prune("2026-12-13", Date.parse("2026-12-13T00:30:00Z"));
+  assert.equal(state.getValue("area|2026-12-12|p1|17:00 - 18:00"), 3);
+  assert.deepEqual(observeScan(state, offerScan(3), { today: "2026-12-12" }), []);
+  state.pruneValues("2026-12-13", "area|");
+  assert.equal(state.getValue("area|2026-12-12|p1|17:00 - 18:00"), undefined);
+});
+
+test("an area re-added after its observations were dropped baselines silently", () => {
+  const state = memoryState();
+  state.setValue("area|baseline", true);
+  assert.equal(observeScan(state, offerScan(3))[0].change, "new", "a stale baseline reports the whole inventory");
+
+  state.retainValues(["other-area"]);
+  assert.deepEqual(observeScan(state, offerScan(3)), []);
+  assert.equal(state.getValue("area|baseline"), true);
+  assert.equal(state.getValue("area|2026-12-12|p1|17:00 - 18:00"), 3);
+});
+
+const area = {
+  provider: "nesnezeno",
+  shop: "50.0755,14.4378",
+  partySize: 1,
+  partySizes: [1, 2, 4],
+  targets: [],
+  timezone: "Europe/Prague",
+};
+
+test("dateless shops produce one job regardless of party sizes and targets", () => {
+  const jobs = availabilityJobs([area], Date.now());
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].target, null);
+  assert.equal(jobs[0].size, null);
+});
+
+test("a rolling shop beside a dateless one is expanded once per cycle", () => {
+  const rolling = { provider: "dishcult", shop: "demo", partySizes: [2], timezone: "Europe/Prague", targets: [{ days: 2, after: "18:00" }] };
+  // 13:00 in Prague on the 10th: the window holds that day and the next.
+  const jobs = availabilityJobs([rolling, area], Date.parse("2026-12-10T12:00:00Z"));
+  const dated = jobs.filter((job) => job.target);
+  assert.deepEqual(dated.map((job) => job.target), [
+    { date: "2026-12-10", after: "18:00" },
+    { date: "2026-12-11", after: "18:00" },
+  ]);
+  // Gating reads the same expanded dates the requests were planned from.
+  assert.ok(dated.every((job) => job.shop.targets === dated[0].shop.targets));
+  assert.equal(dated[0].shop.targets.length, 2);
+  assert.equal(jobs.length, 3);
+});
