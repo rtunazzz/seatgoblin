@@ -1,7 +1,7 @@
 ---
 layout: default
 title: "Provider APIs: endpoints each platform exposes"
-description: "The HTTP endpoints SeatGoblin calls per platform — TableCheck timetable and catalogue, Tabelog calendar, Pocket Concierge GraphQL, Hot Pepper stock, Resy find, Dish Cult widget API, and the RestaurantWeek GraphQL API — with method, auth, and what each returns."
+description: "The HTTP endpoints SeatGoblin calls per platform — TableCheck timetable and catalogue, Tabelog calendar, Pocket Concierge GraphQL, Hot Pepper stock, Resy find, Dish Cult widget API, the RestaurantWeek GraphQL API, and Nesnězeno offer inventory — with method, auth, and what each returns."
 permalink: /providers/api/
 ---
 
@@ -78,7 +78,7 @@ The date list is also served on the bare Japanese path (`/booking/calendar/initi
 | `creditCardSearch` | query | session |
 | `reservationCreate(input)` | mutation | session |
 
-`availabilitySearch` returns `ReservableAvailability` (instant) and `WaitlistableAvailability` (waitlist) as separate entries. The course node carries `serviceType`, `fixedPrice`/`costPerGuest`, and the course id, which is what makes `filter.meal` and `filter.maxPrice` possible for this provider and not for the others. Session auth is the returned `access-token` / `uid` / `client` / `expiry` tuple plus the browser cookies and `x-csrf-token`.
+`availabilitySearch` returns `ReservableAvailability` (instant) and `WaitlistableAvailability` (waitlist) as separate entries. The course node carries `serviceType`, `fixedPrice`/`costPerGuest`, and the course id, supporting `filter.meal` and `filter.maxPrice` for this provider. Session auth is the returned `access-token` / `uid` / `client` / `expiry` tuple plus the browser cookies and `x-csrf-token`.
 
 ## Hot Pepper
 
@@ -148,3 +148,20 @@ Host: `booking.resdiary.com`. `Setup` carries the party limits, the service wind
 | `slots(reservables, dates)` | the day's slot grid with the party sizes each slot holds |
 
 Most failures arrive as HTTP 200 with an `errors` array, so the provider checks that array before the status. No login, no voucher purchase, no reservation; see [RestaurantWeek](../restaurantweek-research/).
+
+## Nesnězeno
+
+**Offer inventory — anonymous, unfiltered reads.**
+
+```
+GET https://api.service.munch.eco/v1/products/discover
+    ?latitude=N&longitude=N&radius=N&page=N&per_page=1000
+GET https://api.service.munch.eco/v1/products?channelId=<id>&page=N&per_page=1000
+```
+
+Discovery returns ordinary `Product` rows plus `Channel` rows. Every discovered
+or previously known channel is read so channel-only inventory and zero-stock
+baselines are included. Only valid, unended CZK rows are normalized. Prices
+arrive in minor units; identity is `(id, pickup_date, pickup_intervals)` and the
+public link is `/product/<slug>`. Pagination follows `total_found`; 429/503
+responses propagate `Retry-After`. No checkout; see [Nesnězeno](../nesnezeno-research/).

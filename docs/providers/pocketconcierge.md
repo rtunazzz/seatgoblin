@@ -79,4 +79,4 @@ It polls `availabilitySearch` per venue and date, keeps the sessions your party 
 }
 ```
 
-Pocket Concierge is the only provider whose availability carries a price and a service type, so `filter.maxPrice` and `filter.meal` work here and are rejected elsewhere at startup.
+Pocket Concierge availability carries both a price and a service type, so this provider supports `filter.maxPrice` and `filter.meal`.

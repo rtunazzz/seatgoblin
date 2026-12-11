@@ -4,13 +4,15 @@ import net from "node:net";
 import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { loadConfig, checkBudget } from "./config.mjs";
+import { loadConfig } from "./config.mjs";
 import { createLogger } from "./log.mjs";
 import { earliestShopDate, openState } from "./state.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import { createTableCheckContext } from "./tablecheck.mjs";
 import { slotKey, slotIdentity, mergePartySlots, wanted, passesFilters, bookingEnabled, bookingPay, pickBookingSlot } from "./gate.mjs";
-import { slotEmbed, slotButtons } from "./embeds.mjs";
+import { slotEmbed, slotButtons, offerEmbed, offerButtons } from "./embeds.mjs";
+import { availabilityJobs } from "./jobs.mjs";
+import { observeScan, commitObservations } from "./observations.mjs";
 import { shopImage } from "./shopimage.mjs";
 import { sendEmbeds, embed, COLORS } from "./notify.mjs";
 import { nextPollDelay } from "./schedule.mjs";
@@ -61,19 +63,7 @@ function shopTargets(shop, now) {
 
 async function check() {
   const now = Date.now();
-  const jobs = [];
-
-  for (const [i, shop] of cfg.shops.entries()) {
-    // One expansion per check is the snapshot for the whole cycle: gating and
-    // the alerts read the same dates, whatever the clock does meanwhile.
-    const targets = shopTargets(shop, now);
-    checkBudget(`shops[${i}]`, targets, shop.partySizes || [shop.partySize]);
-    for (const target of targets) {
-      for (const size of shop.partySizes || [shop.partySize]) {
-        jobs.push({ shop: { ...shop, partySize: size, targets }, target, size, api: PROVIDERS[shop.provider] });
-      }
-    }
-  }
+  const jobs = availabilityJobs(cfg.shops, now);
   // A rolling shop with nothing today still has dates coming; a shop whose
   // last date passed is done.
   if (!jobs.length) return { empty: true, exhausted: !cfg.shops.some(isRolling), found: [], failures: [] };
@@ -84,16 +74,17 @@ async function check() {
   let disabled = 0;
   let incomplete = 0;
   let unsupported = 0;
+  let observed = 0;
   const hubContext = createTableCheckContext();
 
-  const results = await mapLimit(jobs, AVAILABILITY_CONCURRENCY, ({ shop, target, api }) => api.availability(shop, target, { hubContext }));
+  const results = await mapLimit(jobs, AVAILABILITY_CONCURRENCY, ({ shop, target, api }) => api.availability(shop, target, { hubContext, state, now }));
 
   results.forEach((result, i) => {
     const { shop, target, size } = jobs[i];
     if (result.status === "rejected") {
       failures.push({
         shop: shop.shop,
-        date: target.date,
+        date: target?.date,
         error: String(result.reason),
         retryAfterMs: result.reason?.retryAfterMs,
       });
@@ -121,6 +112,15 @@ async function check() {
       unsupported++;
       return;
     }
+    if (result.value.kind && result.value.kind !== "slot") {
+      const alerts = observeScan(state, result.value, {
+        eligible: (item) => passesFilters(shop, item, now),
+        today: localParts(now, shop.timezone).date,
+      });
+      found.push(...alerts.map((item) => ({ ...item, shop })));
+      observed++;
+      return;
+    }
 
     for (const slot of result.value.slots || []) {
       const seconds = Number.isFinite(slot.seconds)
@@ -137,15 +137,19 @@ async function check() {
       const attempted = state.wasAttempted(identity);
       // State written before keys carried the provider announced this slot under its bare key.
       if (state.has(key) || state.has(slotKey({ shop: shop.shop }, target.date, seconds, slot.mode, size, epoch))) continue;
-      if (found.some((f) => f.keys.includes(key))) continue;
+      // Offers are already in this batch; only slot keys are merged per party.
+      if (found.some((f) => isSlot(f) && f.keys.includes(key))) continue;
       found.push({ key, keys: [key], shop, date: target.date, party: size, parties: [size], attempted, bookingBlocked, unknown, ...slot, seconds });
     }
   });
 
-  found.sort((a, b) => a.epoch - b.epoch);
-  const merged = mergePartySlots(found);
+  const slots = found.filter(isSlot);
+  const observations = found.filter((item) => !isSlot(item));
+  slots.sort((a, b) => a.epoch - b.epoch);
   found.length = 0;
-  found.push(...merged);
+  found.push(...mergePartySlots(slots), ...observations);
+  // A scan that changed observations is durable before any alert goes out.
+  if (observed && !dryRun) saveState();
   log.info("check", {
     shops: cfg.shops.length,
     dates: jobs.length,
@@ -178,29 +182,49 @@ async function check() {
   return { found, failures, disabled, incomplete, unsupported, empty: false };
 }
 
-async function notifySlots(found) {
+const isSlot = (item) => (item.kind || "slot") === "slot";
+
+// Slots and offers keep their own embeds and buttons. A delivered slot is
+// announced (clearing its pending alert); a delivered offer commits its
+// observation. A rejected delivery leaves both retryable.
+async function notifyFound(found) {
   if (!found.length) return 0;
   if (dryRun) {
-    for (const slot of found) {
-      log.info("slot", {
-        shop: slot.shop.shop,
-        date: slot.date,
-        time: fmtClock(slot.seconds),
-        party: slot.parties,
-        dryRun: true,
-      });
+    for (const item of found) {
+      const kind = item.kind || "slot";
+      if (kind === "offer") {
+        log.info("offer", { shop: item.shop.shop, vendor: item.vendor, offer: item.name, date: item.pickupDate, window: item.pickupWindow, stock: item.stock, price: item.price, change: item.change, dryRun: true });
+      } else {
+        log.info("slot", { shop: item.shop.shop, date: item.date, time: fmtClock(item.seconds), party: item.parties, dryRun: true });
+      }
     }
+    commitObservations(state, found);
     return 0;
   }
   if (!webhook) {
     log.error("notify-skipped", { reason: `${cfg.notify.discordWebhookEnv} is not set` });
     return 0;
   }
-  const embeds = await Promise.all(found.map(async (slot) => slotEmbed(slot, await shopImage(slot.shop))));
-  await sendEmbeds(webhook, embeds, { components: slotButtons(found) });
-  markAnnounced(found);
-  for (const slot of found) {
-    log.info("notified", { shop: slot.shop.shop, date: slot.date, time: fmtClock(slot.seconds) });
+
+  const notifiers = {
+    slot: { embed: slotEmbed, buttons: slotButtons },
+    offer: { embed: offerEmbed, buttons: offerButtons },
+  };
+  for (const kind of ["slot", "offer"]) {
+    const group = found.filter((item) => (item.kind || "slot") === kind);
+    if (!group.length) continue;
+    const embeds = kind === "slot"
+      ? await Promise.all(group.map(async (slot) => slotEmbed(slot, await shopImage(slot.shop))))
+      : group.map((item) => notifiers[kind].embed(item));
+    await sendEmbeds(webhook, embeds, { components: notifiers[kind].buttons(group) });
+    if (kind === "slot") markAnnounced(group);
+    else {
+      commitObservations(state, group);
+      saveState();
+    }
+    for (const item of group) {
+      log.info("notified", { kind, shop: item.shop.shop, ...(kind === "slot" ? { date: item.date, time: fmtClock(item.seconds) } : { offer: item.name, stock: item.stock }) });
+    }
   }
   return found.length;
 }
@@ -296,10 +320,12 @@ function sameSeating(a, b) {
 }
 
 function withPendingSlots(found) {
+  // Only slots have seatings and epochs; offers pass through untouched.
+  const slots = found.filter(isSlot);
   for (const pending of state.pendingSlots()) {
-    const visible = found.find((slot) => sameSeating(slot, pending));
+    const visible = slots.find((slot) => sameSeating(slot, pending));
     if (!visible) {
-      found.push(pending);
+      slots.push(pending);
       continue;
     }
     // A pending party variant is the same alert, not another slot. Carry its
@@ -311,7 +337,7 @@ function withPendingSlots(found) {
     visible.bookingBlocked ||= pending.bookingBlocked;
     visible.unknown ||= pending.unknown;
   }
-  return found.sort((a, b) => a.epoch - b.epoch);
+  return [...slots.sort((a, b) => a.epoch - b.epoch), ...found.filter((item) => !isSlot(item))];
 }
 
 async function handleFound(found) {
@@ -325,17 +351,17 @@ async function handleFound(found) {
   const slot = pickBookingSlot(found);
   // With no checkout to strand them, pending and fresh alerts retain their
   // original single-batch delivery and merged party presentation.
-  if (dryRun || bookingBlocked || !slot) return notifySlots(found);
+  if (dryRun || bookingBlocked || !slot) return notifyFound(found);
 
   // Retry durable alerts before a fresh checkout can exit and strand them.
   // Match seating identity: the visible party keys need not equal the old ones.
   if (pending.length) {
-    const retries = found.filter((slot) => pending.some((item) => sameSeating(slot, item)));
-    await notifySlots(retries);
-    found = found.filter((slot) => !pending.some((item) => sameSeating(slot, item)));
+    const isRetry = (item) => isSlot(item) && pending.some((record) => sameSeating(item, record));
+    await notifyFound(found.filter(isRetry));
+    found = found.filter((item) => !isRetry(item));
     if (state.pendingSlots().length) {
       bookingBlocked = true;
-      return notifySlots(found);
+      return notifyFound(found);
     }
   }
 
@@ -359,6 +385,10 @@ async function handleFound(found) {
     markAnnounced([slot]);
     if (bookingPay(slot.shop)) {
       log.info("booked", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch });
+      // This exit ends the run, so the batch's offers cannot wait for a later
+      // cycle. A failed delivery leaves them uncommitted to alert again; the
+      // booking is already on record and must still exit as a success.
+      await notifyFound(found.filter((item) => !isSlot(item))).catch((err) => log.error("notify-failed", { error: String(err) }));
       log.close();
       process.exit(0);
     }
@@ -391,7 +421,7 @@ async function handleFound(found) {
     log.info("booking-attempt-failed", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch });
   }
 
-  await notifySlots(found);
+  await notifyFound(found);
 }
 
 async function sendLifecycle(title, description, color) {
@@ -499,6 +529,10 @@ async function main() {
     if (!once || !dryRun) await acquireLock();
     else stateFile = canonicalStateFile(stateFile);
     state = openState(stateFile);
+    // Observations of a source that is no longer configured must not outlive
+    // it: its stale baseline would alert the whole inventory once it returns.
+    const observed = cfg.shops.map((shop) => PROVIDERS[shop.provider].statePrefix?.(shop)).filter(Boolean);
+    if (state.retainValues(observed) && !dryRun) state.save();
   } catch (err) {
     console.error(`Error: ${err.message}`);
     process.exit(1);
@@ -534,18 +568,22 @@ async function main() {
     try {
       result = await check();
     } catch (err) {
-      if (!dryRun) await notifySlots(state.pendingSlots());
+      if (!dryRun) await notifyFound(state.pendingSlots());
       throw err;
     }
     // A failed alert survives even when checkout consumed the visible slot.
     const found = dryRun ? result.found : withPendingSlots(result.found);
     await handleFound(found);
     if (!found.length) {
+      const hasObservations = cfg.shops.some((shop) => PROVIDERS[shop.provider].dateless);
+      const onlyObservations = cfg.shops.every((shop) => PROVIDERS[shop.provider].dateless);
       await sendLifecycle(
-        "No matching slots right now",
-        `Checked ${cfg.shops.length} shop(s) for the configured dates.${
-          result.incomplete ? ` Availability is incomplete for ${result.incomplete} target(s); this is not a confirmed empty result.` : ""
-        }${result.unsupported ? ` ${result.unsupported} target(s) have unsupported v2 options; see the diagnostic log.` : ""}`,
+        onlyObservations ? "No new offers" : hasObservations ? "No new slots or offers" : "No matching slots right now",
+        onlyObservations
+          ? `Checked ${cfg.shops.length} configured offer source(s).`
+          : `Checked ${cfg.shops.length} shop(s) for the configured dates.${
+            result.incomplete ? ` Availability is incomplete for ${result.incomplete} target(s); this is not a confirmed empty result.` : ""
+          }${result.unsupported ? ` ${result.unsupported} target(s) have unsupported v2 options; see the diagnostic log.` : ""}`,
         COLORS.info,
       );
     }
@@ -586,7 +624,7 @@ async function main() {
       retryAfter = 0;
       backoff = Math.min(Math.max(hint || 60_000, backoff ? backoff * 2 : 60_000), maxBackoff);
       log.warn("check-failed", { error: String(err), backoffMs: backoff });
-      if (!dryRun) await notifySlots(state.pendingSlots());
+      if (!dryRun) await notifyFound(state.pendingSlots());
       await sendLifecycle("Check failed", String(err).slice(0, 500), COLORS.warn).catch(() => {});
     }
 

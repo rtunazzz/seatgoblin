@@ -5,10 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { earliestShopDate, openState } from "../src/state.mjs";
 
-function stateFile(seen) {
+function stateFile(seen, values) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-state-"));
   const file = path.join(dir, "state.json");
-  fs.writeFileSync(file, JSON.stringify({ seen }));
+  fs.writeFileSync(file, JSON.stringify({ seen, ...(values ? { values } : {}) }));
   return { file, dir };
 }
 
@@ -64,6 +64,15 @@ test("state rejects invalid schemas and entries instead of dropping safety recor
     { unknown: [{ ...validUnknown, timezone: "not/a-zone" }] },
     { unknown: [{ ...validUnknown, extra: true }] },
     { updatedAt: null },
+    { values: null },
+    { values: [] },
+    { values: { baseline: true } },
+    { values: { "area|baseline": 1 } },
+    { values: { "area|channels": "3" } },
+    { values: { "area|channels": [3] } },
+    { values: { "area|2026-12-20|offer": "3" } },
+    { values: { "area|2026-12-20|offer": -1 } },
+    { values: { "area|2026-12-20|offer": 1.5 } },
   ];
   for (const raw of invalid) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-state-"));
@@ -350,5 +359,62 @@ test("unknown paid attempts survive until their shop-local booking date is past"
   assert.equal(state.unknown.length, 1);
   state.prune("2026-12-11", Date.parse("2026-12-11T08:00:00Z"));
   assert.equal(state.unknown.length, 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("observation values persist beside legacy seen keys and prune by their date segment", () => {
+  const { file, dir } = stateFile(["shop|2026-12-20|36000|2"], {
+    "area|baseline": true,
+    "area|2026-12-01|offer": 0,
+    "area|2026-12-20|offer": 4,
+    "area|channels": ["3", "7"],
+  });
+  const state = openState(file);
+  state.save();
+  const loaded = openState(file);
+  assert.equal(loaded.has("shop|2026-12-20|36000|2"), true);
+  assert.equal(loaded.getValue("area|2026-12-20|offer"), 4);
+  assert.deepEqual(loaded.getValue("area|channels"), ["3", "7"]);
+  // Global pruning never touches observations: each scan expires them in its
+  // own shop timezone.
+  loaded.prune("2026-12-09");
+  assert.equal(loaded.getValue("area|2026-12-01|offer"), 0);
+  loaded.pruneValues("2026-12-09", "area|");
+  assert.equal(loaded.getValue("area|2026-12-01|offer"), undefined);
+  assert.equal(loaded.getValue("area|2026-12-20|offer"), 4);
+  assert.equal(loaded.getValue("area|baseline"), true);
+  assert.deepEqual(loaded.getValue("area|channels"), ["3", "7"], "an undated value is never pruned");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("retainValues drops the observations of sources no longer configured and reports the cleanup", () => {
+  const { file, dir } = stateFile(["shop|2026-12-20|36000|2"], {
+    "area-a|baseline": true,
+    "area-a|2026-12-20|offer": 4,
+    "area-b|baseline": true,
+    "area-b|channels": ["3"],
+    "area-b|2026-12-20|offer": 1,
+  });
+  const state = openState(file);
+  assert.equal(state.retainValues(["area-a"]), true);
+  assert.deepEqual([...state.valueKeys()].sort(), ["area-a|2026-12-20|offer", "area-a|baseline"]);
+  assert.equal(state.retainValues(["area-a", "area-c"]), false, "nothing left to drop");
+
+  // A config without an observing provider holds no observations at all.
+  assert.equal(state.retainValues([]), true);
+  assert.deepEqual(state.valueKeys(), []);
+  assert.equal(state.has("shop|2026-12-20|36000|2"), true, "slot keys are not observations");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("legacy state without a values map remains readable", () => {
+  const { file, dir } = stateFile(["old|2026-12-20|1"]);
+  const state = openState(file);
+  assert.equal(state.getValue("missing"), undefined);
+  assert.deepEqual(state.valueKeys(), []);
+  state.setValue("new", 0);
+  state.deleteValue("new");
+  state.save();
+  assert.equal(openState(file).has("old|2026-12-20|1"), true);
   fs.rmSync(dir, { recursive: true, force: true });
 });

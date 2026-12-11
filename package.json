@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Restaurant reservation monitor and sniper for TableCheck, Tabelog, Pocket Concierge, Hot Pepper, Resy, Dish Cult, and RestaurantWeek: watch for open seats and get Discord alerts.",
+  "description": "Restaurant reservation monitor and sniper, plus Nesnězeno offer alerts, with Discord notifications.",
   "engines": {
     "node": ">=18"
   },
@@ -53,6 +53,9 @@
     "resdiary-availability",
     "restaurantweek",
     "restaurantweek-monitor",
+    "nesnezeno",
+    "munch",
+    "food-offers",
     "prague",
     "czech",
     "nodejs",

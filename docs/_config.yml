@@ -1,5 +1,5 @@
 title: SeatGoblin
-description: "A restaurant availability monitor, bot, and sniper for open seats on TableCheck, Tabelog, Pocket Concierge, Hot Pepper, Resy, Dish Cult, and RestaurantWeek. Discord alerts, multi-shop watching, date/time windows, burst polling, and optional checkout."
+description: "A restaurant availability monitor, bot, and sniper for open seats on TableCheck, Tabelog, Pocket Concierge, Hot Pepper, Resy, Dish Cult, and RestaurantWeek, plus Nesnězeno discounted offers. Discord alerts, multi-shop watching, date/time windows, burst polling, and optional checkout."
 url: "https://rtunazzz.github.io"
 baseurl: "/seatgoblin"
 lang: en

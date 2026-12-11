@@ -1,16 +1,45 @@
 ---
 layout: default
-title: "Nesnězeno / Munch offer API research"
-description: "Read-only probe of the anonymous Munch REST API behind Nesnězeno, including live stock, prices, pickup windows, geography, and pagination."
+title: "Nesnězeno / Munch Discounted-Offer Monitor"
+description: "Nesnězeno discounted-offer alerts over the anonymous Munch REST API, including stock, prices, pickup windows, geography, discovery, and pagination."
 permalink: /providers/nesnezeno-research/
 sitemap: false
 ---
 
-# Nesnězeno / Munch offer API research
+# Nesnězeno / Munch offer monitor
 
-> **Research only, probed 10 December 2026.** Nesnězeno is not in
-> SeatGoblin’s provider registry. All requests were anonymous reads; no
-> account, reservation, payment, or package purchase was used.
+> **Implemented.** SeatGoblin watches live discounted offers with anonymous
+> reads. No account, reservation, activation, payment, or package purchase is
+> used. Protocol details were probed on 10 December 2026.
+
+## Config
+
+Use explicit WGS84 coordinates; SeatGoblin does not maintain a city-coordinate
+catalog. `radius` is kilometres (default 10, maximum 300). `targets` must be
+empty or omitted because offers carry their own pickup dates.
+
+```json
+{
+  "provider": "nesnezeno",
+  "shop": "50.0755,14.4378",
+  "name": "Prague centre",
+  "radius": 10,
+  "targets": [],
+  "filter": { "maxPrice": 100 }
+}
+```
+
+A `https://shop.nesnezeno.eco/?latitude=50.0755&longitude=14.4378` URL can
+replace the coordinate string. `maxPrice` is in CZK major units, not haléř.
+Normal and burst polling intervals must both be at least 60 seconds. Pickup
+times are Czech: a shop without a `timezone` uses `Europe/Prague` whatever
+the global `timezone` says.
+
+The first complete scan establishes a silent baseline. Later positive-stock
+new offer/day/window identities and stock increases alert; decreases, equal
+stock, and sellouts only update state. The scan includes discovery and all
+known channel-only shops. These are offers, not tables, and a pickup interval
+is not a set of bookable slots.
 
 ## Result
 

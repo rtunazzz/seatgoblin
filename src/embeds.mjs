@@ -12,6 +12,7 @@ const LABELS = {
   resy: "Resy",
   dishcult: "Dish Cult",
   restaurantweek: "RestaurantWeek",
+  nesnezeno: "Nesnězeno",
 };
 
 export const providerLabel = (provider) => LABELS[provider] || provider;
@@ -87,6 +88,31 @@ export function slotEmbed(slot, image) {
     fields,
     footer: `${providerLabel(shop.provider)} · SeatGoblin`,
   });
+}
+
+const czk = (value) => `${Number(value).toLocaleString("en-US", { maximumFractionDigits: 2 })} CZK`;
+
+export function offerEmbed(offer) {
+  return embed({
+    title: trim(`${offer.vendor}: ${offer.name}`, 256),
+    url: offer.url,
+    description: offer.change === "restock" ? `Offer restocked: ${offer.previous} → ${offer.stock} available.` : "A new discounted offer is available.",
+    color: COLORS.slot,
+    thumbnail: offer.image ? { url: offer.image } : undefined,
+    fields: [
+      { name: "Vendor", value: trim(offer.vendor, 1024), inline: true },
+      { name: "Stock", value: `${offer.stock} available`, inline: true },
+      { name: "Price", value: `${czk(offer.price)} (was ${czk(offer.originalPrice)})`, inline: true },
+      { name: "Pickup window", value: `${offer.pickupDate} · ${offer.pickupWindow} (${offer.shop.timezone})` },
+    ],
+    footer: `${providerLabel(offer.shop.provider)} · SeatGoblin`,
+  });
+}
+
+/** A link button per offer, up to Discord's five-button limit. */
+export function offerButtons(found) {
+  if (!found.length || found.length > 5 || found.some((item) => !item.url)) return undefined;
+  return [{ type: 1, components: found.map((item) => ({ type: 2, style: 5, label: "View offer", url: item.url })) }];
 }
 
 /** A link button per slot, up to Discord's five-button limit. */

@@ -170,7 +170,8 @@ test("a resolved restaurant costs one slots request per date while its row is ke
     },
     async () => {
       const a = await Promise.all([availability(shop("regular"), target), availability(shop("regular"), { date: "2027-03-13" })]);
-      const b = await availability(shop("regular"), { date: "2027-03-14" });
+      // An expanded range or rolling target carries its window; the grid still answers the whole day.
+      const b = await availability(shop("regular"), { date: "2027-03-14", after: "18:00", before: "21:00" });
       return [...a, b].map((entry) => entry.slots.length);
     },
   );

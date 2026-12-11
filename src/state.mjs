@@ -131,6 +131,23 @@ function validate(raw, file) {
     }
   }
   if (raw.updatedAt !== undefined && typeof raw.updatedAt !== "string") invalid(file, "updatedAt must be a string");
+  validateValues(raw, file);
+}
+
+// Offer observations: `<prefix>|baseline` is the silent-scan marker,
+// `<prefix>|channels` the vendor channel list, and every other key a stock count.
+function validateValues(raw, file) {
+  if (raw.values === undefined) return;
+  const { values } = raw;
+  if (!values || typeof values !== "object" || Array.isArray(values)) invalid(file, "values must be an object");
+  for (const [key, value] of Object.entries(values)) {
+    const supported = /^[^|]+\|.+/.test(key) && (
+      key.endsWith("|baseline") ? value === true
+        : key.endsWith("|channels") ? Array.isArray(value) && value.every((id) => typeof id === "string" && id)
+          : Number.isSafeInteger(value) && value >= 0
+    );
+    if (!supported) invalid(file, `values[${JSON.stringify(key)}] is not a supported observation`);
+  }
 }
 
 // Seating identity ignores party size. A key names its provider's shop
@@ -184,6 +201,14 @@ export function openState(file) {
   const attempted = new Set(raw.attempted || []);
   const unknown = raw.unknown || [];
   const pending = raw.pending || [];
+  const values = { ...raw.values };
+  const pruneValues = (today, prefix = "") => {
+    for (const key of Object.keys(values)) {
+      if (!key.startsWith(prefix)) continue;
+      const date = key.split("|")[1];
+      if (/^\d{4}-\d{2}-\d{2}$/.test(date || "") && date < today) delete values[key];
+    }
+  };
   const matches = (keys, identity) => {
     for (const key of keys) if (sameSeating(key, identity)) return true;
     return false;
@@ -196,6 +221,30 @@ export function openState(file) {
     },
     add(key) {
       seen.add(key);
+    },
+    getValue(key) {
+      return values[key];
+    },
+    setValue(key, value) {
+      values[key] = value;
+    },
+    deleteValue(key) {
+      delete values[key];
+    },
+    valueKeys(prefix = "") {
+      return Object.keys(values).filter((key) => key.startsWith(prefix));
+    },
+    pruneValues,
+    /** Drop every observation outside the given `prefix|` scopes; true when any went. */
+    retainValues(prefixes) {
+      const scopes = prefixes.map((prefix) => `${prefix}|`);
+      let changed = false;
+      for (const key of Object.keys(values)) {
+        if (scopes.some((scope) => key.startsWith(scope))) continue;
+        delete values[key];
+        changed = true;
+      }
+      return changed;
     },
     bookingBlocked(identity) {
       // Old seen-only state cannot distinguish announced from attempted, so it
@@ -286,6 +335,8 @@ export function openState(file) {
      * Drop keys dated before `today`, and unknown payments once their own
      * shop-local date is past. `today` must be the earliest current date among
      * the configured shops, so a key is kept while any shop is still on it.
+     * Observations are not slot keys: each scan expires them in its own shop
+     * timezone.
      */
     prune(today, now = Date.now()) {
       for (const keys of [seen, attempted]) {
@@ -310,6 +361,7 @@ export function openState(file) {
         attempted: [...attempted].sort(),
         unknown,
         pending,
+        values,
         updatedAt: new Date().toISOString(),
       };
       fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");

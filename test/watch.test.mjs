@@ -14,6 +14,7 @@ import { epochAt, humanDate, localParts, parseClock } from "../src/time.mjs";
 
 const WATCH = fileURLToPath(new URL("../src/watch.mjs", import.meta.url));
 const SERVICE = fileURLToPath(new URL("../deploy/seatgoblin.service", import.meta.url));
+const PRODUCT = JSON.parse(fs.readFileSync(fileURLToPath(new URL("./fixtures/nesnezeno-products.json", import.meta.url)), "utf8")).data[0];
 // Preloaded into the watcher and into the checkout it spawns. Every request
 // goes to the hub below, and book.mjs is replaced by a stub that counts its
 // runs, reports its pid and exits as the test asks: no provider is called, no
@@ -72,8 +73,9 @@ const key = (party, time) => slotKey({ provider: "tablecheck", shop: SHOP }, dat
 
 // `on` is the date, or dates, the shop has seats: tomorrow in Tokyo unless said.
 // `times` may be a function, asked again for each request. `zones` maps a shop
-// slug to the timezone its timetable is answered in.
-async function startHub(times = ["19:00"], { on = date, zones = {}, cult = [] } = {}) {
+// slug to the timezone its timetable is answered in. `offers` is the Nesnězeno
+// product inventory the hub answers.
+async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [], cult = [] } = {}) {
   // Every timetable request, as the shop and date it asked about.
   const queries = [];
   const posts = [];
@@ -136,6 +138,12 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, cult = [] } 
         : { TimeSlots: cult.map((time) => ({ TimeSlot: `${date}T${time}:00`, HasStandardAvailability: true, AvailablePromotions: [], StandardAvailabilityFeeAmount: 0 })) }));
       return;
     }
+    if (req.url.includes("/products")) {
+      const data = req.url.includes("/products/discover") ? offers : [];
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ meta: { page: 1, total_found: data.length }, data }));
+      return;
+    }
     res.writeHead(404).end();
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -172,6 +180,7 @@ function setup(t, { partySize = 2, booking, targets = [{ date }], shops } = {}) 
     unknown: () => state().unknown,
     pending: () => state().pending,
     state,
+    values: () => state().values,
     checkouts: () => fs.existsSync(path.join(dir, "checkouts")) ? fs.readFileSync(path.join(dir, "checkouts"), "utf8").split("\n").length - 1 : 0,
     // What each checkout was asked to book, without the config path.
     dispatched: () =>
@@ -317,6 +326,9 @@ test("malformed state refuses startup, preserves the file, and blocks checkout",
     [JSON.stringify({ unknown: [{ ...paid, seconds: 86400 }] }), /unknown\[0\]\.seconds/],
     [JSON.stringify({ unknown: [{ ...paid, party: 2.5 }] }), /unknown\[0\]\.party/],
     [JSON.stringify({ unknown: [{ ...paid, mode: "pending" }] }), /unknown\[0\]\.mode/],
+    [JSON.stringify({ seen: [], values: { "area|baseline": 1 } }), /values\["area\|baseline"\] is not a supported observation/],
+    [JSON.stringify({ seen: [], values: { "area|channels": "3" } }), /values\["area\|channels"\] is not a supported observation/],
+    [JSON.stringify({ seen: [], values: { "area|2026-12-20|offer": -1 } }), /is not a supported observation/],
   ];
 
   for (const [text, error] of broken) {
@@ -877,6 +889,160 @@ test("a failed checkout alert retries after its slot closes and clears only afte
   await startWatcher(dir, hub).exited;
   assert.deepEqual(hub.titles(), [noMatch], "successful delivery prevents a duplicate");
   assert.equal(checkouts(), 1);
+});
+
+const OFFER_SHOP = { provider: "nesnezeno", shop: "50.0755,14.4378", targets: [] };
+const OFFER_KEY = "nesnezeno:50.0755,14.4378|2026-12-10|278679-eu1|17:00 - 19:45";
+// The clock starts where the fixture offer's pickup window is still ahead of it.
+const OFFER_NOW = "2026-12-10T12:00:00Z";
+const offerTitle = `${PRODUCT.vendor.name.trim()}: ${PRODUCT.name}`;
+
+// A Nesnězeno shop beside the TableCheck one, with the offer already baselined
+// at a stock of 1 so the hub's stock of 3 is a restock, and `pending` on disk.
+function setupMixed(t, booking, pending = [], targets = [{ date }]) {
+  // Booking is per shop: the offer source is monitor-only. No global timezone,
+  // so each shop keeps its platform's own clock.
+  const ctx = setup(t, { booking, targets });
+  const configFile = path.join(ctx.dir, "config.json");
+  const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+  const { booking: only } = config;
+  delete config.booking;
+  delete config.timezone;
+  config.shops[0].booking = only;
+  config.shops.push(OFFER_SHOP);
+  fs.writeFileSync(configFile, JSON.stringify(config));
+  fs.writeFileSync(path.join(ctx.dir, "state.json"), JSON.stringify({
+    seen: [],
+    // A pending alert only ever follows an attempt its run recorded.
+    attempted: pending.flatMap((record) => record.keys),
+    unknown: [],
+    pending,
+    values: { "nesnezeno:50.0755,14.4378|baseline": true, [OFFER_KEY]: 1 },
+  }));
+  return ctx;
+}
+
+const pendingAlert = {
+  keys: [key(2, "19:00")],
+  provider: "tablecheck",
+  shop: SHOP,
+  name: "Fake Shop",
+  date,
+  seconds: parseClock("19:00"),
+  mode: null,
+  epoch: epochAt(date, "19:00", "Asia/Tokyo") / 1000,
+  parties: [2],
+  timezone: "Asia/Tokyo",
+  url: LINK,
+  unknown: false,
+};
+
+test("a mixed batch delivers a pending checkout alert, a fresh failed checkout, and the offer", async (t) => {
+  const hub = await startHub(["19:00", "20:00"], { offers: [PRODUCT] });
+  t.after(() => hub.close());
+  const { dir, seen, attempted, pending, values, checkouts } = setupMixed(t, booking, [pendingAlert]);
+
+  const run = await startWatcher(dir, hub, { checkout: "1", now: OFFER_NOW }).exited;
+  assert.equal(run.code, 0, run.output);
+  assert.deepEqual(hub.titles(), [
+    `Fake Shop: ${day} 19:00 — party of 2`,
+    attempting,
+    `Fake Shop: ${day} 20:00 — party of 2`,
+    offerTitle,
+  ]);
+  // Only the fresh seating ran a checkout; the pending one was alerted as unconfirmed.
+  assert.equal(checkouts(), 1);
+  assertUnknownAlert(hub.posts[0]);
+  assertUnknownAlert(hub.posts[2]);
+  assert.match(hub.posts[3].embeds[0].description, /Offer restocked: 1 → 3/);
+  assert.deepEqual(pending(), []);
+  assert.deepEqual(seen(), [key(2, "19:00"), key(2, "20:00")]);
+  assert.deepEqual(attempted(), [key(2, "19:00"), key(2, "20:00")]);
+  assert.equal(values()[OFFER_KEY], 3);
+});
+
+test("a rejected pending retry leaves the offer uncommitted and redelivers both after restart", async (t) => {
+  const hub = await startHub(["19:00"], { offers: [PRODUCT] });
+  t.after(() => hub.close());
+  const { dir, seen, pending, values, checkouts } = setupMixed(t, booking, [pendingAlert]);
+
+  hub.reply = 404;
+  const first = await startWatcher(dir, hub, { checkout: "1", now: OFFER_NOW }).exited;
+  assert.equal(first.code, 1, first.output);
+  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`, "Watcher crashed"]);
+  assert.equal(pending().length, 1);
+  assert.deepEqual(seen(), []);
+  assert.equal(values()[OFFER_KEY], 1, "an undelivered restock stays above its old stock");
+
+  hub.reply = 204;
+  hub.posts.length = 0;
+  const retry = await startWatcher(dir, hub, { checkout: "1", now: OFFER_NOW }).exited;
+  assert.equal(retry.code, 0, retry.output);
+  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`, offerTitle]);
+  assertUnknownAlert(hub.posts[0]);
+  assert.deepEqual(pending(), []);
+  assert.deepEqual(seen(), [key(2, "19:00")]);
+  assert.equal(values()[OFFER_KEY], 3);
+  assert.equal(checkouts(), 0, "the attempted seating is never checked out again");
+});
+
+test("a paid booking commits the batch's offer before the watcher exits", async (t) => {
+  const hub = await startHub(["19:00"], { offers: [PRODUCT] });
+  t.after(() => hub.close());
+  const { dir, unknown, values } = setupMixed(t, paidBooking);
+
+  const run = await startWatcher(dir, hub, { checkout: "0", now: OFFER_NOW }).exited;
+  assert.equal(run.code, 0, run.output);
+  assert.deepEqual(hub.titles(), [attempting, offerTitle]);
+  assert.match(run.output, /"event":"booked"/);
+  assert.deepEqual(unknown(), []);
+  assert.equal(values()[OFFER_KEY], 3);
+});
+
+test("a failed offer delivery after a paid booking still exits as a booked success", async (t) => {
+  const hub = await startHub(["19:00"], { offers: [PRODUCT] });
+  t.after(() => hub.close());
+  const { dir, seen, values } = setupMixed(t, paidBooking);
+
+  const run = startWatcher(dir, hub, { checkout: "0", now: OFFER_NOW });
+  await waitFor(() => hub.posts.length >= 1, "the checkout attempt");
+  hub.reply = 404;
+  const { code, output } = await run.exited;
+  assert.equal(code, 0, output);
+  assert.match(output, /"event":"notify-failed"/);
+  assert.deepEqual(hub.titles(), [attempting, offerTitle]);
+  assert.deepEqual(seen(), [key(2, "19:00")], "the booking is on record");
+  assert.equal(values()[OFFER_KEY], 1, "the offer stays uncommitted for the next run");
+});
+
+test("a rolling window and a dateless source are checked in the same cycle", async (t) => {
+  const hub = await startHub(["19:00"], { on: ["2026-12-10", "2026-12-11"], offers: [PRODUCT] });
+  t.after(() => hub.close());
+  const { dir, values } = setupMixed(t, undefined, [], [{ days: 2, after: "18:00" }]);
+
+  // 21:00 on the 10th in Tokyo: the window holds today and tomorrow, and
+  // today's 19:00 seating has already passed.
+  const run = await startWatcher(dir, hub, { now: OFFER_NOW }).exited;
+  assert.equal(run.code, 0, run.output);
+  assert.deepEqual(hub.asked(SHOP), ["2026-12-10", "2026-12-11"]);
+  assert.deepEqual(hub.titles(), [`Fake Shop: ${humanDate("2026-12-11", "Asia/Tokyo")} 19:00 — party of 2`, offerTitle]);
+  assert.equal(values()[OFFER_KEY], 3);
+});
+
+test("a dateless source keeps the watch alive once every dated shop has passed", async (t) => {
+  const hub = await startHub([], { offers: [PRODUCT] });
+  t.after(() => hub.close());
+  const { dir } = setupMixed(t, undefined, [], [{ from: "2020-01-01", to: "2020-01-03" }]);
+
+  const run = startWatcher(dir, hub, { once: false, now: OFFER_NOW });
+  await waitFor(() => hub.titles().includes(offerTitle), "the offer alert");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(run.child.exitCode, null, "the offer source is still watched");
+  assert.equal(hub.asked(SHOP).length, 0);
+
+  run.child.kill("SIGINT");
+  assert.equal((await run.exited).code, 130);
+  assert.deepEqual(hub.titles(), ["Watcher started", offerTitle]);
 });
 
 test("a disappeared shop's pending alert is delivered before another shop's paid success", async (t) => {

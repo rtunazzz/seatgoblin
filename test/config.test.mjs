@@ -88,7 +88,7 @@ test("providers mix in one config", () => {
 
 test("unknown providers are rejected", () => {
   const { file, dir } = writeConfig({ shops: [{ provider: "opentable", shop: "x", targets: [target] }] });
-  assert.throws(() => loadConfig(file), /unknown \(tablecheck, tabelog, pocketconcierge, hotpepper, resy, dishcult, restaurantweek\)/);
+  assert.throws(() => loadConfig(file), /unknown \(tablecheck, tabelog, pocketconcierge, hotpepper, resy, dishcult, restaurantweek, nesnezeno\)/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -492,17 +492,40 @@ test("Czech platforms default to Europe/Prague for the shop and the poll window"
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("an explicit timezone still wins over the platform default", () => {
+test("Czech platforms keep Europe/Prague over a global timezone, which still sets the poll clock", () => {
+  for (const zone of ["Asia/Tokyo", "Europe/London"]) {
+    const { file, dir } = writeConfig({
+      timezone: zone,
+      shops: [
+        { shop: "https://dishcult.com/restaurant/Stangl", targets: [target] },
+        { provider: "restaurantweek", shop: "demo-restaurant", targets: [target] },
+        { provider: "nesnezeno", shop: "50.0755,14.4378", targets: [] },
+        { shop: "one", targets: [target] },
+      ],
+    });
+    const cfg = loadConfig(file);
+    assert.equal(cfg.timezone, zone, "the poll schedule follows the global zone");
+    assert.deepEqual(cfg.shops.map((s) => [s.provider, s.timezone]), [
+      ["dishcult", "Europe/Prague"],
+      ["restaurantweek", "Europe/Prague"],
+      ["nesnezeno", "Europe/Prague"],
+      ["tablecheck", zone],
+    ], zone);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a per-shop timezone wins over the platform default and the global one", () => {
   const { file, dir } = writeConfig({
-    timezone: "Europe/London",
+    timezone: "Asia/Tokyo",
     shops: [
-      { provider: "dishcult", shop: "demo", targets: [target] },
-      { provider: "restaurantweek", shop: "demo-restaurant", timezone: "Europe/Prague", targets: [target] },
+      { provider: "dishcult", shop: "london-venue", timezone: "Europe/London", targets: [target] },
+      { provider: "nesnezeno", shop: "50.0755,14.4378", timezone: "Europe/Berlin", targets: [] },
     ],
   });
   const cfg = loadConfig(file);
-  assert.equal(cfg.timezone, "Europe/London");
-  assert.deepEqual(cfg.shops.map((s) => s.timezone), ["Europe/London", "Europe/Prague"]);
+  assert.deepEqual(cfg.shops.map((s) => s.timezone), ["Europe/London", "Europe/Berlin"]);
+  assert.equal(cfg.timezone, "Asia/Tokyo");
   fs.rmSync(dir, { recursive: true, force: true });
 
   // Mixed platforms without a global timezone keep the default for the poll window.
@@ -526,5 +549,67 @@ test("Czech platforms cannot enable checkout and reject what their filters canno
       assert.throws(() => loadConfig(czech.file), /does not expose a (meal service|price)/);
       fs.rmSync(czech.dir, { recursive: true, force: true });
     }
+  }
+});
+
+test("the dateless provider accepts omitted or empty targets and keeps explicit geo identity", () => {
+  const { file, dir } = writeConfig({
+    shops: [
+      { shop: "https://shop.nesnezeno.eco/?latitude=50.0755&longitude=14.4378", radius: 10, filter: { maxPrice: 99 } },
+      { provider: "nesnezeno", shop: "49.1951,16.6068", radius: 5, targets: [] },
+    ],
+  });
+  const cfg = loadConfig(file);
+  assert.deepEqual(cfg.shops.map((shop) => [shop.provider, shop.shop, shop.targets, shop.timezone]), [
+    ["nesnezeno", "50.0755,14.4378", [], "Europe/Prague"],
+    ["nesnezeno", "49.1951,16.6068", [], "Europe/Prague"],
+  ]);
+  assert.equal(cfg.shops[0].filter.maxPrice, 99);
+  assert.equal(cfg.shops[1].radius, 5);
+  assert.equal(cfg.timezone, "Europe/Prague");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("the dateless provider rejects dates, unsupported filters, and checkout", () => {
+  for (const raw of [
+    { provider: "nesnezeno", shop: "50.0755,14.4378", targets: [target] },
+    { provider: "nesnezeno", shop: "50.0755,14.4378", filter: { minNoticeHours: 2 }, targets: [] },
+    { provider: "nesnezeno", shop: "50.0755,14.4378", filter: { meal: "dinner" }, targets: [] },
+    { provider: "nesnezeno", shop: "50.0755,14.4378", booking: { enabled: true }, targets: [] },
+  ]) {
+    const { file, dir } = writeConfig({ shops: [raw] });
+    assert.throws(() => loadConfig(file), /dateless providers|no bookable slot time|does not expose a meal service|not available for nesnezeno/);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a dateless shop changes neither its neighbours' target validation nor its own", (t) => {
+  const area = { provider: "nesnezeno", shop: "50.0755,14.4378" };
+  const beside = (shop) => {
+    const { file, dir } = writeConfig({ shops: [shop, area] });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    return () => loadConfig(file);
+  };
+
+  const rolling = beside({ shop: "one", targets: [{ days: 3, weekdays: ["SAT"] }] });
+  assert.doesNotThrow(rolling);
+  assert.deepEqual(rolling().shops.map((shop) => [shop.provider, shop.targets]), [
+    ["tablecheck", [{ days: 3, weekdays: ["sat"] }]],
+    ["nesnezeno", []],
+  ]);
+  // Beside a dateless shop the dated one is still validated and budgeted as anywhere else.
+  assert.throws(() => beside({ shop: "one", targets: [{ days: 3, weekday: ["sat"] }] })(), 'targets[0]: unknown key "weekday"');
+  assert.throws(() => beside({ shop: "one", partySize: [1, 2], targets: [{ days: 366 }] })(), /targets make 732 checks per cycle/);
+
+  const { file, dir } = writeConfig({ shops: [{ ...area, targets: [{ days: 3 }] }] });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.throws(() => loadConfig(file), /dateless providers use targets: \[\]/);
+});
+
+test("Nesnezeno normal and burst polling cannot run faster than once a minute", () => {
+  for (const poll of [{ seconds: 30 }, { seconds: 60, burst: { seconds: 30 } }]) {
+    const { file, dir } = writeConfig({ poll, shops: [{ provider: "nesnezeno", shop: "50.0755,14.4378", targets: [] }] });
+    assert.throws(() => loadConfig(file), /at least 60/);
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

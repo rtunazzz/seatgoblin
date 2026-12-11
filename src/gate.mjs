@@ -78,9 +78,9 @@ export function bookingPay(shop, env = process.env) {
   return shop.booking.pay || env.AUTO_PAY === "1";
 }
 
-/** The first slot allowed to attempt checkout: supported, unblocked, and not a waitlist. */
+/** The first slot allowed to attempt checkout: a supported, unblocked slot and provider, not a waitlist. */
 export function pickBookingSlot(found, env = process.env) {
   return found.find(
-    (item) => !item.bookingBlocked && bookingEnabled(item.shop, env) && item.bookingSupported !== false && item.mode !== "waitlist",
+    (item) => (item.kind || "slot") === "slot" && !item.bookingBlocked && bookingEnabled(item.shop, env) && item.bookingSupported !== false && item.mode !== "waitlist",
   ) || null;
 }

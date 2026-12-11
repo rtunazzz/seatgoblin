@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { availability, availabilitySlots, parseShop, shopUrl, slotUrl } from "../src/dishcult.mjs";
+import { expandTargets } from "../src/targets.mjs";
 
 const API = "https://booking.resdiary.com/api/Restaurant";
 
@@ -135,8 +136,9 @@ test("each date costs one availability request after a Setup that is read once p
     (url) => (url.includes("/Setup?") ? json({ ...SETUP, Name: "Demo" }) : url.includes("date=2026-12-12&") ? json(BODY) : json(EMPTY)),
     async () => {
       const out = [];
-      for (const date of ["2026-12-12", "2026-12-13"]) {
-        out.push(await availability(shop("Demo"), { date }));
+      // A rolling window or range arrives as one expanded target per date.
+      for (const target of expandTargets([{ days: 2, after: "18:00" }], "2026-12-12")) {
+        out.push(await availability(shop("Demo"), target));
       }
       return out;
     },

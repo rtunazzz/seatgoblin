@@ -149,7 +149,13 @@ function normalizeTarget(raw, at) {
   return target;
 }
 
-function normalizeTargets(targets, where) {
+// A dateless provider has no dates to watch: its targets are omitted or empty,
+// and anything else is a config error rather than a target nobody asks for.
+function normalizeTargets(targets, where, dateless) {
+  if (dateless) {
+    if (targets === undefined || (Array.isArray(targets) && targets.length === 0)) return [];
+    fail(`${where}: dateless providers use targets: [] (offers have no target dates)`);
+  }
   if (!Array.isArray(targets) || targets.length === 0) fail(`${where}: targets must be a non-empty array`);
 
   const seen = new Set();
@@ -197,13 +203,16 @@ function normalizeShop(raw, global, index) {
     fail(`${where}: ${err.message}`);
   }
 
-  const timezone = raw.timezone || global.timezone || api.timezone || DEFAULTS.timezone;
+  // A platform confined to one timezone knows its shops' clock better than the
+  // global zone, which is the fallback for platforms without one of their own.
+  const timezone = raw.timezone || api.timezone || global.timezone || DEFAULTS.timezone;
   validateTimezone(timezone, where);
 
   const partySizes = partyList(raw.partySize ?? global.partySize, where);
   const filter = normalizeFilter(raw.filter, global, provider, where);
+  if (api.dateless && filter.minNoticeHours) fail(`${where}.filter.minNoticeHours: ${provider} has no bookable slot time`);
 
-  const targets = normalizeTargets(raw.targets, where);
+  const targets = normalizeTargets(raw.targets, where, api.dateless);
   // A shop never asks for more than on the day it is loaded: dates only pass.
   checkBudget(where, expandTargets(targets, localParts(Date.now(), timezone).date), partySizes);
   const booking = { ...global.booking, ...(raw.booking || {}) };
@@ -275,7 +284,7 @@ export function loadConfig(file) {
   const slowest = shops.reduce((a, s) => (minPoll(s) > minPoll(a) ? s : a));
   const floor = minPoll(slowest);
   if (global.poll.seconds < floor) {
-    fail(`poll.seconds must be at least ${floor} when a ${slowest.provider} shop is configured (it rate limits hard)`);
+    fail(`poll.seconds must be at least ${floor} when a ${slowest.provider} shop is configured`);
   }
   if (global.poll.jitter < 0 || global.poll.jitter > 1) fail("poll.jitter must be between 0 and 1");
   if (global.poll.burst) {
@@ -285,6 +294,9 @@ export function loadConfig(file) {
     if (global.poll.burst.from >= global.poll.burst.to) fail("poll.burst.from must be earlier than poll.burst.to");
     if (!Number.isInteger(global.poll.burst.seconds) || global.poll.burst.seconds < 15) {
       fail("poll.burst.seconds must be at least 15");
+    }
+    if (shops.some((s) => s.provider === "nesnezeno") && global.poll.burst.seconds < 60) {
+      fail("poll.burst.seconds must be at least 60 when a Nesnězeno area is configured");
     }
   }
   if (global.stopAt && Number.isNaN(Date.parse(global.stopAt))) fail("stopAt must be an ISO timestamp with an offset");

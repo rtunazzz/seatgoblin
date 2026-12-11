@@ -143,7 +143,7 @@ Exit codes `0`, `3`, and `4` clear the record: the payment was confirmed, or was
 
 **Manual recovery for an `unknown` record:** stop the watcher and verify the provider's reservations and the card/payment outcome. Once that attempt is resolved, edit `state.json` and remove only its corresponding object from the `unknown` array; leave `seen` and `attempted` intact, then restart. The exact attempted restaurant-time remains suppressed, while other times on that shop/date become eligible again. The richer booking ledger and recovery CLI are tracked in #7.
 
-**Downgrading is not a safe migration.** A watcher from before this ledger reads only `seen` and saves the file without `attempted` or `unknown`. Downgrading drops every `unknown` record, the whole `attempted` list, and pending alerts, so an unresolved or unannounced paid attempt can be made again. Verify every `unknown` record first and keep a copy of `state.json`.
+**Downgrading is not a safe migration.** A watcher from before this ledger reads only `seen` and saves the file without `attempted` or `unknown`. Downgrading drops every `unknown` record, the whole `attempted` list, and pending alerts, so an unresolved or unannounced paid attempt can be made again. A version that predates provider-qualified keys can parse but not match new `provider:shop|…` entries, so it can re-alert and repeat a non-paid checkout; `unknown` still blocks unresolved paid attempts. Verify every `unknown` record first and keep a copy of `state.json`.
 
 - A confirmed paid booking marks every represented key announced and exits 0.
 - A hold-only code 0 suppresses the held seat and announces the other slots. The hold takes the seat for about five minutes.
