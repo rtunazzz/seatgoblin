@@ -133,14 +133,14 @@ function validate(raw, file) {
   if (raw.updatedAt !== undefined && typeof raw.updatedAt !== "string") invalid(file, "updatedAt must be a string");
 }
 
-// Slot keys predate provider identities and party-independent seating keys.
-// Match their shop/date/time/mode conservatively; a legacy key cannot prove
-// which provider it came from, so an identical shop id on another provider is
-// safer to suppress than to book again.
+// Seating identity ignores party size. A key names its provider's shop
+// (`provider:shop|…`), or is a legacy bare `shop|…` key that cannot prove
+// which provider wrote it: the same shop id on another provider is then safer
+// to suppress than to book again.
 function sameSeating(key, identity) {
   const parsed = parseSlotKey(key);
   return parsed !== null &&
-    parsed.shop === identity.shop &&
+    (parsed.shop === `${identity.provider}:${identity.shop}` || parsed.shop === identity.shop) &&
     parsed.date === identity.date &&
     parsed.seconds === identity.seconds &&
     parsed.mode === identity.mode &&

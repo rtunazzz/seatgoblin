@@ -24,11 +24,14 @@ test("wanted honours after and before, exclusive at before", () => {
   assert.equal(wanted(s, "2026-12-20", 21 * 3600), false);
 });
 
-test("slotKey separates a waitlist from an instant seat and a party size from another", () => {
-  assert.equal(slotKey("s", "2026-12-20", 36_000, null, 2), "s|2026-12-20|36000|2");
-  assert.notEqual(slotKey("s", "2026-12-20", 36_000, null, 2), slotKey("s", "2026-12-20", 36_000, "waitlist", 2));
-  assert.notEqual(slotKey("s", "2026-12-20", 36_000, null, 2), slotKey("s", "2026-12-20", 36_000, null, 1));
-  assert.notEqual(slotKey("s", "2026-11-01", 3_600, null, 2, 1), slotKey("s", "2026-11-01", 3_600, null, 2, 2));
+test("slotKey separates providers, a waitlist from an instant seat, and a party size from another", () => {
+  const at = (over, mode = null, party = 2, epoch) => slotKey({ provider: "tablecheck", shop: "s", ...over }, "2026-12-20", 36_000, mode, party, epoch);
+  assert.equal(at({}), "tablecheck:s|2026-12-20|36000|2");
+  assert.notEqual(at({}), at({ provider: "dishcult" }));
+  assert.equal(at({ provider: undefined }), "s|2026-12-20|36000|2");
+  assert.notEqual(at({}), at({}, "waitlist"));
+  assert.notEqual(at({}), at({}, null, 1));
+  assert.notEqual(at({}, null, 2, 1), at({}, null, 2, 2));
 });
 
 test("party merging preserves legacy and hub slots across both DST-fold instants and source orders", () => {
@@ -84,6 +87,30 @@ test("normal same-slot party merging is preserved for legacy and monitor-only so
     assert.deepEqual(merged[0].parties, [4, 2]);
     assert.deepEqual(merged[0].keys, ["party-4", "party-2"]);
   }
+});
+
+test("party merging never joins two providers that share a shop id", () => {
+  const make = (provider, party) => ({
+    ...slot({ key: `${provider}-${party}`, shop: shop({ provider }), party, bookingSupported: false }),
+    parties: [party], keys: [`${provider}-${party}`],
+  });
+  const merged = mergePartySlots([make("tablecheck", 4), make("dishcult", 2), make("dishcult", 4)]);
+  assert.equal(merged.length, 2);
+  assert.deepEqual(merged[0].parties, [4]);
+  assert.deepEqual(merged[1].parties, [2, 4]);
+});
+
+test("party merging keeps different Dish Cult offers separate", () => {
+  const make = (party, offerKey) => ({
+    ...slot({ key: `${offerKey}-${party}`, shop: shop({ provider: "dishcult" }), offerKey }),
+    party,
+    parties: [party],
+    keys: [`${offerKey}-${party}`],
+  });
+  const merged = mergePartySlots([make(2, "standard"), make(4, "promotion:7"), make(4, "standard")]);
+  assert.equal(merged.length, 2);
+  assert.deepEqual(merged.find((item) => item.offerKey === "standard").parties, [2, 4]);
+  assert.deepEqual(merged.find((item) => item.offerKey === "promotion:7").parties, [4]);
 });
 
 test("booking is off unless the shop enables it or AUTO_BOOK is set", () => {

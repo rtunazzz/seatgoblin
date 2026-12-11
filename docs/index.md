@@ -1,7 +1,7 @@
 ---
 layout: default
 title: "Restaurant Availability Monitor, Bot & Sniper"
-description: "A restaurant availability monitor, bot, and sniper for open seats on TableCheck, Tabelog, Pocket Concierge, Hot Pepper, and Resy. Discord alerts, date/time windows, burst polling, and optional checkout."
+description: "A restaurant availability monitor, bot, and sniper for open seats on TableCheck, Tabelog, Pocket Concierge, Hot Pepper, Resy, Dish Cult, and RestaurantWeek. Discord alerts, multi-shop watching, date/time windows, burst polling, and optional checkout."
 permalink: /
 ---
 
@@ -17,7 +17,7 @@ permalink: /
 
 ## What it does
 
-- Watches one or many restaurants on TableCheck, Tabelog, Pocket Concierge, Hot Pepper, or Resy.
+- Watches one or many restaurants on TableCheck, Tabelog, Pocket Concierge, Hot Pepper, Resy, Dish Cult, or RestaurantWeek.
 - Filters by date (exact, a range, or a rolling window), time window, and party size.
 - Polls harder around the daily release window.
 - Sends Discord embeds with a booking link.
@@ -33,6 +33,8 @@ SeatGoblin reads the same public availability the provider's booking page uses. 
 - [Pocket Concierge]({{ site.baseurl }}/providers/pocketconcierge/) — one GraphQL query per venue and date.
 - [Hot Pepper]({{ site.baseurl }}/providers/hotpepper/) — a seat check per course, time, and party.
 - [Resy]({{ site.baseurl }}/providers/resy/) — `/4/find` with a public client key.
+- [Dish Cult]({{ site.baseurl }}/providers/dishcult-research/) — ResDiary's widget API, one request per date.
+- [RestaurantWeek]({{ site.baseurl }}/providers/restaurantweek-research/) — the festival's GraphQL catalog and slot grid, while a sale is on.
 
 The watcher runs on Node built-ins with no dependencies. It polls on a schedule you configure, bursts harder around the daily release window, and backs off on errors and 429s. `state.json` keeps a restart from re-notifying slots you have already seen.
 

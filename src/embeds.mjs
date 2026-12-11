@@ -10,6 +10,8 @@ const LABELS = {
   pocketconcierge: "Pocket Concierge",
   hotpepper: "Hot Pepper",
   resy: "Resy",
+  dishcult: "Dish Cult",
+  restaurantweek: "RestaurantWeek",
 };
 
 export const providerLabel = (provider) => LABELS[provider] || provider;

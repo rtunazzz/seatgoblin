@@ -6,6 +6,8 @@ import * as tabelog from "./tabelog.mjs";
 import * as pocketconcierge from "./pocketconcierge.mjs";
 import * as hotpepper from "./hotpepper.mjs";
 import * as resy from "./resy.mjs";
+import * as dishcult from "./dishcult.mjs";
+import * as restaurantweek from "./restaurantweek.mjs";
 
 // A pasted URL decides the platform. Bare strings still default to tablecheck.
 const HOSTS = [
@@ -14,6 +16,8 @@ const HOSTS = [
   [/(^|\.)pocket-concierge\.jp$/i, "pocketconcierge"],
   [/(^|\.)hotpepper\.jp$/i, "hotpepper"],
   [/(^|\.)resy\.com$/i, "resy"],
+  [/(^|\.)dishcult\.com$/i, "dishcult"],
+  [/(^|\.)restaurant-week\.cz$/i, "restaurantweek"],
 ];
 
 /** The provider a shop URL belongs to, or null when it is not a URL we know. */
@@ -35,6 +39,8 @@ export const FEATURES = {
   pocketconcierge: { meal: true, price: true, waitlist: true },
   hotpepper: { seats: true },
   resy: { waitlist: true },
+  dishcult: {},
+  restaurantweek: {},
 };
 
 const TABLE_CHECK_URL = /^https?:\/\/(?:www\.)?tablecheck\.com\/(?:([a-z]{2}(?:-[a-z]{2})?)\/)?shops\/([a-z0-9][a-z0-9-]*)(?:[/?#]|$)/i;
@@ -69,4 +75,7 @@ export const PROVIDERS = {
   pocketconcierge,
   hotpepper,
   resy,
+  // A platform whose venues sit in one timezone lends it to shops that name none.
+  dishcult: { ...dishcult, timezone: "Europe/Prague" },
+  restaurantweek: { ...restaurantweek, timezone: "Europe/Prague" },
 };

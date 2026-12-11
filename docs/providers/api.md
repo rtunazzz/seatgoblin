@@ -1,7 +1,7 @@
 ---
 layout: default
 title: "Provider APIs: endpoints each platform exposes"
-description: "The HTTP endpoints SeatGoblin calls per platform — TableCheck timetable and catalogue, Tabelog calendar, Pocket Concierge GraphQL, Hot Pepper stock, and Resy find — with method, auth, and what each returns."
+description: "The HTTP endpoints SeatGoblin calls per platform — TableCheck timetable and catalogue, Tabelog calendar, Pocket Concierge GraphQL, Hot Pepper stock, Resy find, Dish Cult widget API, and the RestaurantWeek GraphQL API — with method, auth, and what each returns."
 permalink: /providers/api/
 ---
 
@@ -124,3 +124,27 @@ POST /3/book    → x-resy-auth-token and, when the venue charges, struct_paymen
 ```
 
 `/3/auth/*` returns 500 to a scripted login from this box, so a real account is still required to verify it end to end.
+
+## Dish Cult
+
+**Availability — anonymous, on ResDiary's widget API.**
+
+```
+GET /api/Restaurant/<microsite>/Setup?date=YYYY-MM-DD&channelCode=ONLINE
+GET /api/Restaurant/<microsite>/AvailabilitySearch
+    ?date=YYYY-MM-DD&covers=N&channelCode=ONLINE&areaId=0&availabilityType=Reservation
+```
+
+Host: `booking.resdiary.com`. `Setup` carries the party limits, the service windows, and the currency and is read once per shop; `AvailabilitySearch` answers the whole day in `TimeSlots`, each with a restaurant-local `TimeSlot` time, a standard-availability flag, and any `AvailablePromotions`. An empty `TimeSlots` is an empty day; an unknown slug is a 500. No login and no booking; see [Dish Cult](../dishcult-research/).
+
+## RestaurantWeek
+
+**One GraphQL endpoint, `POST /graphql`** on `api.restaurant-week.cz`, anonymous.
+
+| Operation | Purpose |
+|---|---|
+| `currentFestivalEdition(code: rw)` | the edition on sale |
+| `festivalEditionRestaurants(festival_edition_id, first, after)` | the edition's catalog over every region, read to the restaurant's row; none means not published |
+| `slots(reservables, dates)` | the day's slot grid with the party sizes each slot holds |
+
+Most failures arrive as HTTP 200 with an `errors` array, so the provider checks that array before the status. No login, no voucher purchase, no reservation; see [RestaurantWeek](../restaurantweek-research/).
