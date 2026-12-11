@@ -1,5 +1,6 @@
 import { PROVIDERS, detectProvider } from "./providers.mjs";
 import * as resy from "./resy.mjs";
+import * as pocketconcierge from "./pocketconcierge.mjs";
 import {
   OperationError,
   invalid,
@@ -75,6 +76,7 @@ const adapters = {
       },
     },
   },
+  pocketconcierge: pocketconcierge.operations,
 };
 
 export function hasOperation(operation) {

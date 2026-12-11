@@ -16,29 +16,22 @@ const calendar = {
   availability_calendar: { type: "success", time_zone: "Asia/Tokyo", closed_dates: [], data: {}, alternate_timeslots: {} },
 };
 const stamp = "2027-01-10T09:15:00.000Z";
-// 09:00 in Asia/Tokyo, inside the default poll window and before every fixture slot.
+// The frozen clock starts at 09:00 in Asia/Tokyo, inside the default poll
+// window and before every fixture slot.
 const START = Date.parse("2027-01-10T00:00:00.000Z");
 
-// The fake shares the watcher's realm through --import. The clock is fixed: the
-// watcher reads Date.now and sleeps by setTimeout, so fixture dates stay in the
-// future forever and poll timing is exact.
+// The fake and the frozen clock (test/helpers/clock.mjs) share the watcher's
+// realm through --import.
 function mockLoader({ metadataStatus = 200, hubReplies = [{ body: calendar }], legacy = null, trace = false } = {}) {
   const source = `
     const metadata = ${JSON.stringify(metadata)};
     const hubReplies = ${JSON.stringify(hubReplies)};
     const legacy = ${JSON.stringify(legacy)};
-    let now = ${START};
-    Date.now = () => now;
-    const realSetTimeout = globalThis.setTimeout;
-    globalThis.setTimeout = (fn, ms = 0, ...args) => {
-      now += ms;
-      return realSetTimeout(fn, 0, ...args);
-    };
     const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers });
     globalThis.fetch = async (url) => {
       url = String(url);
       const kind = ['/available/timetable', '/v2/shops/', '/v2/hub/'].find((part) => url.includes(part));
-      ${trace ? "console.log(JSON.stringify({ event: 'fake-request', kind, at: now }));" : ""}
+      ${trace ? "console.log(JSON.stringify({ event: 'fake-request', kind, at: Date.now() }));" : ""}
       if (kind === '/available/timetable') {
         return json(url.includes('/shops/fixture-legacy/') ? { data: { slots: legacy } } : { status: 'disabled' });
       }
@@ -71,10 +64,11 @@ const hubShop = (targets, booking = false) => ({
 const window = (date) => ({ date, after: "18:10", before: "18:20" });
 
 async function execute(script, configFile, loader, flags = ["--once", "--dry-run"]) {
-  return run(process.execPath, ["--import", loader, script, "--config", configFile, ...flags], {
-    cwd: root,
-    env: { ...process.env, DISCORD_WEBHOOK_URL: "" },
-  });
+  return run(
+    process.execPath,
+    ["--import", path.join(root, "test/helpers/clock.mjs"), "--import", loader, script, "--config", configFile, ...flags],
+    { cwd: root, env: { ...process.env, DISCORD_WEBHOOK_URL: "", SEATGOBLIN_TEST_NOW: String(START) } },
+  );
 }
 
 const parseLines = (stdout) => stdout.trim().split("\n").map(JSON.parse);

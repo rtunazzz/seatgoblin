@@ -15,10 +15,12 @@ function parse(argv) {
     if (!match) throw invalid(`invalid argument for ${candidate}`);
     const [, name, inline] = match;
     if (!Object.hasOwn(grammar, name)) throw invalid(`unknown option --${name} for ${candidate}`);
-    if (Object.hasOwn(options, name)) throw invalid(`--${name} was provided more than once`);
+    // A "string[]" option may repeat and reaches the provider as an array; any other option is given once.
+    const repeated = Object.hasOwn(options, name);
+    if (repeated && grammar[name] !== "string[]") throw invalid(`--${name} was provided more than once`);
     const value = inline === undefined ? argv[++i] : inline;
     if (value === undefined || value.startsWith("--") || !value.length) throw invalid(`--${name} requires a value`);
-    options[name] = value;
+    options[name] = grammar[name] === "string[]" ? [...(options[name] ?? []), value] : value;
   }
   return { operation: candidate, options };
 }

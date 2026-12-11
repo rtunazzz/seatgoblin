@@ -20,7 +20,7 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `src/watch.mjs` — polling loop, schedule, dedupe, notifications, booking spawn.
 - `src/tablecheck.mjs` — TableCheck timetable client and shop URLs.
 - `src/tabelog.mjs` — Tabelog calendar client: session cookies, 1.5 s request spacing, single-flight calendar.
-- `src/pocketconcierge.mjs` — Pocket Concierge GraphQL availability and booking (login, secret seats, reservationCreate).
+- `src/pocketconcierge.mjs` — Pocket Concierge GraphQL availability and booking (login, secret seats, reservationCreate), plus the anonymous catalogue reads.
 - `src/hotpepper.mjs` — Hot Pepper day-calendar prefilter, then course-calendar seat checks (one request per arrival time on a date the calendar leaves open).
 - `src/resy.mjs` — Resy `/4/find`, `/3/details`, `/3/book`; venue slug resolution via `venuesearch/search`.
 - `src/providers.mjs` — the provider map; each entry owns `parseShop`, `shopUrl`, `availability`, and optionally `booking`.
@@ -35,6 +35,7 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `src/config.mjs` — `shops[]` config normalization and validation.
 - `tools/login.mjs` — HTTP login (`pocketconcierge`, `resy`) or pasted cookies (`tabelog`, `hotpepper`). No browser.
 - `tools/discover.mjs` — HTTP storefront probe; no browser.
+- `tools/ops.mjs` — read-only JSON operations CLI; `src/operations.mjs` routes each command to the `operations` handlers a provider module exports (`docs/cli.md`).
 - `docs/providers/` — one page per platform (endpoint, quirks, checkout). README links here instead of repeating protocol detail.
 - `SECURITY.md` — what is stored where, and the private reporting path.
 - `deploy/seatgoblin.service` — systemd unit; `Restart=always` is the crash backstop, the process also posts an embed on uncaught errors.
