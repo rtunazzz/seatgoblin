@@ -43,7 +43,7 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `src/embeds.mjs` — the slot, offer, and booking embeds, provider labels, and link buttons.
 - `src/notify.mjs` — Discord webhook sender: batches embeds within message limits, `COLORS`.
 - `src/shopimage.mjs` — per-shop photo for thumbnails, cached per process, 4 s timeout, null on failure.
-- `src/state.mjs` — announced and attempted slot keys, offer observation values, safe pending checkout alerts, and the unknown paid-attempt ledger; a malformed file stops startup.
+- `src/state.mjs` — announced and attempted slot keys, slot observations (available → missing → gone → reopened), offer observation values, safe pending checkout alerts, and the unknown paid-attempt ledger; a malformed file stops startup.
 - `src/targets.mjs` — the date target selectors (exact, range, rolling) and their expansion into the concrete `{ date, after, before }` a provider is asked for.
 - `src/time.mjs` — timezone-aware date/clock helpers with cached formatters.
 - `src/log.mjs` — JSON-lines logger to stdout and an optional file.

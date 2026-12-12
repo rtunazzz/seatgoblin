@@ -7,6 +7,10 @@ import { isCalendarDate, localParts, validTimezone } from "./time.mjs";
 const MODES = new Set(["instant", "waitlist"]);
 const UNKNOWN_FIELDS = ["provider", "shop", "date", "seconds", "mode", "epoch", "party", "timezone", "createdAt"];
 const PENDING_FIELDS = ["keys", "provider", "shop", "name", "date", "seconds", "mode", "epoch", "parties", "timezone", "url", "unknown"];
+const OBSERVATION_FIELDS = ["key", "status", "absentSince", "reopenPending"];
+const OBSERVATION_STATUSES = new Set(["available", "missing", "gone"]);
+// A slot is gone after a second authoritative absence at least this long after the first.
+const GONE_AFTER_MS = 60_000;
 
 /** Remove every item of `list` that `drop` matches, in place. */
 function removeWhere(list, drop) {
@@ -89,6 +93,27 @@ function validateUnknown(record, file, i) {
   if (Number.isNaN(Date.parse(record.createdAt))) invalid(file, `${where}.createdAt must be a valid timestamp`);
 }
 
+/** `provider:shop|date|party`: what one availability answer speaks for. */
+function scopeOf(key) {
+  const [shop, date, , party] = key.split("|");
+  return `${shop}|${date}|${party}`;
+}
+
+function validateObservation(record, file, i) {
+  const where = `observations[${i}]`;
+  if (!record || typeof record !== "object" || Array.isArray(record)) invalid(file, `${where} must be an object`);
+  for (const field of Object.keys(record)) {
+    if (!OBSERVATION_FIELDS.includes(field)) invalid(file, `${where}.${field} is not a supported field`);
+  }
+  if (!parseSlotKey(record.key)) invalid(file, `${where}.key is not a supported slot key`);
+  if (!OBSERVATION_STATUSES.has(record.status)) invalid(file, `${where}.status is unknown`);
+  const absent = record.status !== "available";
+  if (absent ? !Number.isSafeInteger(record.absentSince) || record.absentSince < 0 : record.absentSince !== null) {
+    invalid(file, `${where}.absentSince does not match its status`);
+  }
+  if (typeof record.reopenPending !== "boolean") invalid(file, `${where}.reopenPending must be a boolean`);
+}
+
 function validate(raw, file) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) invalid(file, "the root must be an object");
   for (const name of ["seen", "attempted", "pending", "unknown"]) {
@@ -102,6 +127,16 @@ function validate(raw, file) {
   }
   for (const [i, record] of raw.pending.entries()) validatePending(record, file, i);
   for (const [i, record] of raw.unknown.entries()) validateUnknown(record, file, i);
+  // A state written before slot observations existed simply has none yet.
+  if (raw.observations !== undefined) {
+    if (!Array.isArray(raw.observations)) invalid(file, "observations must be an array");
+    const keys = new Set();
+    for (const [i, record] of raw.observations.entries()) {
+      validateObservation(record, file, i);
+      if (keys.has(record.key)) invalid(file, `observations[${i}] duplicates an observation`);
+      keys.add(record.key);
+    }
+  }
   if (typeof raw.updatedAt !== "string") invalid(file, "updatedAt must be a string");
   validateValues(raw, file);
 }
@@ -171,6 +206,19 @@ export function openState(file) {
   const unknown = raw.unknown ?? [];
   const pending = raw.pending ?? [];
   const values = { ...raw.values };
+  // Slot observations by the scope one availability answer speaks for, so each
+  // job touches only its own seatings, each parsed once.
+  const scopes = new Map();
+  const observe = (record) => {
+    const scope = scopeOf(record.key);
+    if (!scopes.has(scope)) scopes.set(scope, new Map());
+    scopes.get(scope).set(record.key, { record, parsed: parseSlotKey(record.key) });
+    return record;
+  };
+  for (const record of raw.observations ?? []) observe({ ...record });
+  const pruneObservations = (today) => {
+    for (const scope of scopes.keys()) if (scope.split("|")[1] < today) scopes.delete(scope);
+  };
   const pruneValues = (today, prefix = "") => {
     for (const key of Object.keys(values)) {
       if (!key.startsWith(prefix)) continue;
@@ -178,7 +226,15 @@ export function openState(file) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(date || "") && date < today) delete values[key];
     }
   };
-  const snapshot = () => ({ seen: [...seen].sort(), attempted: [...attempted].sort(), unknown, pending, values });
+  const snapshot = () => ({
+    seen: [...seen].sort(),
+    attempted: [...attempted].sort(),
+    observations: [...scopes.values()].flatMap((entries) => [...entries.values()].map((entry) => entry.record))
+      .sort((a, b) => a.key.localeCompare(b.key)),
+    unknown,
+    pending,
+    values,
+  });
   // What the file holds, so an unchanged state is not rewritten every cycle.
   let saved = text === undefined ? null : JSON.stringify(snapshot());
   const matches = (keys, identity) => {
@@ -218,6 +274,43 @@ export function openState(file) {
       }
       return changed;
     },
+    /**
+     * Record a positive for one slot key and say whether it deserves an alert:
+     * "new" when it was never announced, "reopen" when an announced slot came
+     * back after being gone and that has not been presented yet, otherwise null.
+     */
+    observePositive(key) {
+      const record = scopes.get(scopeOf(key))?.get(key)?.record ??
+        observe({ key, status: "available", absentSince: null, reopenPending: false });
+      // A slot never delivered is simply new when it returns.
+      if (record.status === "gone" && seen.has(key)) record.reopenPending = true;
+      record.status = "available";
+      record.absentSince = null;
+      return record.reopenPending ? "reopen" : seen.has(key) ? null : "new";
+    },
+    /**
+     * An authoritative empty answer for one provider, shop, date and party:
+     * every observed slot in that scope that is not `present` and that
+     * `covered(parsedKey)` says the answer spoke for is absent at `now`.
+     */
+    observeAbsences({ provider, shop, date, party }, present, covered, now) {
+      for (const { record, parsed } of scopes.get(`${provider}:${shop}|${date}|${party}`)?.values() ?? []) {
+        if (present.has(record.key) || !covered(parsed)) continue;
+        if (record.status === "available") {
+          record.status = "missing";
+          record.absentSince = now;
+        } else if (record.status === "missing" && now - record.absentSince >= GONE_AFTER_MS) {
+          record.status = "gone";
+        }
+      }
+    },
+    /** A delivered alert presented this key's reopening; ordinary delivery is `add`. */
+    acknowledgeReopening(key) {
+      const entry = scopes.get(scopeOf(key))?.get(key);
+      if (entry) entry.record.reopenPending = false;
+    },
+    /** Drop observations dated before `today`; nothing else, so a checkpoint never prunes a pending alert. */
+    pruneObservations,
     bookingBlocked(identity) {
       // An announced seating blocks checkout too, without counting as attempted.
       return matches(seen, identity) || matches(attempted, identity);
@@ -267,6 +360,7 @@ export function openState(file) {
         epoch: record.epoch,
         party: record.parties[0],
         parties: [...record.parties],
+        reopenedKeys: [],
         attempted: true,
         unknown: record.unknown,
         url: record.url,
@@ -299,16 +393,17 @@ export function openState(file) {
       }
     },
     /**
-     * Drop keys dated before `today`, and unknown payments once their own
+     * Drop keys and slot observations dated before `today`, and unknown payments once their own
      * shop-local date is past. `today` must be the earliest current date among
      * the configured shops, so a key is kept while any shop is still on it.
-     * Observations are not slot keys: each scan expires them in its own shop
+     * Offer values are not slot keys: each scan expires them in its own shop
      * timezone.
      */
     prune(today, now = Date.now()) {
       for (const keys of [seen, attempted]) {
         for (const key of keys) if (parseSlotKey(key).date < today) keys.delete(key);
       }
+      pruneObservations(today);
       removeWhere(pending, (record) => parseSlotKey(record.keys[0]).date < today);
       removeWhere(unknown, (record) => record.date < localParts(now, record.timezone).date);
     },

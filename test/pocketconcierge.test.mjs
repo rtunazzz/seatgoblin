@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseShop, availabilitySlots } from "../src/pocketconcierge.mjs";
+import { parseShop, availability, availabilitySlots } from "../src/pocketconcierge.mjs";
 import { buildReservationInput } from "../src/pocketconcierge-booking.mjs";
 import { localParts } from "../src/time.mjs";
 
@@ -75,6 +75,14 @@ test("availabilitySlots filters by party size and course", () => {
     slots(withCourse, { course: "2" }).map((slot) => slot.seconds),
     [18 * 3600],
   );
+});
+
+test("a course-filtered answer is filtered coverage; an unfiltered one is complete", async () => {
+  const sessions = async () => [];
+  const shop = parseShop({ shop: "245375", partySize: 2 });
+  assert.deepEqual(await availability({ ...shop, partySize: 2 }, { date: DAY }, { context: sessions }), { status: "ok", slots: [] });
+  const course = await availability({ ...parseShop({ shop: "245375", course: "1" }), partySize: 2 }, { date: DAY }, { context: sessions });
+  assert.equal(course.coverage, "filtered");
 });
 
 test("availabilitySlots reads the wall clock in Tokyo time whatever the offset", () => {

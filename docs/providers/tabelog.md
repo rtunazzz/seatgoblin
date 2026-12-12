@@ -29,7 +29,7 @@ The first call marks each date bookable or not; the second returns the times for
 
 The date lists differ between locales. On one shop, 2 of 81 dates were bookable on the Japanese path while the English path reported none; four other shops matched exactly. SeatGoblin reads both date lists and treats a date as worth checking when either one has seats, then asks for times on the English path.
 
-Statuses `0`, `3`, and `4` mean nothing is bookable online — closed, phone-only, or not offered — and SeatGoblin reports those as no slots, never as "sold out".
+Statuses `0`, `3`, and `4` mean nothing is bookable online — closed, phone-only, or not offered — and SeatGoblin reports those as no slots, never as "sold out". That is a complete answer, so a seat seen on the date earlier counts as gone; only a date outside the calendar is reported disabled.
 
 The window is the thing to understand: Tabelog publishes dates about 82 days ahead, so a date that looks empty may simply not exist yet. It opens at a fixed time per restaurant, and a released table can be taken within seconds by someone refreshing the page.
 
@@ -57,7 +57,7 @@ A saved session is optional and rides along when present:
 bun tools/login.mjs --provider tabelog --cookies "name=value; name2=value2"
 ```
 
-The watcher sends those cookies on its requests and drops them for the rest of the run if Tabelog rejects them, so a stale session cannot hide seats that anonymous access shows. When the English vacancy call returns no times for a date the Japanese calendar keeps open, a saved session also triggers one Japanese vacancy call. The block on that path is per IP, not per account: from a datacenter address it answered Cloudflare's throttle page on every attempt, while ten random Japanese residential addresses passed six times anonymously and five times with the saved cookies. When it did answer, the times matched the English vacancy call exactly — 11 of 11 on one date, and both empty on another date where the two calendars disagreed. So a session is not what exposes the Japanese list; the extra call is a bonus that is caught when it fails.
+The watcher sends those cookies on its requests and drops them for the rest of the run if Tabelog rejects them, so a stale session cannot hide seats that anonymous access shows. When the English vacancy call returns no times for a date the Japanese calendar keeps open, a saved session also triggers one Japanese vacancy call. The block on that path is per IP, not per account: from a datacenter address it answered Cloudflare's throttle page on every attempt, while ten random Japanese residential addresses passed six times anonymously and five times with the saved cookies. When it did answer, the times matched the English vacancy call exactly — 11 of 11 on one date, and both empty on another date where the two calendars disagreed. So a session is not what exposes the Japanese list; the extra call is a bonus. When it fails with an HTTP error, when there is no session to make it, or when either calendar request failed, the answer is partial coverage: its times still alert, but an empty one is not proof of no seats.
 
 Use a throwaway account: polling with a real account ties the traffic to it. Booking still needs a signed-in browser session and stays manual.
 

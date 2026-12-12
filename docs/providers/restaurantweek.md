@@ -224,7 +224,9 @@ Checked against the 103 archived slugs of edition 15 on 11 December 2026,
 missed 13, so neither can resolve a slug. Listing the edition’s catalog with
 `region_id` omitted, `first: 150`, and `after: <endCursor>` returns every
 region page by page, and that is where the row with a matching
-`restaurant.slug` is found. GraphQL variables must be declared with the
+`restaurant.slug` is found. A page that promises another without a new,
+non-empty cursor fails the check: a truncated catalog must not read as
+"not published". GraphQL variables must be declared with the
 non-null types the schema requires (`String!`, `ID!`, `Date!`); nullable
 declarations are rejected with a nullability-mismatch error.
 

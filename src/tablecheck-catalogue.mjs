@@ -270,20 +270,15 @@ async function getVenue(args) {
   return { venue: projectVenue(matches[0], { locale: selector.locale, detail: true }) };
 }
 
-// The requested date's bookable timetable slots. A slot that cannot be read may
-// be a real seat, so it is not skipped.
+// The requested date's bookable timetable slots; openSlots refuses a slot that
+// cannot be read, since it may be a real seat.
 function timetableSlots(slots, date) {
-  const day = slots[date];
-  if (!record(day)) throw providerSchema();
-  return openSlots(slots, date)
-    .map((slot) => {
-      if (!Number.isInteger(slot.epoch) || !Number.isInteger(slot.seconds) || slot.seconds < 0 || slot.seconds >= 86_400) {
-        throw providerSchema();
-      }
-      if (slot.meal !== null && typeof slot.meal !== "string") throw providerSchema();
-      return slot;
-    })
-    .sort((a, b) => a.epoch - b.epoch);
+  if (!record(slots[date])) throw providerSchema();
+  try {
+    return openSlots(slots, date);
+  } catch {
+    throw providerSchema();
+  }
 }
 
 async function searchAvailability(args) {

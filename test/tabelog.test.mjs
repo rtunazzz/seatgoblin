@@ -70,6 +70,21 @@ test("vacancySlots treats an empty selection as no open times", () => {
   assert.deepEqual(vacancySlots({ members: 1, selection: {} }, "2026-12-20", 1, "Asia/Tokyo"), []);
 });
 
+test("vacancySlots rejects malformed entries instead of filtering them into a no-seat answer", () => {
+  for (const selection of [
+    { 0: null },
+    { 0: [] },
+    { 0: {} },
+    { 0: { time: null } },
+    { 0: { time: "not-a-time" } },
+    { 0: { time: "18:99" } },
+    { 0: { time: "24:00" } },
+    { 0: { time: "18:00" }, 1: {} },
+  ]) {
+    assert.throws(() => vacancySlots({ members: 1, selection }, "2026-12-20", 1, "Asia/Tokyo"), /unexpected vacancy payload/, JSON.stringify(selection));
+  }
+});
+
 test("vacancySlots refuses a response that does not echo the request", () => {
   assert.throws(
     () => vacancySlots({ members: 4, selection: {} }, "2026-12-20", 2, "Asia/Tokyo"),
@@ -144,6 +159,80 @@ test("a rejected session is dropped instead of blocking the watch", async (t) =>
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// A Tabelog API whose English calendar, Japanese calendar, or Japanese
+// vacancy call may fail; the English vacancy answers `english`, the Japanese `japanese`.
+function partialTabelog({ failEnglishCalendar = false, failJapaneseVacancy = false, japanese = {} } = {}) {
+  return (url) => {
+    const english = url.includes("/en/booking/");
+    if (url.includes("initial_vacancy")) {
+      if (english && failEnglishCalendar) return json("unavailable", 500);
+      return json({ date_with_status: { dateList: [{ year: 2026, month: 12, day: 30, available: 1 }] } });
+    }
+    if (!english && failJapaneseVacancy) return json("unavailable", 500);
+    return json({ members: 1, selection: english ? {} : japanese });
+  };
+}
+
+async function withSession(run) {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sg-tabelog-"));
+  fs.writeFileSync(path.join(dir, "tabelog.session.json"), JSON.stringify({ cookies: { SID: "test" } }));
+  try {
+    return await run(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a failed Japanese fallback makes an empty English vacancy incomplete", async () => {
+  await withSession(async (dir) => {
+    const { result } = await against(partialTabelog({ failJapaneseVacancy: true }), () =>
+      availability({ dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/5/", shop: "ja-fallback-failure", partySize: 1 }, { date: "2026-12-30" }));
+    assert.deepEqual(result.slots, []);
+    assert.equal(result.coverage, "partial");
+    assert.match(result.coverageDetail, /Japanese vacancy fallback failed: .*500/);
+  });
+});
+
+test("a failed calendar makes an otherwise empty vacancy incomplete, and keeps a fallback positive", async () => {
+  const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/6/", shop: "partial-calendar", partySize: 1 };
+  const { result: empty } = await against(partialTabelog({ failEnglishCalendar: true }), () => availability(shop, { date: "2026-12-30" }));
+  assert.equal(empty.coverage, "partial");
+  assert.deepEqual(empty.slots, []);
+  assert.match(empty.coverageDetail, /^English calendar request failed/);
+
+  await withSession(async (dir) => {
+    const { result } = await against(
+      partialTabelog({ failEnglishCalendar: true, japanese: { 0: { time: "18:00", url: "/booking/form_course/new?member=1" } } }),
+      () => availability({ ...shop, dir, shop: "partial-calendar-positive" }, { date: "2026-12-30" }),
+    );
+    assert.equal(result.slots.length, 1);
+    assert.equal(result.coverage, "partial");
+  });
+});
+
+test("the calendar decides a date: listed and not bookable is empty, unlisted is disabled", async () => {
+  const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/7/", shop: "calendar-authority", partySize: 1 };
+  const respond = (url) => json(url.includes("initial_vacancy")
+    ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 30, available: 0 }] } }
+    : { members: 1, selection: {} });
+  const { result: full, calls } = await against(respond, () => availability(shop, { date: "2026-12-30" }));
+  assert.deepEqual(full, { status: "ok", slots: [] }, "a sold-out day is a complete empty answer");
+  assert.equal(calls.filter((url) => url.includes("find_vacancy")).length, 0);
+  const { result: beyond } = await against(respond, () => availability(shop, { date: "2027-06-30" }));
+  assert.deepEqual(beyond, { status: "disabled", slots: [] });
+});
+
+test("an empty English vacancy the Japanese calendar contradicts is incomplete without a session", async () => {
+  const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/8/", shop: "no-session", partySize: 1 };
+  const { result } = await against(partialTabelog(), () => availability(shop, { date: "2026-12-30" }));
+  assert.deepEqual(result.slots, []);
+  assert.equal(result.coverage, "partial");
+  assert.match(result.coverageDetail, /no session/);
 });
 
 test("one cycle reads the calendar once for every target date; the next cycle reads it again", async () => {

@@ -9,7 +9,7 @@ const shop = (over = {}) => ({
   ...over,
 });
 
-const slot = (over = {}) => ({ key: "k", shop: shop(), date: "2026-12-20", epoch: 1, seconds: 36_000, ...over });
+const slot = (over = {}) => ({ key: "k", shop: shop(), date: "2026-12-20", epoch: 1, seconds: 36_000, reopenedKeys: [], ...over });
 
 test("wanted ignores a date that is not a target", () => {
   assert.equal(wanted(shop(), "2026-12-21", 36_000), false);
@@ -110,6 +110,16 @@ test("party merging keeps different Dish Cult offers separate", () => {
   assert.equal(merged.length, 2);
   assert.deepEqual(merged.find((item) => item.offerKey === "standard").parties, [2, 4]);
   assert.deepEqual(merged.find((item) => item.offerKey === "promotion:7").parties, [4]);
+});
+
+test("party merging retains a later party's reopening and only its evidence keys", () => {
+  const make = (party, reopened) =>
+    slot({ key: `party-${party}`, keys: [`party-${party}`], party, parties: [party], reopenedKeys: reopened ? [`party-${party}`] : [] });
+  const merged = mergePartySlots([make(2, false), make(1, true)]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].party, 1);
+  assert.deepEqual(merged[0].keys, ["party-2", "party-1"]);
+  assert.deepEqual(merged[0].reopenedKeys, ["party-1"]);
 });
 
 test("booking is off unless the shop enables it or AUTO_BOOK is set", () => {

@@ -25,7 +25,7 @@ import { observeScan, commitObservations } from "./observations.mjs";
 import { shopImage } from "./shopimage.mjs";
 import { sendEmbeds, embed, COLORS } from "./notify.mjs";
 import { nextPollDelay } from "./schedule.mjs";
-import { localParts, fmtClock, humanDate } from "./time.mjs";
+import { epochAt, localParts, fmtClock, humanDate } from "./time.mjs";
 import { isRolling, shopTargets } from "./targets.mjs";
 import { mapLimit } from "./maplimit.mjs";
 import { WATCH } from "./commands.mjs";
@@ -83,14 +83,11 @@ async function check() {
   if (!jobs.length) return { empty: true, exhausted: !cfg.shops.some(isRolling), found: [], failures: [] };
 
   const found = [];
-  // Slot keys already in this batch; offers have their own keys and are never merged.
-  const slotKeys = new Set();
   const failures = [];
   const diagnostics = [];
   let disabled = 0;
   let incomplete = 0;
   let unsupported = 0;
-  let observed = 0;
   // Each provider may share state across one cycle's requests, never across cycles.
   const contexts = Object.fromEntries(Object.entries(PROVIDERS).map(([name, api]) => [name, api.createContext?.()]));
 
@@ -136,33 +133,49 @@ async function check() {
         today: localParts(now, shop.timezone).date,
       });
       found.push(...alerts.map((item) => ({ ...item, shop })));
-      observed++;
       return;
     }
 
+    const present = new Set();
     for (const slot of result.value.slots || []) {
       const seconds = Number.isFinite(slot.seconds)
         ? slot.seconds
         : localParts(slot.epoch * 1000, shop.timezone).seconds;
       if (!wanted(shop, target.date, seconds)) continue;
       if (slot.epoch * 1000 <= now) continue;
-      if (!passesFilters(shop, slot, now)) continue;
       const epoch = slot.epochKey ? slot.epoch : undefined;
       const key = slotKey(shop, target.date, seconds, slot.mode, size, epoch);
-      if (state.has(key) || slotKeys.has(key)) continue;
-      slotKeys.add(key);
+      if (present.has(key)) continue;
+      // A filtered positive is still present: filters cannot make a slot disappear.
+      present.add(key);
+      const alert = state.observePositive(key);
+      if (!alert || !passesFilters(shop, slot, now)) continue;
       const identity = slotIdentity(shop, target.date, seconds, slot.mode, epoch);
       const unknown = state.hasUnknown(shop, target.date);
       const bookingBlocked = unknown || state.bookingBlocked(identity);
       const attempted = state.wasAttempted(identity);
-      found.push({ key, keys: [key], shop, date: target.date, party: size, parties: [size], attempted, bookingBlocked, unknown, ...slot, seconds });
+      const reopenedKeys = alert === "reopen" ? [key] : [];
+      found.push({ key, keys: [key], shop, date: target.date, party: size, parties: [size], attempted, bookingBlocked, unknown, reopenedKeys, ...slot, seconds });
+    }
+    // Only a complete answer proves absence; partial or filtered coverage
+    // speaks for its positives alone. The answer covers the seatings still in
+    // the window and in the future.
+    if (result.value.status === "ok" && !result.value.coverage) {
+      const covered = (parsed) => wanted(shop, parsed.date, parsed.seconds) &&
+        (parsed.epoch !== null ? parsed.epoch * 1000 : epochAt(parsed.date, fmtClock(parsed.seconds), shop.timezone)) > now;
+      state.observeAbsences({ provider: shop.provider, shop: shop.shop, date: target.date, party: size }, present, covered, now);
     }
   });
 
   const slots = found.filter(isSlot).sort((a, b) => a.epoch - b.epoch);
   const merged = [...mergePartySlots(slots), ...found.filter((item) => !isSlot(item))];
-  // A scan that changed observations is durable before any alert goes out.
-  if (observed && !dryRun) saveState();
+  // Offer and slot observations are durable before any alert goes out, even
+  // when nothing alerts. Only observations are pruned here: a pending alert
+  // is pruned by its own delivery path.
+  if (!dryRun) {
+    state.pruneObservations(earliestShopDate(cfg.shops, now));
+    state.save();
+  }
   log.info("check", {
     shops: cfg.shops.length,
     dates: jobs.length,
@@ -225,6 +238,9 @@ async function notifyFound(found) {
     const groups = groupSlots(slots);
     const embeds = await Promise.all(groups.map(async (group) => slotEmbed(group, await shopImage(group[0].shop))));
     await sendEmbeds(webhook, embeds, { buttons: slotButtons(groups) });
+    // Only the current positives that presented a reopening acknowledge it;
+    // a retried pending key merged into the same alert does not.
+    for (const slot of slots) for (const key of slot.reopenedKeys) state.acknowledgeReopening(key);
     markAnnounced(slots);
     for (const slot of slots) log.info("notified", { kind: "slot", shop: slot.shop.shop, date: slot.date, time: fmtClock(slot.seconds) });
   }

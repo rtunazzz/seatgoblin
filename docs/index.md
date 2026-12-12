@@ -22,7 +22,7 @@ permalink: /
 - Filters by date (exact, a range, or a rolling window), time window, and party size.
 - Polls harder around the daily release window.
 - Sends Discord embeds with a booking link.
-- Deduplicates slots so restarts do not re-ping.
+- Deduplicates slots so restarts do not re-ping, and alerts once when a slot that was gone comes back.
 - Optionally books and checks out with a card (TableCheck, Pocket Concierge, Resy).
 
 ## How it works

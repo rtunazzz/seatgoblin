@@ -23,7 +23,7 @@ Pocket Concierge is a curated booking service for high-end restaurants, mostly i
 - **`ReservableAvailability`** — instant confirmation. Book it and the seat is yours.
 - **`WaitlistableAvailability`** — a request. The restaurant may or may not accept it.
 
-SeatGoblin reports them as separate alerts because they are separate actions, not two views of the same seat. An optional course filter narrows a restaurant to one menu.
+SeatGoblin reports them as separate alerts because they are separate actions, not two views of the same seat. An optional course filter narrows a restaurant to one menu; its answer is then filtered coverage, so its seats alert but its silence never marks a seat on another course gone.
 
 There is also `secretAvailabilitySearch(venueId)`: seats held back from the public list, typically released close to the date. That is where a restaurant that has looked full for weeks suddenly has a 19:30.
 

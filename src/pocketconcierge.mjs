@@ -52,6 +52,8 @@ export async function availability(shop, target, { context = createContext() } =
   const sessions = await context(`${shop.shop}|${target.date}`, shop, target.date);
   return {
     status: "ok",
+    // One course says nothing about seats on the restaurant's others.
+    ...(shop.course && { coverage: "filtered" }),
     slots: availabilitySlots(sessions, {
       date: target.date,
       partySize: shop.partySize,

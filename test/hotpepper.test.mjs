@@ -159,6 +159,8 @@ test("a day that may hold seats keeps its per-time requests, from one calendar r
     result.map((r) => r.slots.map((slot) => slot.seconds)),
     dates.map(() => [18 * 3600]),
   );
+  // One course at chosen arrival times never proves a seat gone.
+  assert.ok(result.every((r) => r.coverage === "filtered"));
   // ◎ and □ are checked. Both months come from one answer; the last date falls
   // outside them and is checked anyway.
   assert.deepEqual(counts(calls), { calendar: 2, stock: 3 });

@@ -26,7 +26,7 @@ GET https://www.tablecheck.com/<locale>/shops/<slug>/available/timetable
     &reservation[num_people_adult]=N
 ```
 
-The response maps dates to slots by epoch second, each with `available`, `seconds`, and `meal`. `available: true` is bookable; `rr_available` is a request, not a seat, and is ignored. `num_people_adult` is required — without it the endpoint answers `{"status":"disabled"}`, which reads like a broken shop rather than a missing parameter.
+The response maps dates to slots by epoch second, each with `available`, `seconds`, and `meal`. `available: true` is bookable; `rr_available` is a request, not a seat, and is ignored. Every entry must carry a boolean `available`, and a bookable one an integer epoch and `seconds` within the day; a malformed entry fails the check rather than reading as an empty day. `num_people_adult` is required — without it the endpoint answers `{"status":"disabled"}`, which reads like a broken shop rather than a missing parameter.
 
 Some storefronts return a rolling window of a few days rather than the whole calendar, so SeatGoblin requests each target date separately instead of trusting one response. This legacy reader always runs first. A working timetable remains authoritative even when shop metadata says `booking_page_mode: v2`.
 
