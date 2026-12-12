@@ -7,25 +7,25 @@ permalink: /cli/
 
 # Operations CLI
 
-`tools/ops.mjs` is a dependency-free, read-only interface for scripts and agents. It does not load a SeatGoblin config, write state, send notifications, create holds, or book reservations.
+`tools/ops.mjs` is a dependency-free, read-only interface for scripts and agents. It does not load a SeatGoblin config, write state, send notifications, create holds, or book reservations. From an installed package the command is `seatgoblin-cli ops`; the [README](https://github.com/rtunazzz/seatgoblin#install) lists it with the others.
 
 ```sh
-node tools/ops.mjs providers list
-node tools/ops.mjs venues search --provider resy --query "demo"
-node tools/ops.mjs venues get --provider resy --slug demo
-node tools/ops.mjs venues get --url "https://resy.com/cities/new-york-ny/venues/demo"
-node tools/ops.mjs availability search --provider resy --id 101 --date 2026-12-20 --party 2
-node tools/ops.mjs availability search --url "https://resy.com/venues/demo" \
+bun tools/ops.mjs providers list
+bun tools/ops.mjs venues search --provider resy --query "demo"
+bun tools/ops.mjs venues get --provider resy --slug demo
+bun tools/ops.mjs venues get --url "https://resy.com/cities/new-york-ny/venues/demo"
+bun tools/ops.mjs availability search --provider resy --id 101 --date 2026-12-20 --party 2
+bun tools/ops.mjs availability search --url "https://resy.com/venues/demo" \
   --date 2026-12-20 --party 2 --after 17:00 --before 21:00
-node tools/ops.mjs venues search --provider pocketconcierge \
+bun tools/ops.mjs venues search --provider pocketconcierge \
   --area "Ginza/Shimbashi/Yurakucho" --area "Shibuya/Ebisu" --cuisine sushi --page 2
-node tools/ops.mjs venues get --provider pocketconcierge --id 245375
-node tools/ops.mjs availability search --url "https://www.pocket-concierge.jp/restaurants/245375" \
+bun tools/ops.mjs venues get --provider pocketconcierge --id 245375
+bun tools/ops.mjs availability search --url "https://www.pocket-concierge.jp/restaurants/245375" \
   --date 2026-12-20 --party 2
-node tools/ops.mjs venues search --provider tablecheck \
+bun tools/ops.mjs venues search --provider tablecheck \
   --lat 35.681236 --lon 139.767125 --radius 3000 --cuisine sushi
-node tools/ops.mjs venues get --provider tablecheck --slug sushi-tokyo81
-node tools/ops.mjs availability search --provider tablecheck --slug sushi-tokyo81 --date 2026-12-20 --party 2
+bun tools/ops.mjs venues get --provider tablecheck --slug sushi-tokyo81
+bun tools/ops.mjs availability search --provider tablecheck --slug sushi-tokyo81 --date 2026-12-20 --party 2
 ```
 
 ## Commands

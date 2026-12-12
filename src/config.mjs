@@ -3,6 +3,7 @@ import path from "node:path";
 import { PROVIDERS, detectProvider } from "./providers.mjs";
 import { MAX_PARTY, MAX_TARGET_DATES, WEEKDAYS, checkBudget, daysBetween, expandTargets } from "./targets.mjs";
 import { isCalendarDate, localParts, validClock, validTimezone } from "./time.mjs";
+import { CONFIG_EXAMPLE } from "./commands.mjs";
 
 const DEFAULTS = {
   locale: "en",
@@ -221,7 +222,7 @@ function normalizeShop(raw, global, index) {
 
 export function loadConfig(file) {
   const full = path.resolve(file);
-  if (!fs.existsSync(full)) fail(`${full} not found (copy config.example.json)`);
+  if (!fs.existsSync(full)) fail(`${full} not found (copy ${CONFIG_EXAMPLE})`);
 
   let raw;
   try {

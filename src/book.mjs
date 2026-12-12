@@ -11,9 +11,10 @@ import { PROVIDERS } from "./providers.mjs";
 import { bookingButton, bookingEmbed, errorText, noticeEmbed } from "./embeds.mjs";
 import { shopImage } from "./shopimage.mjs";
 import { fmtClock, localParts } from "./time.mjs";
+import { BOOK, DISCOVER, LOGIN } from "./commands.mjs";
 
 const USAGE = `
-usage: node src/book.mjs --shop <id> --date YYYY-MM-DD --epoch <unix> [options]
+usage: ${BOOK} --shop <id> --date YYYY-MM-DD --epoch <unix> [options]
 
 One checkout attempt for one slot. The watcher runs this itself when booking
 is enabled; run it by hand to rehearse a checkout.
@@ -22,7 +23,7 @@ is enabled; run it by hand to rehearse a checkout.
   --shop <id>       configured shop id (default: the first shop)
   --provider <name> the shop's provider (needed when two providers share the id)
   --date <date>     slot date, YYYY-MM-DD
-  --epoch <unix>    slot start, Unix seconds (tools/discover.mjs prints them)
+  --epoch <unix>    slot start, Unix seconds (${DISCOVER} prints them)
   --party <n>       party size (default: the shop's first)
   --mode <mode>     instant or waitlist (Pocket Concierge; waitlist is refused)
   --course <id>     TableCheck menu item id (default: booking.courseId)
@@ -109,7 +110,7 @@ async function notify(title, description, color) {
   await sendEmbeds(webhook, [payload]).catch((err) => log.error("notify-failed", { error: String(err) }));
 }
 
-const loginCommand = () => `\`node tools/login.mjs --provider ${shop.provider} --config ${path.resolve(args.config)}\``;
+const loginCommand = () => `\`${LOGIN} --provider ${shop.provider} --config ${path.resolve(args.config)}\``;
 
 async function complete3ds(hold, target, { timeoutMs = 10 * 60 * 1000 } = {}) {
   let chromium;

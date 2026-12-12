@@ -5,12 +5,12 @@ SeatGoblin watches TableCheck restaurant availability and posts new slots to Dis
 ## Commands
 
 ```bash
-node --test                              # unit tests (must pass)
+bun test                                 # unit tests (must pass)
 tools/site.sh                            # build the Pages site in docs/ (Docker Jekyll)
 tools/site.sh --serve                    # preview at http://localhost:4000/seatgoblin/
-node src/watch.mjs --config config.json --once --dry-run
-node src/book.mjs --config config.json --shop <slug> --date YYYY-MM-DD --epoch <unix> --pay --mock --no-notify
-node tools/discover.mjs --shop <slug> --date YYYY-MM-DD --party N
+bun src/watch.mjs --config config.json --once --dry-run
+bun src/book.mjs --config config.json --shop <slug> --date YYYY-MM-DD --epoch <unix> --pay --mock --no-notify
+bun tools/discover.mjs --shop <slug> --date YYYY-MM-DD --party N
 ```
 
 Use a scratch config under `~/.cache/` for live probes. `--mock` implies the test PAN `4111111111111111` and test customer; it creates a real hold, tokenizes, then fails payment with no charge.
@@ -53,6 +53,9 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `src/gmo.mjs` — GMO/mul-pay tokenizer (AES-128-CBC, RSA-PKCS1, SHA-1 seal).
 - `src/book.mjs` — provider-dispatched checkout CLI; opens Playwright only for TableCheck 3-D Secure.
 - `src/config.mjs` — `shops[]` config normalization and validation.
+- `src/commands.mjs` — the command names hints and usage lines print: bin and subcommand inside an installed package, `bun <path>` in a checkout.
+- `package.json` — a bin-only package: `seatgoblin` (the watcher) and `seatgoblin-cli` (`tools/cli.mjs`), a `files` allowlist, and Playwright as an optional peer; no `main`, `exports`, build step, or required dependency.
+- `tools/cli.mjs` — `seatgoblin-cli`: runs `book`, `login`, `ops`, or `discover` as if its module had been started directly.
 - `src/operations.mjs` / `src/operations-contract.mjs` — `tools/ops.mjs` routing to each provider's `operations`, and the shared JSON result/error contract.
 - `tools/login.mjs` — HTTP login (`pocketconcierge`, `resy`) or pasted cookies (`tabelog`). No browser.
 - `tools/discover.mjs` — HTTP storefront probe; no browser.
@@ -64,6 +67,8 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 ## Hard rules
 
 - Watching has no runtime dependencies. Playwright is dynamically imported only for 3-D Secure; never make it a required dependency.
+- Bun is the runtime and the tooling: the bins keep the `#!/usr/bin/env -S bun --no-env-file` shebang, and the watcher starts checkout with the runtime it runs on. No `node`, `npm`, or build step.
+- Nothing reads `.env` implicitly: it holds the live webhook, card, and `AUTO_BOOK`/`AUTO_PAY`, and only systemd's `EnvironmentFile` loads it. Keep `env = false` in `bunfig.toml` and `--no-env-file` in the shebangs, the checkout spawn, and the unit.
 - Auto-checkout is off by default. Never enable it, use a real card, or submit a real payment while testing. Use `--mock` / `MOCK_CARD=1`.
 - Tabelog and Hot Pepper are monitor-only. Never automate their sign-in or booking, and never commit a session file.
 - Nesnězeno is monitor-only. Never activate, claim, or redeem an offer; the provider does not report tables.
@@ -85,5 +90,7 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 ## Testing
 
 - Unit-test parsing, brand detection, payment classification, the GMO seal, and date target expansion (`test/`). The captured GMO request seal is a fixture and must keep matching.
-- Live probes are manual and opt-in; do not add live TableCheck calls to `node --test`. `test/watch.test.mjs` runs the real watcher against a local webhook and a stub checkout child; `test/book.test.mjs` runs the checkout CLI against fake providers. Nothing reaches a provider.
+- Live probes are manual and opt-in; do not add live TableCheck calls to `bun test`. `test/watch.test.mjs` runs the real watcher against a local webhook and a stub checkout child; `test/book.test.mjs` runs the checkout CLI against fake providers. Nothing reaches a provider.
+- A child process gets its fakes from a preload file (`--import <file>`, or `BUN_OPTIONS=--preload=<file>` for the processes it starts); Bun silently skips a `data:` URL there. `test/helpers/preload.mjs` writes one.
+- `test/package.test.mjs` packs the package, installs the tarball against a loopback registry, and runs the installed bins; every bin run is gated on proving the offline preload holds.
 - `AGENTS.md` is a symlink to this file.

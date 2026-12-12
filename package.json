@@ -1,20 +1,41 @@
 {
   "name": "seatgoblin",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "Restaurant reservation monitor and sniper, plus Nesnězeno offer alerts, with Discord notifications.",
   "engines": {
-    "node": ">=20"
+    "bun": ">=1.4.1"
+  },
+  "bin": {
+    "seatgoblin": "src/watch.mjs",
+    "seatgoblin-cli": "tools/cli.mjs"
+  },
+  "files": [
+    "src/*.mjs",
+    "tools/*.mjs",
+    "deploy/seatgoblin.service",
+    "docs/cli.md",
+    "docs/auto-checkout.md",
+    "docs/providers/*.md",
+    "config.example.json",
+    "SECURITY.md"
+  ],
+  "peerDependencies": {
+    "playwright": ">=1.50"
+  },
+  "peerDependenciesMeta": {
+    "playwright": {
+      "optional": true
+    }
   },
   "scripts": {
-    "watch": "node src/watch.mjs --config config.json",
-    "check": "node src/watch.mjs --config config.json --once",
-    "discover": "node tools/discover.mjs",
-    "book": "node src/book.mjs",
-    "login": "node tools/login.mjs",
-    "ops": "node tools/ops.mjs",
-    "test": "node --test"
+    "watch": "bun src/watch.mjs",
+    "check": "bun src/watch.mjs --once",
+    "discover": "bun tools/discover.mjs",
+    "book": "bun src/book.mjs",
+    "login": "bun tools/login.mjs",
+    "ops": "bun tools/ops.mjs",
+    "test": "bun test"
   },
   "license": "MIT",
   "keywords": [

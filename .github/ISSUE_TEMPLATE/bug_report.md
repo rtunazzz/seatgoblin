@@ -27,4 +27,4 @@ assignees: ""
 ```
 
 **Version**
-<!-- `git rev-parse --short HEAD` and `node --version` -->
+<!-- `git rev-parse --short HEAD` and `bun --version` -->

@@ -14,7 +14,7 @@ function exit(message) {
 export function cliArgs(options, usage) {
   let values;
   try {
-    values = parseArgs({ options: { ...options, help: { type: "boolean", short: "h" } }, strict: true }).values;
+    values = parseArgs({ args: process.argv.slice(2), options: { ...options, help: { type: "boolean", short: "h" } }, strict: true }).values;
   } catch (err) {
     exit(`${err.message}\nRun with --help for usage.`);
   }

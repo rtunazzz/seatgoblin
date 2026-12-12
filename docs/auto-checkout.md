@@ -19,7 +19,7 @@ Checkout is **HTTP first**. A visible browser is only opened when TableCheck's c
 | Pocket Concierge | `availabilitySearch` match, default card, reservation terms | `reservationCreate` | `pocketconcierge.session.json` |
 | Resy | `/3/details` → short-lived `book_token` | `/3/book` | `resy.session.json` |
 
-Sessions come from `node tools/login.mjs --provider <name>` and are written 0600. A missing session, or one the provider rejects while `prepare` is still reading, exits `3` before any write.
+Sessions come from the login command (`bun tools/login.mjs`, or `seatgoblin-cli login` from an installed package) with `--provider <name>`, and are written 0600. A missing session, or one the provider rejects while `prepare` is still reading, exits `3` before any write.
 
 ## Pocket Concierge
 
@@ -65,7 +65,7 @@ The course is date-scoped. `book.mjs` picks the visible `prepay_required` course
 
 ## GMO tokenization
 
-The browser SDK at `https://static.mul-pay.jp/ext/js/token.js` does not use a secret. `src/gmo.mjs` reproduces it with Node's `crypto`:
+The browser SDK at `https://static.mul-pay.jp/ext/js/token.js` does not use a secret. `src/gmo.mjs` reproduces it with the `node:crypto` module:
 
 1. `cardno|expire|securitycode|holdername|tokennumber`
 2. AES-128-CBC with `PBKDF2("SecretPassphrase", salt, 100 iters, SHA-1)`, random 16-byte IV and salt.
@@ -82,7 +82,13 @@ The review/payment page is tied to the session that created it. Sending its URL 
 
 - A card. Every course in the verified shop was `prepay_required`; there was no free or pay-at-venue path.
 - Customer name, phone, and email.
-- Playwright **only for 3-D Secure**. A non-3DS card completes without a browser.
+- Playwright **only for 3-D Secure**. A non-3DS card completes without a browser. The package lists Playwright as an optional peer and installs nothing; when a card needs the challenge, add it next to SeatGoblin — the same global or project scope, because `book.mjs` resolves it from its own package — and download Chromium:
+
+  ```bash
+  bun add -g playwright && bunx playwright install chromium
+  ```
+
+  Playwright does not list Bun as a supported runtime. Under Bun 1.4.5, Playwright 1.65.2 launched Chromium, set the session cookies, loaded a page and read its text; the headed window a real challenge opens was not tried on a machine without a display.
 - A human near the machine when 3-D Secure is triggered; the browser is opened visibly and the watcher waits up to 10 minutes.
 
 ## Run
@@ -90,7 +96,7 @@ The review/payment page is tied to the session that created it. Sending its URL 
 Mock card (creates a real unpaid hold, expected payment failure, no charge):
 
 ```bash
-node src/book.mjs --config config.json --shop your-shop-slug --date 2027-01-10 --epoch 1799553600 --pay --mock
+bun src/book.mjs --config config.json --shop your-shop-slug --date 2027-01-10 --epoch 1799553600 --pay --mock
 ```
 
 Real card:
@@ -98,7 +104,7 @@ Real card:
 ```bash
 CUSTOMER_FIRST=... CUSTOMER_LAST=... CUSTOMER_PHONE=... CUSTOMER_EMAIL=... \
 CARD_NUMBER=... CARD_EXP_MONTH=12 CARD_EXP_YEAR=2030 CARD_CVC=123 CARD_NAME="..." \
-node src/book.mjs --config config.json --shop your-shop-slug --date 2026-12-08 --epoch 1796698800 --party 2 --pay
+bun src/book.mjs --config config.json --shop your-shop-slug --date 2026-12-08 --epoch 1796698800 --party 2 --pay
 ```
 
 `--shop` defaults to the first configured shop. Course selection, party size, and booking settings come from that shop's entry. `CARD_COUNTRY` and `CARD_POSTAL_CODE` override the billing fields when needed.

@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { writeState } from "./helpers/state.mjs";
+import { preloadFile } from "./helpers/preload.mjs";
 
 const run = promisify(execFile);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -51,7 +52,7 @@ function mockLoader({ metadataStatus = 200, hubReplies = [{ body: calendar }], l
       throw new Error('unexpected live fetch: ' + url);
     };
   `;
-  return `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
+  return preloadFile(source);
 }
 
 function config(shops, extra = {}) {
@@ -73,7 +74,8 @@ async function execute(script, configFile, loader, flags = ["--once", "--dry-run
   return run(
     process.execPath,
     ["--import", path.join(root, "test/helpers/clock.mjs"), "--import", loader, script, "--config", configFile, ...flags],
-    { cwd: root, env: { PATH: process.env.PATH, DISCORD_WEBHOOK_URL: "", SEATGOBLIN_TEST_NOW: String(START), ...env } },
+    // BUN_OPTIONS carries the loader into a checkout child, so one is always the stub.
+    { cwd: root, env: { PATH: process.env.PATH, BUN_OPTIONS: `--preload=${loader}`, DISCORD_WEBHOOK_URL: "", SEATGOBLIN_TEST_NOW: String(START), ...env } },
   );
 }
 

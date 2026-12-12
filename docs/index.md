@@ -38,7 +38,7 @@ SeatGoblin reads the same public availability the provider's booking page uses. 
 - [RestaurantWeek]({{ site.baseurl }}/providers/restaurantweek-research/) — the festival's GraphQL catalog and slot grid, while a sale is on.
 - [Nesnězeno]({{ site.baseurl }}/providers/nesnezeno-research/) — live discounted offers and restocks.
 
-The watcher runs on Node built-ins with no dependencies. It polls on a schedule you configure, bursts harder around the daily release window, and backs off on errors and 429s. `state.json` keeps a restart from re-notifying slots you have already seen.
+The watcher runs on Bun with no dependencies. It polls on a schedule you configure, bursts harder around the daily release window, and backs off on errors and 429s. `state.json` keeps a restart from re-notifying slots you have already seen.
 
 ## Optional checkout
 
@@ -55,7 +55,7 @@ git clone https://github.com/rtunazzz/seatgoblin.git
 cd seatgoblin
 cp config.example.json config.json
 export DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/...'
-node src/watch.mjs --config config.json
+bun src/watch.mjs
 ```
 
 ## Blog

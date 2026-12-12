@@ -1,0 +1,4 @@
+# No implicit .env for any bun started here (the watcher, scripts, `bun test`,
+# and the processes tests start): a checkout's .env holds the live webhook,
+# card, and AUTO_BOOK/AUTO_PAY, and only systemd's EnvironmentFile reads it.
+env = false

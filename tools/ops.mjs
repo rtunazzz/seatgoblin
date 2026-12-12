@@ -1,6 +1,6 @@
-#!/usr/bin/env node
 import { execute, hasOperation, optionsFor } from "../src/operations.mjs";
 import { EXIT, OperationError, failure, invalid, success } from "../src/operations-contract.mjs";
+import { OPS } from "../src/commands.mjs";
 
 function parse(argv) {
   const candidate = argv.length >= 2 ? `${argv[0]}.${argv[1]}` : null;
@@ -25,7 +25,7 @@ function parse(argv) {
   return { operation: candidate, options };
 }
 
-const USAGE = `usage: node tools/ops.mjs <command> [--option value ...]
+const USAGE = `usage: ${OPS} <command> [--option value ...]
 
 Read-only provider queries; prints one JSON object. Reference: docs/cli.md
 

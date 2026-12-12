@@ -12,6 +12,7 @@ import { slotKey } from "../src/gate.mjs";
 import { COLORS } from "../src/notify.mjs";
 import { epochAt, humanDate, localParts, parseClock } from "../src/time.mjs";
 import { EMPTY_STATE, writeState } from "./helpers/state.mjs";
+import { preloadFile } from "./helpers/preload.mjs";
 
 const WATCH = fileURLToPath(new URL("../src/watch.mjs", import.meta.url));
 const SERVICE = fileURLToPath(new URL("../deploy/seatgoblin.service", import.meta.url));
@@ -23,7 +24,7 @@ const PRODUCT = JSON.parse(fs.readFileSync(fileURLToPath(new URL("./fixtures/nes
 // rollover is reproduced instead of waited for. An x-fake-rewind header on a
 // hub reply steps the clock back, as a system clock adjustment would. Each
 // checkout records the flags it was given.
-const PRELOAD = `data:text/javascript,${encodeURIComponent(String.raw`
+const PRELOAD = preloadFile(String.raw`
 import fs from "node:fs";
 
 const origin = process.env.FAKE_ORIGIN;
@@ -55,6 +56,8 @@ globalThis.fetch = async (url, options) => {
 
 if (process.argv[1]?.endsWith("/book.mjs")) {
   fs.appendFileSync(process.env.FAKE_CHECKOUT_LOG, "checkout " + process.argv.slice(2).join(" ") + "\n");
+  // Card details or a payment switch the watcher did not pass on came from a .env.
+  if (process.env.CARD_NUMBER || process.env.AUTO_PAY) fs.writeFileSync(process.env.FAKE_CHECKOUT_LOG + ".env", "");
   const exit = process.env.FAKE_CHECKOUT_EXIT;
   // Ignore SIGTERM before the pid file tells the test the child is up.
   if (exit === "ignore") process.on("SIGTERM", () => {});
@@ -65,7 +68,7 @@ if (process.argv[1]?.endsWith("/book.mjs")) {
   }
   process.exit(Number(exit));
 }
-`)}`;
+`);
 
 const SHOP = "fake-shop";
 const LINK = `https://www.tablecheck.com/en/shops/${SHOP}/reserve`;
@@ -201,7 +204,7 @@ function startWatcher(dir, hub, { checkout = "1", once = true, webhook = true, d
       // A clean env: nothing from the operator's shell can switch payment on.
       env: {
         PATH: process.env.PATH,
-        NODE_OPTIONS: `--import=${PRELOAD}`,
+        BUN_OPTIONS: `--preload=${PRELOAD}`,
         FAKE_ORIGIN: hub.origin,
         FAKE_CHECKOUT_PID: path.join(dir, "checkout.pid"),
         FAKE_CHECKOUT_LOG: path.join(dir, "checkouts"),
@@ -359,6 +362,17 @@ test("a failed checkout sends a warning with its booking link, not an open-slot 
   assertUnknownAlert(hub.posts[1]);
   assert.deepEqual(seen(), [key(2, "19:00")]);
   assert.deepEqual(attempted(), [key(2, "19:00")]);
+});
+
+test("a .env beside the config never reaches the checkout", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, dispatched } = setup(t, { booking });
+  fs.writeFileSync(path.join(dir, ".env"), `AUTO_PAY=1\nCARD_NUMBER=4111111111111111\nDISCORD_WEBHOOK_URL=${hub.origin}/env-webhook\n`);
+
+  await startWatcher(dir, hub, { checkout: "1" }).exited;
+  assert.equal(dispatched().length, 1);
+  assert.equal(fs.existsSync(path.join(dir, "checkouts.env")), false, "the checkout read the .env in its directory");
 });
 
 test("a missing session exits 3 and still links the slot", async (t) => {
