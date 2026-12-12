@@ -9,6 +9,8 @@ import { inWindow, parseClock, slotTime, validClock } from "./time.mjs";
 export const label = "Hot Pepper";
 export const hosts = /(^|\.)hotpepper\.jp$/i;
 export const features = {};
+// Every listed restaurant is in Japan.
+export const timezone = "Asia/Tokyo";
 
 const BASE = "https://www.hotpepper.jp";
 const CALENDAR = "/CSP/psi060/ajaxCalendar";

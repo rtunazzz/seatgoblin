@@ -1673,7 +1673,7 @@ test("checkout follows a rolling window as its dates come due, and attempts a da
   assert.deepEqual(hub.alerts(), [attempting, eveningTitle("2026-12-11"), eveningTitle("2026-12-12")]);
   assertUnknownAlert(hub.posts[1]);
   assert.equal(hub.posts[1].embeds[1].color, COLORS.slot, "the 12th is an ordinary open-slot alert");
-  assert.deepEqual(dispatched(), [`--shop ${SHOP} --date 2026-12-11 --epoch ${evening("2026-12-11")} --party 2`]);
+  assert.deepEqual(dispatched(), [`--provider tablecheck --shop ${SHOP} --date 2026-12-11 --epoch ${evening("2026-12-11")} --party 2`]);
   assert.deepEqual(attempted(), [seat("2026-12-11")]);
   assert.deepEqual(seen(), [seat("2026-12-11"), seat("2026-12-12")]);
 
@@ -1698,8 +1698,8 @@ test("checkout follows a rolling window as its dates come due, and attempts a da
   assert.deepEqual(hub.titles(), [attempting, eveningTitle("2026-12-13")]);
   assertUnknownAlert(hub.posts[1]);
   assert.deepEqual(dispatched(), [
-    `--shop ${SHOP} --date 2026-12-11 --epoch ${evening("2026-12-11")} --party 2`,
-    `--shop ${SHOP} --date 2026-12-13 --epoch ${evening("2026-12-13")} --party 2`,
+    `--provider tablecheck --shop ${SHOP} --date 2026-12-11 --epoch ${evening("2026-12-11")} --party 2`,
+    `--provider tablecheck --shop ${SHOP} --date 2026-12-13 --epoch ${evening("2026-12-13")} --party 2`,
   ]);
   assert.equal(checkouts(), 2, "the 11th was not attempted twice");
   assert.deepEqual(attempted(), [seat("2026-12-11"), seat("2026-12-13")]);
@@ -1723,7 +1723,7 @@ test("checkout follows a range's remaining dates, after an undelivered warning",
   assert.deepEqual(hub.asked(SHOP), ["2026-12-10", "2026-12-11", "2026-12-12"]);
   assert.deepEqual(hub.alerts(), [attempting, eveningTitle("2026-12-10"), eveningTitle("2026-12-11"), "Watcher crashed"]);
   assertUnknownAlert(hub.posts[1]);
-  assert.deepEqual(dispatched(), [`--shop ${SHOP} --date 2026-12-10 --epoch ${evening("2026-12-10")} --party 2`]);
+  assert.deepEqual(dispatched(), [`--provider tablecheck --shop ${SHOP} --date 2026-12-10 --epoch ${evening("2026-12-10")} --party 2`]);
   assert.deepEqual(attempted(), [seat("2026-12-10")]);
   assert.deepEqual(pending().map((record) => record.date), ["2026-12-10"]);
 
@@ -1740,8 +1740,8 @@ test("checkout follows a range's remaining dates, after an undelivered warning",
   assertUnknownAlert(hub.posts[0]);
   assertUnknownAlert(hub.posts[2]);
   assert.deepEqual(dispatched(), [
-    `--shop ${SHOP} --date 2026-12-10 --epoch ${evening("2026-12-10")} --party 2`,
-    `--shop ${SHOP} --date 2026-12-12 --epoch ${evening("2026-12-12")} --party 2`,
+    `--provider tablecheck --shop ${SHOP} --date 2026-12-10 --epoch ${evening("2026-12-10")} --party 2`,
+    `--provider tablecheck --shop ${SHOP} --date 2026-12-12 --epoch ${evening("2026-12-12")} --party 2`,
   ]);
   assert.deepEqual(pending(), []);
   // The passed 10th leaves the ledger once its warning is delivered.

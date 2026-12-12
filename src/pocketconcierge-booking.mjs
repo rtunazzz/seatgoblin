@@ -2,7 +2,7 @@
 // the default card on file, and reservationCreate. Never adds or changes a card.
 import { absorbCookies, loadSession as readSession, saveSession } from "./auth.mjs";
 import { USER_AGENT } from "./http.mjs";
-import { graphql, NAME, SLOTS_QUERY } from "./pocketconcierge.mjs";
+import { graphql, NAME, SLOTS_QUERY } from "./pocketconcierge-client.mjs";
 
 const HOME = "https://www.pocket-concierge.jp/";
 

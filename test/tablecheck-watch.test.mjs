@@ -101,6 +101,18 @@ test("watch dry-run preserves off-grid positives and reports partial coverage an
   }
 });
 
+test("a booking-enabled hub shop is reported monitor-only before any slot appears", async () => {
+  const cfg = config([hubShop([window("2027-01-10")], true)]);
+  try {
+    const { stdout } = await execute("src/watch.mjs", cfg.file, mockLoader());
+    const lines = parseLines(stdout);
+    assert.equal(lines.find((line) => line.event === "check").open, 0);
+    assert.equal(lines.filter((line) => line.event === "availability-diagnostic" && line.code === "checkout-unsupported").length, 1);
+  } finally {
+    fs.rmSync(cfg.dir, { recursive: true, force: true });
+  }
+});
+
 test("epoch-qualified hub state suppresses a duplicate", async () => {
   const cfg = config([hubShop([window("2027-01-10")])]);
   try {

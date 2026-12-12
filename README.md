@@ -125,7 +125,7 @@ For a run you care about, use systemd instead: `deploy/seatgoblin.service` resta
 | `shops[].name` | Display name in Discord; defaults to the provider identity |
 | `shops[].radius` | Nesnězeno search radius in kilometres, default 10, maximum 300 |
 | `shops[].locale` | `en`, `ja`, etc. |
-| `shops[].timezone` | Shop timezone, used for date rollover and slot/pickup labels. Dish Cult, RestaurantWeek, and Nesnězeno shops default to `Europe/Prague`; every other platform takes the global `timezone`, else `Asia/Tokyo` |
+| `shops[].timezone` | Shop timezone, used for date rollover and slot/pickup labels. Dish Cult, RestaurantWeek, and Nesnězeno shops default to `Europe/Prague`, and Pocket Concierge, Tabelog, and Hot Pepper shops to `Asia/Tokyo`; TableCheck and Resy take the global `timezone`, else `Asia/Tokyo` |
 | `shops[].partySize` | Reservation adults to query, 1–20. One size, an array (`[1, 2]`), or a range (`{ "min": 1, "max": 3 }`) — each is watched separately; unused by Nesnězeno |
 | `shops[].targets` | Dated targets for reservation providers; `[]` or omitted for Nesnězeno |
 | `shops[].targets[].date` | One day, `YYYY-MM-DD` |
@@ -158,7 +158,7 @@ For a run you care about, use systemd instead: `deploy/seatgoblin.service` resta
 
 Unsupported filters fail at startup: Nesnězeno supports only `maxPrice` among the meal, price, and notice filters. Check each provider page for meal and waitlist support.
 
-Defaults are `timezone` `Asia/Tokyo`, a 08:00–22:00 window every 120 s ±10%, and a 08:55–09:15 burst every 60 s. Nesnězeno's `poll.seconds` must be at least 60 s, and no poll runs sooner than 60 s after the last one, burst and jitter included. Poll windows follow the global `timezone`, not per-shop ones. A shop's own `timezone` always wins; below that, Dish Cult, RestaurantWeek, and Nesnězeno shops use `Europe/Prague` whatever the global `timezone` says, so set a shop's `timezone` only for a venue elsewhere — Dish Cult also operates in the UK, Ireland, Australia, and New Zealand. Every other platform uses the global `timezone`. A config made only of Czech platforms polls on `Europe/Prague` unless `timezone` is set. Outside the window the watcher sleeps until the next `poll.from`; `stopAt` caps every sleep. A single top-level `shop` / `targets` config is still accepted and normalized to one shop.
+Defaults are `timezone` `Asia/Tokyo`, a 08:00–22:00 window every 120 s ±10%, and a 08:55–09:15 burst every 60 s. Nesnězeno's `poll.seconds` must be at least 60 s, and no poll runs sooner than 60 s after the last one, burst and jitter included. Poll windows follow the global `timezone`, not per-shop ones. A shop's own `timezone` always wins; below that, Dish Cult, RestaurantWeek, and Nesnězeno shops use `Europe/Prague` and Pocket Concierge, Tabelog, and Hot Pepper shops `Asia/Tokyo` whatever the global `timezone` says, so set a shop's `timezone` only for a venue elsewhere — Dish Cult also operates in the UK, Ireland, Australia, and New Zealand. TableCheck and Resy use the global `timezone`. A config made only of Czech platforms polls on `Europe/Prague` unless `timezone` is set. Outside the window the watcher sleeps until the next `poll.from`; `stopAt` caps every sleep. A single top-level `shop` / `targets` config is still accepted and normalized to one shop.
 
 ### Date targets
 

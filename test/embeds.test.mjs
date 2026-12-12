@@ -145,6 +145,19 @@ test("a long group stops well inside Discord's limits and counts what it left ou
   assert.match(e.description, new RegExp(`…and ${200 - shown} more; the shop page lists them all\\.$`));
 });
 
+test("a date row too long for the list shows the times that fit and counts the rest", () => {
+  const rw = shop({ provider: "restaurantweek", url: "https://restaurantweek.example/r" });
+  const many = Array.from({ length: 44 }, (_, i) =>
+    slot({ shop: rw, seconds: 64_800 + i * 900, url: `https://restaurantweek.example/book/${"x".repeat(60)}/${i}` }));
+  const e = slotEmbed(many, null);
+  const list = e.description;
+  const shown = (list.match(/\]\(https:/g) || []).length;
+  assert.ok(shown > 20 && shown < 44, `${shown} shown`);
+  assert.match(list, /^\*\*Sun, Dec 20\*\* · <t:\d+:R>\n\[18:00\]/);
+  assert.ok(list.length <= 3100, `${list.length} characters`);
+  assert.match(list, new RegExp(`…and ${44 - shown} more; the shop page lists them all\\.$`));
+});
+
 test("slot buttons are one per group, named by shop when the batch has several", () => {
   const one = slotButtons(groupSlots([slot()]));
   assert.deepEqual(one.map((b) => b.label), ["Book Dec 20 19:30"]);

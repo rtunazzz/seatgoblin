@@ -158,6 +158,9 @@ test("an unreadable calendar fails the date instead of guessing or falling back 
   const cases = [
     [() => new Response("<html><body>maintenance</body></html>"), /unexpected calendar response/],
     [() => new Response("slow down", { status: 429 }), (err) => err.retryAfterMs === 600_000],
+    // Hot Pepper's own backoff is a floor under a short Retry-After.
+    [() => new Response("slow down", { status: 429, headers: { "retry-after": "0" } }), (err) => err.retryAfterMs === 600_000],
+    [() => new Response("slow down", { status: 429, headers: { "retry-after": "900" } }), (err) => err.retryAfterMs === 900_000],
   ];
   for (const [respond, error] of cases) {
     const { calls } = await against(respond, () =>

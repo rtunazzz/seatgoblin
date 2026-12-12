@@ -33,9 +33,14 @@ export function loadConfigOrExit(file) {
   }
 }
 
-/** The configured shop with id `id`, or the first one when none is named. */
-export function pickShop(cfg, id = cfg.shops[0].shop) {
-  const shop = cfg.shops.find((s) => s.shop === id);
-  if (!shop) exit(`unknown shop "${id}" (configured: ${cfg.shops.map((s) => s.shop).join(", ")})`);
-  return shop;
+/**
+ * The configured shop with id `id`, or the first one when none is named;
+ * `provider` narrows both. The same id may be configured on two providers, so
+ * an id that matches more than one shop needs the provider.
+ */
+export function pickShop(cfg, id, provider) {
+  const shops = cfg.shops.filter((s) => (!provider || s.provider === provider) && (id === undefined || s.shop === id));
+  if (!shops.length) exit(`unknown shop "${id ?? ""}"${provider ? ` on ${provider}` : ""} (configured: ${cfg.shops.map((s) => `${s.provider}:${s.shop}`).join(", ")})`);
+  if (id !== undefined && shops.length > 1) exit(`shop "${id}" is configured on ${shops.map((s) => s.provider).join(" and ")}; pass --provider`);
+  return shops[0];
 }

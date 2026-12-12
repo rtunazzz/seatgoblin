@@ -14,9 +14,12 @@ export function retryAfterMs(res, fallbackMs = 0, now = Date.now()) {
   return Number.isFinite(ms) ? Math.max(0, ms) : fallbackMs;
 }
 
-/** A 429 as an error the watcher's backoff reads: `retryAfterMs` holds the next cycle. */
-export function rateLimitError(label, res, fallbackMs) {
-  const ms = retryAfterMs(res, fallbackMs);
+/**
+ * A 429 as an error the watcher's backoff reads: `retryAfterMs` holds the next
+ * cycle, Retry-After or a minute, and never less than `floorMs`.
+ */
+export function rateLimitError(label, res, floorMs = 0) {
+  const ms = Math.max(retryAfterMs(res, 60_000), floorMs);
   const err = new Error(`${label} rate limited (429), retry after ${Math.ceil(ms / 1000)}s`);
   return Object.assign(err, { status: res.status, retryAfterMs: ms });
 }
@@ -26,8 +29,8 @@ export function httpError(label, res) {
 }
 
 /** The parsed body of a successful response; a 429, another failed status, or a non-JSON body throws. */
-export async function readJson(res, label, rateLimitMs = 60_000) {
-  if (res.status === 429) throw rateLimitError(label, res, rateLimitMs);
+export async function readJson(res, label, floorMs = 0) {
+  if (res.status === 429) throw rateLimitError(label, res, floorMs);
   if (!res.ok) throw httpError(label, res);
   const text = await res.text();
   try {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { openSlots } from "../src/tablecheck.mjs";
+import { openSlots } from "../src/tablecheck-client.mjs";
 
 const slots = {
   "2026-12-08": {

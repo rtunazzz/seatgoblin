@@ -511,6 +511,25 @@ test("Czech platforms keep Europe/Prague over a global timezone, which still set
   }
 });
 
+test("Japan-only platforms keep Asia/Tokyo over a global timezone", () => {
+  const { file, dir } = writeConfig({
+    timezone: "Europe/London",
+    shops: [
+      { provider: "pocketconcierge", shop: "123", targets: [target] },
+      { shop: "https://tabelog.com/en/tokyo/A1301/A130101/13000001/", targets: [target] },
+      { provider: "hotpepper", shop: "J000000003", course: "d04", times: ["18:00"], targets: [target] },
+    ],
+  });
+  const cfg = loadConfig(file);
+  assert.deepEqual(cfg.shops.map((s) => [s.provider, s.timezone]), [
+    ["pocketconcierge", "Asia/Tokyo"],
+    ["tabelog", "Asia/Tokyo"],
+    ["hotpepper", "Asia/Tokyo"],
+  ]);
+  assert.equal(cfg.timezone, "Europe/London");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("a per-shop timezone wins over the platform default and the global one", () => {
   const { file, dir } = writeConfig({
     timezone: "Asia/Tokyo",

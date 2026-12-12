@@ -19,7 +19,7 @@ export function createContext() {
 export async function hubJson(res, label, request) {
   const text = await res.text();
   const evidence = { request, response: { status: res.status, body: evidenceText(text) } };
-  if (res.status === 429) throw Object.assign(rateLimitError(label, res, 60_000), { evidence });
+  if (res.status === 429) throw Object.assign(rateLimitError(label, res), { evidence });
   if (!res.ok) throw Object.assign(httpError(label, res), { evidence });
   try {
     return JSON.parse(text);
@@ -259,7 +259,8 @@ export async function fetchHubAvailability(shop, target, { timeoutMs = 20000, co
     diagnostics.push(`TableCheck v2 shop timezone ${metadata.timeZone} differs from configured timezone ${shop.timezone}`);
   }
   const url = hubShopUrl(shop.shop, shop.locale);
-  if (diagnostics.length) return { status: "unsupported", source: "v2", url, slots: [], coverage: "unknown", diagnostics };
+  // Checkout is legacy-only, so a v2 shop is monitor-only even before a slot appears.
+  if (diagnostics.length) return { status: "unsupported", source: "v2", url, bookingSupported: false, slots: [], coverage: "unknown", diagnostics };
 
   const group = groupKey(shop, metadata);
   // Every party size of a date asks the same window, so its plan is built once.
@@ -296,5 +297,5 @@ export async function fetchHubAvailability(shop, target, { timeoutMs = 20000, co
     .map(({ epoch, seconds }) => ({ epoch, seconds, meal: null, bookingSupported: false, epochKey: true, url }));
   const missing = expected.filter((epoch) => !evidence.normal.has(epoch)).length;
   if (missing && !notes.some((note) => note.startsWith("target date"))) notes.push(`${missing} requested normal time(s) had no response`);
-  return { status: "ok", source: "v2", url, timeZone: metadata.timeZone, slots, coverage: "partial", coverageDetail: notes.join("; ") };
+  return { status: "ok", source: "v2", url, bookingSupported: false, timeZone: metadata.timeZone, slots, coverage: "partial", coverageDetail: notes.join("; ") };
 }

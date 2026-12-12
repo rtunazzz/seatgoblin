@@ -5,7 +5,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { cliArgs, loadConfigOrExit, pickShop } from "../src/cli.mjs";
 import { USER_AGENT, XHR_ACCEPT } from "../src/http.mjs";
-import { reserveUrl, menuItemsUrl, timetableUrl, openSlots } from "../src/tablecheck.mjs";
+import { reserveUrl, menuItemsUrl, timetableUrl, openSlots } from "../src/tablecheck-client.mjs";
 import { fetchHubAvailability } from "../src/tablecheck-hub.mjs";
 import { parseMenuItems, parseQuestions } from "../src/tablecheck-forms.mjs";
 import { fmtClock, isCalendarDate, localParts } from "../src/time.mjs";

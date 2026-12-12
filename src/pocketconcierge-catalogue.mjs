@@ -21,8 +21,8 @@ import {
   requestHeaders,
   RESTAURANT,
   SLOTS_QUERY,
-  TIMEZONE,
-} from "./pocketconcierge.mjs";
+  timezone,
+} from "./pocketconcierge-client.mjs";
 
 const PROPERTIES_QUERY = `query SearchProperties {
   areas {
@@ -291,7 +291,7 @@ async function catalogueAvailability(args) {
     .map((slot) => ({
       date: args.date,
       time: fmtClock(slot.seconds),
-      timezone: TIMEZONE,
+      timezone,
       epoch: slot.epoch,
       course: courseNames.get(`${slot.epoch}|${slot.course}`),
       courseId: slot.course,

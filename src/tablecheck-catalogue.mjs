@@ -17,7 +17,7 @@ import {
   record,
   unsupported,
 } from "./operations-contract.mjs";
-import { fetchTimetable, openSlots, parseShop, reserveUrl } from "./tablecheck.mjs";
+import { fetchTimetable, openSlots, parseShop, reserveUrl } from "./tablecheck-client.mjs";
 import { fetchHubAvailability, hubJson, hubShopUrl } from "./tablecheck-hub.mjs";
 
 const CATALOGUE = "https://production.tablecheck.com/v2";

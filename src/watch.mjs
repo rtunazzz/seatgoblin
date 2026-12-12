@@ -110,8 +110,8 @@ async function check() {
       shop.url = result.value.url;
       resolvedUrls.set(shopRef(shop), result.value.url);
     }
-    if (bookingEnabled(shop) && result.value.slots?.some((slot) => slot.bookingSupported === false)) {
-      diagnostics.push({ shop: shop.shop, code: "checkout-unsupported", message: "these slots are monitor-only; disable booking for this shop" });
+    if (bookingEnabled(shop) && result.value.bookingSupported === false) {
+      diagnostics.push({ shop: shop.shop, code: "checkout-unsupported", message: "this shop is monitor-only; disable booking for it" });
     }
     for (const message of result.value.diagnostics || []) {
       diagnostics.push({ shop: shop.shop, code: "unsupported", message });
@@ -278,6 +278,7 @@ function runBooking(slot) {
       [
         path.join(DIR, "book.mjs"),
         "--config", path.resolve(configPath),
+        "--provider", shop.provider,
         "--shop", shop.shop,
         "--date", slot.date,
         "--epoch", String(slot.epoch),

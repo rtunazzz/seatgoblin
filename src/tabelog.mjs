@@ -9,6 +9,8 @@ export const hosts = /(^|\.)tabelog\.com$/i;
 export const features = { minPollSeconds: 120 };
 export const signIn = "cookies";
 export const alertHint = "Sign in to Tabelog to finish the booking.";
+// Every listed restaurant is in Japan.
+export const timezone = "Asia/Tokyo";
 
 const ORIGIN = "https://tabelog.com";
 const RST_PHOTO = /class="p-main-photos__slider-image"[^>]*src="([^"]+)"/i;

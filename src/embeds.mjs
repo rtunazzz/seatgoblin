@@ -90,17 +90,25 @@ function slotList(slots, url) {
     rows.get(key).slots.push(slot);
   }
   const lines = [];
+  let length = -1;
   let shown = 0;
   let date = null;
   for (const row of rows.values()) {
     const [first] = row.slots;
-    const line = row.date === date ? [] : [`**${humanDate(row.date, first.shop.timezone)}** · ${relative(first.epoch)}`];
-    const times = row.slots.map((slot) => (slot.url && slot.url !== url ? `[${fmtClock(slot.seconds)}](${slot.url})` : fmtClock(slot.seconds)));
-    line.push(`${times.join(" · ")} — ${row.detail}`);
-    if ([...lines, ...line].join("\n").length > LIST_CHARS) break;
-    lines.push(...line);
+    const head = row.date === date ? "" : `**${humanDate(row.date, first.shop.timezone)}** · ${relative(first.epoch)}\n`;
+    // A row too long for what is left keeps the times that fit; later, shorter rows still get their turn.
+    const times = [];
+    for (const slot of row.slots) {
+      const time = slot.url && slot.url !== url ? `[${fmtClock(slot.seconds)}](${slot.url})` : fmtClock(slot.seconds);
+      if (length + 1 + `${head}${[...times, time].join(" · ")} — ${row.detail}`.length > LIST_CHARS) break;
+      times.push(time);
+    }
+    if (!times.length) continue;
+    const text = `${head}${times.join(" · ")} — ${row.detail}`;
+    lines.push(text);
+    length += 1 + text.length;
     date = row.date;
-    shown += row.slots.length;
+    shown += times.length;
   }
   if (shown < slots.length) lines.push(`…and ${slots.length - shown} more; the shop page lists them all.`);
   return lines.join("\n");

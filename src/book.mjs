@@ -20,6 +20,7 @@ is enabled; run it by hand to rehearse a checkout.
 
   --config <file>   config JSON (default: config.json)
   --shop <id>       configured shop id (default: the first shop)
+  --provider <name> the shop's provider (needed when two providers share the id)
   --date <date>     slot date, YYYY-MM-DD
   --epoch <unix>    slot start, Unix seconds (tools/discover.mjs prints them)
   --party <n>       party size (default: the shop's first)
@@ -36,6 +37,7 @@ Exit codes: 0 booked or hold made, 2 not confirmed, 3 sign-in needed,
 const args = cliArgs({
   config: { type: "string", default: "config.json" },
   shop: { type: "string" },
+  provider: { type: "string" },
   date: { type: "string" },
   epoch: { type: "string" },
   party: { type: "string" },
@@ -50,7 +52,7 @@ const cfg = loadConfigOrExit(args.config);
 const log = createLogger(path.join(cfg.dir, "booking.log"));
 const webhook = process.env[cfg.notify.discordWebhookEnv] || "";
 
-const shop = pickShop(cfg, args.shop);
+const shop = pickShop(cfg, args.shop, args.provider);
 shop.partySize = Number(args.party) || shop.partySize;
 
 const api = PROVIDERS[shop.provider];
@@ -276,7 +278,12 @@ async function runTableCheck() {
 
 async function runProvider() {
   if (mock) {
-    console.error("--mock is TableCheck-only; Pocket Concierge and Resy confirm real bookings with the card on file");
+    const labels = (storefront) =>
+      Object.values(PROVIDERS)
+        .filter((p) => p.booking && Boolean(p.booking.storefront) === storefront)
+        .map((p) => p.label)
+        .join(" and ");
+    console.error(`--mock is ${labels(true)}-only; ${labels(false)} confirm real bookings with the card on file`);
     process.exit(1);
   }
   const booking = api.booking;
@@ -367,7 +374,7 @@ async function main() {
     console.error(`Error: ${api.label} is monitor-only; there is no checkout for it.`);
     process.exit(1);
   }
-  if (shop.provider === "tablecheck") return runTableCheck();
+  if (api.booking.storefront) return runTableCheck();
   return runProvider();
 }
 
