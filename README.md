@@ -71,6 +71,69 @@ nohup node src/watch.mjs --config config.json >> watcher.out 2>&1 & echo $!
 
 For a run you care about, use systemd instead: `deploy/seatgoblin.service` restarts the watcher after a crash or reboot and reads `.env` for the webhook. It stays stopped after a confirmed paid booking, `stopAt`, or an intentional `SIGINT`/`SIGTERM` exit. Copy it to `~/.config/systemd/user/`, fix `WorkingDirectory`, then `systemctl --user enable --now seatgoblin`.
 
+## Example workflows
+
+A workflow is just a combination of shops, date targets, polling, and how you act on a match. You can mix these examples in one `shops[]` array. Reservation alerts always support manual booking through their Discord link; auto-checkout is a separate opt-in for supported providers.
+
+### Catch a cancellation for a fixed date
+
+Use an exact date and a narrow time window when you know where and when you want to eat. Leave the watcher running: when a matching table appears, follow the alert link promptly or let an explicitly enabled booking adapter handle it.
+
+```json
+{
+  "shop": "https://www.tablecheck.com/en/shops/your-shop/reserve",
+  "partySize": 2,
+  "targets": [{ "date": "2027-01-15", "after": "18:00", "before": "21:00" }]
+}
+```
+
+The same pattern works on monitor-only platforms, except that you always finish on the provider's site. For RestaurantWeek, an account or paid **Advance Booking** voucher does not reserve a restaurant, date, or time: the voucher supplies a payment code and 24-hour early access, and you still select the actual table when bookings open. Monitoring can catch that exact table or a newly appearing one later; if you already booked what you wanted, there is nothing more to watch for that meal.
+
+### Poll a known release window
+
+When a restaurant releases tables at a known time, combine an exact target with a `poll.burst` that brackets the release. Normal polling covers cancellations outside that window; the burst checks more frequently when speed matters. The [configuration reference](#config) shows the burst fields, and each provider's minimum polling interval still applies.
+
+Keep this alert-only when you want to choose manually. For a competitive release where any matching table is acceptable, see the auto-checkout workflow below.
+
+### Keep a rolling search for flexible plans
+
+Use a rolling target when the restaurant matters more than the exact day. This watches Fridays and Saturdays for the next 30 days, for either one or two people, without editing the config as dates pass:
+
+```json
+{
+  "shop": "https://www.tablecheck.com/en/shops/your-shop/reserve",
+  "partySize": [1, 2],
+  "targets": [{ "days": 30, "weekdays": ["fri", "sat"], "after": "18:00" }]
+}
+```
+
+At each shop's local midnight the window advances automatically. Add more shops to run the same search across restaurants or platforms; an exact-date entry placed before the rolling rule can override it for a special occasion.
+
+### Book a matching table automatically
+
+Use this only when your filters describe something you are genuinely willing to book: the watcher selects the first bookable match rather than waiting for you to tap a link. It is useful for short-lived releases and cancellations, but the supported providers, sessions, cards, holds, and payment behavior matter.
+
+Read [Auto-checkout](#auto-checkout-optional) and [its watcher-safety notes](docs/auto-checkout.md#watcher-integration) before enabling it. Checkout stays off by default, and monitor-only providers never enter this path.
+
+### Catch discounted food near home or work
+
+Nesnězeno is a different inventory workflow: watch discounted offers around coordinates you can collect from instead of watching restaurant tables. Use a small radius and an optional CZK price ceiling to limit noise:
+
+```json
+{
+  "provider": "nesnezeno",
+  "shop": "50.0755,14.4378",
+  "name": "Near home",
+  "radius": 3,
+  "targets": [],
+  "filter": { "maxPrice": 100 }
+}
+```
+
+The first complete non-dry-run scan establishes a **silent baseline**, so a quiet first run is expected. Later new offers and stock increases alert; the same product on a new pickup day or in a new pickup window counts as new. Decreases and sellouts stay silent. The Discord alert includes the vendor, stock, prices, pickup window, and offer link. Open the link and buy the offer yourself—SeatGoblin never claims or redeems it, and an alert does not guarantee stock remains.
+
+There is currently no favorite-vendor or food-category filter, so separate small home/work areas are more useful than one broad area. See the [Nesnězeno provider notes](docs/providers/nesnezeno.md) for coordinates, pricing, and polling details.
+
 ## Config
 
 `config.json` is one global block plus a `shops` array. Values in a shop override the global ones. Reservation shops require dated `targets`; Nesnězeno uses `targets: []` (or omit it) because offers carry their own pickup dates and windows.

@@ -48,7 +48,7 @@ The notify-only path is the reliable default; auto-checkout is opt-in. Read [Aut
 
 ## Get started
 
-Clone the repo and follow the [README](https://github.com/rtunazzz/seatgoblin#readme) for the config reference and CLI.
+Clone the repo and follow the [README](https://github.com/rtunazzz/seatgoblin#readme) for the config reference and CLI. Its [example workflows](https://github.com/rtunazzz/seatgoblin#example-workflows) cover fixed-date cancellations, release windows, rolling searches, optional checkout, and discounted offers.
 
 ```bash
 git clone https://github.com/rtunazzz/seatgoblin.git
