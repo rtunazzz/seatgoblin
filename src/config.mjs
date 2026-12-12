@@ -248,12 +248,9 @@ export function loadConfig(file) {
   if (global.timezone) validateTimezone(global.timezone, "timezone");
   partyList(global.partySize, "partySize");
 
-  const rawShops = Array.isArray(raw.shops) ? raw.shops : raw.shop ? [raw] : null;
-  if (!rawShops || rawShops.length === 0) {
-    fail("shops must be a non-empty array (a single top-level shop is also accepted)");
-  }
+  if (!Array.isArray(raw.shops) || raw.shops.length === 0) fail("shops must be a non-empty array");
 
-  const shops = rawShops.map((s, i) => normalizeShop(s, global, i));
+  const shops = raw.shops.map((s, i) => normalizeShop(s, global, i));
   const seen = new Set();
   for (const s of shops) {
     const key = `${s.provider}:${s.shop}`;

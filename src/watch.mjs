@@ -64,6 +64,8 @@ async function check() {
   if (!jobs.length) return { empty: true, exhausted: !cfg.shops.some(isRolling), found: [], failures: [] };
 
   const found = [];
+  // Slot keys already in this batch; offers have their own keys and are never merged.
+  const slotKeys = new Set();
   const failures = [];
   const diagnostics = [];
   let disabled = 0;
@@ -128,13 +130,12 @@ async function check() {
       if (!passesFilters(shop, slot, now)) continue;
       const epoch = slot.epochKey ? slot.epoch : undefined;
       const key = slotKey(shop, target.date, seconds, slot.mode, size, epoch);
+      if (state.has(key) || slotKeys.has(key)) continue;
+      slotKeys.add(key);
       const identity = slotIdentity(shop, target.date, seconds, slot.mode, epoch);
       const unknown = state.hasUnknown(shop, target.date);
       const bookingBlocked = unknown || state.bookingBlocked(identity);
       const attempted = state.wasAttempted(identity);
-      if (state.has(key)) continue;
-      // Offers are already in this batch; only slot keys are merged per party.
-      if (found.some((f) => isSlot(f) && f.keys.includes(key))) continue;
       found.push({ key, keys: [key], shop, date: target.date, party: size, parties: [size], attempted, bookingBlocked, unknown, ...slot, seconds });
     }
   });

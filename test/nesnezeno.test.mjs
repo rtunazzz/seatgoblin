@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { offerFromRow, offerUrl, parseShop, availability } from "../src/nesnezeno.mjs";
 import { openState } from "../src/state.mjs";
+import { json } from "./helpers/http.mjs";
 
 const fixture = JSON.parse(fs.readFileSync(new URL("./fixtures/nesnezeno-products.json", import.meta.url), "utf8"));
 const product = fixture.data[0];
@@ -12,7 +13,6 @@ const now = Date.parse("2026-12-10T12:00:00Z");
 const shop = { ...parseShop({ shop: "50.0755,14.4378", radius: 10 }), timezone: "Europe/Prague" };
 const CHANNELS = "nesnezeno:50.0755,14.4378|channels";
 const state = () => openState(path.join(process.env.TMPDIR || "/tmp", `unused-nesnezeno-${Math.random()}.json`));
-const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 
 // A scan's values are only useful if the strict state file loads them all back.
 function reloads(values) {

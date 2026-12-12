@@ -11,9 +11,9 @@ export function hubShopUrl(shop, locale = "en") {
 const HUB_API = "https://production.tablecheck.com/v2/hub/availability_calendar_v2";
 const evidenceText = (value) => String(value ?? "").slice(0, 4000);
 
-/** Per-cycle hub state: one metadata read per shop and shared calendar responses. */
+/** Per-cycle hub state: one metadata read per shop, shared calendar responses, and each window's request plan. */
 export function createContext() {
-  return { metadata: new Map(), requests: new Map(), responses: new Map(), groups: new Map(), tail: Promise.resolve(), blocked: null };
+  return { metadata: new Map(), requests: new Map(), responses: new Map(), groups: new Map(), plans: new Map(), tail: Promise.resolve(), blocked: null };
 }
 
 export async function hubJson(res, label, request) {
@@ -262,7 +262,10 @@ export async function fetchHubAvailability(shop, target, { timeoutMs = 20000, co
   if (diagnostics.length) return { status: "unsupported", source: "v2", url, slots: [], coverage: "unknown", diagnostics };
 
   const group = groupKey(shop, metadata);
-  const { expected, nonexistent, plan } = hubPlan(target, metadata.timeZone);
+  // Every party size of a date asks the same window, so its plan is built once.
+  const planKey = `${target.date}\0${target.after}\0${target.before}\0${metadata.timeZone}`;
+  if (!context.plans.has(planKey)) context.plans.set(planKey, hubPlan(target, metadata.timeZone));
+  const { expected, nonexistent, plan } = context.plans.get(planKey);
   const notes = ["off-grid and alternate availability is not exhaustive"];
   if (nonexistent) notes.push(`${nonexistent} requested wall time(s) do not exist in ${metadata.timeZone}`);
 

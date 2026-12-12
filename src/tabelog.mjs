@@ -27,7 +27,6 @@ const RATE_LIMITED_MS = 600_000;
 // Requests are serialized and spaced; a burst from one process is what gets
 // refused, not the individual request.
 const pace = createPacer(1500);
-const CALENDAR_TTL_MS = 60_000;
 
 // 1 = few seats left, 2 = available. 0/3/4 mean nothing is bookable online.
 const BOOKABLE = new Set([1, 2]);
@@ -174,32 +173,29 @@ export function mapCalendar(list) {
   return days;
 }
 
-// One calendar request per shop per minute; all target dates read from it.
-const loadCalendar = memoAsync(
-  (id, shop) =>
-    withWarmup(shop, async () => {
-      // The English calendar can mark a date unbookable while the Japanese one
-      // still lists seats, so read both and take the union. The vacancy call
-      // stays on the English path, which serves times anonymously.
-      const paths = [API, JA_API].map(async (base) => {
-        const body = await getJson(`${base}/initial_vacancy?rst_id=${id}`, shop.url);
-        const list = body?.date_with_status?.dateList ?? body?.list;
-        if (!Array.isArray(list)) throw new Error("unexpected calendar payload");
-        return mapCalendar(list);
-      });
-      const [en, ja] = await Promise.allSettled(paths);
-      if (en.status === "rejected" && ja.status === "rejected") throw en.reason;
-      const enDays = en.value ?? null;
-      const jaDays = ja.value ?? null;
-      const days = enDays && jaDays ? mergeCalendars(enDays, jaDays) : enDays || jaDays;
-      return { days, jaDays };
-    }),
-  { ttlMs: CALENDAR_TTL_MS },
-);
+function loadCalendar(id, shop) {
+  return withWarmup(shop, async () => {
+    // The English calendar can mark a date unbookable while the Japanese one
+    // still lists seats, so read both and take the union. The vacancy call
+    // stays on the English path, which serves times anonymously.
+    const paths = [API, JA_API].map(async (base) => {
+      const body = await getJson(`${base}/initial_vacancy?rst_id=${id}`, shop.url);
+      const list = body?.date_with_status?.dateList ?? body?.list;
+      if (!Array.isArray(list)) throw new Error("unexpected calendar payload");
+      return mapCalendar(list);
+    });
+    const [en, ja] = await Promise.allSettled(paths);
+    if (en.status === "rejected" && ja.status === "rejected") throw en.reason;
+    const enDays = en.value ?? null;
+    const jaDays = ja.value ?? null;
+    const days = enDays && jaDays ? mergeCalendars(enDays, jaDays) : enDays || jaDays;
+    return { days, jaDays };
+  });
+}
 
-function calendar(shop) {
-  prepare(shop);
-  return loadCalendar(shop.shop, shop);
+/** Per-cycle state: one calendar request per shop; every target date reads from it. A failed one is asked again. */
+export function createContext() {
+  return { calendar: memoAsync(loadCalendar) };
 }
 
 export function vacancySlots(body, date, partySize, timezone) {
@@ -234,8 +230,9 @@ async function vacancy(shop, date, partySize, { base = API, dropOnBlock = true }
  * `disabled` means the date is outside Tabelog's calendar or not bookable
  * online — never "sold out".
  */
-export async function availability(shop, target) {
-  const { days, jaDays } = await calendar(shop);
+export async function availability(shop, target, { context = createContext() } = {}) {
+  prepare(shop);
+  const { days, jaDays } = await context.calendar(shop.shop, shop);
   if (!BOOKABLE.has(days.get(target.date))) return { status: "disabled", slots: [] };
 
   const slots = await vacancy(shop, target.date, shop.partySize);

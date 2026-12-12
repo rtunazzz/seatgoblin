@@ -1,9 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fixture as readFixture, json as response, logRequest, rawResponse } from "./http.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const fixture = (name) => JSON.parse(fs.readFileSync(path.join(root, "test/fixtures", `pocketconcierge-${name}.json`), "utf8"));
+const fixture = (name) => readFixture(`pocketconcierge-${name}.json`);
 const HASH = "8ea3591df5281066fe4f6cfc386479db9e249e74a6f8baae9fefaea6683195bf";
 // The caller creates this file and reads every CLI process's requests from it.
 const logFile = process.env.SEATGOBLIN_TEST_POCKETCONCIERGE_LOG;
@@ -16,12 +13,6 @@ const logFile = process.env.SEATGOBLIN_TEST_POCKETCONCIERGE_LOG;
 // 銀座・新橋・有楽町 (area 4), 50 + 50 + 50 + 50 + 4 over five pages, ids
 // 245001 to 245204. The property list is the English capture, because filter
 // names are resolved with an English request.
-
-function rawResponse(body, status = 200, type = "application/json") {
-  return new Response(body, { status, headers: { "content-type": type } });
-}
-
-const response = (body, status = 200) => rawResponse(body === null ? null : JSON.stringify(body), status);
 
 const HANAKURUMA = fixture("venue").data.venue;
 const OMakase = HANAKURUMA.courses[2];
@@ -297,20 +288,16 @@ globalThis.fetch = async (input, options = {}) => {
   const url = new URL(input);
   const method = options.method || "GET";
   const body = options.body ? JSON.parse(options.body) : {};
-  if (logFile) {
-    const calls = JSON.parse(fs.readFileSync(logFile, "utf8"));
-    calls.push({
-      method,
-      path: url.pathname,
-      operation: /^query (\w+)/.exec(body.query)?.[1],
-      mutation: /^\s*mutation\b/.test(body.query),
-      headerNames: Object.keys(options.headers).sort(),
-      authOrigin: options.headers["x-auth-origin"],
-      language: options.headers["accept-language"],
-      variables: body.variables,
-    });
-    fs.writeFileSync(logFile, `${JSON.stringify(calls, null, 2)}\n`);
-  }
+  logRequest(logFile, {
+    method,
+    path: url.pathname,
+    operation: /^query (\w+)/.exec(body.query)?.[1],
+    mutation: /^\s*mutation\b/.test(body.query),
+    headerNames: Object.keys(options.headers).sort(),
+    authOrigin: options.headers["x-auth-origin"],
+    language: options.headers["accept-language"],
+    variables: body.variables,
+  });
 
   if (url.pathname !== "/graphql" || method !== "POST") return response({ message: "unknown test endpoint" }, 404);
   if (/^\s*mutation\b/.test(body.query)) return response({ message: "booking endpoint forbidden in read test" }, 599);

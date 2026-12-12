@@ -27,16 +27,15 @@ export function sameSeating(a, b) {
 
 // Merge party sizes only for the same shop's instant, offer, and checkout eligibility.
 export function mergePartySlots(found) {
-  const merged = [];
+  const merged = new Map();
   for (const slot of found) {
-    const same = merged.find(
-      (m) =>
-        sameSeating(m, slot) &&
-        (m.offerKey || null) === (slot.offerKey || null) &&
-        (m.bookingSupported === false) === (slot.bookingSupported === false),
-    );
+    const id = JSON.stringify([
+      slot.shop.provider, slot.shop.shop, slot.date, slot.seconds, slot.mode || null, slot.epoch,
+      slot.offerKey || null, slot.bookingSupported === false,
+    ]);
+    const same = merged.get(id);
     if (!same) {
-      merged.push(slot);
+      merged.set(id, slot);
       continue;
     }
     same.keys.push(slot.key);
@@ -49,7 +48,7 @@ export function mergePartySlots(found) {
       same.key = slot.key;
     }
   }
-  return merged;
+  return [...merged.values()];
 }
 
 export function slotIdentity(shop, date, seconds, mode, epoch) {

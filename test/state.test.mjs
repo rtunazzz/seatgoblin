@@ -4,11 +4,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { earliestShopDate, openState } from "../src/state.mjs";
+import { EMPTY_STATE as EMPTY } from "./helpers/state.mjs";
 
-function stateFile(seen, values) {
+
+function stateFile(seen, values = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-state-"));
   const file = path.join(dir, "state.json");
-  fs.writeFileSync(file, JSON.stringify({ seen, ...(values ? { values } : {}) }));
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY, seen, values }));
   return { file, dir };
 }
 
@@ -48,9 +50,9 @@ test("state rejects invalid schemas and entries instead of dropping safety recor
     { attempted: [{}] },
     { unknown: [null] },
     { unknown: [[]] },
-    { seen: ["shop|2026-02-29|39600|1"] },
-    { attempted: ["shop|2026-12-20"] },
-    { seen: ["shop|2026-12-20|39600|1|instant|extra"] },
+    { seen: ["tablecheck:shop|2026-02-29|39600|1"] },
+    { attempted: ["tablecheck:shop|2026-12-20"] },
+    { seen: ["tablecheck:shop|2026-12-20|39600|1|instant|extra"] },
     { unknown: [{ ...validUnknown, shop: 123 }] },
     { unknown: [{ ...validUnknown, provider: "unknown-provider" }] },
     { unknown: [{ ...validUnknown, date: "2026-02-29" }] },
@@ -74,7 +76,9 @@ test("state rejects invalid schemas and entries instead of dropping safety recor
     { values: { "area|2026-12-20|offer": -1 } },
     { values: { "area|2026-12-20|offer": 1.5 } },
   ];
-  for (const raw of invalid) {
+  // A file without one of the current fields is an older shape, and stops startup too.
+  const missing = Object.keys(EMPTY).map((field) => Object.fromEntries(Object.entries(EMPTY).filter(([key]) => key !== field)));
+  for (const raw of [...invalid.map((entry) => (entry && !Array.isArray(entry) ? { ...EMPTY, ...entry } : entry)), ...missing]) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-state-"));
     const file = path.join(dir, "state.json");
     const text = JSON.stringify(raw);
@@ -86,9 +90,9 @@ test("state rejects invalid schemas and entries instead of dropping safety recor
 });
 
 test("prune uses the date segment, not the shop prefix", () => {
-  const digits = "13277198|2026-12-20|39600";
-  const past = "shop|2026-12-01|39600";
-  const future = "shop|2026-12-20|39600";
+  const digits = "tabelog:13277198|2026-12-20|39600|1";
+  const past = "tablecheck:shop|2026-12-01|39600|1";
+  const future = "tablecheck:shop|2026-12-20|39600|1";
   const { file, dir } = stateFile([digits, past, future]);
   const state = openState(file);
   state.prune("2026-12-09");
@@ -99,16 +103,13 @@ test("prune uses the date segment, not the shop prefix", () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("all current and legacy slot-key grammars remain accepted", () => {
+test("every form of the slot-key grammar is accepted", () => {
   const keys = [
-    "shop|2024-02-29|0",
-    "shop|2024-02-29|86399|20",
-    "shop|2024-02-29|39600|instant",
-    "shop|2024-02-29|39600|waitlist",
-    "shop|2024-02-29|39600|1|instant",
-    "shop|2024-02-29|39600|2|waitlist",
-    "shop|2024-02-29|39600|2|1709164800",
-    "shop|2024-02-29|39600|2|instant|1709164800",
+    "tablecheck:shop|2024-02-29|86399|20",
+    "tablecheck:shop|2024-02-29|0|1|instant",
+    "tablecheck:shop|2024-02-29|39600|2|waitlist",
+    "tablecheck:shop|2024-02-29|39600|2|1709164800",
+    "tablecheck:shop|2024-02-29|39600|2|instant|1709164800",
     "dishcult:stangl|2024-02-29|39600|2|instant",
   ];
   const { file, dir } = stateFile(keys);
@@ -119,22 +120,28 @@ test("all current and legacy slot-key grammars remain accepted", () => {
 
 for (const key of [
   "no-separators",
-  "shop|2026-12-20",
-  "|2026-12-20|39600|1",
-  "shop|2026-02-29|39600|1",
-  "shop|2026-13-01|39600|1",
-  "shop|2026-12-20|86400|1",
-  "shop|2026-12-20|1.5|1",
-  "shop|2026-12-20|039600|1",
-  "shop|2026-12-20|39600|0",
-  "shop|2026-12-20|39600|21",
-  "shop|2026-12-20|39600|1.5",
-  "shop|2026-12-20|39600|pending",
-  "shop|2026-12-20|39600|1|pending",
-  "shop|2026-12-20|39600|instant|1",
-  "shop|2026-12-20|39600|1|instant|extra",
-  "shop|2026-12-20|39600|instant|1709164800",
-  "shop|2026-12-20|39600|1|waitlist|1709164800|extra",
+  "tablecheck:shop|2026-12-20",
+  "tablecheck:|2026-12-20|39600|1",
+  "tablecheck:shop|2026-02-29|39600|1",
+  "tablecheck:shop|2026-13-01|39600|1",
+  "tablecheck:shop|2026-12-20|86400|1",
+  "tablecheck:shop|2026-12-20|1.5|1",
+  "tablecheck:shop|2026-12-20|039600|1",
+  "tablecheck:shop|2026-12-20|39600|0",
+  "tablecheck:shop|2026-12-20|39600|21",
+  "tablecheck:shop|2026-12-20|39600|1.5",
+  "tablecheck:shop|2026-12-20|39600|pending",
+  "tablecheck:shop|2026-12-20|39600|1|pending",
+  "tablecheck:shop|2026-12-20|39600|instant|1",
+  "tablecheck:shop|2026-12-20|39600|1|instant|extra",
+  "tablecheck:shop|2026-12-20|39600|instant|1709164800",
+  "tablecheck:shop|2026-12-20|39600|1|waitlist|1709164800|extra",
+  // Forms an older watcher wrote: no provider, no party size, a mode in its place.
+  "shop|2026-12-20|39600|1",
+  ":shop|2026-12-20|39600|1",
+  "unknown:shop|2026-12-20|39600|1",
+  "tablecheck:shop|2026-12-20|39600",
+  "tablecheck:shop|2026-12-20|39600|instant",
 ]) {
   test(`state rejects malformed or unsupported key ${JSON.stringify(key)}`, () => {
     const { file, dir } = stateFile([key]);
@@ -171,7 +178,7 @@ test("attempted and announced persist independently and match seating across par
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("a provider-qualified key matches its own provider only, and a bare key matches none", () => {
+test("a provider-qualified key matches its own provider only", () => {
   const tablecheck = { provider: "tablecheck", shop: "shared", date: "2026-12-20", seconds: 39600, mode: null };
   const dishcult = { ...tablecheck, provider: "dishcult" };
   const own = "tablecheck:shared|2026-12-20|39600|2";
@@ -186,15 +193,7 @@ test("a provider-qualified key matches its own provider only, and a bare key mat
   state = openState(file);
   assert.equal(state.wasAttempted(dishcult), true);
   assert.equal(state.wasAttempted(tablecheck), false, "an announced slot is not an attempt");
-
-  state.add("shared|2026-12-20|39600|4");
-  state.save();
-  state = openState(file);
-  assert.equal(state.bookingBlocked(dishcult), true, "dishcult's own attempt still blocks it");
-  assert.equal(state.has("shared|2026-12-20|39600|4"), true, "a bare key still loads");
-  state.add("shared|2026-12-20|43200|4");
-  assert.equal(state.bookingBlocked({ ...tablecheck, seconds: 43200 }), false, "a bare key blocks no provider");
-  assert.equal(state.bookingBlocked({ ...dishcult, seconds: 43200 }), false);
+  assert.equal(state.bookingBlocked(dishcult), true, "dishcult's own attempt blocks it");
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -218,8 +217,8 @@ test("epoch keys distinguish fold instants while a key without an epoch matches 
 });
 
 test("prune expires attempted keys too", () => {
-  const past = "shop|2026-12-01|39600|2";
-  const future = "shop|2026-12-20|39600|2";
+  const past = "tablecheck:shop|2026-12-01|39600|2";
+  const future = "tablecheck:shop|2026-12-20|39600|2";
   const { file, dir } = stateFile([]);
   const state = openState(file);
   state.attempt(past);
@@ -281,8 +280,8 @@ test("pending checkout alerts persist only safe public display fields and clear 
   const { file, dir } = stateFile([]);
   const state = openState(file);
   const slot = {
-    key: "fake-shop|2026-12-20|68400|2",
-    keys: ["fake-shop|2026-12-20|68400|2"],
+    key: "tablecheck:fake-shop|2026-12-20|68400|2",
+    keys: ["tablecheck:fake-shop|2026-12-20|68400|2"],
     shop: {
       provider: "tablecheck",
       shop: "fake-shop",
@@ -350,8 +349,8 @@ test("unknown paid attempts survive until their shop-local booking date is past"
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("observation values persist beside legacy seen keys and prune by their date segment", () => {
-  const { file, dir } = stateFile(["shop|2026-12-20|36000|2"], {
+test("observation values persist beside slot keys and prune by their date segment", () => {
+  const { file, dir } = stateFile(["tablecheck:shop|2026-12-20|36000|2"], {
     "area|baseline": true,
     "area|2026-12-01|offer": 0,
     "area|2026-12-20|offer": 4,
@@ -360,7 +359,7 @@ test("observation values persist beside legacy seen keys and prune by their date
   const state = openState(file);
   state.save();
   const loaded = openState(file);
-  assert.equal(loaded.has("shop|2026-12-20|36000|2"), true);
+  assert.equal(loaded.has("tablecheck:shop|2026-12-20|36000|2"), true);
   assert.equal(loaded.getValue("area|2026-12-20|offer"), 4);
   assert.deepEqual(loaded.getValue("area|channels"), ["3", "7"]);
   // Global pruning never touches observations: each scan expires them in its
@@ -376,7 +375,7 @@ test("observation values persist beside legacy seen keys and prune by their date
 });
 
 test("retainValues drops the observations of sources no longer configured and reports the cleanup", () => {
-  const { file, dir } = stateFile(["shop|2026-12-20|36000|2"], {
+  const { file, dir } = stateFile(["tablecheck:shop|2026-12-20|36000|2"], {
     "area-a|baseline": true,
     "area-a|2026-12-20|offer": 4,
     "area-b|baseline": true,
@@ -391,18 +390,6 @@ test("retainValues drops the observations of sources no longer configured and re
   // A config without an observing provider holds no observations at all.
   assert.equal(state.retainValues([]), true);
   assert.deepEqual(state.valueKeys(), []);
-  assert.equal(state.has("shop|2026-12-20|36000|2"), true, "slot keys are not observations");
-  fs.rmSync(dir, { recursive: true, force: true });
-});
-
-test("legacy state without a values map remains readable", () => {
-  const { file, dir } = stateFile(["old|2026-12-20|1"]);
-  const state = openState(file);
-  assert.equal(state.getValue("missing"), undefined);
-  assert.deepEqual(state.valueKeys(), []);
-  state.setValue("new", 0);
-  state.deleteValue("new");
-  state.save();
-  assert.equal(openState(file).has("old|2026-12-20|1"), true);
+  assert.equal(state.has("tablecheck:shop|2026-12-20|36000|2"), true, "slot keys are not observations");
   fs.rmSync(dir, { recursive: true, force: true });
 });

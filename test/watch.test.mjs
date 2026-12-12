@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { slotKey } from "../src/gate.mjs";
 import { COLORS } from "../src/notify.mjs";
 import { epochAt, humanDate, localParts, parseClock } from "../src/time.mjs";
+import { EMPTY_STATE, writeState } from "./helpers/state.mjs";
 
 const WATCH = fileURLToPath(new URL("../src/watch.mjs", import.meta.url));
 const SERVICE = fileURLToPath(new URL("../deploy/seatgoblin.service", import.meta.url));
@@ -288,7 +289,7 @@ function setPartySizes(dir, sizes) {
 }
 
 function seedUnknown(dir, over = {}) {
-  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({
+  writeState(dir, {
     seen: [],
     attempted: [],
     unknown: [{
@@ -303,7 +304,7 @@ function seedUnknown(dir, over = {}) {
       createdAt: "2026-12-10T00:00:00.000Z",
       ...over,
     }],
-  }));
+  });
 }
 
 test("malformed state refuses startup, preserves the file, and blocks checkout", async (t) => {
@@ -314,21 +315,23 @@ test("malformed state refuses startup, preserves the file, and blocks checkout",
   const paid = { provider: "tablecheck", shop: SHOP, date, seconds: parseClock("19:00"), mode: null, epoch: 1, party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-10T00:00:00.000Z" };
   const broken = [
     ['{"seen":[],"attempted":[],"unknown":[', /invalid JSON/],
-    [JSON.stringify({ seen: [key(2, "19:00")], attempted: {}, unknown: [] }), /attempted must be an array/],
-    [JSON.stringify({ seen: [], attempted: [7], unknown: [] }), /attempted\[0\] must be a non-empty string/],
-    [JSON.stringify({ seen: [], attempted: [], unknown: [null] }), /unknown\[0\] must be an object/],
-    [JSON.stringify({ seen: [], attempted: [], unknown: [{ ...paid, date: 2026 }] }), /unknown\[0\]\.date must be a non-empty string/],
-    [JSON.stringify({ seen: [], attempted: [], unknown: [{ ...paid, timezone: "Mars/Olympus" }] }), /unknown\[0\]\.timezone is invalid/],
-    [JSON.stringify({ seen: [`${SHOP}|${date}`] }), /seen\[0\] is not a supported slot key/],
-    [JSON.stringify({ attempted: [`${SHOP}|${date}|68400|2|instant|extra`] }), /attempted\[0\] is not a supported slot key/],
-    [JSON.stringify({ seen: [`${SHOP}|2027-02-29|68400|2`] }), /seen\[0\] is not a supported slot key/],
-    [JSON.stringify({ attempted: [`${SHOP}|${date}|68400|2|pending`] }), /attempted\[0\] is not a supported slot key/],
-    [JSON.stringify({ unknown: [{ ...paid, seconds: 86400 }] }), /unknown\[0\]\.seconds/],
-    [JSON.stringify({ unknown: [{ ...paid, party: 2.5 }] }), /unknown\[0\]\.party/],
-    [JSON.stringify({ unknown: [{ ...paid, mode: "pending" }] }), /unknown\[0\]\.mode/],
-    [JSON.stringify({ seen: [], values: { "area|baseline": 1 } }), /values\["area\|baseline"\] is not a supported observation/],
-    [JSON.stringify({ seen: [], values: { "area|channels": "3" } }), /values\["area\|channels"\] is not a supported observation/],
-    [JSON.stringify({ seen: [], values: { "area|2026-12-20|offer": -1 } }), /is not a supported observation/],
+    [JSON.stringify({ ...EMPTY_STATE, seen: [key(2, "19:00")], attempted: {}, unknown: [] }), /attempted must be an array/],
+    [JSON.stringify({ ...EMPTY_STATE, seen: [], attempted: [7], unknown: [] }), /attempted\[0\] must be a non-empty string/],
+    [JSON.stringify({ ...EMPTY_STATE, seen: [], attempted: [], unknown: [null] }), /unknown\[0\] must be an object/],
+    [JSON.stringify({ ...EMPTY_STATE, seen: [], attempted: [], unknown: [{ ...paid, date: 2026 }] }), /unknown\[0\]\.date must be a non-empty string/],
+    [JSON.stringify({ ...EMPTY_STATE, seen: [], attempted: [], unknown: [{ ...paid, timezone: "Mars/Olympus" }] }), /unknown\[0\]\.timezone is invalid/],
+    [JSON.stringify({ ...EMPTY_STATE, seen: [`tablecheck:${SHOP}|${date}`] }), /seen\[0\] is not a supported slot key/],
+    [JSON.stringify({ ...EMPTY_STATE, attempted: [`tablecheck:${SHOP}|${date}|68400|2|instant|extra`] }), /attempted\[0\] is not a supported slot key/],
+    [JSON.stringify({ ...EMPTY_STATE, seen: [`tablecheck:${SHOP}|2027-02-29|68400|2`] }), /seen\[0\] is not a supported slot key/],
+    [JSON.stringify({ ...EMPTY_STATE, attempted: [`tablecheck:${SHOP}|${date}|68400|2|pending`] }), /attempted\[0\] is not a supported slot key/],
+    [JSON.stringify({ ...EMPTY_STATE, unknown: [{ ...paid, seconds: 86400 }] }), /unknown\[0\]\.seconds/],
+    [JSON.stringify({ ...EMPTY_STATE, unknown: [{ ...paid, party: 2.5 }] }), /unknown\[0\]\.party/],
+    [JSON.stringify({ ...EMPTY_STATE, unknown: [{ ...paid, mode: "pending" }] }), /unknown\[0\]\.mode/],
+    [JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|baseline": 1 } }), /values\["area\|baseline"\] is not a supported observation/],
+    [JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|channels": "3" } }), /values\["area\|channels"\] is not a supported observation/],
+    [JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|2026-12-20|offer": -1 } }), /is not a supported observation/],
+    // A file an older watcher wrote: no attempted, unknown, pending, values or updatedAt.
+    [JSON.stringify({ seen: [key(2, "19:00")] }), /attempted must be an array/],
   ];
 
   for (const [text, error] of broken) {
@@ -467,7 +470,7 @@ test("a Tokyo global date cannot prune New York's current-day attempt", async (t
       ],
     }),
   );
-  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ seen: [attemptedKey], attempted: [attemptedKey], unknown: [] }));
+  writeState(dir, { seen: [attemptedKey], attempted: [attemptedKey], unknown: [] });
 
   // The first run saves the ledger; a second one reads it back after pruning.
   for (let run = 1; run <= 2; run++) {
@@ -489,7 +492,7 @@ test("a seating announced for another party blocks checkout but keeps the ordina
   const hub = await startHub();
   t.after(() => hub.close());
   const { dir, checkouts } = setup(t, { booking });
-  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ seen: [key(4, "19:00")] }));
+  writeState(dir, { seen: [key(4, "19:00")] });
 
   await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(checkouts(), 0, "an announced seating blocks checkout");
@@ -523,7 +526,7 @@ test("a provider-qualified key blocks checkout and a second alert", async (t) =>
   const hub = await startHub();
   t.after(() => hub.close());
   const { dir, seen, attempted, checkouts } = setup(t, { booking });
-  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ seen: [], attempted: [key(2, "19:00")], unknown: [] }));
+  writeState(dir, { seen: [], attempted: [key(2, "19:00")], unknown: [] });
 
   await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(checkouts(), 0);
@@ -703,7 +706,7 @@ test("removing only a verified unknown record restores booking for another time"
   assert.equal(unknown().length, 1);
   const recovered = state();
   recovered.unknown = [];
-  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify(recovered));
+  writeState(dir, recovered);
 
   open = ["20:00"];
   hub.posts.length = 0;
@@ -860,14 +863,14 @@ function setupMixed(t, booking, pending = [], targets = [{ date }]) {
   config.shops[0].booking = only;
   config.shops.push(OFFER_SHOP);
   fs.writeFileSync(configFile, JSON.stringify(config));
-  fs.writeFileSync(path.join(ctx.dir, "state.json"), JSON.stringify({
+  writeState(ctx.dir, {
     seen: [],
     // A pending alert only ever follows an attempt its run recorded.
     attempted: pending.flatMap((record) => record.keys),
     unknown: [],
     pending,
     values: { "nesnezeno:50.0755,14.4378|baseline": true, [OFFER_KEY]: 1 },
-  }));
+  });
   return ctx;
 }
 
@@ -1414,7 +1417,7 @@ test("state-file symlinks share one lock and survive ledger writes", async (t) =
   t.after(() => hub.close());
   const { dir, checkouts } = setup(t, { booking: paidBooking });
   const shared = path.join(dir, "shared-state.json");
-  fs.writeFileSync(shared, JSON.stringify({ seen: [], attempted: [], unknown: [] }));
+  fs.writeFileSync(shared, JSON.stringify(EMPTY_STATE));
   const configs = [];
   for (const name of ["one", "two"]) {
     const subdir = path.join(dir, name);

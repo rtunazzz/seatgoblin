@@ -6,6 +6,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { EMPTY_STATE, writeState } from "./helpers/state.mjs";
 
 const run = promisify(execFile);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -71,7 +72,7 @@ test("real restock dry-run logs an offer, never books, and leaves existing state
   const cfg = config({ provider: "nesnezeno", shop: "50.0755,14.4378", targets: [] });
   const file = path.join(cfg.dir, "state.json");
   const original = JSON.stringify({
-    seen: [],
+    ...EMPTY_STATE,
     values: {
       // The last two belong to an area that is no longer configured.
       [`${AREA}|baseline`]: true,
@@ -102,7 +103,7 @@ test("a writing run drops a removed area's observations, so re-adding it baselin
   const file = path.join(cfg.dir, "state.json");
   const poll = { seconds: 60, burst: null };
   fs.writeFileSync(file, JSON.stringify({
-    seen: [],
+    ...EMPTY_STATE,
     values: {
       [`${AREA}|baseline`]: true,
       [OFFER]: 1,
@@ -130,7 +131,7 @@ test("a writing run drops a removed area's observations, so re-adding it baselin
 test("a writing run of a reservation-only config also clears leftover observations", async () => {
   const cfg = config({ provider: "tablecheck", shop: "fixture", targets: [{ date: "2026-12-20" }] });
   const file = path.join(cfg.dir, "state.json");
-  fs.writeFileSync(file, JSON.stringify({ seen: [], values: { [`${AREA}|baseline`]: true, [OFFER]: 2 } }));
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY_STATE, values: { [`${AREA}|baseline`]: true, [OFFER]: 2 } }));
   try {
     const lines = await watch(cfg, "mixed", { dry: false, book: false });
     assert.equal(lines.some((line) => line.event === "fatal" || line.event === "booking-result"), false);
@@ -143,7 +144,7 @@ test("a writing run of a reservation-only config also clears leftover observatio
 test("a global Tokyo timezone neither ends a live Prague pickup window nor moves the poll clock", async () => {
   const cfg = config({ provider: "nesnezeno", shop: "50.0755,14.4378", targets: [] });
   fs.writeFileSync(cfg.file, JSON.stringify({ timezone: "Asia/Tokyo", poll: { seconds: 60, burst: null }, shops: [{ provider: "nesnezeno", shop: "50.0755,14.4378", targets: [] }] }));
-  fs.writeFileSync(path.join(cfg.dir, "state.json"), JSON.stringify({ seen: [], values: { [`${AREA}|baseline`]: true } }));
+  writeState(cfg.dir, { seen: [], values: { [`${AREA}|baseline`]: true } });
   try {
     // 19:00 in Prague on the pickup day: the window is still open there, though Tokyo is past it.
     const lines = await watch(cfg, "nesnezeno", { row: { ...product, pickup_intervals: "23:00 - 23:30" }, now: Date.parse("2026-12-10T18:00:00Z") });
@@ -161,10 +162,10 @@ test("mixed offers precede duplicate party slots without crashing or cross-kind 
     { provider: "nesnezeno", shop: "50.0755,14.4378", targets: [] },
     { provider: "tablecheck", shop: "fixture", partySize: [1, 2], targets: [{ date: "2026-12-20" }] },
   ]);
-  fs.writeFileSync(path.join(cfg.dir, "state.json"), JSON.stringify({
+  writeState(cfg.dir, {
     seen: [],
     values: { [`${AREA}|baseline`]: true, [OFFER]: 1 },
-  }));
+  });
   try {
     const lines = await watch(cfg, "mixed");
     assert.equal(lines.find((line) => line.event === "check").open, 2);

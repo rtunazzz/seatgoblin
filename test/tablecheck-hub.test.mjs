@@ -1,14 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import { createContext, fetchHubAvailability, hubShopUrl } from "../src/tablecheck-hub.mjs";
 import { PROVIDERS } from "../src/providers.mjs";
 import { epochCandidates, fmtClock, localParts } from "../src/time.mjs";
+import { fixture, json } from "./helpers/http.mjs";
 
 const DATE = "2026-12-20";
-const fixture = (name) => JSON.parse(fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
-const json = (body, status = 200, headers = {}) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 const makeShop = (slug, over = {}) => ({
   provider: "tablecheck",
   shop: slug,

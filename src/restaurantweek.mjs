@@ -69,7 +69,7 @@ async function gql(query, variables) {
 /**
  * The restaurant's row in the current edition's catalog, or null when it is not
  * published there yet. The edition is looked up, never assumed. A row is kept for
- * a minute; a missing one is asked for again on the next check, because the
+ * a minute; a missing one is asked for again on the next cycle, because the
  * catalog fills in before the sale.
  */
 const catalogRow = memoAsync(
@@ -141,9 +141,18 @@ const grid = memoAsync(
 );
 const slotGrid = (fer, date) => grid(`${fer}|${date}`, fer, date);
 
-export async function availability(shop, target) {
+/** Per-cycle state: the slugs the catalog has no row for, asked about once per cycle. */
+export function createContext() {
+  return { unpublished: new Set() };
+}
+
+export async function availability(shop, target, { context = createContext() } = {}) {
+  if (context.unpublished.has(shop.shop)) return { status: "ok", slots: [] };
   const row = await catalogRow(shop.shop);
-  if (!row) return { status: "ok", slots: [] };
+  if (!row) {
+    context.unpublished.add(shop.shop);
+    return { status: "ok", slots: [] };
+  }
 
   const rows = await slotGrid(row.id, target.date);
   return {

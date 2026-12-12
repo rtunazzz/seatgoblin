@@ -234,9 +234,21 @@ export function availabilitySlots(sessions, { partySize, course, url, date }) {
   return projectSeats(dateSeats(sessions, date), { partySize, course, url });
 }
 
-export async function availability(shop, target) {
-  const sessions = (await graphql(SLOTS_QUERY, { id: shop.shop, date: target.date }))?.availabilitySearch;
+/** Per-cycle state: one sessions request per venue and date, shared by every party size. */
+export function createContext() {
+  return new Map();
+}
+
+async function sessionsFor(shop, date) {
+  const sessions = (await graphql(SLOTS_QUERY, { id: shop.shop, date }))?.availabilitySearch;
   if (!Array.isArray(sessions)) throw new Error("unexpected availability payload");
+  return sessions;
+}
+
+export async function availability(shop, target, { context = createContext() } = {}) {
+  const key = `${shop.shop}|${target.date}`;
+  if (!context.has(key)) context.set(key, sessionsFor(shop, target.date));
+  const sessions = await context.get(key);
   return {
     status: "ok",
     slots: availabilitySlots(sessions, {

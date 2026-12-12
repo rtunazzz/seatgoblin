@@ -23,38 +23,22 @@ function integerField(value, min, max) {
   return parsed >= min && parsed <= max ? parsed : null;
 }
 
+// `provider:shop|date|seconds|party[|mode][|epoch]`, the only key grammar.
 function parseSlotKey(key) {
   if (typeof key !== "string") return null;
   const fields = key.split("|");
-  if (fields.length < 3 || fields.length > 6) return null;
-  const [shop, date, secondsText, fourth, fifth, sixth] = fields;
-  if (!shop || !isCalendarDate(date)) return null;
+  if (fields.length < 4 || fields.length > 6) return null;
+  const [shop, date, secondsText, partyText, ...rest] = fields;
+  const colon = shop.indexOf(":");
+  if (colon < 1 || colon === shop.length - 1 || !Object.hasOwn(PROVIDERS, shop.slice(0, colon))) return null;
+  if (!isCalendarDate(date)) return null;
   const seconds = integerField(secondsText, 0, 86399);
-  if (seconds === null) return null;
-
-  let party = null;
-  let mode = null;
-  let epoch = null;
-  if (fields.length >= 4) {
-    if (MODES.has(fourth)) mode = fourth;
-    else party = integerField(fourth, 1, MAX_PARTY);
-    if (party === null && mode === null) return null;
-  }
-  if (fields.length >= 5) {
-    if (MODES.has(fifth)) {
-      if (party === null) return null;
-      mode = fifth;
-    } else {
-      if (party === null || mode !== null) return null;
-      epoch = integerField(fifth, 0, Number.MAX_SAFE_INTEGER);
-      if (epoch === null) return null;
-    }
-  }
-  if (fields.length === 6) {
-    if (party === null || !MODES.has(fifth)) return null;
-    epoch = integerField(sixth, 0, Number.MAX_SAFE_INTEGER);
-    if (epoch === null) return null;
-  }
+  const party = integerField(partyText, 1, MAX_PARTY);
+  if (seconds === null || party === null) return null;
+  const mode = MODES.has(rest[0]) ? rest.shift() : null;
+  if (rest.length > 1) return null;
+  const epoch = rest.length ? integerField(rest[0], 0, Number.MAX_SAFE_INTEGER) : null;
+  if (rest.length && epoch === null) return null;
   return { shop, date, seconds, party, mode, epoch };
 }
 
@@ -107,26 +91,24 @@ function validateUnknown(record, file, i) {
 
 function validate(raw, file) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) invalid(file, "the root must be an object");
-  for (const name of ["seen", "attempted"]) {
-    if (raw[name] === undefined) continue;
+  for (const name of ["seen", "attempted", "pending", "unknown"]) {
     if (!Array.isArray(raw[name])) invalid(file, `${name} must be an array`);
+  }
+  for (const name of ["seen", "attempted"]) {
     raw[name].forEach((key, i) => {
       if (typeof key !== "string" || !key) invalid(file, `${name}[${i}] must be a non-empty string`);
       if (!parseSlotKey(key)) invalid(file, `${name}[${i}] is not a supported slot key`);
     });
   }
-  if (raw.pending !== undefined && !Array.isArray(raw.pending)) invalid(file, "pending must be an array");
-  for (const [i, record] of (raw.pending || []).entries()) validatePending(record, file, i);
-  if (raw.unknown !== undefined && !Array.isArray(raw.unknown)) invalid(file, "unknown must be an array");
-  for (const [i, record] of (raw.unknown || []).entries()) validateUnknown(record, file, i);
-  if (raw.updatedAt !== undefined && typeof raw.updatedAt !== "string") invalid(file, "updatedAt must be a string");
+  for (const [i, record] of raw.pending.entries()) validatePending(record, file, i);
+  for (const [i, record] of raw.unknown.entries()) validateUnknown(record, file, i);
+  if (typeof raw.updatedAt !== "string") invalid(file, "updatedAt must be a string");
   validateValues(raw, file);
 }
 
 // Offer observations: `<prefix>|baseline` is the silent-scan marker,
 // `<prefix>|channels` the vendor channel list, and every other key a stock count.
 function validateValues(raw, file) {
-  if (raw.values === undefined) return;
   const { values } = raw;
   if (!values || typeof values !== "object" || Array.isArray(values)) invalid(file, "values must be an object");
   for (const [key, value] of Object.entries(values)) {
@@ -139,12 +121,10 @@ function validateValues(raw, file) {
   }
 }
 
-// Seating identity ignores party size. A key names its provider's shop as
-// `provider:shop|…`; a key without the provider matches nothing.
+// Seating identity ignores party size.
 function keyMatches(key, identity) {
   const parsed = parseSlotKey(key);
-  return parsed !== null &&
-    parsed.shop === `${identity.provider}:${identity.shop}` &&
+  return parsed.shop === `${identity.provider}:${identity.shop}` &&
     parsed.date === identity.date &&
     parsed.seconds === identity.seconds &&
     parsed.mode === identity.mode &&
@@ -186,10 +166,10 @@ export function openState(file) {
     }
     validate(raw, file);
   }
-  const seen = new Set(raw.seen || []);
-  const attempted = new Set(raw.attempted || []);
-  const unknown = raw.unknown || [];
-  const pending = raw.pending || [];
+  const seen = new Set(raw.seen);
+  const attempted = new Set(raw.attempted);
+  const unknown = raw.unknown ?? [];
+  const pending = raw.pending ?? [];
   const values = { ...raw.values };
   const pruneValues = (today, prefix = "") => {
     for (const key of Object.keys(values)) {
@@ -198,6 +178,9 @@ export function openState(file) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(date || "") && date < today) delete values[key];
     }
   };
+  const snapshot = () => ({ seen: [...seen].sort(), attempted: [...attempted].sort(), unknown, pending, values });
+  // What the file holds, so an unchanged state is not rewritten every cycle.
+  let saved = text === undefined ? null : JSON.stringify(snapshot());
   const matches = (keys, identity) => {
     for (const key of keys) if (keyMatches(key, identity)) return true;
     return false;
@@ -236,8 +219,7 @@ export function openState(file) {
       return changed;
     },
     bookingBlocked(identity) {
-      // Old seen-only state cannot distinguish announced from attempted, so it
-      // blocks booking but does not claim that checkout actually ran.
+      // An announced seating blocks checkout too, without counting as attempted.
       return matches(seen, identity) || matches(attempted, identity);
     },
     wasAttempted(identity) {
@@ -325,24 +307,18 @@ export function openState(file) {
      */
     prune(today, now = Date.now()) {
       for (const keys of [seen, attempted]) {
-        for (const key of keys) {
-          const parsed = parseSlotKey(key);
-          if (parsed && parsed.date < today) keys.delete(key);
-        }
+        for (const key of keys) if (parseSlotKey(key).date < today) keys.delete(key);
       }
       removeWhere(pending, (record) => parseSlotKey(record.keys[0]).date < today);
       removeWhere(unknown, (record) => record.date < localParts(now, record.timezone).date);
     },
+    /** Write the state when it differs from what is on disk; a clean state is not rewritten. */
     save() {
-      const data = {
-        seen: [...seen].sort(),
-        attempted: [...attempted].sort(),
-        unknown,
-        pending,
-        values,
-        updatedAt: new Date().toISOString(),
-      };
-      writeFileAtomic(file, JSON.stringify(data, null, 2) + "\n");
+      const data = snapshot();
+      const body = JSON.stringify(data);
+      if (body === saved) return;
+      writeFileAtomic(file, JSON.stringify({ ...data, updatedAt: new Date().toISOString() }, null, 2) + "\n");
+      saved = body;
     },
   };
 }

@@ -17,7 +17,6 @@ const SHOP_URL = /^https:\/\/www\.hotpepper\.jp\/str(J\d{9})\/?$/;
 const SHOP_ID = /^J\d{9}$/;
 
 const pace = createPacer(1500);
-const CALENDAR_TTL_MS = 60_000;
 
 export function parseShop(raw) {
   if (!raw.shop) throw new Error("shop is required (the Hot Pepper shop id or URL)");
@@ -118,37 +117,32 @@ export function parseCalendar(html) {
 // □ request, ×, anything unrecognised) keeps the per-time checks.
 const CLOSED = new Set(["休", "TEL"]);
 
-// One calendar request per shop, party size and month a minute.
-const calendars = new Map();
+/** Per-cycle state: one calendar request per shop, party size and month. */
+export function createContext() {
+  return new Map();
+}
 
 /** The marks for one month: day → mark. A month the answer does not title is empty. */
-function monthDays(shop, month) {
-  const key = `${shop.shop}|${shop.partySize}|${month}`;
-  const cached = calendars.get(key);
-  if (cached?.promise) return cached.promise;
-  if (cached && Date.now() - cached.at < CALENDAR_TTL_MS) return Promise.resolve(cached.days);
+function monthDays(shop, month, calendars) {
+  const key = (title) => `${shop.shop}|${shop.partySize}|${title}`;
+  if (calendars.has(key(month))) return calendars.get(key(month));
 
-  // The answer carries the next month too, so each month it titles is cached.
+  // The answer carries the next month too, so each month it titles is kept.
   // RTM is left empty: the mark is then the best one across all arrival times.
   const promise = get(
     CALENDAR,
     { CDT: month, RPN: String(shop.partySize), RTM: "", SP: shop.shop },
     `${BASE}/str${shop.shop}/yoyaku/`,
-  )
-    .then((html) => {
-      const months = parseCalendar(html);
-      if (!months.has(month)) months.set(month, new Map());
-      const at = Date.now();
-      for (const [title, days] of months) {
-        calendars.set(`${shop.shop}|${shop.partySize}|${title}`, { at, days });
-      }
-      return months.get(month);
-    })
-    .catch((err) => {
-      calendars.delete(key);
-      throw err;
-    });
-  calendars.set(key, { promise });
+  ).then((html) => {
+    const months = parseCalendar(html);
+    for (const [title, days] of months) {
+      if (!calendars.has(key(title))) calendars.set(key(title), Promise.resolve(days));
+    }
+    return months.get(month) ?? new Map();
+  });
+  calendars.set(key(month), promise);
+  // A failed read is asked again by the next date that needs it.
+  promise.catch(() => calendars.get(key(month)) === promise && calendars.delete(key(month)));
   return promise;
 }
 
@@ -173,8 +167,8 @@ export function parseSeats(html) {
  * phone-only is `disabled` and costs no per-time request; a date the calendar
  * does not cover is checked like any other.
  */
-export async function availability(shop, target) {
-  const days = await monthDays(shop, target.date.slice(0, 7).replaceAll("-", ""));
+export async function availability(shop, target, { context = createContext() } = {}) {
+  const days = await monthDays(shop, target.date.slice(0, 7).replaceAll("-", ""), context);
   if (CLOSED.has(days.get(target.date.slice(8)))) return { status: "disabled", slots: [] };
 
   const slots = [];

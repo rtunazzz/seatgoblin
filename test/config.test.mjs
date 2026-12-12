@@ -15,13 +15,9 @@ function writeConfig(body) {
 
 const target = { date: "2026-12-08" };
 
-test("legacy single-shop config is normalized to shops[]", () => {
+test("a config names its shops in shops[]; a top-level shop is refused", () => {
   const { file, dir } = writeConfig({ shop: "one", partySize: 2, targets: [target] });
-  const cfg = loadConfig(file);
-  assert.equal(cfg.shops.length, 1);
-  assert.equal(cfg.shops[0].shop, "one");
-  assert.equal(cfg.shops[0].partySize, 2);
-  assert.deepEqual(cfg.shops[0].targets, [target]);
+  assert.throws(() => loadConfig(file), /shops must be a non-empty array/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -55,7 +51,7 @@ test("duplicate shop slugs are rejected", () => {
 });
 
 test("invalid timezone is rejected", () => {
-  const { file, dir } = writeConfig({ shop: "one", timezone: "Mars/Olympus", targets: [target] });
+  const { file, dir } = writeConfig({ timezone: "Mars/Olympus", shops: [{ shop: "one", targets: [target] }] });
   assert.throws(() => loadConfig(file), /unknown timezone/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -221,7 +217,7 @@ test("the exact v2 landing URL and mixed-case slugs normalize consistently", () 
   assert.equal(cfg.shops[0].locale, "en");
   fs.rmSync(dir, { recursive: true, force: true });
 
-  const bare = writeConfig({ shop: " Ginza-X ", targets: [target] });
+  const bare = writeConfig({ shops: [{ shop: " Ginza-X ", targets: [target] }] });
   assert.equal(loadConfig(bare.file).shops[0].shop, "ginza-x");
   fs.rmSync(bare.dir, { recursive: true, force: true });
 

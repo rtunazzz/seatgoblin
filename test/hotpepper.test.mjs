@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { availability, parseCalendar, parseShop, parseSeats, parseTimes } from "../src/hotpepper.mjs";
+import "./helpers/clock.mjs";
+import { availability, createContext, parseCalendar, parseShop, parseSeats, parseTimes } from "../src/hotpepper.mjs";
+import { against } from "./helpers/http.mjs";
 
 test("parseShop normalizes a shop id or URL, requires a course, and takes optional times", () => {
   const shop = parseShop({ shop: "J001266228", course: "d04", times: ["19:00", "18:00", "18:00"] });
@@ -85,39 +87,24 @@ test("parseCalendar refuses an unrecognised fragment instead of claiming a close
 const STOCK_PATH = "/CSP/imrCourseCalendar/ajaxCourseFullDateStock";
 const CALENDAR_PATH = "/CSP/psi060/ajaxCalendar";
 
-/** Run `check` against a fake Hot Pepper; returns its result plus every URL requested. */
-async function against(respond, check) {
-  const seen = [];
-  const real = globalThis.fetch;
-  globalThis.fetch = async (url) => {
-    seen.push(String(url));
-    return respond(String(url));
-  };
-  try {
-    return { result: await check(), seen };
-  } finally {
-    globalThis.fetch = real;
-  }
-}
-
 const seats = () =>
   new Response(card("カウンター", "/strJ000000002/yoyaku/reserve/20261220_1800_rpn2_cnod04_rsi1/"));
 const calendar = () => new Response(CALENDAR_HTML);
-const counts = (seen) => ({
-  calendar: seen.filter((url) => url.startsWith(`https://www.hotpepper.jp${CALENDAR_PATH}`)).length,
-  stock: seen.filter((url) => url.startsWith(`https://www.hotpepper.jp${STOCK_PATH}`)).length,
+const counts = (calls) => ({
+  calendar: calls.filter((url) => url.startsWith(`https://www.hotpepper.jp${CALENDAR_PATH}`)).length,
+  stock: calls.filter((url) => url.startsWith(`https://www.hotpepper.jp${STOCK_PATH}`)).length,
 });
 
 test("a closed or phone-only day is disabled without a per-time request", async () => {
-  // Each test needs its own shop: the calendar is cached per shop for a minute.
   const shop = parseShop({ shop: "J000000001", course: "d04", times: ["18:00"] });
   const dates = ["2026-12-10", "2026-12-11", "2026-12-20"];
-  const { result, seen } = await against(
+  const context = createContext();
+  const { result, calls } = await against(
     (url) => (url.includes(CALENDAR_PATH) ? calendar() : seats()),
     async () => {
       // One watcher cycle checks its dates at once and shares one calendar read.
       const out = await Promise.all(
-        dates.map((date) => availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date })),
+        dates.map((date) => availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date }, { context })),
       );
       return out.map((entry, i) => [dates[i], entry.status, entry.slots.length]);
     },
@@ -128,21 +115,27 @@ test("a closed or phone-only day is disabled without a per-time request", async 
     ["2026-12-11", "disabled", 0],
     ["2026-12-20", "ok", 1],
   ]);
-  assert.deepEqual(counts(seen), { calendar: 1, stock: 1 });
-  assert.ok(seen[0].includes("ajaxCalendar?CDT=202612&RPN=2&RTM=&SP=J000000001"));
-  assert.ok(seen[1].includes("RDT=20261220&"));
+  assert.deepEqual(counts(calls), { calendar: 1, stock: 1 });
+  assert.ok(calls[0].includes("ajaxCalendar?CDT=202612&RPN=2&RTM=&SP=J000000001"));
+  assert.ok(calls[1].includes("RDT=20261220&"));
+
+  // The next cycle reads the calendar afresh.
+  const next = await against(calendar, () =>
+    availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date: "2026-12-10" }, { context: createContext() }));
+  assert.deepEqual(counts(next.calls), { calendar: 1, stock: 0 });
 });
 
 test("a day that may hold seats keeps its per-time requests, from one calendar read per month", async () => {
   const shop = parseShop({ shop: "J000000002", course: "d04", times: ["18:00", "19:00"] });
   const dates = ["2026-12-20", "2027-01-20", "2027-03-05"];
-  const { result, seen } = await against(
+  const { result, calls } = await against(
     (url) => (url.includes(CALENDAR_PATH) ? calendar() : seats()),
     async () => {
       const out = [];
+      const context = createContext();
       // One date at a time: the later ones must reuse what the first one cached.
       for (const date of dates) {
-        out.push(await availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date, before: "19:00" }));
+        out.push(await availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date, before: "19:00" }, { context }));
       }
       return out;
     },
@@ -154,9 +147,9 @@ test("a day that may hold seats keeps its per-time requests, from one calendar r
   );
   // ◎ and □ are checked. Both months come from one answer; the last date falls
   // outside them and is checked anyway.
-  assert.deepEqual(counts(seen), { calendar: 2, stock: 3 });
+  assert.deepEqual(counts(calls), { calendar: 2, stock: 3 });
   for (const date of dates) {
-    assert.ok(seen.some((url) => url.includes(`${STOCK_PATH}?`) && url.includes(`RDT=${date.replaceAll("-", "")}&`)));
+    assert.ok(calls.some((url) => url.includes(`${STOCK_PATH}?`) && url.includes(`RDT=${date.replaceAll("-", "")}&`)));
   }
 });
 
@@ -167,12 +160,12 @@ test("an unreadable calendar fails the date instead of guessing or falling back 
     [() => new Response("slow down", { status: 429 }), (err) => err.retryAfterMs === 600_000],
   ];
   for (const [respond, error] of cases) {
-    const { seen } = await against(respond, () =>
+    const { calls } = await against(respond, () =>
       assert.rejects(
         availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date: "2026-12-20" }),
         error,
       ),
     );
-    assert.deepEqual(counts(seen), { calendar: 1, stock: 0 });
+    assert.deepEqual(counts(calls), { calendar: 1, stock: 0 });
   }
 });

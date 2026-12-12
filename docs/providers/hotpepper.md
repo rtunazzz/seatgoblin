@@ -45,7 +45,7 @@ Because availability is per course and per time, a sold-out restaurant can still
 
 ## What SeatGoblin does
 
-The day calendar is read first: one request per shop, party size, and month, reused for a minute. A date it marks 休 or TEL is skipped and reported as disabled, because no seat can be booked online on it at any time. Every other date, including ◎ and □, costs one request per arrival time, with 1.5-second pacing and a `Retry-After` backoff on `429`.
+The day calendar is read first: one request per shop, party size, and month in each cycle. A date it marks 休 or TEL is skipped and reported as disabled, because no seat can be booked online on it at any time. Every other date, including ◎ and □, costs one request per arrival time, with 1.5-second pacing and a `Retry-After` backoff on `429`.
 
 Arrival times are read from the shop page once and reused, and the target's `after`/`before` window limits which times are requested at all — a shop with 25 arrival times costs 25 requests on an open date unless you narrow it. If the calendar cannot be read, the date fails like any other failed request rather than being treated as closed or checked time by time.
 

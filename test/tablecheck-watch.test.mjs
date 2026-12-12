@@ -6,6 +6,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { writeState } from "./helpers/state.mjs";
 
 const run = promisify(execFile);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -105,7 +106,7 @@ test("epoch-qualified hub state suppresses a duplicate", async () => {
   try {
     const epoch = Date.parse(stamp) / 1000;
     const key = `tablecheck:fixture-hub|2027-01-10|65700|2|${epoch}`;
-    fs.writeFileSync(path.join(cfg.dir, "state.json"), JSON.stringify({ seen: [key] }));
+    writeState(cfg.dir, { seen: [key] });
     const { stdout } = await execute("src/watch.mjs", cfg.file, mockLoader({ hubReplies: [{ body: available() }] }));
     const lines = parseLines(stdout);
     assert.equal(lines.find((line) => line.event === "check").open, 0);
