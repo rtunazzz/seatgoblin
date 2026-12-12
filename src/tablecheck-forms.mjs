@@ -1,33 +1,6 @@
 // HTML form parsing for the common TableCheck storefront: the reserve page's
 // courses and questions, the review form, and its error text. No requests.
-
-function attr(tag, name) {
-  return tag.match(new RegExp(`(?:^|\\s)${name}="([^"]*)"`, "i"))?.[1];
-}
-
-function hasAttr(tag, name) {
-  return new RegExp(`(?:^|\\s)${name}(?:\\s|=|/|$)`, "i").test(tag);
-}
-
-function decodeEntities(value = "") {
-  return value
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, "&");
-}
-
-export function stripTags(html) {
-  return decodeEntities(
-    String(html)
-      .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
-      .replace(/<[^>]+>/g, " "),
-  )
-    .replace(/\s+/g, " ")
-    .trim();
-}
+import { attr, decodeEntities, hasAttr, stripTags } from "./html.mjs";
 
 export function formBlock(html, id) {
   const at = html.indexOf(`id="${id}"`);
@@ -109,7 +82,7 @@ export function parseMenuItems(html) {
     items.push({
       index: Number(hidden[1]),
       id: attr(tag, "data-id"),
-      name: decodeEntities(attr(tag, "data-name") || ""),
+      name: attr(tag, "data-name") || "",
       paymentType: attr(tag, "data-payment-type"),
       minTimeCutoffAt: Number(attr(tag, "data-min-time-cutoff-at") || 0),
       maxTimeCutoffAt: Number(attr(tag, "data-max-time-cutoff-at") || 0) || Infinity,

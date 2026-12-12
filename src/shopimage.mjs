@@ -1,5 +1,6 @@
 // Shop photo for alert thumbnails. One fetch per shop per process, cached, and
 // never allowed to delay or fail a notification.
+import { decodeEntities } from "./html.mjs";
 import { USER_AGENT } from "./http.mjs";
 import { PROVIDERS } from "./providers.mjs";
 
@@ -8,11 +9,7 @@ const GENERIC = /facebook-preview\.png/i;
 const OG_A = /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i;
 const OG_B = /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i;
 
-const decode = (value) =>
-  String(value || "")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .trim();
+const decode = (value) => decodeEntities(value || "").trim();
 
 // Angular shells ship the expression, not a URL.
 const usable = (url) => !!url && !/\{\{|\{%/.test(url) && !GENERIC.test(url);

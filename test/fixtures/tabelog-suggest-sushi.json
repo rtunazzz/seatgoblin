@@ -1,0 +1,79 @@
+[
+  {
+    "name": "Sushi",
+    "id_in_datatype": 2,
+    "datatype": "Genre2",
+    "site_name": "sushi",
+    "exact_match": true
+  },
+  {
+    "name": "Sushi Sai ",
+    "id_in_datatype": 28072518,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Hyogo] Oji Koen Sta. / Sushi",
+    "url": "https://tabelog.com/en/hyogo/A2801/A280103/28072518/"
+  },
+  {
+    "name": "Sushi Dojo kuwana ten",
+    "id_in_datatype": 24000363,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Mie] Kuwana City / Kaiten sushi (Conveyor belt sushi)",
+    "url": "https://tabelog.com/en/mie/A2402/A240203/24000363/"
+  },
+  {
+    "name": "Hiro Sushi",
+    "id_in_datatype": 27018336,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Osaka] Osaka Sta. / Sushi",
+    "url": "https://tabelog.com/en/osaka/A2701/A270101/27018336/"
+  },
+  {
+    "name": "Sushi KOH Iori",
+    "id_in_datatype": 22014142,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Shizuoka] Chuo Ward, Hamamatsu City / Japanese Cuisine",
+    "url": "https://tabelog.com/en/shizuoka/A2202/A220201/22014142/"
+  },
+  {
+    "name": "Sushi Ikkou ",
+    "id_in_datatype": 13300481,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Tokyo] Higashi Ginza Sta. / Sushi",
+    "url": "https://tabelog.com/en/tokyo/A1301/A130101/13300481/"
+  },
+  {
+    "name": "Sushi Sanshin",
+    "id_in_datatype": 27095402,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Osaka] Tanimachi 6 Chome Sta. / Sushi",
+    "url": "https://tabelog.com/en/osaka/A2701/A270204/27095402/"
+  },
+  {
+    "name": "Sushi Arai",
+    "id_in_datatype": 13188186,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Tokyo] Higashi Ginza Sta. / Sushi",
+    "url": "https://tabelog.com/en/tokyo/A1301/A130101/13188186/"
+  },
+  {
+    "name": "Sushi Saitou",
+    "id_in_datatype": 13015251,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Tokyo] Roppongi Itchome Sta. / Sushi",
+    "url": "https://tabelog.com/en/tokyo/A1308/A130802/13015251/"
+  },
+  {
+    "name": "TSUSHIMI",
+    "id_in_datatype": 19012518,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Yamanashi] Nirasaki City / French",
+    "url": "https://tabelog.com/en/yamanashi/A1902/A190202/19012518/"
+  },
+  {
+    "name": "Sushi Sakai",
+    "id_in_datatype": 40034544,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Fukuoka] Nakasu Kawabata Sta. / Sushi",
+    "url": "https://tabelog.com/en/fukuoka/A4001/A400103/40034544/"
+  }
+]

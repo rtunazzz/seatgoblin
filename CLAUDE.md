@@ -26,7 +26,10 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `src/tablecheck-hub.mjs` — TableCheck v2 hub: shop metadata and the availability calendar (monitor-only).
 - `src/tablecheck-catalogue.mjs` — TableCheck read-only catalogue for `tools/ops.mjs`.
 - `src/tablecheck-forms.mjs` — storefront HTML parsing: courses, questions, review form, error text. No requests.
-- `src/tabelog.mjs` — Tabelog calendar client: session cookies, 1.5 s request spacing, single-flight calendar.
+- `src/html.mjs` — shared HTML reading for the page parsers: attributes, entities, visible text.
+- `src/tabelog.mjs` — Tabelog provider: metadata and photo, re-exporting the client's availability and the catalogue's operations.
+- `src/tabelog-client.mjs` — Tabelog calendar client: session cookies, 1.5 s request spacing, single-flight calendar; the leaf the other Tabelog modules import.
+- `src/tabelog-catalogue.mjs` — Tabelog anonymous read-only catalogue for `tools/ops.mjs`: keyword suggestions, area/cuisine listings, restaurant page.
 - `src/pocketconcierge.mjs` — Pocket Concierge provider: anonymous availability per venue and date.
 - `src/pocketconcierge-client.mjs` — Pocket Concierge GraphQL client, sessions query and seat parsing; the leaf the other Pocket Concierge modules import.
 - `src/pocketconcierge-booking.mjs` — Pocket Concierge login/signup, secret seats, and reservationCreate with the card on file.
