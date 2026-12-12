@@ -1,3 +1,4 @@
+#!/usr/bin/env -S bun --no-env-file
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -27,14 +28,15 @@ import { nextPollDelay } from "./schedule.mjs";
 import { localParts, fmtClock, humanDate } from "./time.mjs";
 import { isRolling, shopTargets } from "./targets.mjs";
 import { mapLimit } from "./maplimit.mjs";
+import { WATCH } from "./commands.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `
-usage: node src/watch.mjs [--config config.json] [--once] [--dry-run] [--no-test] [--log watcher.log]
+usage: ${WATCH} [--config config.json] [--once] [--dry-run] [--no-test] [--log watcher.log]
 
 Watches every shop in the config and posts new slots and offers to Discord.
 
-  --config <file>  config JSON (default: config.json next to src/)
+  --config <file>  config JSON (default: config.json in the current directory)
   --once           one check, then exit; posts "No matching slots" when nothing is new
   --dry-run        log what would be alerted; never notify, book, or save state
   --no-test        skip the "Watcher started" post
@@ -45,7 +47,7 @@ The webhook URL is read from the env var named by notify.discordWebhookEnv
 (default DISCORD_WEBHOOK_URL). Try a config with: --once --dry-run`;
 
 const args = cliArgs({
-  config: { type: "string", default: path.join(DIR, "..", "config.json") },
+  config: { type: "string", default: "config.json" },
   log: { type: "string", default: "watcher.log" },
   once: { type: "boolean", default: false },
   "dry-run": { type: "boolean", default: false },
@@ -276,6 +278,8 @@ function runBooking(slot) {
     const child = spawn(
       process.execPath,
       [
+        // The checkout reads only the env it is given, never a .env in its cwd.
+        "--no-env-file",
         path.join(DIR, "book.mjs"),
         "--config", path.resolve(configPath),
         "--provider", shop.provider,

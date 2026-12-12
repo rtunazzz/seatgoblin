@@ -6,13 +6,13 @@ description: "A walkthrough for non-programmers: one config file, a Discord webh
 permalink: /blog/set-up-a-restaurant-availability-bot/
 ---
 
-You do not need to program to run this. You need Node.js, a Discord server you can post to, and about ten minutes. Everything else is one JSON file with a restaurant URL in it.
+You do not need to program to run this. You need Bun, a Discord server you can post to, and about ten minutes. Everything else is one JSON file with a restaurant URL in it.
 
 This is the setup for [SeatGoblin](https://github.com/rtunazzz/seatgoblin), a watcher that checks restaurant availability on a schedule and pings Discord when a seat opens — on TableCheck, Tabelog, Pocket Concierge, Hot Pepper, or Resy.
 
 ## What you need
 
-- **Node.js 20 or newer.** On macOS `brew install node`; on Ubuntu `sudo apt install nodejs npm`; on Windows the installer from nodejs.org. The watcher itself has no dependencies, so there is no `npm install`.
+- **Bun 1.4.1 or newer.** On macOS or Linux `curl -fsSL https://bun.sh/install | bash`; on Windows `powershell -c "irm bun.sh/install.ps1 | iex"`. The watcher itself has no dependencies, so there is nothing else to install.
 - **A Discord webhook.** Server settings → Integrations → Webhooks → New Webhook, pick the channel, copy the URL. Treat it like a password: anyone with it can post there.
 
 ## Get the code
@@ -50,7 +50,7 @@ Worth setting while you are here:
 
 ```bash
 export DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/...'
-node src/watch.mjs --config config.json
+bun src/watch.mjs
 ```
 
 On Windows PowerShell, `$env:DISCORD_WEBHOOK_URL='...'` instead of `export`.
@@ -60,7 +60,7 @@ You should see a "Watcher started" message in the channel within a few seconds. 
 To test without notifying:
 
 ```bash
-node src/watch.mjs --config config.json --once --dry-run
+bun src/watch.mjs --once --dry-run
 ```
 
 That prints the slots it would have alerted on.

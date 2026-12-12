@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { EMPTY_STATE, writeState } from "./helpers/state.mjs";
+import { preloadFile } from "./helpers/preload.mjs";
 
 const run = promisify(execFile);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -40,7 +41,7 @@ function loader(provider, { row = product, now = scannedAt } = {}) {
       throw new Error('unexpected live fetch: ' + url);
     };
   `;
-  return `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
+  return preloadFile(source);
 }
 
 // Every run is offline: the loader answers the scan, and there is no webhook.

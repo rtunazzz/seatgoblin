@@ -121,10 +121,10 @@ cp config.example.json config.json
 # edit shop slugs, dates, party size, time windows
 
 export DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/...'
-node src/watch.mjs --config config.json
+bun src/watch.mjs
 ```
 
-No npm install for watching. It runs on Node built-ins. Playwright is only needed when a card triggers 3-D Secure.
+No dependencies to install for watching. It runs on Bun. Playwright is only needed when a card triggers 3-D Secure.
 
 The same watcher covers Tabelog, Pocket Concierge, Hot Pepper, and Resy; each has a page under [providers]({{ site.baseurl }}/providers/) with its config shape and caveats.
 

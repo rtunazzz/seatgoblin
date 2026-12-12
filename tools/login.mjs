@@ -4,12 +4,13 @@
 import fs from "node:fs";
 import { cliArgs, loadConfigOrExit } from "../src/cli.mjs";
 import { PROVIDERS } from "../src/providers.mjs";
+import { LOGIN } from "../src/commands.mjs";
 import { clearSession, loadSession as readSession, parseCookieHeader, saveSession } from "../src/auth.mjs";
 
 const names = (kind) => Object.keys(PROVIDERS).filter((name) => PROVIDERS[name].signIn === kind).join(", ");
 
 const USAGE = `
-usage: node tools/login.mjs --provider <name> [--config config.json] [options]
+usage: ${LOGIN} --provider <name> [--config config.json] [options]
 
 Saves a signed-in session to <config dir>/<provider>.session.json (mode 0600).
 No browser: credential providers log in over HTTP, cookie providers take a
@@ -114,7 +115,7 @@ async function main() {
 
   const raw = args.cookies || (args["cookie-file"] ? fs.readFileSync(args["cookie-file"], "utf8").trim() : null);
   if (!raw) {
-    console.error(`Error: ${api.label} takes cookies: node tools/login.mjs --provider ${providerName} --cookies "name=value; name2=value2"`);
+    console.error(`Error: ${api.label} takes cookies: ${LOGIN} --provider ${providerName} --cookies "name=value; name2=value2"`);
     console.error("Sign in on the site, open the browser's network tab, and copy the Cookie request header of any page request.");
     process.exit(1);
   }

@@ -10,9 +10,10 @@ import { fetchHubAvailability } from "../src/tablecheck-hub.mjs";
 import { parseMenuItems, parseQuestions } from "../src/tablecheck-forms.mjs";
 import { fmtClock, isCalendarDate, localParts } from "../src/time.mjs";
 import { expandTargets } from "../src/targets.mjs";
+import { DISCOVER } from "../src/commands.mjs";
 
 const USAGE = `
-usage: node tools/discover.mjs [--config config.json] [--shop <slug>] [--date YYYY-MM-DD] [--party N]
+usage: ${DISCOVER} [--config config.json] [--shop <slug>] [--date YYYY-MM-DD] [--party N]
 
 Probes a configured TableCheck shop over HTTP: open times with their epochs,
 courses, and required checkout questions. Saves the raw report to data/.

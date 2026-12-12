@@ -1,3 +1,20 @@
+# A user systemd unit (systemctl --user), not a system one.
+#
+# Both paths start in the directory that holds config.json: the watcher keeps
+# state.json, its logs, the lock file, and session files beside that config.
+#
+#   source checkout:  WorkingDirectory=%h/seatgoblin
+#                     EnvironmentFile=%h/seatgoblin/.env
+#                     ExecStart=%h/.bun/bin/bun --no-env-file src/watch.mjs --config config.json
+#   installed package: WorkingDirectory=%h/seatgoblin-watch
+#                     EnvironmentFile=%h/seatgoblin-watch/.env
+#                     ExecStart=%h/.bun/bin/bun --no-env-file %h/.bun/bin/seatgoblin --config config.json
+#
+# EnvironmentFile is the only reader of .env: Bun's own .env loading is off
+# (--no-env-file). Both forms name bun by path: a user unit's PATH does not
+# hold ~/.bun/bin, so the bin's `env bun` shebang would not find it. For a
+# system-wide Bun (e.g. /usr/local/bin/bun) put what `which bun` prints there.
+# systemd does not expand ~.
 [Unit]
 Description=SeatGoblin restaurant watcher
 After=network-online.target
@@ -7,7 +24,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=%h/seatgoblin
 EnvironmentFile=%h/seatgoblin/.env
-ExecStart=/usr/bin/env node src/watch.mjs --config config.json
+ExecStart=%h/.bun/bin/bun --no-env-file src/watch.mjs --config config.json
 Restart=on-failure
 SuccessExitStatus=130 143
 RestartSec=10

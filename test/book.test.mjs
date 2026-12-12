@@ -11,39 +11,38 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { epochAt } from "../src/time.mjs";
+import { preloadFile } from "./helpers/preload.mjs";
 
 const BOOK = fileURLToPath(new URL("../src/book.mjs", import.meta.url));
-// Preloaded into the CLI: every request goes to the fake server below.
-const PRELOAD = `data:text/javascript,${encodeURIComponent(String.raw`
-import { register } from "node:module";
+// Preloaded into the CLI: every request goes to the fake server below. With
+// FAKE_3DS_TEXT, `import("playwright")` gets a page that reads that text.
+const BROWSER = preloadFile(`
+let reads = 0;
+const page = {
+  goto: async () => {},
+  setContent: async () => {},
+  url: () => "https://www.tablecheck.com/en/shops/fake-shop/reserve/review",
+  isClosed: () => reads > 1,
+  evaluate: async () => { reads++; return process.env.FAKE_3DS_TEXT; },
+};
+export const chromium = { launch: async () => ({
+  newContext: async () => ({ addCookies: async () => {}, newPage: async () => page }),
+  close: async () => {},
+}) };
+`);
+const PRELOAD = preloadFile(String.raw`
 const realFetch = globalThis.fetch;
 const origin = process.env.FAKE_ORIGIN;
 if (!origin) throw new Error("FAKE_ORIGIN is not set; refusing to reach a live provider");
 globalThis.fetch = (url, options) => realFetch(String(url).replace(/^https?:\/\/[^/]+/, origin), options);
 
 if (process.env.FAKE_3DS_TEXT) {
-  const browserModule = "data:text/javascript," + encodeURIComponent([
-    "let reads = 0;",
-    "const page = {",
-    "  url: () => 'https://www.tablecheck.com/en/shops/fake-shop/reserve/review',",
-    "  isClosed: () => reads > 1,",
-    "  evaluate: async () => { reads++; return process.env.FAKE_3DS_TEXT; },",
-    "};",
-    "export const chromium = { launch: async () => ({",
-    "  newContext: async () => ({ addCookies: async () => {}, newPage: async () => page }),",
-    "  close: async () => {},",
-    "}) };",
-  ].join("\n"));
-  const hooks = "data:text/javascript," + encodeURIComponent(
-    "export async function resolve(specifier, context, nextResolve) {" +
-    "if (specifier === 'playwright') return { url: " + JSON.stringify(browserModule) + ", shortCircuit: true };" +
-    "return nextResolve(specifier, context); }",
-  );
-  register(hooks, { parentURL: import.meta.url });
+  const { chromium } = await import(${JSON.stringify(BROWSER)});
+  Bun.plugin({ name: "fake-playwright", setup: (build) => build.module("playwright", () => ({ exports: { chromium }, loader: "object" })) });
   const realSetTimeout = globalThis.setTimeout;
   globalThis.setTimeout = (callback, delay = 0, ...args) => realSetTimeout(callback, Math.min(Number(delay) || 0, 5), ...args);
 }
-`)}`;
+`);
 
 const DATE = "2027-01-10";
 const EPOCH = epochAt(DATE, "19:00", "Asia/Tokyo") / 1000;
@@ -180,7 +179,7 @@ function setup(t, shop, session) {
   const run = (flags, env = {}) =>
     new Promise((resolve) => {
       // A clean env: nothing from the operator's shell can supply a card.
-      const child = spawn(process.execPath, ["--import", PRELOAD, BOOK, "--config", path.join(dir, "config.json"), ...flags], {
+      const child = spawn(process.execPath, ["--no-env-file", "--import", PRELOAD, BOOK, "--config", path.join(dir, "config.json"), ...flags], {
         cwd: dir,
         env: { PATH: process.env.PATH, FAKE_ORIGIN: fake.origin, ...env },
         stdio: ["ignore", "pipe", "pipe"],
@@ -443,6 +442,7 @@ for (const text of [
     assert.match(result.output, /"event":"3ds-incomplete"/);
     assert.doesNotMatch(result.output, /"event":"booked"/);
     assert.doesNotMatch(result.output, /payment failed after 3-D Secure/, "contradiction is not definite unpaid");
+    assert.doesNotMatch(result.output, /playwright is not installed|could not open a browser/, "the fake browser read the page");
     assert.ok(fake.requests.includes("pay"));
     assert.ok(fake.requests.includes("expire"), "best-effort hold expiry is preserved");
   });

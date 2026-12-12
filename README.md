@@ -1,5 +1,5 @@
 <p align="center">
-  <img width="140" src="assets/icon.svg" alt="SeatGoblin icon">
+  <img width="140" src="https://raw.githubusercontent.com/rtunazzz/seatgoblin/main/assets/icon.svg" alt="SeatGoblin icon">
 </p>
 
 <h1 align="center">SeatGoblin</h1>
@@ -12,13 +12,13 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2ea44f"></a>
-  <img alt="Node.js 20+" src="https://img.shields.io/badge/node-20%2B-339933?logo=node.js&logoColor=white">
+  <img alt="Bun 1.4.1+" src="https://img.shields.io/badge/bun-1.4.1%2B-f9f1e1?logo=bun&logoColor=black">
   <img alt="No account to watch" src="https://img.shields.io/badge/account-not%20required-5865f2">
   <img alt="Notifications: Discord" src="https://img.shields.io/badge/notifications-Discord-5865f2?logo=discord&logoColor=white">
 </p>
 
 <p align="center">
-  <img width="100%" src="assets/social.png" alt="SeatGoblin — restaurant availability, watched">
+  <img width="100%" src="https://raw.githubusercontent.com/rtunazzz/seatgoblin/main/assets/social.png" alt="SeatGoblin — restaurant availability, watched">
 </p>
 
 ## What it does
@@ -34,10 +34,33 @@ SeatGoblin watches seven booking platforms and posts a Discord alert the moment 
 
 ## Requirements
 
-- Node.js 20+ — no `npm install`, no account, no API key for watching
+- [Bun](https://bun.sh) 1.4.1+ — no dependencies to install, no account, no API key for watching
 - Linux for every run that writes state or notifies/books: the single-writer lock uses a Linux kernel abstract socket. Other platforms only support `--once --dry-run`; there is no lock-file fallback.
 - A Discord webhook (Server Settings → Integrations → Webhooks)
-- Optional: Playwright + Chromium, only when a card triggers 3-D Secure
+- Optional: Playwright + Chromium, only when a card triggers 3-D Secure. The package declares it as an optional peer and never installs it; the [checkout requirements](docs/auto-checkout.md#requirements) have the command.
+
+## Install
+
+SeatGoblin is two commands with no dependencies of their own. Config and state live in the directory you run it from, never inside the install, so a checkout and an installed package share one workflow: a directory holding `config.json`, `state.json`, the logs, and any session files.
+
+| Installed | Checkout | Does |
+|---|---|---|
+| `seatgoblin` | `bun src/watch.mjs` | the watcher (and auto-checkout, when enabled) |
+| `seatgoblin-cli book` | `bun src/book.mjs` | one checkout attempt |
+| `seatgoblin-cli login` | `bun tools/login.mjs` | save or remove a provider session |
+| `seatgoblin-cli ops` | `bun tools/ops.mjs` | read-only JSON operations for scripts and agents ([docs/cli.md](docs/cli.md)) |
+| `seatgoblin-cli discover` | `bun tools/discover.mjs` | probe a TableCheck storefront |
+
+From a checkout, run the `bun` forms from the repository root. The package is not on a registry yet, so to install the commands, pack the checkout and install the tarball. **Do not install a configured checkout by directory: Bun copies the whole directory, including ignored secrets, sessions, state, and logs.**
+
+```bash
+mkdir -p ~/.cache/seatgoblin
+bun pm pack --destination ~/.cache/seatgoblin
+bun add -g ~/.cache/seatgoblin/seatgoblin-0.1.0.tgz
+seatgoblin-cli ops providers list
+```
+
+Every installed command takes the same flags as its checkout form, reads `config.json` from the working directory unless given `--config`, and keeps its state, log, lock file, and session files beside that config. `seatgoblin-cli --help` lists the subcommands; `seatgoblin-cli <command> --help` gives each one's options.
 
 ## Quick start
 
@@ -46,7 +69,7 @@ git clone https://github.com/rtunazzz/seatgoblin.git && cd seatgoblin
 cp config.example.json config.json
 $EDITOR config.json         # platform, shop, dates, party size, windows
 export DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/...'
-node src/watch.mjs --config config.json
+bun src/watch.mjs
 ```
 
 `provider` picks the platform — `tablecheck` (default), `tabelog`, `pocketconcierge`, `hotpepper`, `resy`, `dishcult`, `restaurantweek`, or `nesnezeno`. Each page under `docs/providers/` lists that provider's fields; the rest of the config is shared where it applies.
@@ -54,22 +77,22 @@ node src/watch.mjs --config config.json
 Run one check without notifying or booking:
 
 ```bash
-node src/watch.mjs --config config.json --once --dry-run
+bun src/watch.mjs --once --dry-run
 ```
 
 Run the tests:
 
 ```bash
-node --test
+bun test
 ```
 
 Keep it running:
 
 ```bash
-nohup node src/watch.mjs --config config.json >> watcher.out 2>&1 & echo $!
+nohup bun src/watch.mjs >> watcher.out 2>&1 & echo $!
 ```
 
-For a run you care about, use systemd instead: `deploy/seatgoblin.service` restarts the watcher after a crash or reboot and reads `.env` for the webhook. It stays stopped after a confirmed paid booking, `stopAt`, or an intentional `SIGINT`/`SIGTERM` exit. Copy it to `~/.config/systemd/user/`, fix `WorkingDirectory`, then `systemctl --user enable --now seatgoblin`.
+For a run you care about, use systemd instead: `deploy/seatgoblin.service` restarts the watcher after a crash or reboot and reads `.env` for the webhook. It stays stopped after a confirmed paid booking, `stopAt`, or an intentional `SIGINT`/`SIGTERM` exit. Copy it to `~/.config/systemd/user/`, fix `WorkingDirectory` and `ExecStart` for where the watcher runs from (the unit's comments show both forms), then `systemctl --user enable --now seatgoblin`. Nothing else reads `.env`: Bun's automatic `.env` loading is off in the installed commands and for commands run from the checkout root (`bunfig.toml` only applies there), so export variables yourself for a manual run. Bun loads `.env` from the current directory, so `bun <path>/src/book.mjs` run from another directory needs `--no-env-file`. The bins' `env -S` shebang needs GNU coreutils 8.30+ or BSD `env` (not BusyBox).
 
 ## Example workflows
 
@@ -270,18 +293,18 @@ The webhook URL comes from the environment variable named by `notify.discordWebh
 
 | Flag / env | Meaning |
 |---|---|
-| `--config <file>` | Config JSON (default `config.json`) |
+| `--config <file>` | Config JSON (default `config.json` in the working directory) |
 | `--once` | One check, then exit (no startup test); takes the state-file lock unless combined with `--dry-run` |
 | `--dry-run` | Print slots, never notify or book |
 | `--no-test` | Skip the startup lifecycle post |
 | `--log <file>` | Log file name inside the config directory |
-| `-h`, `--help` | Usage for `src/watch.mjs`, `src/book.mjs`, and every `tools/` script |
+| `-h`, `--help` | Usage for `seatgoblin`, `seatgoblin-cli`, and each of its subcommands |
 | `LOG_LEVEL` | `debug`, `info`, `warn`, `error` |
 | `DISCORD_WEBHOOK_URL` | Webhook URL; env name is configurable |
 | `AUTO_BOOK=1` / `AUTO_PAY=1` | Enable the optional checkout module |
 | `MOCK_CARD=1` | Use the mock PAN in the TableCheck booking module |
-| `PC_EMAIL` / `PC_PASSWORD` | Pocket Concierge login for `tools/login.mjs` |
-| `RESY_EMAIL` / `RESY_PASSWORD` | Resy login for `tools/login.mjs` |
+| `PC_EMAIL` / `PC_PASSWORD` | Pocket Concierge login for the login command |
+| `RESY_EMAIL` / `RESY_PASSWORD` | Resy login for the login command |
 | `RESY_API_KEY` | Override Resy's public client key if it rotates |
 | `RESY_PAYMENT_METHOD_ID` | Saved Resy card id for bookings that carry a fee |
 
@@ -317,18 +340,19 @@ Endpoints, response shapes, and rate limits live under `docs/providers/`; this s
 Watching needs no account. Booking does, and login is HTTP-only:
 
 ```bash
-PC_EMAIL=you@example.com PC_PASSWORD=... node tools/login.mjs --provider pocketconcierge
-RESY_EMAIL=you@example.com RESY_PASSWORD=... node tools/login.mjs --provider resy
-node tools/login.mjs --provider tabelog --cookies "name=value; name2=value2"
+PC_EMAIL=you@example.com PC_PASSWORD=... bun tools/login.mjs --provider pocketconcierge
+RESY_EMAIL=you@example.com RESY_PASSWORD=... bun tools/login.mjs --provider resy
+bun tools/login.mjs --provider tabelog --cookies "name=value; name2=value2"
+# installed: seatgoblin-cli login takes the same arguments
 ```
 
-Pocket Concierge and Resy take credentials directly. Tabelog takes cookies: sign in in your browser, copy the site's `Cookie` request header, and pass it with `--cookies` (or `--cookie-file`). The other providers have nothing to sign in to, and `tools/login.mjs` refuses them. Sessions are written to `<config dir>/<provider>.session.json` with mode `0600` and are gitignored; the file only holds cookies/tokens, never a password. For Tabelog the session is optional: watching works anonymously, and the watcher sends the saved cookie when the file exists and drops it for the run if Tabelog rejects it. `--logout` removes it. When booking needs a sign-in before anything is written, the alert tells you which login command to run.
+Pocket Concierge and Resy take credentials directly. Tabelog takes cookies: sign in in your browser, copy the site's `Cookie` request header, and pass it with `--cookies` (or `--cookie-file`). The other providers have nothing to sign in to, and the login command refuses them. Sessions are written to `<config dir>/<provider>.session.json` with mode `0600` and are gitignored; the file only holds cookies/tokens, never a password. For Tabelog the session is optional: watching works anonymously, and the watcher sends the saved cookie when the file exists and drops it for the run if Tabelog rejects it. `--logout` removes it. When booking needs a sign-in before anything is written, the alert tells you which login command to run.
 
 Pocket Concierge signup is also HTTP: `--signup` creates the account, then `--confirm <token>` consumes the emailed confirmation token. Akamai occasionally challenges rapid account creation from one IP; the normal login flow is unaffected.
 
 ## Auto-checkout (optional)
 
-`src/book.mjs` books exactly one slot. It is off unless `booking.enabled` / `AUTO_BOOK=1` is set. [Watcher integration](docs/auto-checkout.md#watcher-integration) owns exit codes, attempt persistence, unknown paid outcomes, manual recovery, and shutdown behavior.
+`src/book.mjs` (`seatgoblin-cli book` when installed) books exactly one slot. It is off unless `booking.enabled` / `AUTO_BOOK=1` is set. [Watcher integration](docs/auto-checkout.md#watcher-integration) owns exit codes, attempt persistence, unknown paid outcomes, manual recovery, and shutdown behavior.
 
 **Legacy TableCheck** creates a real hold and pays through the GMO gateway. A browser opens **only** for a 3-D Secure challenge. V2 hub slots never enter this checkout path.
 
@@ -341,7 +365,8 @@ Read [docs/auto-checkout.md](docs/auto-checkout.md) before enabling it. Without 
 ## Discovering a TableCheck shop
 
 ```bash
-node tools/discover.mjs --shop your-shop-slug --date 2026-12-08 --party 2
+bun tools/discover.mjs --shop your-shop-slug --date 2026-12-08 --party 2
+seatgoblin-cli discover --shop your-shop-slug --date 2026-12-08 --party 2   # installed
 ```
 
 It probes the common storefront over HTTP: the reserve form and course list, timetable JSON, courses for that date, and script bundle names. When the timetable is disabled, it also verifies v2 shop metadata and prints normalized hub positives, partial-coverage diagnostics, and the working reservation link. Hub errors are reported without aborting the saved report. It saves the full report under `data/`. No browser is required.
@@ -374,7 +399,7 @@ No for watching. Auto-checkout needs a provider session for Pocket Concierge or 
 
 ## Contributing
 
-A provider is one module under `src/` that exports plain data and functions, listed in `src/providers.mjs` (its header names every export the rest of the code reads), plus a page under `docs/providers/`. Run `node --test` before a PR. The hard rules — no browser for login, checkout off by default, no real cards in tests — are in [AGENTS.md](AGENTS.md); security reports go through [SECURITY.md](SECURITY.md).
+A provider is one module under `src/` that exports plain data and functions, listed in `src/providers.mjs` (its header names every export the rest of the code reads), plus a page under `docs/providers/`. Run `bun test` before a PR. The hard rules — no browser for login, checkout off by default, no real cards in tests — are in [AGENTS.md](AGENTS.md); security reports go through [SECURITY.md](SECURITY.md).
 
 ## License
 
