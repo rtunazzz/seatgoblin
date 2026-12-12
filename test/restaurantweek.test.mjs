@@ -175,11 +175,11 @@ test("a truncated catalog without an advancing cursor fails instead of reading a
   );
 });
 
-test("a complete final catalog page may omit its cursor and still prove unpublished", async () => {
+test("a complete final catalog page may omit its cursor and report unpublished without absence authority", async () => {
   const page = catalogPage([]);
   delete page.festivalEditionRestaurants.pageInfo.endCursor;
   const { result } = await against(serving({ edition: EDITION, catalog: page }), () => availability(shop("final-page"), target));
-  assert.deepEqual(result, { status: "ok", slots: [] });
+  assert.deepEqual(result, { status: "ok", slots: [], absenceAuthority: false });
 });
 
 test("a resolved restaurant costs one slots request per date while its row is kept", async () => {
@@ -215,14 +215,14 @@ test("party jobs share one in-flight grid but the next check fetches fresh inven
   assert.deepEqual(ops(calls), ["edition", "catalog", "slots", "slots"]);
 });
 
-test("a restaurant with no row in the current edition is unpublished: no slots, and no error", async () => {
+test("a restaurant with no row in the current edition is unpublished without absence authority", async () => {
   const { result, calls } = await against(serving({ edition: EDITION }), async () => [
     await availability(shop("newcomer"), target),
     await availability(shop("newcomer"), { date: "2027-03-13" }),
   ]);
   assert.deepEqual(result, [
-    { status: "ok", slots: [] },
-    { status: "ok", slots: [] },
+    { status: "ok", slots: [], absenceAuthority: false },
+    { status: "ok", slots: [], absenceAuthority: false },
   ]);
   // Nothing is kept for a restaurant until the catalog has a row for it.
   assert.deepEqual(ops(calls), ["edition", "catalog", "edition", "catalog"]);
@@ -235,8 +235,8 @@ test("one cycle reads the catalog once for an unpublished restaurant, whatever i
     await availability(shop("absent", 4), { date: "2027-03-13" }, { context }),
   ]);
   assert.deepEqual(result, [
-    { status: "ok", slots: [] },
-    { status: "ok", slots: [] },
+    { status: "ok", slots: [], absenceAuthority: false },
+    { status: "ok", slots: [], absenceAuthority: false },
   ]);
   assert.deepEqual(ops(calls), ["edition", "catalog"]);
 });

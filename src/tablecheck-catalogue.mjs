@@ -2,7 +2,7 @@
 // reads use the public shop search and shop detail only: no hub calendar, hold,
 // cookie, or signed-in request.
 import { USER_AGENT } from "./http.mjs";
-import { fmtClock, inWindow } from "./time.mjs";
+import { fmtClock, inWindow, validTimezone } from "./time.mjs";
 import {
   availabilityDisabled,
   availabilityIncomplete,
@@ -272,13 +272,19 @@ async function getVenue(args) {
 
 // The requested date's bookable timetable slots; openSlots refuses a slot that
 // cannot be read, since it may be a real seat.
-function timetableSlots(slots, date) {
+function timetableSlots(slots, date, timezone) {
   if (!record(slots[date])) throw providerSchema();
   try {
-    return openSlots(slots, date);
+    return openSlots(slots, date, { timezone });
   } catch {
     throw providerSchema();
   }
+}
+
+async function legacyTimezone(shop) {
+  const { venue } = await getVenue({ url: reserveUrl(shop.shop, shop.locale) });
+  if (!validTimezone(venue.timezone)) throw providerSchema();
+  return venue.timezone;
 }
 
 async function searchAvailability(args) {
@@ -299,6 +305,7 @@ async function searchAvailability(args) {
 
   let source;
   let slots;
+  let timezone;
   if (hub) {
     if (hub.status === "disabled") throw availabilityDisabled();
     if (hub.status === "unsupported") throw unsupported("tablecheck", "availability.search");
@@ -313,7 +320,8 @@ async function searchAvailability(args) {
     // rolling window can hide the date.
     if (!Object.hasOwn(legacy.slots, target.date)) throw availabilityIncomplete();
     source = "timetable";
-    slots = timetableSlots(legacy.slots, target.date);
+    timezone = await legacyTimezone(shop);
+    slots = timetableSlots(legacy.slots, target.date, timezone);
   }
 
   return {
@@ -326,8 +334,7 @@ async function searchAvailability(args) {
       .map((slot) => ({
         date: target.date,
         time: fmtClock(slot.seconds),
-        // The timetable does not name the shop's timezone; the hub reports the one it validated.
-        timezone: hub?.timeZone ?? null,
+        timezone: hub?.timeZone ?? timezone,
         epoch: slot.epoch,
         course: null,
         mode: "instant",

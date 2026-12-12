@@ -405,7 +405,7 @@ test("legacy availability lists the date's bookable slots with their service and
   assert.deepEqual(result.body.data.slots[0], {
     date: "2026-12-20",
     time: "11:00",
-    timezone: null,
+    timezone: "Asia/Tokyo",
     epoch: 1797732000,
     course: null,
     mode: "instant",
@@ -423,6 +423,14 @@ test("legacy availability lists the date's bookable slots with their service and
       headers: ["user-agent", "accept", "x-requested-with", "referer"],
       body: null,
     },
+    {
+      method: "GET",
+      host: "production.tablecheck.com",
+      path: "/v2/shops/legacy-shop",
+      query: [["locale", "en"]],
+      headers: ["user-agent", "accept"],
+      body: null,
+    },
   ]);
 
   const window = await run(availability("legacy-shop", ["--after", "18:00", "--before", "20:00"]), { mock, log });
@@ -432,12 +440,40 @@ test("legacy availability lists the date's bookable slots with their service and
   assert.deepEqual(closed.body.data.slots, []);
 });
 
+test("legacy availability resolves a New York venue timezone after its timetable", async (t) => {
+  const log = mockLog(t);
+  const result = await run(availability("legacy-new-york"), { mock, log });
+  assert.equal(result.code, 0, result.stdout);
+  assert.equal(result.body.data.source, "timetable");
+  assert.deepEqual(result.body.data.slots, [{
+    date: "2026-12-20",
+    time: "19:00",
+    timezone: "America/New_York",
+    epoch: Date.parse("2026-12-20T19:00:00-05:00") / 1000,
+    course: null,
+    mode: "instant",
+    price: null,
+    cancellationFee: null,
+    meal: "dinner",
+    url: "https://www.tablecheck.com/en/shops/legacy-new-york/reserve",
+  }]);
+  const sent = expectAnonymousReads(log);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent.map((call) => call.path), ["/en/shops/legacy-new-york/available/timetable", "/v2/shops/legacy-new-york"]);
+  assert.deepEqual(sent[1].query, [["locale", "en"]]);
+});
+
 test("availability that is disabled, absent from the timetable, unreadable or unreachable is never empty", async (t) => {
   const log = mockLog(t);
   const cases = [
     [availability("legacy-shop").map((arg) => (arg === "2" ? "8" : arg)), "AVAILABILITY_DISABLED", "availability is disabled for this venue"],
     [availability("legacy-shop").map((arg) => (arg === "2026-12-20" ? "2026-12-22" : arg)), "AVAILABILITY_INCOMPLETE", "provider returned incomplete availability"],
     [availability("legacy-broken"), "PROVIDER_RESPONSE_INVALID", "provider returned an invalid response"],
+    [availability("legacy-clock-mismatch"), "PROVIDER_RESPONSE_INVALID", "provider returned an invalid response"],
+    [availability("legacy-date-mismatch"), "PROVIDER_RESPONSE_INVALID", "provider returned an invalid response"],
+    [availability("legacy-zero-epoch"), "PROVIDER_RESPONSE_INVALID", "provider returned an invalid response"],
+    [availability("legacy-missing-timezone"), "PROVIDER_RESPONSE_INVALID", "provider returned an invalid response"],
+    [availability("legacy-invalid-timezone"), "PROVIDER_RESPONSE_INVALID", "provider returned an invalid response"],
     [availability("legacy-no-payload"), "PROVIDER_REQUEST_FAILED", "provider request failed"],
   ];
   for (const [args, exit, message] of cases) {

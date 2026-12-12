@@ -196,6 +196,7 @@ async function runTableCheck() {
     hold = await createHold({
       shop: shop.shop,
       locale: shop.locale,
+      timezone: shop.timezone,
       date,
       epoch,
       partySize: shop.partySize,

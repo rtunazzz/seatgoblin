@@ -237,15 +237,16 @@ test("invalid local dates, timestamps, and closed-date positives are rejected", 
 });
 
 test("legacy success never inspects or switches to the hub", async (t) => {
-  const legacy = { data: { slots: { [DATE]: { 100: { available: true, seconds: 64_800, meal: "dinner" } } } } };
+  const epoch = Date.parse("2026-12-20T18:00:00+09:00") / 1000;
+  const legacy = { data: { slots: { [DATE]: { [epoch]: { available: true, seconds: 64_800, meal: "dinner" } } } } };
   let calls = 0;
   t.mock.method(globalThis, "fetch", async () => {
     calls++;
     return json(legacy);
   });
-  const result = await PROVIDERS.tablecheck.availability(makeShop("legacy-success"), { date: DATE });
+  const result = await PROVIDERS.tablecheck.availability(makeShop("legacy-success"), { date: DATE }, { now: Date.parse("2026-12-20T00:00:00.000Z") });
   assert.equal(calls, 1);
-  assert.deepEqual(result, { status: "ok", slots: [{ epoch: 100, seconds: 64_800, meal: "dinner" }] });
+  assert.deepEqual(result, { status: "ok", slots: [{ epoch, seconds: 64_800, meal: "dinner" }] });
 });
 
 test("legacy network errors, 5xx, and 429 never trigger v2 detection", async (t) => {

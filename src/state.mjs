@@ -5,6 +5,7 @@ import { MAX_PARTY } from "./targets.mjs";
 import { isCalendarDate, localParts, validTimezone } from "./time.mjs";
 
 const MODES = new Set(["instant", "waitlist"]);
+const STATE_VERSION = 1;
 const UNKNOWN_FIELDS = ["provider", "shop", "date", "seconds", "mode", "epoch", "party", "timezone", "createdAt"];
 const PENDING_FIELDS = ["keys", "provider", "shop", "name", "date", "seconds", "mode", "epoch", "parties", "timezone", "url", "unknown"];
 const OBSERVATION_FIELDS = ["key", "status", "absentSince", "reopenPending"];
@@ -27,22 +28,44 @@ function integerField(value, min, max) {
   return parsed >= min && parsed <= max ? parsed : null;
 }
 
-// `provider:shop|date|seconds|party[|mode][|epoch]`, the only key grammar.
+// Current keys are `provider:shop|date|seconds|party[|mode][|epoch]`.
+// Legacy keys may omit the provider, party, mode, and epoch. Fields a legacy
+// key does carry remain part of the seating identity.
 function parseSlotKey(key) {
   if (typeof key !== "string") return null;
   const fields = key.split("|");
-  if (fields.length < 4 || fields.length > 6) return null;
-  const [shop, date, secondsText, partyText, ...rest] = fields;
+  if (fields.length < 3 || fields.length > 6) return null;
+  const [shop, date, secondsText, fourth, fifth, sixth] = fields;
+  if (!shop || !isCalendarDate(date)) return null;
   const colon = shop.indexOf(":");
-  if (colon < 1 || colon === shop.length - 1 || !Object.hasOwn(PROVIDERS, shop.slice(0, colon))) return null;
-  if (!isCalendarDate(date)) return null;
+  if (colon === 0 || colon === shop.length - 1 ||
+      (colon > 0 && !Object.hasOwn(PROVIDERS, shop.slice(0, colon)))) return null;
   const seconds = integerField(secondsText, 0, 86399);
-  const party = integerField(partyText, 1, MAX_PARTY);
-  if (seconds === null || party === null) return null;
-  const mode = MODES.has(rest[0]) ? rest.shift() : null;
-  if (rest.length > 1) return null;
-  const epoch = rest.length ? integerField(rest[0], 0, Number.MAX_SAFE_INTEGER) : null;
-  if (rest.length && epoch === null) return null;
+  if (seconds === null) return null;
+
+  let party = null;
+  let mode = null;
+  let epoch = null;
+  if (fields.length >= 4) {
+    if (MODES.has(fourth)) mode = fourth;
+    else party = integerField(fourth, 1, MAX_PARTY);
+    if (party === null && mode === null) return null;
+  }
+  if (fields.length >= 5) {
+    if (MODES.has(fifth)) {
+      if (party === null) return null;
+      mode = fifth;
+    } else {
+      if (party === null || mode !== null) return null;
+      epoch = integerField(fifth, 0, Number.MAX_SAFE_INTEGER);
+      if (epoch === null) return null;
+    }
+  }
+  if (fields.length === 6) {
+    if (party === null || !MODES.has(fifth)) return null;
+    epoch = integerField(sixth, 0, Number.MAX_SAFE_INTEGER);
+    if (epoch === null) return null;
+  }
   return { shop, date, seconds, party, mode, epoch };
 }
 
@@ -93,10 +116,30 @@ function validateUnknown(record, file, i) {
   if (Number.isNaN(Date.parse(record.createdAt))) invalid(file, `${where}.createdAt must be a valid timestamp`);
 }
 
-/** `provider:shop|date|party`: what one availability answer speaks for. */
-function scopeOf(key) {
-  const [shop, date, , party] = key.split("|");
-  return `${shop}|${date}|${party}`;
+/** `shop|date|party`: what one answer speaks for; `*` is a party-less baseline. */
+function scopeOfParsed(parsed) {
+  return `${parsed.shop}|${parsed.date}|${parsed.party ?? "*"}`;
+}
+
+const bareShop = (parsed) => !parsed.shop.includes(":");
+const bareShopId = (parsed) => parsed.shop.slice(parsed.shop.indexOf(":") + 1);
+
+// A baseline may predate provider, party, and epoch qualification. A bare key
+// is provider-agnostic only within the exact same bare shop id.
+function sameObservation(key, currentKey) {
+  const parsed = parseSlotKey(key);
+  const current = parseSlotKey(currentKey);
+  return parsed !== null && current !== null &&
+    (parsed.shop === current.shop || (bareShop(parsed) && parsed.shop === bareShopId(current))) &&
+    parsed.date === current.date &&
+    parsed.seconds === current.seconds &&
+    parsed.mode === current.mode &&
+    (parsed.epoch === null || parsed.epoch === current.epoch) &&
+    (parsed.party === null || parsed.party === current.party);
+}
+
+function sameIdentity(a, b) {
+  return sameObservation(a, b) || sameObservation(b, a);
 }
 
 function validateObservation(record, file, i) {
@@ -116,17 +159,18 @@ function validateObservation(record, file, i) {
 
 function validate(raw, file) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) invalid(file, "the root must be an object");
+  if (raw.version !== undefined && raw.version !== STATE_VERSION) invalid(file, `version must be ${STATE_VERSION}`);
   for (const name of ["seen", "attempted", "pending", "unknown"]) {
-    if (!Array.isArray(raw[name])) invalid(file, `${name} must be an array`);
+    if (raw[name] !== undefined && !Array.isArray(raw[name])) invalid(file, `${name} must be an array`);
   }
   for (const name of ["seen", "attempted"]) {
-    raw[name].forEach((key, i) => {
+    for (const [i, key] of (raw[name] ?? []).entries()) {
       if (typeof key !== "string" || !key) invalid(file, `${name}[${i}] must be a non-empty string`);
       if (!parseSlotKey(key)) invalid(file, `${name}[${i}] is not a supported slot key`);
-    });
+    }
   }
-  for (const [i, record] of raw.pending.entries()) validatePending(record, file, i);
-  for (const [i, record] of raw.unknown.entries()) validateUnknown(record, file, i);
+  for (const [i, record] of (raw.pending ?? []).entries()) validatePending(record, file, i);
+  for (const [i, record] of (raw.unknown ?? []).entries()) validateUnknown(record, file, i);
   // A state written before slot observations existed simply has none yet.
   if (raw.observations !== undefined) {
     if (!Array.isArray(raw.observations)) invalid(file, "observations must be an array");
@@ -137,8 +181,8 @@ function validate(raw, file) {
       keys.add(record.key);
     }
   }
-  if (typeof raw.updatedAt !== "string") invalid(file, "updatedAt must be a string");
-  validateValues(raw, file);
+  if (raw.updatedAt !== undefined && typeof raw.updatedAt !== "string") invalid(file, "updatedAt must be a string");
+  if (raw.values !== undefined) validateValues(raw, file);
 }
 
 // Offer observations: `<prefix>|baseline` is the silent-scan marker,
@@ -159,7 +203,8 @@ function validateValues(raw, file) {
 // Seating identity ignores party size.
 function keyMatches(key, identity) {
   const parsed = parseSlotKey(key);
-  return parsed.shop === `${identity.provider}:${identity.shop}` &&
+  return (parsed.shop === `${identity.provider}:${identity.shop}` ||
+      (bareShop(parsed) && parsed.shop === identity.shop)) &&
     parsed.date === identity.date &&
     parsed.seconds === identity.seconds &&
     parsed.mode === identity.mode &&
@@ -207,17 +252,61 @@ export function openState(file) {
   const pending = raw.pending ?? [];
   const values = { ...raw.values };
   // Slot observations by the scope one availability answer speaks for, so each
-  // job touches only its own seatings, each parsed once.
+  // job touches only its own seatings. Party-less baselines use a wildcard
+  // scope until a current positive adopts their more specific identity.
   const scopes = new Map();
+  const byKey = new Map();
   const observe = (record) => {
-    const scope = scopeOf(record.key);
+    const parsed = parseSlotKey(record.key);
+    const scope = scopeOfParsed(parsed);
     if (!scopes.has(scope)) scopes.set(scope, new Map());
-    scopes.get(scope).set(record.key, { record, parsed: parseSlotKey(record.key) });
-    return record;
+    const entry = { record, parsed };
+    scopes.get(scope).set(record.key, entry);
+    byKey.set(record.key, entry);
+    return entry;
+  };
+  const forget = (entry) => {
+    byKey.delete(entry.record.key);
+    const scope = scopes.get(scopeOfParsed(entry.parsed));
+    scope.delete(entry.record.key);
+    if (!scope.size) scopes.delete(scopeOfParsed(entry.parsed));
+  };
+  const candidates = (key) => {
+    const parsed = parseSlotKey(key);
+    const shops = [parsed.shop];
+    if (!bareShop(parsed)) shops.push(bareShopId(parsed));
+    const parties = [parsed.party ?? "*"];
+    if (parsed.party !== null) parties.push("*");
+    const found = new Set();
+    for (const shop of shops) for (const party of parties) {
+      for (const entry of scopes.get(`${shop}|${parsed.date}|${party}`)?.values() ?? []) found.add(entry);
+    }
+    return found;
+  };
+  const adopt = (entry, key) => {
+    forget(entry);
+    entry.record.key = key;
+    return observe(entry.record);
   };
   for (const record of raw.observations ?? []) observe({ ...record });
+  // Every seen key is an acknowledged opening, including current epoch-less
+  // keys. Seed no timestamp the old ledger did not know, and keep one bounded
+  // observation when several legacy grammars name the same seating.
+  for (const key of seen) {
+    let matches = [...candidates(key)].filter((entry) => sameIdentity(entry.record.key, key));
+    if (bareShop(parseSlotKey(key))) {
+      matches = [...byKey.values()].filter((entry) => sameIdentity(entry.record.key, key));
+    }
+    const existing = byKey.get(key) ?? matches[0];
+    if (!existing) observe({ key, status: "available", absentSince: null, reopenPending: false });
+    else if (existing.record.key !== key && sameObservation(existing.record.key, key) &&
+        (bareShop(existing.parsed) || existing.parsed.party === null || existing.parsed.epoch === null)) {
+      adopt(existing, key);
+    }
+  }
+  const announced = (key) => seen.has(key) || [...seen].some((seenKey) => sameObservation(seenKey, key));
   const pruneObservations = (today) => {
-    for (const scope of scopes.keys()) if (scope.split("|")[1] < today) scopes.delete(scope);
+    for (const entry of [...byKey.values()]) if (entry.parsed.date < today) forget(entry);
   };
   const pruneValues = (today, prefix = "") => {
     for (const key of Object.keys(values)) {
@@ -227,16 +316,26 @@ export function openState(file) {
     }
   };
   const snapshot = () => ({
+    version: STATE_VERSION,
     seen: [...seen].sort(),
     attempted: [...attempted].sort(),
-    observations: [...scopes.values()].flatMap((entries) => [...entries.values()].map((entry) => entry.record))
+    observations: [...byKey.values()].map((entry) => entry.record)
       .sort((a, b) => a.key.localeCompare(b.key)),
     unknown,
     pending,
     values,
   });
-  // What the file holds, so an unchanged state is not rewritten every cycle.
-  let saved = text === undefined ? null : JSON.stringify(snapshot());
+  // What the file holds before migration, so an unchanged current state is not
+  // rewritten but a legacy snapshot is upgraded on its first save.
+  let saved = text === undefined ? null : JSON.stringify({
+    ...(raw.version !== undefined && { version: raw.version }),
+    seen: [...(raw.seen ?? [])].sort(),
+    attempted: [...(raw.attempted ?? [])].sort(),
+    observations: [...(raw.observations ?? [])].sort((a, b) => a.key.localeCompare(b.key)),
+    unknown,
+    pending,
+    values,
+  });
   const matches = (keys, identity) => {
     for (const key of keys) if (keyMatches(key, identity)) return true;
     return false;
@@ -280,13 +379,19 @@ export function openState(file) {
      * back after being gone and that has not been presented yet, otherwise null.
      */
     observePositive(key) {
-      const record = scopes.get(scopeOf(key))?.get(key)?.record ??
-        observe({ key, status: "available", absentSince: null, reopenPending: false });
+      let entry = byKey.get(key);
+      if (!entry) {
+        entry = [...candidates(key)].find((candidate) => sameObservation(candidate.record.key, key));
+        if (entry) entry = adopt(entry, key);
+      }
+      if (!entry) entry = observe({ key, status: "available", absentSince: null, reopenPending: false });
+      const { record } = entry;
+      const wasAnnounced = announced(key);
       // A slot never delivered is simply new when it returns.
-      if (record.status === "gone" && seen.has(key)) record.reopenPending = true;
+      if (record.status === "gone" && wasAnnounced) record.reopenPending = true;
       record.status = "available";
       record.absentSince = null;
-      return record.reopenPending ? "reopen" : seen.has(key) ? null : "new";
+      return record.reopenPending ? "reopen" : wasAnnounced ? null : "new";
     },
     /**
      * An authoritative empty answer for one provider, shop, date and party:
@@ -294,7 +399,15 @@ export function openState(file) {
      * `covered(parsedKey)` says the answer spoke for is absent at `now`.
      */
     observeAbsences({ provider, shop, date, party }, present, covered, now) {
-      for (const { record, parsed } of scopes.get(`${provider}:${shop}|${date}|${party}`)?.values() ?? []) {
+      const entries = new Set();
+      for (const scopeShop of [`${provider}:${shop}`, shop]) {
+        for (const scopeParty of [party, "*"]) {
+          for (const entry of scopes.get(`${scopeShop}|${date}|${scopeParty}`)?.values() ?? []) entries.add(entry);
+        }
+      }
+      for (const { record, parsed } of entries) {
+        if (parsed.shop !== `${provider}:${shop}` && !(bareShop(parsed) && parsed.shop === shop)) continue;
+        if (parsed.party !== party && parsed.party !== null) continue;
         if (present.has(record.key) || !covered(parsed)) continue;
         if (record.status === "available") {
           record.status = "missing";
@@ -306,7 +419,7 @@ export function openState(file) {
     },
     /** A delivered alert presented this key's reopening; ordinary delivery is `add`. */
     acknowledgeReopening(key) {
-      const entry = scopes.get(scopeOf(key))?.get(key);
+      const entry = byKey.get(key);
       if (entry) entry.record.reopenPending = false;
     },
     /** Drop observations dated before `today`; nothing else, so a checkpoint never prunes a pending alert. */

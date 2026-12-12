@@ -71,7 +71,7 @@ const REVIEW_PAGE = `<form id="resreview-form"><input type="hidden" name="authen
 async function startFake() {
   const requests = [];
   // `reply(path)` is switched by a test to choose each route's answer.
-  const fake = { replies: {}, slotsDates: [], paymentText: "Your reservation is not yet booked.", paymentReview: false, paymentForm: false, payment3ds: false };
+  const fake = { replies: {}, slotsDates: [], epoch: EPOCH, paymentText: "Your reservation is not yet booked.", paymentReview: false, paymentForm: false, payment3ds: false };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://fake");
     const respond = (status, body) => {
@@ -148,7 +148,7 @@ async function startFake() {
     }
     if (url.pathname.endsWith("/menu_items")) {
       requests.push("menu");
-      return respond(200, { menu_items: [{ id: "m1", online_time_steps: [[EPOCH, "19:00"]] }] });
+      return respond(200, { menu_items: [{ id: "m1", online_time_steps: [[fake.epoch, "19:00"]] }] });
     }
     if (url.pathname.endsWith("/reserve")) {
       requests.push("reserve");
@@ -199,6 +199,7 @@ test.beforeEach(() => {
   fake.requests.length = 0;
   fake.slotsDates.length = 0;
   fake.replies = {};
+  fake.epoch = EPOCH;
   fake.paymentText = "Your reservation is not yet booked.";
   fake.paymentReview = false;
   fake.paymentForm = false;
@@ -212,9 +213,10 @@ const pcFlags = ["--shop", "123", "--date", DATE, "--epoch", String(EPOCH), "--p
 const tablecheck = { provider: "tablecheck", shop: "fake-shop", targets: [{ date: DATE }] };
 const tcFlags = ["--shop", "fake-shop", "--date", DATE, "--epoch", String(EPOCH)];
 
-function openTableCheckSlot() {
+function openTableCheckSlot(epoch = EPOCH) {
+  fake.epoch = epoch;
   fake.replies.timetable = (respond) => respond(200, {
-    data: { slots: { [DATE]: { [EPOCH]: { available: true, seconds: 68400 } } } },
+    data: { slots: { [DATE]: { [epoch]: { available: true, seconds: 68400 } } } },
   });
 }
 
@@ -285,6 +287,22 @@ test("an unsupported card exits 4 before tokenization or payment dispatch", asyn
   assert.ok(!fake.requests.includes("gateway"));
   assert.ok(!fake.requests.includes("tokenize"));
   assert.ok(!fake.requests.includes("pay"));
+});
+
+test("TableCheck books a valid New York slot with the configured timezone", async (t) => {
+  const timezone = "America/New_York";
+  const epoch = epochAt(DATE, "19:00", timezone) / 1000;
+  const { run } = setup(t, { ...tablecheck, timezone }, null);
+  openTableCheckSlot(epoch);
+  fake.paymentText = "Your reservation is confirmed.";
+
+  const result = await run(["--shop", "fake-shop", "--date", DATE, "--epoch", String(epoch), "--pay", "--mock", "--no-notify"]);
+  assert.equal(result.code, 0, result.output);
+  assert.match(result.output, /"event":"hold-created"/);
+  assert.match(result.output, /"event":"booked"/);
+  assert.doesNotMatch(result.output, /create-failed|payment-failed/);
+  assert.deepEqual(fake.requests, ["reserve", "timetable", "menu", "create-hold", "review", "gateway", "tokenize", "pay", "complete"]);
+  assert.ok(!fake.requests.includes("expire"), "a confirmed hold must not be expired");
 });
 
 test("TableCheck contradictory confirmation stays unknown; only unambiguous gateway failure exits 4", async (t) => {

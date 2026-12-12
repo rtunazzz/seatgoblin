@@ -55,6 +55,9 @@ const details = {
   "malformed-twice": () => page([venue, venue], {}),
   "malformed-station": () => page([{ ...venue, stations: [{ name_translations: "private station canary", distance: 1 }] }], {}),
   "malformed-universe": () => page([{ ...venue, shop_universe_ids: "private universe canary" }], {}),
+  "legacy-new-york": () => metadata("legacy-new-york", "v1", "America/New_York"),
+  "legacy-missing-timezone": () => metadata("legacy-missing-timezone", "v1", null),
+  "legacy-invalid-timezone": () => metadata("legacy-invalid-timezone", "v1", "Mars/Olympus_Mons"),
   "http-error": () => response({ message: "private upstream detail" }, 500),
   "rate-limited": () => response({ message: "private rate-limit detail" }, 429),
   "blocked": () => response("<html>private blocked page</html>", 403, "text/html"),
@@ -67,13 +70,21 @@ const details = {
 // Legacy answers. A party of 8 disables legacy booking for the synthetic v1 shop.
 const timetables = {
   "legacy-shop": (party) => (party === "8" ? { status: "disabled" } : { data: { slots: { "2026-12-20": timetableDay, "2026-12-21": {} } } }),
+  "legacy-new-york": () => ({ data: { slots: { "2026-12-20": {
+    [String(Date.parse("2026-12-20T19:00:00-05:00") / 1000)]: { available: true, seconds: 68400, meal: "dinner" },
+  } } } }),
+  "legacy-missing-timezone": () => ({ data: { slots: { "2026-12-20": {} } } }),
+  "legacy-invalid-timezone": () => ({ data: { slots: { "2026-12-20": {} } } }),
   "legacy-broken": () => ({ data: { slots: { "2026-12-20": { ...timetableDay, "1790000000": { available: true, meal: "dinner" } } } } }),
+  "legacy-clock-mismatch": () => ({ data: { slots: { "2026-12-20": { [Object.keys(timetableDay)[0]]: { available: true, seconds: 39601 } } } } }),
+  "legacy-date-mismatch": () => ({ data: { slots: { "2026-12-20": { [String(Date.parse("2026-12-21T11:00:00+09:00") / 1000)]: { available: true, seconds: 39600 } } } } }),
+  "legacy-zero-epoch": () => ({ data: { slots: { "2026-12-20": { 0: { available: true, seconds: 0 } } } } }),
   "legacy-no-payload": () => { throw new TypeError("private network detail"); },
 };
 
 // v2 shop metadata: only the v2 shop is read through the hub. "both" and a
 // metadata page without the shop are the two unsupported shapes.
-const metadata = (slug, mode) => ({ shops: [{ _id: "000000000000000000000001", slug, booking_page_mode: mode, time_zone: "Asia/Tokyo" }] });
+const metadata = (slug, mode, timeZone = "Asia/Tokyo") => ({ shops: [{ _id: "000000000000000000000001", slug, booking_page_mode: mode, time_zone: timeZone }] });
 const hubCalendar = (available) => {
   const body = fixture("v2-calendar");
   if (!available) {
@@ -102,7 +113,7 @@ function answer(url, options) {
   // absent-shop is missing from its own metadata page, and both-shop has the
   // unsupported booking_page_mode "both".
   if (detail) {
-    const mode = { "legacy-shop": "v1", "both-shop": "both" }[detail[1]] || "v2";
+    const mode = { "legacy-shop": "v1", "legacy-new-york": "v1", "legacy-missing-timezone": "v1", "legacy-invalid-timezone": "v1", "both-shop": "both" }[detail[1]] || "v2";
     return (details[detail[1]] || (() => metadata(detail[1] === "absent-shop" ? "another-shop" : detail[1], mode)))();
   }
   const timetable = /^\/[a-z]{2}\/shops\/([^/]+)\/available\/timetable$/.exec(url.pathname);

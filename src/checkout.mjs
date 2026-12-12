@@ -159,7 +159,7 @@ function questionEntries(questions, menuId) {
  * Create a real hold and return the review session.
  * Throws { code: "SLOT_GONE" } when the slot disappeared before the hold.
  */
-export async function createHold({ shop, locale = "en", date, epoch, partySize, customer, courseId, timeoutMs = 30000 }) {
+export async function createHold({ shop, locale = "en", timezone, date, epoch, partySize, customer, courseId, timeoutMs = 30000 }) {
   const session = new Session();
   const reservePage = reserveUrl(shop, locale);
   const reserve = await session.request(reservePage, { headers: { Accept: "text/html" }, timeoutMs });
@@ -171,7 +171,7 @@ export async function createHold({ shop, locale = "en", date, epoch, partySize, 
   if (!csrf) throw new Error("reserve csrf token not found");
 
   const timetable = await fetchTimetable({ shop, locale, date, partySize, timeoutMs });
-  const slot = openSlots(timetable.slots, date).find((item) => item.epoch === Number(epoch));
+  const slot = openSlots(timetable.slots, date, { timezone }).find((item) => item.epoch === Number(epoch));
   if (!slot) {
     const err = new Error(`slot ${date} ${epoch} is no longer available`);
     err.code = "SLOT_GONE";

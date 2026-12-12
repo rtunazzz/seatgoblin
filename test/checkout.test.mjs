@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardBrand, paymentOutcome } from "../src/checkout.mjs";
+import { cardBrand, createHold, paymentOutcome } from "../src/checkout.mjs";
 import { parseMenuItems, parseQuestions, parseReview } from "../src/tablecheck-forms.mjs";
+import { epochAt } from "../src/time.mjs";
+import { against, json, rawResponse } from "./helpers/http.mjs";
 
 const menuHtml = `
 <div class="menu-item-data" data-id="m1" data-name="Regular online booking" data-payment-type="prepay_required"
@@ -72,6 +74,70 @@ test("review form exposes the csrf token and order id", () => {
   assert.equal(review.data["reservation_draft[orders_attributes][0][id]"], "order-1");
   assert.equal(review.data._method, "put");
   assert.equal(review.data.commit, undefined);
+});
+
+const holdDate = "2027-01-10";
+const holdReserveHtml = `<html><head><meta name="csrf-token" content="tok"></head><body>
+<form id="new_reservation"><input type="hidden" name="reservation[orders_attributes][0][menu_item_id]" value="m1">${menuHtml}</form>
+</body></html>`;
+
+function fakeHold(timezone, epoch, requestedEpoch = epoch) {
+  return against((request) => {
+    const path = new URL(request).pathname;
+    if (path.endsWith("/reserve")) return rawResponse(holdReserveHtml, 200, "text/html");
+    if (path.endsWith("/available/timetable")) {
+      return json({ data: { slots: { [holdDate]: { [epoch]: { available: true, seconds: 68400 } } } } });
+    }
+    if (path.endsWith("/menu_items")) return json({ menu_items: [{ id: "m1", online_time_steps: [[epoch, "19:00"]] }] });
+    if (path.endsWith("/reserve/create")) {
+      return new Response(null, { status: 302, headers: { location: "/en/shops/fake-shop/reserve/review" } });
+    }
+    if (path.endsWith("/reserve/review")) return rawResponse(reviewHtml, 200, "text/html");
+    return json({}, 500);
+  }, async () => {
+    try {
+      return { hold: await createHold({
+        shop: "fake-shop",
+        timezone,
+        date: holdDate,
+        epoch: requestedEpoch,
+        partySize: 2,
+        customer: { first: "Test", last: "Watcher", phone: "+10000000000", email: "test@example.com" },
+        courseId: "m1",
+      }) };
+    } catch (error) {
+      return { error };
+    }
+  });
+}
+
+test("createHold uses the shop timezone through the same reserve, timetable, and menu flow", async () => {
+  for (const timezone of ["Asia/Tokyo", "America/New_York"]) {
+    const epoch = epochAt(holdDate, "19:00", timezone) / 1000;
+    const { result: { hold, error }, calls } = await fakeHold(timezone, epoch);
+    assert.equal(error, undefined);
+    assert.equal(hold.epoch, epoch);
+    assert.equal(hold.reviewUrl, "https://www.tablecheck.com/en/shops/fake-shop/reserve/review");
+    assert.deepEqual(calls.map((request) => new URL(request).pathname), [
+      "/en/shops/fake-shop/reserve",
+      "/en/shops/fake-shop/available/timetable",
+      "/en/shops/fake-shop/menu_items",
+      "/en/shops/fake-shop/reserve/create",
+      "/en/shops/fake-shop/reserve/review",
+    ], timezone);
+  }
+});
+
+test("createHold still rejects a mismatched requested epoch before the menu or hold write", async () => {
+  const timezone = "America/New_York";
+  const epoch = epochAt(holdDate, "19:00", timezone) / 1000;
+  const { result: { hold, error }, calls } = await fakeHold(timezone, epoch, epoch + 3600);
+  assert.equal(hold, undefined);
+  assert.equal(error.code, "SLOT_GONE");
+  assert.deepEqual(calls.map((request) => new URL(request).pathname), [
+    "/en/shops/fake-shop/reserve",
+    "/en/shops/fake-shop/available/timetable",
+  ]);
 });
 
 test("card brands are detected from the BIN", () => {

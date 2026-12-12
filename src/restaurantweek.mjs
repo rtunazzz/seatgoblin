@@ -157,7 +157,7 @@ export function createContext() {
 
 export async function availability(shop, target, { context = createContext() } = {}) {
   const row = await context.catalogRow(shop.shop);
-  if (!row) return { status: "ok", slots: [] };
+  if (!row) return { status: "ok", slots: [], absenceAuthority: false };
 
   const rows = await slotGrid(row.id, target.date);
   return {

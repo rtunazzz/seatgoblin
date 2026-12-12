@@ -157,10 +157,10 @@ async function check() {
       const reopenedKeys = alert === "reopen" ? [key] : [];
       found.push({ key, keys: [key], shop, date: target.date, party: size, parties: [size], attempted, bookingBlocked, unknown, reopenedKeys, ...slot, seconds });
     }
-    // Only a complete answer proves absence; partial or filtered coverage
-    // speaks for its positives alone. The answer covers the seatings still in
-    // the window and in the future.
-    if (result.value.status === "ok" && !result.value.coverage) {
+    // Only a complete answer proves absence; partial/filtered coverage and an
+    // explicitly non-authoritative unpublished catalog speak for positives alone.
+    // The answer covers the seatings still in the window and in the future.
+    if (result.value.status === "ok" && result.value.absenceAuthority !== false && !result.value.coverage) {
       const covered = (parsed) => wanted(shop, parsed.date, parsed.seconds) &&
         (parsed.epoch !== null ? parsed.epoch * 1000 : epochAt(parsed.date, fmtClock(parsed.seconds), shop.timezone)) > now;
       state.observeAbsences({ provider: shop.provider, shop: shop.shop, date: target.date, party: size }, present, covered, now);

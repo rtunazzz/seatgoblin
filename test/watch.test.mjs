@@ -89,8 +89,41 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
   // clock header on every reply. `delayMs` holds each timetable reply, and
   // `fail`, `disabled` and `malformed` name the (date, party) checks to answer
   // with an error, a disabled shop, or an unreadable timetable.
-  const hub = { reply: 204, rewind: null, delayMs: 0, fail: null, disabled: null, malformed: null, inFlight: 0, maxInFlight: 0 };
+  const hub = {
+    reply: 204, rewind: null, delayMs: 0, fail: null, disabled: null, malformed: null, inFlight: 0, maxInFlight: 0,
+    restaurantWeek: { published: true, edition: "17", times: ["19:00"] },
+  };
   const server = http.createServer((req, res) => {
+    if (req.method === "POST" && req.url === "/graphql") {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        const call = JSON.parse(body);
+        let data;
+        if (call.query.includes("currentFestivalEdition")) {
+          data = { currentFestivalEdition: { id: hub.restaurantWeek.edition } };
+        } else if (call.query.includes("festivalEditionRestaurants")) {
+          const nodes = hub.restaurantWeek.published
+            ? [{ id: "669", reservationFeeUnitPrice: 89, restaurant: { slug: "fake-festival" } }]
+            : [];
+          data = { festivalEditionRestaurants: { nodes, pageInfo: { endCursor: "150", hasNextPage: false } } };
+        } else {
+          const slots = hub.restaurantWeek.times.map((time) => ({
+            date: call.variables.date,
+            slot: Number(time.slice(0, 2)) * 60 + Number(time.slice(3)),
+            price: 790,
+            primeTimeFee: 0,
+            voucherRequired: false,
+            runningOut: false,
+            sizes: [2],
+          }));
+          data = { slots };
+        }
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ data }));
+      });
+      return;
+    }
     if (req.method === "POST") {
       let body = "";
       req.on("data", (chunk) => (body += chunk));
@@ -117,7 +150,11 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
         if (hub.fail?.(query.date, query.party)) return res.writeHead(500).end();
         res.setHeader("content-type", "application/json");
         if (hub.disabled?.(query.date, query.party)) return res.end(JSON.stringify({ status: "disabled" }));
-        if (hub.malformed?.(query.date, query.party)) return res.end(JSON.stringify({ data: { slots: { [query.date]: { 100: null } } } }));
+        const malformed = hub.malformed?.(query.date, query.party);
+        if (malformed) {
+          const day = malformed === true ? { 100: null } : malformed;
+          return res.end(JSON.stringify({ data: { slots: { [query.date]: day } } }));
+        }
         const serving = typeof times === "function" ? times(query) : times;
         const open = Object.fromEntries(
           [on].flat().map((day) => [
@@ -347,8 +384,7 @@ test("malformed state refuses startup, preserves the file, and blocks checkout",
     [JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|baseline": 1 } }), /values\["area\|baseline"\] is not a supported observation/],
     [JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|channels": "3" } }), /values\["area\|channels"\] is not a supported observation/],
     [JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|2026-12-20|offer": -1 } }), /is not a supported observation/],
-    // A file an older watcher wrote: no attempted, unknown, pending, values or updatedAt.
-    [JSON.stringify({ seen: [key(2, "19:00")] }), /attempted must be an array/],
+    [JSON.stringify({ ...EMPTY_STATE, version: 2 }), /version must be 1/],
   ];
 
   for (const [text, error] of broken) {
@@ -1543,7 +1579,7 @@ test("systemd retains the failure backstop without restarting paid, stopAt, or i
 const straddle = "2026-12-11T15:30:00Z";
 
 test("a rolling window follows each shop's own calendar day", async (t) => {
-  const hub = await startHub(["19:00"], { on: "2026-12-12" });
+  const hub = await startHub(["19:00"], { on: "2026-12-12", zones: { "fake-shop-la": "America/Los_Angeles" } });
   t.after(() => hub.close());
   const { dir } = setup(t, {
     shops: [
@@ -1736,9 +1772,8 @@ test("checkout follows a rolling window as its dates come due, and attempts a da
 
 test("checkout follows a range's remaining dates, after an undelivered warning", async (t) => {
   let open = ["2026-12-10", "2026-12-11"];
-  const hub = await startHub(({ date: asked }) => (open.includes(asked) ? ["12:00", "19:00"] : []), { on: ["2026-12-10", "2026-12-11", "2026-12-12"] });
+  const hub = await startHub(({ date: asked }) => (open.includes(asked) ? ["19:00"] : []), { on: ["2026-12-10", "2026-12-11", "2026-12-12"] });
   t.after(() => hub.close());
-  // The window applies to every date the range stands for: lunch is never a slot.
   const { dir, seen, attempted, pending, checkouts, dispatched } = setup(t, {
     booking,
     targets: [{ from: "2026-12-10", to: "2026-12-12", after: "18:00" }],
@@ -2083,4 +2118,169 @@ test("dateless offer scans never create or age slot observations", async (t) => 
     assert.deepEqual(statuses(), [[key(2, "19:00"), status]]);
     assert.equal(values()[OFFER_KEY], 3);
   }
+});
+
+test("party-less legacy seen suppresses the upgrade alert and later reopens once without checkout", async (t) => {
+  let open = ["19:00"];
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, observation, seen, checkouts } = setup(t, { booking });
+  const legacy = `${SHOP}|${date}|${parseClock("19:00")}`;
+  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ seen: [legacy] }));
+  const now = Date.now();
+
+  const migrated = await startWatcher(dir, hub, { now: iso(now) }).exited;
+  assert.equal(migrated.code, 0, migrated.output);
+  assert.deepEqual(hub.titles(), [noMatch]);
+  assert.deepEqual(seen(), [legacy]);
+  assert.equal(observation().key, key(2, "19:00"));
+  assert.equal(observation().status, "available");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8")).version, 1);
+  assert.equal(checkouts(), 0, "a legacy announced seating still blocks checkout");
+
+  open = [];
+  await startWatcher(dir, hub, { now: iso(now + 1000) }).exited;
+  await startWatcher(dir, hub, { now: iso(now + 65_000) }).exited;
+  assert.equal(observation().status, "gone");
+
+  open = ["19:00"];
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { now: iso(now + 66_000) }).exited;
+  assert.deepEqual(hub.titles(), [title()]);
+  assert.match(hub.posts[0].embeds[0].description, AGAIN);
+  assert.equal(observation().reopenPending, false);
+  assert.equal(checkouts(), 0);
+
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { now: iso(now + 67_000) }).exited;
+  assert.deepEqual(hub.titles(), [noMatch], "the delivered reopening does not repeat");
+});
+
+for (const [kind, legacy] of [
+  ["current", key(2, "19:00")],
+  ["party-less", `${SHOP}|${date}|${parseClock("19:00")}`],
+]) {
+  test(`a ${kind} seen baseline ages before its first upgraded positive in the real watcher`, async (t) => {
+    let open = [];
+    const hub = await startHub(() => open);
+    t.after(() => hub.close());
+    const { dir, observation, state } = setup(t);
+    fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ seen: [legacy] }));
+    const now = Date.now();
+
+    for (const at of [now, now + 61_000]) {
+      const absent = await startWatcher(dir, hub, { now: iso(at) }).exited;
+      assert.equal(absent.code, 0, absent.output);
+      assert.deepEqual(hub.titles(), [noMatch]);
+      hub.posts.length = 0;
+    }
+    assert.equal(state().observations[0].status, "gone");
+
+    open = ["19:00"];
+    const reopened = await startWatcher(dir, hub, { now: iso(now + 62_000) }).exited;
+    assert.equal(reopened.code, 0, reopened.output);
+    assert.deepEqual(hub.titles(), [title()]);
+    assert.match(hub.posts[0].embeds[0].description, AGAIN);
+    assert.equal(observation().reopenPending, false);
+  });
+}
+
+test("an inherited legacy pending warning delivers and keeps checkout blocked", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, pending, checkouts } = setup(t, { booking });
+  const legacy = `${SHOP}|${date}|${parseClock("19:00")}|2`;
+  writeState(dir, {
+    attempted: [legacy],
+    pending: [{ ...pendingAlert, keys: [legacy] }],
+  });
+
+  const delivered = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(delivered.code, 0, delivered.output);
+  assert.deepEqual(hub.titles(), [title()]);
+  assertUnknownAlert(hub.posts[0]);
+  assert.deepEqual(pending(), []);
+  assert.equal(checkouts(), 0);
+
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.deepEqual(hub.titles(), [noMatch]);
+  assert.equal(checkouts(), 0);
+});
+
+test("RestaurantWeek catalog removal and edition rollover never manufacture gone or reopening", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, state } = setup(t, {
+    shops: [{ provider: "restaurantweek", shop: "fake-festival", name: "Fake Festival", targets: [{ date }] }],
+  });
+  const now = Date.now();
+  const observation = () => state().observations[0];
+
+  const initial = await startWatcher(dir, hub, { now: iso(now) }).exited;
+  assert.equal(initial.code, 0, initial.output);
+  assert.equal(observation().status, "available");
+
+  hub.restaurantWeek.published = false;
+  for (const [at, edition] of [[now + 1000, "17"], [now + 65_000, "18"]]) {
+    hub.restaurantWeek.edition = edition;
+    const unpublished = await startWatcher(dir, hub, { now: iso(at) }).exited;
+    assert.equal(unpublished.code, 0, unpublished.output);
+    assert.equal(observation().status, "available", "seasonal unpublication is not an authoritative empty grid");
+  }
+
+  hub.restaurantWeek.published = true;
+  hub.posts.length = 0;
+  const restored = await startWatcher(dir, hub, { now: iso(now + 66_000) }).exited;
+  assert.equal(restored.code, 0, restored.output);
+  assert.deepEqual(hub.titles(), [noMatch], "an uninterrupted positive is not a reopening");
+  assert.equal(observation().reopenPending, false);
+});
+
+test("a RestaurantWeek positive after initial unpublication is new, not a reopening", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  hub.restaurantWeek.published = false;
+  const { dir } = setup(t, {
+    shops: [{ provider: "restaurantweek", shop: "fake-festival", name: "Fake Festival", targets: [{ date }] }],
+  });
+  const now = Date.now();
+
+  for (const at of [now, now + 61_000]) {
+    const unpublished = await startWatcher(dir, hub, { now: iso(at) }).exited;
+    assert.equal(unpublished.code, 0, unpublished.output);
+    assert.deepEqual(hub.titles(), [noMatch]);
+    hub.posts.length = 0;
+  }
+
+  hub.restaurantWeek.published = true;
+  const published = await startWatcher(dir, hub, { now: iso(now + 62_000) }).exited;
+  assert.equal(published.code, 0, published.output);
+  assert.deepEqual(hub.titles(), [`Fake Festival — ${day} · 19:00 · party of 2`]);
+  assert.match(hub.posts[0].embeds[0].description, /^\*\*New table\*\*/);
+  assert.doesNotMatch(hub.posts[0].embeds[0].description, /Available again/);
+});
+
+test("two malformed TableCheck epochs cannot manufacture disappearance or a later reopening", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, observation } = setup(t);
+  const now = Date.now();
+  await startWatcher(dir, hub, { now: iso(now) }).exited;
+
+  const epoch = epochAt(date, "19:00", "Asia/Tokyo") / 1000;
+  hub.malformed = () => ({ [epoch]: { available: true, seconds: parseClock("19:00") + 1 } });
+  for (const at of [now + 1000, now + 65_000]) {
+    const malformed = await startWatcher(dir, hub, { now: iso(at) }).exited;
+    assert.equal(malformed.code, 1, malformed.output);
+    assert.match(malformed.output, /unexpected timetable payload/);
+    assert.equal(observation().status, "available");
+  }
+
+  hub.malformed = null;
+  hub.posts.length = 0;
+  const recovered = await startWatcher(dir, hub, { now: iso(now + 66_000) }).exited;
+  assert.equal(recovered.code, 0, recovered.output);
+  assert.deepEqual(hub.titles(), [noMatch], "restoring the unchanged positive is not a reopening");
+  assert.equal(observation().reopenPending, false);
 });

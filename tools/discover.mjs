@@ -85,7 +85,7 @@ let hubSlots = [];
 let legacyDisabled = false;
 try {
   const body = JSON.parse(timetable.text);
-  slots = openSlots(body.data?.slots || {}, date);
+  slots = openSlots(body.data?.slots || {}, date, { timezone: shop.timezone });
   report.timetable.queriedDate = body.queried_date || null;
   legacyDisabled = timetable.status >= 200 && timetable.status < 300 && body?.status === "disabled";
 } catch {

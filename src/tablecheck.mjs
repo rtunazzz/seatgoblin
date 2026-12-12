@@ -26,8 +26,8 @@ export function imageFrom(html) {
   return HEADER_IMAGE.exec(html)?.[0];
 }
 
-export async function availability(shop, target, { context = createContext() } = {}) {
+export async function availability(shop, target, { context = createContext(), now = Date.now() } = {}) {
   const result = await fetchTimetable({ shop: shop.shop, locale: shop.locale, date: target.date, partySize: shop.partySize });
   if (result.status === "disabled") return fetchHubAvailability(shop, target, { context });
-  return { status: "ok", slots: openSlots(result.slots, target.date) };
+  return { status: "ok", slots: openSlots(result.slots, target.date, { timezone: shop.timezone, now }) };
 }

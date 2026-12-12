@@ -2,6 +2,7 @@
 // timetable. Shared by the provider, the catalogue, checkout and discover.
 import { readJson, USER_AGENT, XHR_ACCEPT } from "./http.mjs";
 import { record } from "./operations-contract.mjs";
+import { localParts } from "./time.mjs";
 
 const SHOP_URL = /^https?:\/\/(?:www\.)?tablecheck\.com\/(?:([a-z]{2}(?:-[a-z]{2})?)\/)?shops\/([a-z0-9][a-z0-9-]*)(?:[/?#]|$)/i;
 const HUB_URL = /^https?:\/\/(?:www\.)?tablecheck\.com\/(?:([a-z]{2}(?:-[a-z]{2})?)\/)?([a-z0-9][a-z0-9-]*)\/reserve\/landing\/?(?:[?#].*)?$/i;
@@ -60,16 +61,27 @@ export async function fetchTimetable({ shop, locale, date, partySize, timeoutMs 
  * cannot be read may be a seat, so it fails the poll rather than reading as an
  * empty day; a date the timetable does not list has no seats.
  */
-export function openSlots(slots, date) {
+export function openSlots(slots, date, { timezone = "Asia/Tokyo", now = Date.now() } = {}) {
   if (!Object.hasOwn(slots, date)) return [];
   const day = slots[date];
   if (!record(day)) throw new Error("unexpected timetable payload");
   for (const [epoch, slot] of Object.entries(day)) {
     if (!record(slot) || typeof slot.available !== "boolean") throw new Error("unexpected timetable payload");
     if (!slot.available) continue;
-    if (!/^\d+$/.test(epoch) || !Number.isSafeInteger(Number(epoch)) ||
+    if (!/^\d+$/.test(epoch) || !Number.isSafeInteger(Number(epoch)) || Number(epoch) <= 0 ||
         !Number.isInteger(slot.seconds) || slot.seconds < 0 || slot.seconds >= 86_400 ||
         (slot.meal != null && typeof slot.meal !== "string")) {
+      throw new Error("unexpected timetable payload");
+    }
+    let local;
+    try {
+      local = localParts(Number(epoch) * 1000, timezone);
+    } catch {
+      throw new Error("unexpected timetable payload");
+    }
+    // A positive must name this requested wall time in the shop's timezone.
+    // Both instants of a repeated DST wall time satisfy this same comparison.
+    if (Number(epoch) * 1000 <= now || local.date !== date || local.seconds !== slot.seconds) {
       throw new Error("unexpected timetable payload");
     }
   }
