@@ -45,11 +45,44 @@ One calendar request per shop per cycle, then the vacancy call only for the date
 
 The alert links straight to the booking page for that date and time, with a note that signing in is required.
 
+## Catalogue
+
+`tools/ops.mjs` also reads four anonymous pages for `venues search`, `venues get` and `availability search`:
+
+```
+GET https://tabelog.com/en/suggest/keyword_suggest?keyword=<text>
+GET https://tabelog.com/en/<prefecture>/<LstPrf>/<LstAre>/rstLst/?SrtT=rt&sw=<text>   # a listing narrowed by a keyword
+GET https://tabelog.com/en/<prefecture>/<LstPrf>/<LstAre>/rstLst/<cuisine>/           # a listing narrowed by a cuisine
+GET https://tabelog.com/en/<prefecture>/<LstPrf>/<LstAre>/<id>/                        # the restaurant page
+```
+
+The suggestion endpoint answers a JSON array of rows. An `AreaRestaurant` row carries a restaurant's name, numeric id and URL; a `RailroadStation` row carries the prefecture and the two area codes of the listing it belongs to, and a `Prefecture` row the prefecture only; a `Genre2` row carries a cuisine key. A listing is HTML: up to 20 restaurant cards, a result count, one link per filter that leads to the listing without it, and a link to the next page. The restaurant page carries a canonical link, a JSON-LD `Restaurant`, and an information table with the address, hours, access and prices.
+
+These pages are separate from the vacancy path. The operations CLI reads them on the calendar's 1.5-second spacing, without a saved session, and reads a restaurant page without following a redirect.
+
+What was verified on 2026-12-10:
+
+- **Suggestions are a short list.** Each of four keywords answered 10 restaurants, with up to 4 area rows and one cuisine row, and with no cursor and no stated total. The CLI refuses an answer with more than 20 restaurants, areas or cuisines instead of truncating it. A restaurant the keyword does not suggest may still exist.
+- **A listing pages by a link.** The keyword listing was captured on its first and second pages: 20 cards each, a count of 1 to 20 and 21 to 40 of 191, and a next-page link that keeps the area path, the sort and the keyword. The cuisine listing was captured on its first page, with a next-page link of the same form. The CLI accepts a page only when its count starts where the requested page starts, at 20 results per page, and its next-page link leads to the next page: one that answers with an earlier page, or that links past the next page, is an error rather than repeated or skipped results.
+- **A listing states its filters.** The keyword listing shows the keyword as a link to the same listing without it. The CLI reads a narrowed listing only while that link is present, so a keyword Tabelog dropped is not reported as applied.
+- **The restaurant page names its restaurant** in its canonical link and its JSON-LD. The CLI reads it only when both name the URL that was asked for.
+
+Not verified, so not used or not assumed:
+
+- A listing of a whole prefecture, a cuisine combined with a keyword, a station filter, a budget filter, and any sort but the rating sort.
+- A listing with neither a cuisine nor a keyword: it is asked for with the sort parameter the keyword listing keeps. Tabelog's zero-result page: a listing page without restaurant cards is an error, never an empty result.
+- The second page of a cuisine listing: its link was read on the first page, and the page itself was not requested.
+- Tabelog's answer for a restaurant that is not there. The CLI reads a 404 on the restaurant page as `NOT_FOUND`, and any other answer that is not that restaurant's page as an error.
+
+The options and output are described in [the operations CLI]({{ site.baseurl }}/cli/#tabelog).
+
 ## Sessions
 
 Watching needs no account. Tabelog serves the date lists anonymously on both paths and the vacancy list on `/en/`. The lists are not identical — the English one can be the stricter of the two on individual dates — so SeatGoblin merges them before deciding which dates to check.
 
 The bare Japanese path answers the vacancy call with Cloudflare's "access concentrated" page, not a login prompt; the restriction is anti-bot throttling, not membership.
+
+The operations CLI reads without a config directory, so it is anonymous throughout: it sends no cookie, keeps none that Tabelog sets, and does not re-warm on a refusal.
 
 A saved session is optional and rides along when present:
 

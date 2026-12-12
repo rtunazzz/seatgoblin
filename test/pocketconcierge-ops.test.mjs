@@ -798,12 +798,10 @@ read("a provider without these reads says so, as does a flag the provider does n
     ["venues.get", ["--id", "245375"]],
     ["availability.search", ["--id", "245375", "--date", "2026-12-20", "--party", "2"]],
   ];
-  for (const provider of ["tabelog", "hotpepper"]) {
-    for (const [operation, args] of reads) {
-      const result = await run([...operation.split("."), "--provider", provider, ...args], { mock: "pocketconcierge", log: logFile });
-      expectCliError(result, 3, "UNSUPPORTED_CAPABILITY");
-      assert.deepEqual(result.body.error.details, { provider, capability: operation });
-    }
+  for (const [operation, args] of reads) {
+    const result = await run([...operation.split("."), "--provider", "hotpepper", ...args], { mock: "pocketconcierge", log: logFile });
+    expectCliError(result, 3, "UNSUPPORTED_CAPABILITY");
+    assert.deepEqual(result.body.error.details, { provider: "hotpepper", capability: operation });
   }
   for (const [operation, args, option] of [
     ["venues.get", ["--slug", "245375"], "--slug"],

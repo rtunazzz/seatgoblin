@@ -3,7 +3,8 @@
 // submits payment. The browser is only used when the gateway asks for 3-D Secure.
 import { USER_AGENT, XHR_ACCEPT } from "./http.mjs";
 import { fetchTimetable, menuItemsUrl, openSlots, reserveUrl } from "./tablecheck-client.mjs";
-import { createError, csrfToken, formBlock, formEntries, parseMenuItems, parseQuestions, parseReview, stripTags } from "./tablecheck-forms.mjs";
+import { stripTags } from "./html.mjs";
+import { createError, csrfToken, formBlock, formEntries, parseMenuItems, parseQuestions, parseReview } from "./tablecheck-forms.mjs";
 import { gmoCard, tokenizeCard } from "./gmo.mjs";
 
 const BASE = "https://www.tablecheck.com";

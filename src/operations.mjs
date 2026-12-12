@@ -16,6 +16,12 @@ export function optionsFor(operation) {
   return options;
 }
 
+/** Whether `option` repeats in `operation` for `provider`, when it is named on the command line. Without a name it does where any provider types it "string[]". */
+export function repeats(operation, provider, option) {
+  const own = provider && Object.hasOwn(PROVIDERS, provider) && PROVIDERS[provider].operations?.[operation]?.options[option];
+  return (own ?? optionsFor(operation)[option]) === "string[]";
+}
+
 function capabilities(provider) {
   return Object.fromEntries(
     READ_OPERATIONS.map((operation) => {
