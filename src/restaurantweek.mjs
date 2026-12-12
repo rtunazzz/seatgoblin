@@ -3,7 +3,8 @@
 // row is per edition, so the current edition's catalog is what names it: no row
 // means "not published yet", never "sold out". A slot counts only when the answer
 // lists the watched party size. No voucher, no reservation.
-import { epochAt, fmtClock } from "./time.mjs";
+import { memoAsync, readJson } from "./http.mjs";
+import { fmtClock, slotTime } from "./time.mjs";
 
 const API = "https://api.restaurant-week.cz/graphql";
 const SITE = "https://restaurant-week.cz";
@@ -50,8 +51,7 @@ async function gql(query, variables) {
     body: JSON.stringify({ query, variables }),
     signal: AbortSignal.timeout(20000),
   });
-  const body = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(`RestaurantWeek HTTP ${res.status}`);
+  const body = await readJson(res, "RestaurantWeek");
   // Most failures are HTTP 200 with an errors array, so the status alone proves nothing.
   if (Array.isArray(body?.errors) && body.errors.length) {
     throw new Error(`RestaurantWeek: ${body.errors[0]?.message || "GraphQL error"}`);
@@ -60,18 +60,14 @@ async function gql(query, variables) {
   return body.data;
 }
 
-const catalogRows = new Map();
-
 /**
  * The restaurant's row in the current edition's catalog, or null when it is not
  * published there yet. The edition is looked up, never assumed. A row is kept for
  * a minute; a missing one is asked for again on the next check, because the
  * catalog fills in before the sale.
  */
-function catalogRow(slug) {
-  const kept = catalogRows.get(slug);
-  if (kept && Date.now() - kept.at < EDITION_TTL_MS) return kept.promise;
-  const promise = (async () => {
+const catalogRow = memoAsync(
+  async (slug) => {
     const data = await gql(EDITION);
     const edition = data.currentFestivalEdition?.id;
     if (typeof edition !== "string") throw new Error("unexpected RestaurantWeek edition payload");
@@ -88,19 +84,9 @@ function catalogRow(slug) {
       after = page.pageInfo?.hasNextPage ? page.pageInfo.endCursor : null;
     } while (after);
     return null;
-  })();
-  const entry = { at: Date.now(), promise };
-  catalogRows.set(slug, entry);
-  promise.then(
-    (row) => {
-      if (!row) catalogRows.delete(slug);
-    },
-    () => {
-      if (catalogRows.get(slug) === entry) catalogRows.delete(slug);
-    },
-  );
-  return promise;
-}
+  },
+  { ttlMs: EDITION_TTL_MS, keep: Boolean },
+);
 
 const czk = (amount) => String(Number(amount));
 
@@ -127,8 +113,7 @@ export function availabilitySlots(rows, { date, partySize, timezone, fee, url })
     if (row.runningOut === true) note.push("running out");
 
     slots.push({
-      epoch: Math.floor(epochAt(date, fmtClock(row.slot * 60), timezone) / 1000),
-      seconds: row.slot * 60,
+      ...slotTime(date, fmtClock(row.slot * 60), timezone),
       meal: null,
       mode: "instant",
       note: note.join(" · ") || null,
@@ -140,21 +125,15 @@ export function availabilitySlots(rows, { date, partySize, timezone, fee, url })
 
 // Party jobs run together and share the party-independent grid. Completed grids
 // are not retained: the next poll must observe fresh inventory.
-const slotRequests = new Map();
-
-function slotGrid(fer, date) {
-  const key = `${fer}|${date}`;
-  if (!slotRequests.has(key)) {
-    const promise = gql(SLOTS, { fer, date }).then((data) => {
-      if (!Array.isArray(data.slots)) throw new Error("unexpected RestaurantWeek slots payload");
-      return data.slots;
-    });
-    slotRequests.set(key, promise);
-    const clear = () => slotRequests.delete(key);
-    promise.then(clear, clear);
-  }
-  return slotRequests.get(key);
-}
+const grid = memoAsync(
+  async (key, fer, date) => {
+    const data = await gql(SLOTS, { fer, date });
+    if (!Array.isArray(data.slots)) throw new Error("unexpected RestaurantWeek slots payload");
+    return data.slots;
+  },
+  { ttlMs: 0 },
+);
+const slotGrid = (fer, date) => grid(`${fer}|${date}`, fer, date);
 
 export async function availability(shop, target) {
   const row = await catalogRow(shop.shop);

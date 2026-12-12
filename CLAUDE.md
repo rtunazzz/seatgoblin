@@ -27,13 +27,16 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `src/restaurantweek.mjs` — RestaurantWeek monitor: current edition, the restaurant's catalog row, then `slots` for a date.
 - `src/providers.mjs` — the provider map; each entry owns `parseShop`, `shopUrl`, `availability`, and optionally `booking`.
 - `src/nesnezeno.mjs` — dateless offer stock scans; `src/observations.mjs` owns the silent baseline and new/restock change semantics.
-- `src/auth.mjs` — 0600 session files (`*.session.json`) and cookie helpers.
+- `src/auth.mjs` — atomic 0600 file writes (`state.json`, the pid file, `*.session.json`), session files, and cookie helpers.
+- `src/http.mjs` — the shared User-Agent, Retry-After/429 errors, `readJson`, request pacing, and the single-flight `memoAsync` cache.
+- `src/cli.mjs` — strict flag parsing, config loading, and shop selection for the watch, book, login, and discover CLIs.
 - `src/gate.mjs` — what counts as a slot match, the shop filters, and which slot may book (tested in `test/gate.test.mjs`).
 - `src/schedule.mjs` — the poll delay: day window, burst, jitter, and the provider pacing floor.
 - `src/embeds.mjs` — the slot, offer, and booking embeds, provider labels, and link buttons.
 - `src/shopimage.mjs` — per-shop photo for thumbnails, cached per process, 4 s timeout, null on failure.
 - `src/state.mjs` — announced and attempted slot keys, offer observation values, safe pending checkout alerts, and the unknown paid-attempt ledger; a malformed file stops startup.
 - `src/targets.mjs` — the date target selectors (exact, range, rolling) and their expansion into the concrete `{ date, after, before }` a provider is asked for.
+- `src/time.mjs` — timezone wall-clock math, plus the one copy of the calendar-date, clock, timezone, and target-window checks.
 - `src/maplimit.mjs` — `allSettled` with a cap on how many run at once.
 - `src/checkout.mjs` — HTTP hold → review → GMO token → payment; 3-D Secure detection.
 - `src/gmo.mjs` — GMO/mul-pay tokenizer (AES-128-CBC, RSA-PKCS1, SHA-1 seal).

@@ -214,7 +214,7 @@ test("discover saves partial off-grid results from the real command surface", as
   const body = JSON.parse(fs.readFileSync(path.join(root, "test/fixtures/tablecheck-v2-capture-alternates.json"), "utf8"));
   const cfg = config([hubShop([{ date: "2026-12-12", after: "15:15", before: "15:50" }])]);
   try {
-    const { stdout } = await execute("tools/discover.mjs", cfg.file, mockLoader({ hubReplies: [{ body }] }));
+    const { stdout } = await execute("tools/discover.mjs", cfg.file, mockLoader({ hubReplies: [{ body }] }), []);
     assert.match(stdout, /coverage partial/);
     const report = JSON.parse(fs.readFileSync(path.join(cfg.dir, "data/discover-fixture-hub-2026-12-12.json"), "utf8"));
     assert.equal(report.hub.status, "ok");
@@ -240,7 +240,7 @@ test("discover saves safe metadata, HTTP, and normalization errors with anonymou
   ]) {
     const cfg = config([hubShop([{ date: "2027-01-10", after: "18:00", before: "19:00" }])]);
     try {
-      const { stdout } = await execute("tools/discover.mjs", cfg.file, mockLoader(scenario.options));
+      const { stdout } = await execute("tools/discover.mjs", cfg.file, mockLoader(scenario.options), []);
       assert.match(stdout, scenario.match);
       assert.match(stdout, /saved/);
       const report = JSON.parse(fs.readFileSync(path.join(cfg.dir, "data/discover-fixture-hub-2027-01-10.json"), "utf8"));

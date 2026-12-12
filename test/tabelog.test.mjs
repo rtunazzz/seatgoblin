@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseShopUrl, mapCalendar, mergeCalendars, vacancySlots, mergeCookies, availability } from "../src/tabelog.mjs";
+import { parseShopUrl, mapCalendar, mergeCalendars, vacancySlots, availability } from "../src/tabelog.mjs";
 
 test("parseShopUrl accepts every locale and normalizes to the English page", () => {
   const expected = {
@@ -79,15 +79,6 @@ test("vacancySlots refuses a response that does not echo the request", () => {
   );
 });
 
-test("mergeCookies keeps the last value per name and ignores attributes", () => {
-  const jar = new Map();
-  mergeCookies(jar, ["session=1; Path=/; Secure; HttpOnly", "__cf_bm=abc"]);
-  mergeCookies(jar, ["session=2; Expires=Wed, 09 Dec 2026 03:03:28 GMT"]);
-  assert.deepEqual([...jar], [
-    ["session", "2"],
-    ["__cf_bm", "abc"],
-  ]);
-});
 test("a saved session rides along on the availability requests", async () => {
   const fs = await import("node:fs");
   const os = await import("node:os");
@@ -110,7 +101,7 @@ test("a saved session rides along on the availability requests", async () => {
 
   try {
     const slots = await availability(
-      { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/1/", rstId: "session-test", partySize: 1 },
+      { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/1/", shop: "session-test", partySize: 1 },
       { date: "2026-12-20" },
     );
     assert.equal(slots.status, "ok");
@@ -145,7 +136,7 @@ test("a rejected session is dropped instead of blocking the watch", async () => 
 
   try {
     const slots = await availability(
-      { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/2/", rstId: "stale-session-test", partySize: 1 },
+      { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/2/", shop: "stale-session-test", partySize: 1 },
       { date: "2026-12-20" },
     );
     assert.equal(slots.status, "ok");
@@ -194,7 +185,7 @@ test("a session lets the Japanese vacancy call fill a date the English path left
 
   try {
     const result = await availability(
-      { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/3/", rstId: "ja-fallback-test", partySize: 1 },
+      { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/3/", shop: "ja-fallback-test", partySize: 1 },
       { date: "2026-12-30" },
     );
     assert.equal(result.status, "ok");

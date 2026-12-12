@@ -1,9 +1,7 @@
 // Shop photo for alert thumbnails. One fetch per shop per process, cached, and
 // never allowed to delay or fail a notification.
+import { USER_AGENT } from "./http.mjs";
 import { PROVIDERS } from "./providers.mjs";
-
-const USER_AGENT =
-  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 // Resy's venue page ships the site-wide preview, not the restaurant.
 const GENERIC = /facebook-preview\.png/i;
@@ -26,13 +24,13 @@ const usable = (url) => !!url && !/\{\{|\{%/.test(url) && !GENERIC.test(url);
 /** The shop photo in a page's HTML, or null when it only has a site preview. */
 export function parseImage(provider, html) {
   if (provider === "tablecheck") {
-    const header = decode((TC_HEADER.exec(html) || [])[0]);
+    const header = decode(TC_HEADER.exec(html)?.[0]);
     if (header) return header;
   }
   const og = decode((OG_A.exec(html) || OG_B.exec(html))?.[1]);
   if (usable(og)) return og;
   if (provider === "tabelog") {
-    const photo = decode((RST_PHOTO.exec(html) || [])[1]);
+    const photo = decode(RST_PHOTO.exec(html)?.[1]);
     if (usable(photo)) return photo;
   }
   return null;

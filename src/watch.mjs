@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import net from "node:net";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "./config.mjs";
+import { writeFileAtomic } from "./auth.mjs";
+import { cliArgs, loadConfigOrExit } from "./cli.mjs";
 import { createLogger } from "./log.mjs";
 import { earliestShopDate, openState } from "./state.mjs";
 import { PROVIDERS } from "./providers.mjs";
@@ -21,27 +22,18 @@ import { expandTargets, isRolling } from "./targets.mjs";
 import { mapLimit } from "./maplimit.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
-const args = process.argv.slice(2);
-const arg = (name) => {
-  const i = args.indexOf(`--${name}`);
-  return i >= 0 ? args[i + 1] : undefined;
-};
-const has = (name) => args.includes(`--${name}`);
+const args = cliArgs({
+  config: { type: "string", default: path.join(DIR, "..", "config.json") },
+  log: { type: "string", default: "watcher.log" },
+  once: { type: "boolean", default: false },
+  "dry-run": { type: "boolean", default: false },
+  "no-test": { type: "boolean", default: false },
+});
+const { once, "dry-run": dryRun, "no-test": skipStartupTest } = args;
+const configPath = args.config;
+const cfg = loadConfigOrExit(configPath);
 
-const once = has("once");
-const dryRun = has("dry-run");
-const skipStartupTest = has("no-test");
-
-const configPath = arg("config") || path.join(DIR, "..", "config.json");
-let cfg;
-try {
-  cfg = loadConfig(configPath);
-} catch (err) {
-  console.error(`Error: ${err.message}`);
-  process.exit(1);
-}
-
-const log = createLogger(path.join(cfg.dir, arg("log") || "watcher.log"));
+const log = createLogger(path.join(cfg.dir, args.log));
 let state;
 const webhook = process.env[cfg.notify.discordWebhookEnv] || "";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -389,7 +381,6 @@ async function handleFound(found) {
       // cycle. A failed delivery leaves them uncommitted to alert again; the
       // booking is already on record and must still exit as a success.
       await notifyFound(found.filter((item) => !isSlot(item))).catch((err) => log.error("notify-failed", { error: String(err) }));
-      log.close();
       process.exit(0);
     }
   }
@@ -500,14 +491,9 @@ function acquireLock() {
       socket.unref();
 
       // Replace stale information atomically; never unlink another lock.
-      const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
       try {
-        fs.writeFileSync(tmp, String(process.pid), { flag: "wx", mode: 0o600 });
-        fs.renameSync(tmp, file);
+        writeFileAtomic(file, String(process.pid));
       } catch (err) {
-        try {
-          fs.rmSync(tmp, { force: true });
-        } catch {}
         socket.close();
         reject(new Error(`cannot write ${file}: ${err.message}`));
         return;
@@ -588,7 +574,6 @@ async function main() {
       );
     }
     log.info("stop", { reason: "once" });
-    log.close();
     return;
   }
 
@@ -639,13 +624,11 @@ async function main() {
 
   await sendLifecycle("Watcher finished", ending.note, COLORS.info).catch(() => {});
   log.info("stop", { reason: ending.reason });
-  log.close();
 }
 
 async function fatal(err, event) {
   log.error(event, { error: String(err), stack: err?.stack });
   await sendLifecycle("Watcher crashed", String(err).slice(0, 500), COLORS.error).catch(() => {});
-  log.close();
   process.exit(1);
 }
 

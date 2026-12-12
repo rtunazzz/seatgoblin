@@ -1,5 +1,6 @@
 // TableCheck timetable and v2 hub clients. Read-only; never posts a reservation.
-import { epochCandidates, fmtClock, localParts, parseClock } from "./time.mjs";
+import { httpError, memoAsync, rateLimitError, readJson, USER_AGENT, XHR_ACCEPT } from "./http.mjs";
+import { epochCandidates, fmtClock, inWindow, isCalendarDate, localParts, parseClock, validTimezone } from "./time.mjs";
 import {
   availabilityDisabled,
   availabilityIncomplete,
@@ -8,13 +9,12 @@ import {
   encodeCursor,
   invalid,
   notFound,
+  nullableText,
   providerFailure,
   providerSchema,
+  record,
   unsupported,
 } from "./operations-contract.mjs";
-
-export const USER_AGENT =
-  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 export function shopUrl(shop, locale = "en") {
   return `https://www.tablecheck.com/${locale}/shops/${shop}/reserve`;
@@ -22,6 +22,11 @@ export function shopUrl(shop, locale = "en") {
 
 export function hubShopUrl(shop, locale = "en") {
   return `https://www.tablecheck.com/${locale}/${shop}/reserve/landing`;
+}
+
+export function menuItemsUrl(shop, locale, date, partySize) {
+  const qs = new URLSearchParams({ num_people: String(partySize), date, duration: "", service_category_id: "" });
+  return `https://www.tablecheck.com/${locale}/shops/${shop}/menu_items?${qs}`;
 }
 
 export function timetableUrl(shop, locale, date, partySize) {
@@ -41,22 +46,13 @@ export async function fetchTimetable({ shop, locale, date, partySize, timeoutMs 
   const res = await fetch(timetableUrl(shop, locale, date, partySize), {
     headers: {
       "User-Agent": USER_AGENT,
-      Accept: "application/json, text/javascript, */*; q=0.01",
+      Accept: XHR_ACCEPT,
       "X-Requested-With": "XMLHttpRequest",
       Referer: shopUrl(shop, locale),
     },
     signal: AbortSignal.timeout(timeoutMs),
   });
-
-  if (res.status === 429) {
-    const seconds = Number(res.headers.get("retry-after")) || 60;
-    const err = new Error(`rate limited (429), retry after ${seconds}s`);
-    err.retryAfterMs = seconds * 1000;
-    throw err;
-  }
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-  const body = await res.json();
+  const body = await readJson(res, "TableCheck timetable");
   if (body?.status === "disabled") return { status: "disabled", slots: {} };
   if (!body?.data?.slots || typeof body.data.slots !== "object") {
     throw new Error("unexpected timetable payload");
@@ -78,8 +74,6 @@ export function openSlots(slots, date) {
 }
 
 const HUB_API = "https://production.tablecheck.com/v2/hub/availability_calendar_v2";
-const hubInspections = new Map();
-const plainObject = (value) => value && typeof value === "object" && !Array.isArray(value);
 const evidenceText = (value) => String(value ?? "").slice(0, 4000);
 
 export function createTableCheckContext() {
@@ -89,24 +83,12 @@ export function createTableCheckContext() {
 async function hubJson(res, label, request) {
   const text = await res.text();
   const evidence = { request, response: { status: res.status, body: evidenceText(text) } };
-  if (res.status === 429) {
-    const seconds = Number(res.headers.get("retry-after")) || 60;
-    const err = new Error(`${label} rate limited (429), retry after ${seconds}s`);
-    err.retryAfterMs = seconds * 1000;
-    err.evidence = evidence;
-    throw err;
-  }
-  if (!res.ok) {
-    const err = new Error(`${label} HTTP ${res.status}`);
-    err.evidence = evidence;
-    throw err;
-  }
+  if (res.status === 429) throw Object.assign(rateLimitError(label, res, 60_000), { evidence });
+  if (!res.ok) throw Object.assign(httpError(label, res), { evidence });
   try {
     return JSON.parse(text);
   } catch {
-    const err = new Error(`unexpected ${label} payload`);
-    err.evidence = evidence;
-    throw err;
+    throw Object.assign(new Error(`unexpected ${label} payload`), { evidence });
   }
 }
 
@@ -124,7 +106,7 @@ async function loadHubInspection(shop, timeoutMs) {
     body = await hubJson(res, "shop metadata", request);
     if (!Array.isArray(body?.shops)) throw new Error("unexpected shop metadata payload");
     const metadata = body.shops.find((entry) => entry?.slug?.toLowerCase() === slug);
-    if (!metadata) throw new Error("shop metadata did not contain the requested shop");
+    if (!metadata) throw Object.assign(new Error("shop metadata did not contain the requested shop"), { code: "SHOP_MISSING" });
     if (metadata.booking_page_mode === "both") {
       return { unsupported: 'TableCheck booking_page_mode "both" is not supported' };
     }
@@ -132,11 +114,7 @@ async function loadHubInspection(shop, timeoutMs) {
     if (typeof metadata._id !== "string" || !metadata._id || typeof metadata.time_zone !== "string") {
       throw new Error("v2 shop metadata is missing its stable id or timezone");
     }
-    try {
-      new Intl.DateTimeFormat("en", { timeZone: metadata.time_zone }).format();
-    } catch {
-      throw new Error(`v2 shop metadata has unknown timezone "${metadata.time_zone}"`);
-    }
+    if (!validTimezone(metadata.time_zone)) throw new Error(`v2 shop metadata has unknown timezone "${metadata.time_zone}"`);
     return { id: metadata._id, timeZone: metadata.time_zone };
   } catch (err) {
     err.evidence ||= { request, response: res && body !== undefined ? { status: res.status, body: evidenceText(JSON.stringify(body)) } : null };
@@ -146,30 +124,14 @@ async function loadHubInspection(shop, timeoutMs) {
 
 // Positive capability inspections survive cycles. Negative results live only in
 // the current check context, so a metadata outage or shop migration is retried.
-async function inspectHub(shop, timeoutMs, context) {
-  const key = `${shop.locale || "en"}:${shop.shop.toLowerCase()}`;
-  if (context.metadata.has(key)) return context.metadata.get(key);
-  let pending = hubInspections.get(key);
-  if (!pending) {
-    pending = loadHubInspection(shop, timeoutMs);
-    hubInspections.set(key, pending);
-    pending.then(
-      (value) => {
-        if (!value?.id && hubInspections.get(key) === pending) hubInspections.delete(key);
-      },
-      () => {
-        if (hubInspections.get(key) === pending) hubInspections.delete(key);
-      },
-    );
-  }
-  context.metadata.set(key, pending);
-  return pending;
-}
+const hubInspection = memoAsync((key, shop, timeoutMs) => loadHubInspection(shop, timeoutMs), {
+  keep: (value) => Boolean(value?.id),
+});
 
-function validDate(date) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
-  const ms = Date.parse(`${date}T00:00:00Z`);
-  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === date;
+function inspectHub(shop, timeoutMs, context) {
+  const key = `${shop.locale || "en"}:${shop.shop.toLowerCase()}`;
+  if (!context.metadata.has(key)) context.metadata.set(key, hubInspection(key, shop, timeoutMs));
+  return context.metadata.get(key);
 }
 
 function hubEpoch(stamp, date, timeZone) {
@@ -183,32 +145,32 @@ function hubEpoch(stamp, date, timeZone) {
 
 function normalizeCalendar(body, metadata) {
   const calendar = body?.availability_calendar;
-  if (!plainObject(calendar) || calendar.type !== "success") {
+  if (!record(calendar) || calendar.type !== "success") {
     throw new Error(`v2 hub availability returned ${calendar?.type ? `type "${calendar.type}"` : "an unknown response"}`);
   }
-  if (calendar.time_zone !== metadata.timeZone || !plainObject(calendar.data) || !Array.isArray(calendar.closed_dates)) {
+  if (calendar.time_zone !== metadata.timeZone || !record(calendar.data) || !Array.isArray(calendar.closed_dates)) {
     throw new Error("unexpected v2 hub availability payload");
   }
-  if (calendar.alternate_timeslots !== undefined && !plainObject(calendar.alternate_timeslots)) {
+  if (calendar.alternate_timeslots !== undefined && !record(calendar.alternate_timeslots)) {
     throw new Error("unexpected v2 hub alternate_timeslots");
   }
 
   const closed = new Set(calendar.closed_dates);
-  if (closed.size !== calendar.closed_dates.length || [...closed].some((date) => !validDate(date))) {
+  if (closed.size !== calendar.closed_dates.length || [...closed].some((date) => !isCalendarDate(date))) {
     throw new Error("unexpected v2 hub closed_dates");
   }
   const dates = new Map();
   const names = new Set([...Object.keys(calendar.data), ...Object.keys(calendar.alternate_timeslots || {}), ...closed]);
   for (const date of names) {
-    if (!validDate(date)) throw new Error(`invalid v2 hub local date "${date}"`);
+    if (!isCalendarDate(date)) throw new Error(`invalid v2 hub local date "${date}"`);
     const day = calendar.data[date];
-    if (day !== undefined && !plainObject(day)) throw new Error(`malformed v2 hub slots for ${date}`);
+    if (day !== undefined && !record(day)) throw new Error(`malformed v2 hub slots for ${date}`);
     const alternate = calendar.alternate_timeslots?.[date];
     if (alternate !== undefined && !Array.isArray(alternate)) throw new Error(`malformed v2 hub alternate_timeslots for ${date}`);
     const fragment = { present: day !== undefined, closed: closed.has(date), normal: new Map(), alternate: new Set() };
 
     for (const [stamp, slot] of Object.entries(day || {})) {
-      if (!plainObject(slot) || typeof slot.is_available !== "boolean") {
+      if (!record(slot) || typeof slot.is_available !== "boolean") {
         throw new Error(`malformed v2 hub slot at "${stamp}"`);
       }
       fragment.normal.set(hubEpoch(stamp, date, metadata.timeZone), slot.is_available);
@@ -387,11 +349,9 @@ export async function fetchHubAvailability(shop, target, { timeoutMs = 20000, co
   const positive = new Map();
   for (const [epoch, available] of evidence.normal) if (available) positive.set(epoch, true);
   for (const epoch of evidence.alternate) positive.set(epoch, true);
-  const after = target.after === undefined ? 0 : parseClock(target.after);
-  const before = target.before === undefined ? 86_400 : parseClock(target.before);
   const slots = [...positive.keys()]
     .map((epoch) => ({ epoch, seconds: localParts(epoch * 1000, metadata.timeZone).seconds }))
-    .filter((slot) => slot.seconds >= after && slot.seconds < before)
+    .filter((slot) => inWindow(target, slot.seconds))
     .sort((a, b) => a.epoch - b.epoch)
     .map(({ epoch, seconds }) => ({ epoch, seconds, meal: null, bookingSupported: false, url }));
   const missing = expected.filter((epoch) => !evidence.normal.has(epoch)).length;
@@ -410,12 +370,12 @@ const SHOP_UNIVERSE = "57e0b91744aea12988000001";
 const SEARCH_PAGE = 100;
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
 
-export const SEARCH_LIMITATION = `Only one page of up to ${SEARCH_PAGE} TableCheck venues is returned per call; continue with --cursor, which is opaque and valid only for the same filters.`;
-export const CATALOGUE_LIMITATION =
+const SEARCH_LIMITATION = `Only one page of up to ${SEARCH_PAGE} TableCheck venues is returned per call; continue with --cursor, which is opaque and valid only for the same filters.`;
+const CATALOGUE_LIMITATION =
   "Search covers TableCheck's public catalogue only, so absence from search does not prove a venue does not exist. venues get resolves a venue by slug, also one outside the catalogue, which it reports with inCatalogue false.";
-export const FILTER_LIMITATION =
+const FILTER_LIMITATION =
   "The only filters are --cuisine (TableCheck cuisine keys such as sushi, which cannot be listed; a key is sent as given and an unknown key is not checked) and --lat, --lon and --radius (metres) together. There is no area, name or budget filter.";
-export const AVAILABILITY_LIMITATION =
+const AVAILABILITY_LIMITATION =
   "Read anonymously: the legacy timetable, or the verified v2 hub when legacy booking is disabled. Hub slots are monitoring-only with partial coverage, so a hub answer without a slot is incomplete rather than empty.";
 // One list for `providers list` and for every search answer, empty or not.
 const SEARCH_LIMITATIONS = [SEARCH_LIMITATION, CATALOGUE_LIMITATION, FILTER_LIMITATION];
@@ -425,7 +385,7 @@ const SEARCH_LIMITATIONS = [SEARCH_LIMITATION, CATALOGUE_LIMITATION, FILTER_LIMI
 // it read.
 function catalogueError(err) {
   const transport = err instanceof TypeError || err.name === "TimeoutError" || err.name === "AbortError";
-  return err.retryAfterMs || transport || /HTTP \d+/.test(err.message) ? providerFailure() : providerSchema();
+  return err.status !== undefined || transport ? providerFailure() : providerSchema();
 }
 
 async function catalogue(path) {
@@ -443,17 +403,9 @@ async function catalogue(path) {
   }
 }
 
-// A text field: absent, null or empty reads as null, and another type is an
-// invalid response rather than a printed placeholder.
-function text(value) {
-  if (value === null || value === undefined) return null;
-  if (typeof value !== "string") throw providerSchema();
-  return value || null;
-}
-
 // A list: absent or null reads as empty, and another type is an invalid response.
 function list(value) {
-  if (value === null || value === undefined) return [];
+  if (value == null) return [];
   if (!Array.isArray(value)) throw providerSchema();
   return value;
 }
@@ -461,13 +413,13 @@ function list(value) {
 // A budget, which the API writes as decimal text, or a distance.
 function amount(value) {
   const item = typeof value === "string" && /^\d+(\.\d+)?$/.test(value) ? Number(value) : value;
-  if (item !== null && item !== undefined && (typeof item !== "number" || !Number.isFinite(item))) throw providerSchema();
+  if (item != null && !Number.isFinite(item)) throw providerSchema();
   return item ?? null;
 }
 
 function strings(value) {
   return list(value).map((item) => {
-    if (!text(item)) throw providerSchema();
+    if (!nullableText(item)) throw providerSchema();
     return item;
   });
 }
@@ -477,8 +429,8 @@ function strings(value) {
 function names(value) {
   const byLocale = {};
   for (const item of list(value)) {
-    if (!plainObject(item) || typeof item.locale !== "string" || !item.locale || Object.hasOwn(byLocale, item.locale)) throw providerSchema();
-    const translation = text(item.translation);
+    if (!record(item) || typeof item.locale !== "string" || !item.locale || Object.hasOwn(byLocale, item.locale)) throw providerSchema();
+    const translation = nullableText(item.translation);
     if (translation) byLocale[item.locale] = translation;
   }
   return byLocale;
@@ -492,7 +444,7 @@ function named(value, locale, fallbackLocale) {
 
 function coordinates(value) {
   const point = value ?? {};
-  if (!plainObject(point)) throw providerSchema();
+  if (!record(point)) throw providerSchema();
   const latitude = amount(point.lat);
   const longitude = amount(point.lon);
   if ((latitude !== null && Math.abs(latitude) > 90) || (longitude !== null && Math.abs(longitude) > 180)) {
@@ -502,15 +454,15 @@ function coordinates(value) {
 }
 
 function address(value) {
-  if (value === null || value === undefined) return null;
-  if (!plainObject(value)) throw providerSchema();
+  if (value == null) return null;
+  if (!record(value)) throw providerSchema();
   return {
-    country: text(value.country),
-    region: text(value.region),
-    locality: text(value.city),
-    street: text(value.street),
-    street2: text(value.street2),
-    postalCode: text(value.postal_code),
+    country: nullableText(value.country),
+    region: nullableText(value.region),
+    locality: nullableText(value.city),
+    street: nullableText(value.street),
+    street2: nullableText(value.street2),
+    postalCode: nullableText(value.postal_code),
   };
 }
 
@@ -521,45 +473,45 @@ function venueUrl(slug, mode, locale) {
 }
 
 function projectVenue(shop, { locale, detail = false } = {}) {
-  if (!plainObject(shop)) throw providerSchema();
-  const slug = text(shop.slug);
+  if (!record(shop)) throw providerSchema();
+  const slug = nullableText(shop.slug);
   if (!slug || !SLUG.test(slug)) throw providerSchema();
-  const mode = text(shop.booking_page_mode);
+  const mode = nullableText(shop.booking_page_mode);
   if (!mode) throw providerSchema();
   const venue = {
-    id: text(shop._id),
+    id: nullableText(shop._id),
     slug,
-    name: named(shop.name_translations, locale, text(shop.default_locale)),
+    name: named(shop.name_translations, locale, nullableText(shop.default_locale)),
     names: names(shop.name_translations),
     url: venueUrl(slug, mode, locale),
-    timezone: text(shop.time_zone),
+    timezone: nullableText(shop.time_zone),
     cuisines: strings(shop.cuisines),
     tags: strings(shop.tags),
     ...coordinates(shop.geocode),
     budget: {
-      currency: text(shop.currency),
+      currency: nullableText(shop.currency),
       dinner: { min: amount(shop.budget_dinner_min), average: amount(shop.budget_dinner_avg), max: amount(shop.budget_dinner_max) },
       lunch: { min: amount(shop.budget_lunch_min), average: amount(shop.budget_lunch_avg), max: amount(shop.budget_lunch_max) },
     },
     bookingPageMode: mode,
-    ...(shop.distance === undefined ? {} : { distance: amount(shop.distance) }),
+    ...(shop.distance !== undefined && { distance: amount(shop.distance) }),
   };
   if (!detail) return venue;
   return {
     ...venue,
-    inCatalogue: shop.shop_universe_ids === undefined || shop.shop_universe_ids === null ? null : strings(shop.shop_universe_ids).includes(SHOP_UNIVERSE),
-    country: text(shop.country),
+    inCatalogue: shop.shop_universe_ids == null ? null : strings(shop.shop_universe_ids).includes(SHOP_UNIVERSE),
+    country: nullableText(shop.country),
     address: address(shop.address),
     altAddress: address(shop.alt_address),
-    phone: text(shop.phone),
-    websiteUrl: text(shop.url),
-    description: named(shop.content_body_translations, locale, text(shop.default_locale)),
+    phone: nullableText(shop.phone),
+    websiteUrl: nullableText(shop.url),
+    description: named(shop.content_body_translations, locale, nullableText(shop.default_locale)),
     stations: list(shop.stations).map((item) => {
-      if (!plainObject(item)) throw providerSchema();
+      if (!record(item)) throw providerSchema();
       return { name: named(item.name_translations, locale), distance: amount(item.distance) };
     }),
     serviceCategories: list(shop.service_categories).map((item) => {
-      if (!plainObject(item) || !text(item.id)) throw providerSchema();
+      if (!record(item) || !nullableText(item.id)) throw providerSchema();
       return { id: item.id, names: names(item.name_translations) };
     }),
   };
@@ -614,12 +566,12 @@ async function searchCatalogue(args) {
   if (after !== null) query.set("search_after", after);
 
   const body = await catalogue(`shop_search?${query}`);
-  if (!plainObject(body) || !Array.isArray(body.shops) || !plainObject(body.meta)) throw providerSchema();
+  if (!record(body) || !Array.isArray(body.shops) || !record(body.meta)) throw providerSchema();
   // A longer page is not truncated: nothing says which records the next page would skip.
   if (body.shops.length > SEARCH_PAGE) throw providerSchema();
   const venues = body.shops.map((shop) => projectVenue(shop, { locale: "en" }));
   const totalCount = amount(body.meta.record_count);
-  const cursor = text(body.meta.search_after);
+  const cursor = nullableText(body.meta.search_after);
   if (!Number.isInteger(totalCount) || typeof body.meta.last_page !== "boolean") throw providerSchema();
   const hasMore = !body.meta.last_page;
   // A page that promises more without a cursor cannot be continued.
@@ -653,7 +605,7 @@ function venueSelector(args, parseShop) {
 async function getVenue(args, parseShop) {
   const selector = venueSelector(args, parseShop);
   const body = await catalogue(`shops/${encodeURIComponent(selector.shop)}?${new URLSearchParams({ locale: selector.locale })}`);
-  if (!plainObject(body) || !Array.isArray(body.shops)) throw providerSchema();
+  if (!record(body) || !Array.isArray(body.shops)) throw providerSchema();
   // An unknown slug answers an empty page. A page that names other venues, or the venue twice, is not that answer.
   const matches = body.shops.filter((shop) => typeof shop?.slug === "string" && shop.slug.toLowerCase() === selector.shop);
   if (matches.length !== 1) throw body.shops.length ? providerSchema() : notFound();
@@ -665,7 +617,7 @@ async function getVenue(args, parseShop) {
 // be a real seat, so it is not skipped.
 function timetableSlots(slots, date) {
   const day = slots[date];
-  if (!plainObject(day)) throw providerSchema();
+  if (!record(day)) throw providerSchema();
   return openSlots(slots, date)
     .map((slot) => {
       if (!Number.isInteger(slot.epoch) || !Number.isInteger(slot.seconds) || slot.seconds < 0 || slot.seconds >= 86_400) {
@@ -689,7 +641,7 @@ async function searchAvailability(args, parseShop) {
     // The same order the watcher reads in: only a disabled legacy shop goes to the v2 hub.
     hub = legacy.status === "disabled" ? await fetchHubAvailability(shop, target) : null;
   } catch (err) {
-    if (err.message === "shop metadata did not contain the requested shop") throw notFound();
+    if (err.code === "SHOP_MISSING") throw notFound();
     throw catalogueError(err);
   }
 
@@ -718,8 +670,7 @@ async function searchAvailability(args, parseShop) {
     source,
     coverage: source === "hub" ? "partial" : "full",
     slots: slots
-      .filter((slot) => target.after === undefined || slot.seconds >= parseClock(target.after))
-      .filter((slot) => target.before === undefined || slot.seconds < parseClock(target.before))
+      .filter((slot) => inWindow(target, slot.seconds))
       .map((slot) => ({
         date: target.date,
         time: fmtClock(slot.seconds),

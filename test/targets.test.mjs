@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isCalendarDate, daysBetween, weekdayOf, isRolling, expandTargets, MAX_TARGET_DATES } from "../src/targets.mjs";
-import { localParts } from "../src/time.mjs";
+import { daysBetween, weekdayOf, isRolling, expandTargets, MAX_TARGET_DATES } from "../src/targets.mjs";
+import { isCalendarDate, localParts } from "../src/time.mjs";
 
 const dates = (selectors, today) => expandTargets(selectors, today).map((t) => t.date);
 

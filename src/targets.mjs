@@ -10,21 +10,10 @@ export const MAX_TARGET_DATES = 366;
 // year-long window with twenty party sizes would be thousands of requests.
 export const MAX_SHOP_CHECKS = MAX_TARGET_DATES;
 
+// The party sizes a shop, a state record, or an availability read may name.
+export const MAX_PARTY = 20;
+
 export const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-
-/** True for a real calendar day: 2024-02-29 yes, 2026-02-29 no. */
-export function isCalendarDate(value) {
-  if (typeof value !== "string" || !DATE.test(value)) return false;
-  // A day past the end of a month rolls over instead of failing to parse.
-  const day = new Date(`${value}T00:00:00Z`);
-  try {
-    return day.toISOString().slice(0, 10) === value;
-  } catch {
-    return false;
-  }
-}
 
 /** Calendar days from `a` up to `b`; negative when `b` is earlier. */
 export function daysBetween(a, b) {

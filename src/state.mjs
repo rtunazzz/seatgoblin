@@ -1,6 +1,8 @@
 import fs from "node:fs";
+import { writeFileAtomic } from "./auth.mjs";
 import { PROVIDERS } from "./providers.mjs";
-import { localParts } from "./time.mjs";
+import { MAX_PARTY } from "./targets.mjs";
+import { isCalendarDate, localParts, validTimezone } from "./time.mjs";
 
 const MODES = new Set(["instant", "waitlist"]);
 const UNKNOWN_FIELDS = ["provider", "shop", "date", "seconds", "mode", "epoch", "party", "timezone", "createdAt"];
@@ -8,12 +10,6 @@ const PENDING_FIELDS = ["keys", "provider", "shop", "name", "date", "seconds", "
 
 function invalid(file, message) {
   throw new Error(`state: ${file}: ${message}; repair or restore the file before restarting`);
-}
-
-function validDate(value) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 function integerField(value, min, max) {
@@ -27,7 +23,7 @@ function parseSlotKey(key) {
   const fields = key.split("|");
   if (fields.length < 3 || fields.length > 6) return null;
   const [shop, date, secondsText, fourth, fifth, sixth] = fields;
-  if (!shop || !validDate(date)) return null;
+  if (!shop || !isCalendarDate(date)) return null;
   const seconds = integerField(secondsText, 0, 86399);
   if (seconds === null) return null;
 
@@ -36,7 +32,7 @@ function parseSlotKey(key) {
   let epoch = null;
   if (fields.length >= 4) {
     if (MODES.has(fourth)) mode = fourth;
-    else party = integerField(fourth, 1, 20);
+    else party = integerField(fourth, 1, MAX_PARTY);
     if (party === null && mode === null) return null;
   }
   if (fields.length >= 5) {
@@ -66,7 +62,7 @@ function validatePending(record, file, i) {
     if (typeof record[field] !== "string" || !record[field]) invalid(file, `pending[${i}].${field} must be a non-empty string`);
   }
   if (!Object.hasOwn(PROVIDERS, record.provider)) invalid(file, `pending[${i}].provider is unknown`);
-  if (!validDate(record.date)) invalid(file, `pending[${i}].date must be an actual YYYY-MM-DD date`);
+  if (!isCalendarDate(record.date)) invalid(file, `pending[${i}].date must be an actual YYYY-MM-DD date`);
   if (!Number.isInteger(record.seconds) || record.seconds < 0 || record.seconds > 86399) {
     invalid(file, `pending[${i}].seconds must be an integer from 0 to 86399`);
   }
@@ -75,18 +71,14 @@ function validatePending(record, file, i) {
     invalid(file, `pending[${i}].keys must contain supported slot keys`);
   }
   if (!Array.isArray(record.parties) || !record.parties.length ||
-      record.parties.some((party) => !Number.isInteger(party) || party < 1 || party > 20)) {
-    invalid(file, `pending[${i}].parties must contain integers from 1 to 20`);
+      record.parties.some((party) => !Number.isInteger(party) || party < 1 || party > MAX_PARTY)) {
+    invalid(file, `pending[${i}].parties must contain integers from 1 to ${MAX_PARTY}`);
   }
   if (record.mode !== null && !MODES.has(record.mode)) invalid(file, `pending[${i}].mode must be instant, waitlist, or null`);
   if (typeof record.unknown !== "boolean") invalid(file, `pending[${i}].unknown must be a boolean`);
-  try {
-    const url = new URL(record.url);
-    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || /\/reserve\/(?:review|complete)/i.test(url.pathname)) {
-      throw new Error();
-    }
-    localParts(Date.now(), record.timezone);
-  } catch {
+  const url = URL.canParse(record.url) && new URL(record.url);
+  if (!url || url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
+      /\/reserve\/(?:review|complete)/i.test(url.pathname) || !validTimezone(record.timezone)) {
     invalid(file, `pending[${i}] has an invalid public URL or timezone`);
   }
 }
@@ -114,21 +106,17 @@ function validate(raw, file) {
     }
     if (!Object.hasOwn(PROVIDERS, record.provider)) invalid(file, `unknown[${i}].provider is unknown`);
     if (record.shop.includes("|")) invalid(file, `unknown[${i}].shop must not contain |`);
-    if (!validDate(record.date)) invalid(file, `unknown[${i}].date must be an actual YYYY-MM-DD date`);
+    if (!isCalendarDate(record.date)) invalid(file, `unknown[${i}].date must be an actual YYYY-MM-DD date`);
     if (!Number.isInteger(record.seconds) || record.seconds < 0 || record.seconds > 86399) {
       invalid(file, `unknown[${i}].seconds must be an integer from 0 to 86399`);
     }
     if (!Number.isSafeInteger(record.epoch) || record.epoch < 0) invalid(file, `unknown[${i}].epoch must be a non-negative integer`);
-    if (!Number.isInteger(record.party) || record.party < 1 || record.party > 20) {
-      invalid(file, `unknown[${i}].party must be an integer from 1 to 20`);
+    if (!Number.isInteger(record.party) || record.party < 1 || record.party > MAX_PARTY) {
+      invalid(file, `unknown[${i}].party must be an integer from 1 to ${MAX_PARTY}`);
     }
     if (record.mode !== null && !MODES.has(record.mode)) invalid(file, `unknown[${i}].mode must be instant, waitlist, or null`);
     if (Number.isNaN(Date.parse(record.createdAt))) invalid(file, `unknown[${i}].createdAt must be a valid timestamp`);
-    try {
-      localParts(Date.now(), record.timezone);
-    } catch {
-      invalid(file, `unknown[${i}].timezone is invalid`);
-    }
+    if (!validTimezone(record.timezone)) invalid(file, `unknown[${i}].timezone is invalid`);
   }
   if (raw.updatedAt !== undefined && typeof raw.updatedAt !== "string") invalid(file, "updatedAt must be a string");
   validateValues(raw, file);
@@ -355,7 +343,6 @@ export function openState(file) {
       }
     },
     save() {
-      const tmp = `${file}.tmp`;
       const data = {
         seen: [...seen].sort(),
         attempted: [...attempted].sort(),
@@ -364,8 +351,7 @@ export function openState(file) {
         values,
         updatedAt: new Date().toISOString(),
       };
-      fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
-      fs.renameSync(tmp, file);
+      writeFileAtomic(file, JSON.stringify(data, null, 2) + "\n");
     },
   };
 }

@@ -3,7 +3,8 @@
 // Cloudflare challenge Node cannot pass. Setup is read once per shop per process;
 // each date then costs one AvailabilitySearch for the whole service day. No
 // account, no booking: the alert links to Dish Cult for that time and party.
-import { epochAt, parseClock } from "./time.mjs";
+import { memoAsync, readJson } from "./http.mjs";
+import { slotTime } from "./time.mjs";
 
 const API = "https://booking.resdiary.com/api/Restaurant";
 const SLUG = /^[a-zA-Z0-9_-]+$/;
@@ -38,31 +39,16 @@ async function get(slug, path, params) {
     headers: { accept: "application/json" },
     signal: AbortSignal.timeout(20000),
   });
-  if (res.status === 429) {
-    const seconds = Number(res.headers.get("retry-after")) || 60;
-    const err = new Error(`rate limited by ResDiary (429), retry after ${seconds}s`);
-    err.retryAfterMs = seconds * 1000;
-    throw err;
-  }
-  if (!res.ok) throw new Error(`Dish Cult HTTP ${res.status}`);
-  const body = await res.json().catch(() => null);
+  const body = await readJson(res, "Dish Cult");
   if (!body || typeof body !== "object") throw new Error("unexpected Dish Cult response");
   return body;
 }
 
-const setups = new Map();
-
-function setup(shop, date) {
-  if (!setups.has(shop.shop)) {
-    const promise = get(shop.shop, "Setup", { date, channelCode: "ONLINE" }).then((body) => {
-      if (!Array.isArray(body.Services)) throw new Error("unexpected Dish Cult setup payload");
-      return body;
-    });
-    setups.set(shop.shop, promise);
-    promise.catch(() => setups.delete(shop.shop));
-  }
-  return setups.get(shop.shop);
-}
+const setup = memoAsync(async (slug, date) => {
+  const body = await get(slug, "Setup", { date, channelCode: "ONLINE" });
+  if (!Array.isArray(body.Services)) throw new Error("unexpected Dish Cult setup payload");
+  return body;
+});
 
 const money = (amount, currency) => (currency ? `${Number(amount)} ${currency}` : String(Number(amount)));
 
@@ -94,7 +80,7 @@ export function availabilitySlots(body, { date, timezone, currency, services, ur
     } else {
       const offer = Array.isArray(entry.AvailablePromotions) ? entry.AvailablePromotions[0] : null;
       if (!offer) continue;
-      const details = (body.Promotions || []).find((item) => item.Id === offer.Id) || {};
+      const details = body.Promotions?.find((item) => item.Id === offer.Id) ?? {};
       promotionId = offer.Id;
       note.push(details.Name || "promotion");
       if (offer.BasePrice > 0) note.push(`base price ${money(offer.BasePrice, currency)}`);
@@ -104,8 +90,7 @@ export function availabilitySlots(body, { date, timezone, currency, services, ur
     if (entry.IsLeaveTimeRequired === true) note.push(`leave by ${String(entry.LeaveTime).slice(0, 5)}`);
 
     slots.push({
-      epoch: Math.floor(epochAt(date, hhmm, timezone) / 1000),
-      seconds: parseClock(hhmm),
+      ...slotTime(date, hhmm, timezone),
       meal: serviceName(services, `${hhmm}:00`),
       mode: "instant",
       offerKey: promotionId ? `promotion:${promotionId}` : "standard",
@@ -121,7 +106,7 @@ export function availabilitySlots(body, { date, timezone, currency, services, ur
  * `disabled`: its empty answers cannot be told apart from a full restaurant.
  */
 export async function availability(shop, target) {
-  const rules = await setup(shop, target.date);
+  const rules = await setup(shop.shop, target.date);
   if (!rules.Services.length) return { status: "disabled", slots: [] };
 
   const body = await get(shop.shop, "AvailabilitySearch", {

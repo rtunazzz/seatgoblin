@@ -77,7 +77,7 @@ export function optionsFor(operation) {
   if (operation === "providers.list") return {};
   const options = { provider: "string" };
   for (const provider of Object.values(adapters)) {
-    Object.assign(options, provider[operation]?.options || {});
+    Object.assign(options, provider[operation]?.options);
   }
   return options;
 }
@@ -92,7 +92,7 @@ function capabilities(provider) {
           ? {
               supported: true,
               options: Object.keys(capability.options),
-              ...(capability.limitations ? { limitations: capability.limitations } : {}),
+              ...(capability.limitations && { limitations: capability.limitations }),
             }
           : { supported: false },
       ];

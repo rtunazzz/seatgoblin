@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PROVIDERS, FEATURES, detectProvider } from "./providers.mjs";
-import { MAX_TARGET_DATES, MAX_SHOP_CHECKS, WEEKDAYS, isCalendarDate, daysBetween, expandTargets } from "./targets.mjs";
-import { localParts } from "./time.mjs";
+import { MAX_PARTY, MAX_TARGET_DATES, MAX_SHOP_CHECKS, WEEKDAYS, daysBetween, expandTargets } from "./targets.mjs";
+import { isCalendarDate, localParts, validClock, validTimezone } from "./time.mjs";
 
 const DEFAULTS = {
   locale: "en",
@@ -20,32 +20,31 @@ const DEFAULTS = {
   filter: { waitlist: true, meal: null, maxPrice: null, minNoticeHours: 0 },
 };
 
+function partyRange({ min = 1, max = 2 }, where) {
+  if (!Number.isInteger(min) || !Number.isInteger(max) || min > max) {
+    fail(`${where}: partySize range must be { min, max } with min <= max`);
+  }
+  return Array.from({ length: max - min + 1 }, (_, i) => min + i);
+}
+
 function partyList(value, where) {
-  const raw = Array.isArray(value)
-    ? value
-    : value && typeof value === "object"
-      ? (() => {
-          const { min = 1, max = 2 } = value;
-          if (!Number.isInteger(min) || !Number.isInteger(max) || min > max) {
-            fail(`${where}: partySize range must be { min, max } with min <= max`);
-          }
-          return Array.from({ length: max - min + 1 }, (_, i) => min + i);
-        })()
-      : [value];
+  let raw = [value];
+  if (Array.isArray(value)) raw = value;
+  else if (value && typeof value === "object") raw = partyRange(value, where);
   const list = [...new Set(raw.map(Number))];
   if (!list.length) fail(`${where}: partySize must name at least one size`);
   for (const n of list) {
-    if (!Number.isInteger(n) || n < 1 || n > 20) fail(`${where}.partySize must be an integer from 1 to 20`);
+    if (!Number.isInteger(n) || n < 1 || n > MAX_PARTY) fail(`${where}.partySize must be an integer from 1 to ${MAX_PARTY}`);
   }
   return list.sort((a, b) => a - b);
 }
 
 function normalizeFilter(raw, global, provider, where) {
-  const merged = { ...DEFAULTS.filter, ...(global.filter || {}), ...(raw || {}) };
+  const merged = { ...DEFAULTS.filter, ...global.filter, ...raw };
   const features = FEATURES[provider] || {};
 
   let meal = merged.meal;
-  if (meal !== null && meal !== undefined) {
+  if (meal != null) {
     meal = (Array.isArray(meal) ? meal : [meal]).map((m) => String(m).toLowerCase());
     if (!meal.length || meal.some((m) => !m)) fail(`${where}.filter.meal must name a service, e.g. "dinner"`);
     if (!features.meal) fail(`${where}.filter.meal: ${provider} does not expose a meal service`);
@@ -54,7 +53,7 @@ function normalizeFilter(raw, global, provider, where) {
   }
 
   let maxPrice = merged.maxPrice;
-  if (maxPrice !== null && maxPrice !== undefined) {
+  if (maxPrice != null) {
     if (typeof maxPrice !== "number" || !Number.isFinite(maxPrice) || maxPrice <= 0) {
       fail(`${where}.filter.maxPrice must be a positive number`);
     }
@@ -75,11 +74,7 @@ const fail = (msg) => {
 };
 
 function validateTimezone(tz, where) {
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: tz }).format(new Date());
-  } catch {
-    fail(`${where}: unknown timezone "${tz}"`);
-  }
+  if (!validTimezone(tz)) fail(`${where}: unknown timezone "${tz}"`);
 }
 
 const SHAPES_KEYS = ["date", "from", "to", "days"];
@@ -139,8 +134,7 @@ function normalizeTarget(raw, at) {
 
   for (const key of WINDOW_KEYS) {
     if (raw[key] === undefined) continue;
-    const [hour, minute] = String(raw[key]).split(":").map(Number);
-    if (!/^\d{2}:\d{2}$/.test(raw[key]) || hour > 23 || minute > 59) {
+    if (!validClock(raw[key])) {
       fail(`${at}.${key} "${raw[key]}" must be HH:MM from 00:00 to 23:59`);
     }
     target[key] = raw[key];
@@ -215,7 +209,7 @@ function normalizeShop(raw, global, index) {
   const targets = normalizeTargets(raw.targets, where, api.dateless);
   // A shop never asks for more than on the day it is loaded: dates only pass.
   checkBudget(where, expandTargets(targets, localParts(Date.now(), timezone).date), partySizes);
-  const booking = { ...global.booking, ...(raw.booking || {}) };
+  const booking = { ...global.booking, ...raw.booking };
   if (booking.enabled && !PROVIDERS[provider].booking) {
     fail(`${where}.booking.enabled is not available for ${provider} yet (monitor-only)`);
   }
@@ -250,14 +244,14 @@ export function loadConfig(file) {
     locale: raw.locale || DEFAULTS.locale,
     timezone: raw.timezone,
     partySize: raw.partySize ?? DEFAULTS.partySize,
-    booking: { ...DEFAULTS.booking, ...(raw.booking || {}) },
+    booking: { ...DEFAULTS.booking, ...raw.booking },
     filter: raw.filter || {},
     poll: {
       ...DEFAULTS.poll,
-      ...(raw.poll || {}),
-      burst: raw.poll?.burst === null ? null : { ...DEFAULTS.poll.burst, ...(raw.poll?.burst || {}) },
+      ...raw.poll,
+      burst: raw.poll?.burst === null ? null : { ...DEFAULTS.poll.burst, ...raw.poll?.burst },
     },
-    notify: { ...DEFAULTS.notify, ...(raw.notify || {}) },
+    notify: { ...DEFAULTS.notify, ...raw.notify },
     stopAt: raw.stopAt,
     dir: path.dirname(full),
   };
@@ -289,7 +283,7 @@ export function loadConfig(file) {
   if (global.poll.jitter < 0 || global.poll.jitter > 1) fail("poll.jitter must be between 0 and 1");
   if (global.poll.burst) {
     for (const key of ["from", "to"]) {
-      if (!/^\d{2}:\d{2}$/.test(global.poll.burst[key] || "")) fail(`poll.burst.${key} must be HH:MM`);
+      if (!validClock(global.poll.burst[key])) fail(`poll.burst.${key} must be HH:MM`);
     }
     if (global.poll.burst.from >= global.poll.burst.to) fail("poll.burst.from must be earlier than poll.burst.to");
     if (!Number.isInteger(global.poll.burst.seconds) || global.poll.burst.seconds < 15) {

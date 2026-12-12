@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { MAX_PARTY } from "./targets.mjs";
+import { isCalendarDate, validClock } from "./time.mjs";
 
-export const CONTRACT_VERSION = 1;
+const CONTRACT_VERSION = 1;
 
 export const EXIT = {
   INTERNAL: 1,
@@ -69,31 +71,22 @@ export function failure(operation, err) {
     error: {
       code: error.code,
       message: error.message,
-      ...(error.details ? { details: error.details } : {}),
+      ...(error.details && { details: error.details }),
     },
   };
 }
 
-export function validDate(value) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const date = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
+// Projectors the read-only operations share for provider responses.
+export const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
-export function validClock(value) {
-  if (typeof value !== "string" || !/^\d{2}:\d{2}$/.test(value)) return false;
-  const [hour, minute] = value.split(":").map(Number);
-  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
-}
+/** A non-empty string, else null. */
+export const presentText = (value) => (typeof value === "string" && value ? value : null);
 
-export function validTimezone(value) {
-  if (typeof value !== "string" || !value) return false;
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: value }).format(new Date(0));
-    return true;
-  } catch {
-    return false;
-  }
+/** A text field: absent, null or empty reads as null, and another type is an invalid response. */
+export function nullableText(value) {
+  if (value == null) return null;
+  if (typeof value !== "string") throw providerSchema();
+  return value || null;
 }
 
 // A cursor the CLI issues is `1.<payload>.<checksum>` in base64url. The payload
@@ -131,10 +124,11 @@ export function decodeCursor(cursor, filters) {
 
 /** The --date, --party, --after and --before every availability read shares. `after` is inclusive, `before` exclusive. */
 export function availabilityTarget(args) {
-  if (!validDate(args.date)) throw invalid("--date must be a real date in YYYY-MM-DD form");
-  if (!/^\d+$/.test(args.party)) throw invalid("--party must be an integer from 1 to 20");
+  if (!isCalendarDate(args.date)) throw invalid("--date must be a real date in YYYY-MM-DD form");
   const partySize = Number(args.party);
-  if (partySize < 1 || partySize > 20) throw invalid("--party must be an integer from 1 to 20");
+  if (!/^\d+$/.test(args.party) || partySize < 1 || partySize > MAX_PARTY) {
+    throw invalid(`--party must be an integer from 1 to ${MAX_PARTY}`);
+  }
   for (const key of ["after", "before"]) {
     if (args[key] !== undefined && !validClock(args[key])) throw invalid(`--${key} must be HH:MM`);
   }

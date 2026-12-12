@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2ea44f"></a>
-  <img alt="Node.js 18+" src="https://img.shields.io/badge/node-18%2B-339933?logo=node.js&logoColor=white">
+  <img alt="Node.js 20+" src="https://img.shields.io/badge/node-20%2B-339933?logo=node.js&logoColor=white">
   <img alt="No account to watch" src="https://img.shields.io/badge/account-not%20required-5865f2">
   <img alt="Notifications: Discord" src="https://img.shields.io/badge/notifications-Discord-5865f2?logo=discord&logoColor=white">
 </p>
@@ -34,7 +34,7 @@ SeatGoblin watches seven booking platforms and posts a Discord alert the moment 
 
 ## Requirements
 
-- Node.js 18+ — no `npm install`, no account, no API key for watching
+- Node.js 20+ — no `npm install`, no account, no API key for watching
 - Linux for every run that writes state or notifies/books: the single-writer lock uses a Linux kernel abstract socket. Other platforms only support `--once --dry-run`; there is no lock-file fallback.
 - A Discord webhook (Server Settings → Integrations → Webhooks)
 - Optional: Playwright + Chromium, only when a card triggers 3-D Secure

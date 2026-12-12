@@ -1,7 +1,7 @@
 // Slot gating: what counts as a match, and which slot may trigger checkout.
 // The watcher and its tests share these so the money path is exercised without
 // spawning a child process.
-import { parseClock } from "./time.mjs";
+import { inWindow } from "./time.mjs";
 import { PROVIDERS } from "./providers.mjs";
 
 /**
@@ -47,15 +47,12 @@ export function mergePartySlots(found) {
 }
 
 export function slotIdentity(shop, date, seconds, mode, epoch) {
-  return { provider: shop.provider, shop: shop.shop, date, seconds, mode: mode || null, ...(epoch === undefined ? {} : { epoch }) };
+  return { provider: shop.provider, shop: shop.shop, date, seconds, mode: mode || null, ...(epoch !== undefined && { epoch }) };
 }
 
 export function wanted(shop, date, seconds) {
   const target = shop.targets.find((t) => t.date === date);
-  if (!target) return false;
-  if (target.after !== undefined && seconds < parseClock(target.after)) return false;
-  if (target.before !== undefined && seconds >= parseClock(target.before)) return false;
-  return true;
+  return Boolean(target) && inWindow(target, seconds);
 }
 
 /** Filters a slot must pass before it is worth an alert. */
@@ -64,9 +61,7 @@ export function passesFilters(shop, slot, now) {
   if (f.waitlist === false && slot.mode === "waitlist") return false;
   if (f.meal && !(slot.meal && f.meal.includes(String(slot.meal).toLowerCase()))) return false;
   if (f.minNoticeHours && slot.epoch * 1000 < now + f.minNoticeHours * 3_600_000) return false;
-  if (f.maxPrice !== null && f.maxPrice !== undefined && slot.price !== null && slot.price !== undefined) {
-    if (slot.price > f.maxPrice) return false;
-  }
+  if (f.maxPrice != null && slot.price != null && slot.price > f.maxPrice) return false;
   return true;
 }
 

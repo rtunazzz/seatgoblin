@@ -1,9 +1,19 @@
 // Pocket Concierge availability and booking. Anonymous GraphQL reads;
 // userLogin + availabilitySearch/secretAvailabilitySearch + reservationCreate
 // for the signed-in flow. No browser.
-import { absorbCookies, clearSession, cookieHeader, loadSession as readSession, saveSession } from "./auth.mjs";
-import { availabilityTarget, invalid, notFound, providerFailure, providerSchema } from "./operations-contract.mjs";
-import { fmtClock, localParts, parseClock } from "./time.mjs";
+import { absorbCookies, cookieHeader, loadSession as readSession, saveSession } from "./auth.mjs";
+import { readJson, USER_AGENT } from "./http.mjs";
+import {
+  availabilityTarget,
+  invalid,
+  notFound,
+  nullableText,
+  presentText,
+  providerFailure,
+  providerSchema,
+  record,
+} from "./operations-contract.mjs";
+import { fmtClock, inWindow, localParts } from "./time.mjs";
 
 const ENDPOINT = "https://www.pocket-concierge.jp/graphql";
 const HOME = "https://www.pocket-concierge.jp/";
@@ -11,7 +21,6 @@ const RESTAURANT = /^https:\/\/www\.pocket-concierge\.jp\/(?:(?:ja|en)\/)?restau
 const NAME = "pocketconcierge";
 // Pocket Concierge publishes Japan time, and every venue is in Japan.
 const TIMEZONE = "Asia/Tokyo";
-const USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 // Reservation windows, so a party size outside a slot's range is filtered here
 // rather than advertised as bookable.
@@ -84,7 +93,7 @@ export function parseShop(raw) {
   return {
     shop: id,
     url: `https://www.pocket-concierge.jp/restaurants/${id}`,
-    ...(raw.course ? { course: String(raw.course) } : {}),
+    ...(raw.course && { course: String(raw.course) }),
   };
 }
 
@@ -101,7 +110,8 @@ function requestHeaders(session, { csrf = true, authOrigin = true } = {}) {
     "user-agent": USER_AGENT,
   };
   if (authOrigin) headers["x-auth-origin"] = "GUEST_ORIGIN";
-  if (session?.cookies && Object.keys(session.cookies).length) headers.cookie = cookieHeader(session.cookies);
+  const cookie = cookieHeader(session?.cookies);
+  if (cookie) headers.cookie = cookie;
   if (csrf && session?.csrf) headers["x-csrf-token"] = session.csrf;
   if (session?.credentials) {
     headers["access-token"] = session.credentials.accessToken;
@@ -129,18 +139,9 @@ async function graphql(query, variables, { session, dir, csrf = true, authOrigin
   }
 
   if (res.status === 401 || res.status === 403) {
-    const err = new Error(`Pocket Concierge rejected the session (HTTP ${res.status})`);
-    err.auth = true;
-    throw err;
+    throw Object.assign(new Error(`Pocket Concierge rejected the session (HTTP ${res.status})`), { auth: true, status: res.status });
   }
-  if (res.status === 429) {
-    const err = new Error("rate limited by Pocket Concierge (429)");
-    err.retryAfterMs = 600_000;
-    throw err;
-  }
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-  const body = await res.json().catch(() => null);
+  const body = await readJson(res, "Pocket Concierge", 600_000);
   if (body?.errors?.length) {
     const message = body.errors[0]?.message ?? "unknown error";
     const err = new Error(`Pocket Concierge: ${message}`);
@@ -192,7 +193,7 @@ const NO_COURSE = Object.freeze({ id: null, name: null, serviceType: null, price
 // A session's course: null fields when the seat is sold without one. A present
 // course needs a numeric id.
 function sessionCourse(value) {
-  if (value === null || value === undefined) return NO_COURSE;
+  if (value == null) return NO_COURSE;
   const id = record(value) ? numericId(value.id) : null;
   const fields = id ? courseFields(value) : null;
   return fields && { id, ...fields };
@@ -206,7 +207,7 @@ const SESSION_TYPES = ["ReservableAvailability", "WaitlistableAvailability"];
 function sessionSeat(session) {
   if (!record(session) || !SESSION_TYPES.includes(session.__typename)) return null;
   if (![session.minPartySize, session.maxPartySize].every(Number.isInteger)) return null;
-  if (session.seatingType !== null && session.seatingType !== undefined && typeof session.seatingType !== "string") return null;
+  if (session.seatingType != null && typeof session.seatingType !== "string") return null;
   const start = sessionStart(session.startTime);
   const course = sessionCourse(session.course);
   return start && course && { session, start, course };
@@ -318,27 +319,11 @@ const DETAIL_QUERY = `query PartialVenueWithCourses($id: ID!) {
 const CATALOGUE_PAGE = 50;
 // A limited-scope venue is addressed by this hash, which has no public page.
 const SCOPE_HASH = /^[0-9a-f]{64}$/;
-export const SEARCH_LIMITATION = `Only one page of up to ${CATALOGUE_PAGE} Pocket Concierge venues is returned per call; continue with --page. Absence from search does not prove a venue does not exist.`;
-export const UNPUBLISHED_LIMITATION =
+const SEARCH_LIMITATION = `Only one page of up to ${CATALOGUE_PAGE} Pocket Concierge venues is returned per call; continue with --page. Absence from search does not prove a venue does not exist.`;
+const UNPUBLISHED_LIMITATION =
   "Unpublished venues are returned with a limitedScopeHash and a null url. They have no public page, and the watcher cannot select one by hash: a numeric id is accepted, and availability reads do not check the published flag.";
-export const AVAILABILITY_LIMITATION =
+const AVAILABILITY_LIMITATION =
   "Only public availability is read; secret seats need a signed-in session and are not included.";
-
-function record(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function text(value) {
-  return typeof value === "string" && value ? value : null;
-}
-
-// A projected text field: absent, null or empty reads as null, and a present
-// value of another type is a schema error.
-function projectedText(value) {
-  if (value === null || value === undefined) return null;
-  if (typeof value !== "string") throw providerSchema();
-  return value || null;
-}
 
 // A requested list that is absent or malformed is a schema error; null is empty.
 function list(value) {
@@ -347,7 +332,7 @@ function list(value) {
 }
 
 function decimal(value) {
-  if (value === null || value === undefined) return null;
+  if (value == null) return null;
   if (typeof value !== "number" || !Number.isFinite(value)) throw providerSchema();
   return value;
 }
@@ -363,9 +348,9 @@ function numericId(value) {
 
 // An id/name pair. Absent is null; present means valid.
 function label(value) {
-  if (value === null || value === undefined) return null;
+  if (value == null) return null;
   const id = numericId(value?.id);
-  const name = text(value?.name);
+  const name = presentText(value?.name);
   if (!id || !name) throw providerSchema();
   return { id, name };
 }
@@ -380,7 +365,7 @@ const INVALID = Symbol();
 
 // A nullable field: null when absent, the value when it has the given type.
 function optional(value, type) {
-  if (value === null || value === undefined) return null;
+  if (value == null) return null;
   return typeof value === type && (type !== "number" || Number.isFinite(value)) ? value : INVALID;
 }
 
@@ -395,7 +380,7 @@ function courseFields(value) {
   };
   if (Object.values(fields).includes(INVALID)) return null;
   const price = fields.fixedPrice ?? fields.costPerGuest;
-  return { name: text(fields.name), serviceType: text(fields.serviceType), price: price > 0 ? price : null };
+  return { name: presentText(fields.name), serviceType: presentText(fields.serviceType), price: price > 0 ? price : null };
 }
 
 function projectCourse(value) {
@@ -408,7 +393,7 @@ function projectCourse(value) {
 function projectVenue(venue, { detail = false } = {}) {
   if (!record(venue)) throw providerSchema();
   const id = numericId(venue.id);
-  const hash = text(venue.limitedScopeUrlHash);
+  const hash = presentText(venue.limitedScopeUrlHash);
   if (!id || (venue.limitedScopeUrlHash != null && !SCOPE_HASH.test(hash))) throw providerSchema();
   if (venue.isPublished != null && typeof venue.isPublished !== "boolean") throw providerSchema();
   const published = venue.isPublished === true;
@@ -417,35 +402,35 @@ function projectVenue(venue, { detail = false } = {}) {
   if (!record(address) || !record(town)) throw providerSchema();
   return {
     id,
-    name: projectedText(venue.name),
+    name: nullableText(venue.name),
     url: published ? `https://www.pocket-concierge.jp/restaurants/${id}` : null,
     published,
     limitedScopeHash: hash,
     area: label(venue.area)?.name ?? null,
     region: label(address.prefecture)?.name ?? null,
-    locality: projectedText(town.name),
+    locality: nullableText(town.name),
     cuisines: list(venue.cuisines).map((item) => entry(item).name),
     priceRanges: list(venue.priceRanges).map((item) => {
       if (!record(item)) throw providerSchema();
-      const serviceType = text(item.serviceType);
+      const serviceType = presentText(item.serviceType);
       if (!serviceType) throw providerSchema();
       return { min: decimal(item.min), max: decimal(item.max), serviceType };
     }),
     ...(detail
       ? {
-          blurb: projectedText(venue.blurb),
-          address: projectedText(venue.localizedAddress),
+          blurb: nullableText(venue.blurb),
+          address: nullableText(venue.localizedAddress),
           latitude: decimal(venue.latitude),
           longitude: decimal(venue.longitude),
-          phoneNumber: projectedText(venue.phoneNumber),
-          businessHours: projectedText(venue.businessHours),
-          holidays: projectedText(venue.holidays),
+          phoneNumber: nullableText(venue.phoneNumber),
+          businessHours: nullableText(venue.businessHours),
+          holidays: nullableText(venue.holidays),
           nearestStations: list(venue.nearestStations).map((item) => {
-            const station = text(item);
+            const station = presentText(item);
             if (!station) throw providerSchema();
             return station;
           }),
-          websiteUrl: projectedText(venue.websiteUrl),
+          websiteUrl: nullableText(venue.websiteUrl),
           courses: list(venue.courses).map(projectCourse),
         }
       : {}),
@@ -470,7 +455,7 @@ async function guest(query, variables, { language = "ja" } = {}) {
   if (!res.ok) throw providerFailure();
   const body = await res.json().catch(() => null);
   if (!record(body)) throw providerSchema();
-  if (body.errors !== null && body.errors !== undefined) {
+  if (body.errors != null) {
     if (!Array.isArray(body.errors) || !body.errors.length) throw providerSchema();
     if (body.errors.some((error) => error?.extensions?.code === "NOT_FOUND_ERROR")) throw notFound();
     throw providerFailure();
@@ -568,8 +553,7 @@ async function catalogueAvailability(args) {
   const seats = dateSeats(sessions, args.date);
   const courseNames = new Map(seats.map((seat) => [`${seat.start.epoch}|${seat.course.id}`, seat.course.name]));
   const slots = projectSeats(seats, { partySize, url })
-    .filter((slot) => args.after === undefined || slot.seconds >= parseClock(args.after))
-    .filter((slot) => args.before === undefined || slot.seconds < parseClock(args.before))
+    .filter((slot) => inWindow(args, slot.seconds))
     .map((slot) => ({
       date: args.date,
       time: fmtClock(slot.seconds),
@@ -622,23 +606,21 @@ export function saveLogin(dir, session) {
   return saveSession(dir, NAME, session);
 }
 
-export function forget(dir) {
-  clearSession(dir, NAME);
+// The home page sets the cookies and CSRF token a guest mutation needs.
+async function guestSession() {
+  const page = await fetch(HOME, {
+    headers: { "user-agent": USER_AGENT, "accept-language": "ja,en;q=0.8" },
+    signal: AbortSignal.timeout(20000),
+  });
+  const cookies = absorbCookies(page, {});
+  const csrf = /<meta name="csrf-token" content="([^"]+)"/.exec(await page.text())?.[1] || null;
+  return { cookies, csrf };
 }
 
 /** Log in over HTTP and return `{ credentials, cookies, csrf }`. */
 export async function login({ email, password }) {
   if (!email || !password) throw new Error("Pocket Concierge login needs an email and password");
-  const session = { cookies: {}, csrf: null };
-
-  const page = await fetch(HOME, {
-    headers: { "user-agent": USER_AGENT, "accept-language": "ja,en;q=0.8" },
-    signal: AbortSignal.timeout(20000),
-  });
-  absorbCookies(page, session.cookies);
-  const html = await page.text();
-  session.csrf = /<meta name="csrf-token" content="([^"]+)"/.exec(html)?.[1] || null;
-
+  const session = await guestSession();
   const data = await graphql(LOGIN, { email, password }, { session });
   const credentials = data?.userLogin?.credentials;
   if (!credentials?.accessToken) throw new Error("Pocket Concierge login did not return credentials");
@@ -653,20 +635,13 @@ export async function signup({ email, password, firstName, lastName, birthday })
       clientMutationId
     }
   }`;
-  const session = { cookies: {}, csrf: null };
-  const page = await fetch(HOME, {
-    headers: { "user-agent": USER_AGENT, "accept-language": "ja,en;q=0.8" },
-    signal: AbortSignal.timeout(20000),
-  });
-  absorbCookies(page, session.cookies);
-  const html = await page.text();
-  session.csrf = /<meta name="csrf-token" content="([^"]+)"/.exec(html)?.[1] || null;
+  const session = await guestSession();
   await graphql(
     mutation,
     { email, password, firstName, lastName, birthday, newsletter: false, confirmationRedirectUrl: HOME },
     { session },
   );
-  return { credentials: null, session };
+  return session;
 }
 
 /** Exchange the emailed confirmation token for a signed-in session. */
@@ -685,7 +660,7 @@ export async function confirmSignup(token, session = { cookies: {}, csrf: null }
 
 function matchSession(sessions, slot) {
   const epoch = slot.epoch;
-  return (sessions || []).find((session) => {
+  return sessions?.find((session) => {
     if (!session || session.__typename !== "ReservableAvailability") return false;
     if (slot.course && String(session.course?.id) !== String(slot.course)) return false;
     return Math.floor(new Date(session.startTime).getTime() / 1000) === epoch;
@@ -693,7 +668,7 @@ function matchSession(sessions, slot) {
 }
 
 function pickCard(cards) {
-  return (cards || []).find((card) => card.defaultCard) || (cards || [])[0] || null;
+  return cards?.find((card) => card.defaultCard) || cards?.[0] || null;
 }
 
 /** Pure input builder; kept separate so the shape is testable without a login. */
@@ -759,8 +734,5 @@ export async function confirm(shop, prepared, { session, dir }) {
   return { status: "booked", url: shop.url, reservation };
 }
 
-export function release() {
-  // Pocket Concierge seats expire on their own (secretSeatExpiration).
-}
-
-export const booking = { prepare, confirm, release, loadSession, login, signup, confirmSignup, saveLogin, forget, needsSession: true };
+// Pocket Concierge seats expire on their own (secretSeatExpiration), so there is no release.
+export const booking = { prepare, confirm, loadSession, login, signup, confirmSignup, saveLogin, needsSession: true };

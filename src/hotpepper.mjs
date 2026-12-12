@@ -3,31 +3,17 @@
 // remaining dates cost one GET per arrival time from the course calendar widget.
 // Arrival times come from the shop page's RTM select unless the config pins
 // them. No account, no booking: the reserve link needs a login.
-import { epochAt, parseClock } from "./time.mjs";
+import { createPacer, httpError, memoAsync, rateLimitError, USER_AGENT } from "./http.mjs";
+import { inWindow, parseClock, slotTime, validClock } from "./time.mjs";
 
 const BASE = "https://www.hotpepper.jp";
 const CALENDAR = "/CSP/psi060/ajaxCalendar";
 const STOCK = "/CSP/imrCourseCalendar/ajaxCourseFullDateStock";
 const SHOP_URL = /^https:\/\/www\.hotpepper\.jp\/str(J\d{9})\/?$/;
 const SHOP_ID = /^J\d{9}$/;
-const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
-const USER_AGENT =
-  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-const SPACING_MS = 1500;
+const pace = createPacer(1500);
 const CALENDAR_TTL_MS = 60_000;
-let chain = Promise.resolve();
-let lastAt = 0;
-
-function pace() {
-  const run = chain.then(async () => {
-    const wait = lastAt + SPACING_MS - Date.now();
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    lastAt = Date.now();
-  });
-  chain = run.catch(() => {});
-  return run;
-}
 
 export function parseShop(raw) {
   if (!raw.shop) throw new Error("shop is required (the Hot Pepper shop id or URL)");
@@ -41,7 +27,7 @@ export function parseShop(raw) {
 
   const times = Array.isArray(raw.times) ? raw.times.map((time) => String(time)) : [];
   for (const time of times) {
-    if (!CLOCK.test(time)) throw new Error(`times contains "${time}" (expected HH:MM)`);
+    if (!validClock(time)) throw new Error(`times contains "${time}" (expected HH:MM)`);
   }
 
   return {
@@ -63,31 +49,25 @@ export function parseTimes(html) {
   return [...new Set(times)].sort();
 }
 
-const timesByShop = new Map();
+// Read once per shop and process; a failed read is asked again next time.
+const pageTimes = memoAsync(async (id) => {
+  await pace();
+  const res = await fetch(`${BASE}/str${id}/yoyaku/`, {
+    headers: {
+      "user-agent": USER_AGENT,
+      accept: "text/html,application/xhtml+xml",
+      "accept-language": "ja,en;q=0.8",
+    },
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!res.ok) throw new Error(`could not read arrival times (HTTP ${res.status}); set times explicitly`);
+  const times = parseTimes(await res.text());
+  if (!times.length) throw new Error("no arrival times on the shop page; set times explicitly");
+  return times;
+});
 
-async function shopTimes(shop) {
-  if (shop.times.length) return shop.times;
-  if (!timesByShop.has(shop.shop)) {
-    timesByShop.set(
-      shop.shop,
-      (async () => {
-        await pace();
-        const res = await fetch(`${BASE}/str${shop.shop}/yoyaku/`, {
-          headers: {
-            "user-agent": USER_AGENT,
-            accept: "text/html,application/xhtml+xml",
-            "accept-language": "ja,en;q=0.8",
-          },
-          signal: AbortSignal.timeout(20000),
-        });
-        if (!res.ok) throw new Error(`could not read arrival times (HTTP ${res.status}); set times explicitly`);
-        const times = parseTimes(await res.text());
-        if (!times.length) throw new Error("no arrival times on the shop page; set times explicitly");
-        return times;
-      })(),
-    );
-  }
-  return timesByShop.get(shop.shop);
+function shopTimes(shop) {
+  return shop.times.length ? shop.times : pageTimes(shop.shop);
 }
 
 async function get(path, params, referer) {
@@ -103,12 +83,8 @@ async function get(path, params, referer) {
     signal: AbortSignal.timeout(20000),
   });
 
-  if (res.status === 429) {
-    const err = new Error("rate limited by Hot Pepper (429)");
-    err.retryAfterMs = 600_000;
-    throw err;
-  }
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (res.status === 429) throw rateLimitError("Hot Pepper", res, 600_000);
+  if (!res.ok) throw httpError("Hot Pepper", res);
   return res.text();
 }
 
@@ -199,8 +175,7 @@ export async function availability(shop, target) {
 
   const slots = [];
   for (const time of await shopTimes(shop)) {
-    if (target.after && time < target.after) continue;
-    if (target.before && time >= target.before) continue;
+    if (!inWindow(target, parseClock(time))) continue;
 
     const seats = parseSeats(
       await get(
@@ -219,8 +194,7 @@ export async function availability(shop, target) {
     if (!seats.length) continue;
 
     slots.push({
-      epoch: Math.floor(epochAt(target.date, time, shop.timezone) / 1000),
-      seconds: parseClock(time),
+      ...slotTime(target.date, time, shop.timezone),
       meal: null,
       note: [...new Set(seats.map((seat) => seat.seat))].join(" · "),
       url: seats[0].url,

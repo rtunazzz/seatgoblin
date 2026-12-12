@@ -15,7 +15,7 @@ const LABELS = {
   nesnezeno: "Nesnězeno",
 };
 
-export const providerLabel = (provider) => LABELS[provider] || provider;
+const providerLabel = (provider) => LABELS[provider] || provider;
 
 // Where a signed-in user finds the booking when the provider gives no direct
 // reservation URL. Resy's route comes from its own bundle; Pocket Concierge's
@@ -29,10 +29,10 @@ const shopName = (shop) => shop.name || shop.shop;
 
 /** "2", or "1 or 2" when several sizes fit the same seating. */
 export function partyText(slot, shop) {
-  const list = [...new Set((slot.parties && slot.parties.length ? slot.parties : [slot.party || shop.partySize]))].sort((a, b) => a - b);
+  const list = [...new Set(slot.parties?.length ? slot.parties : [slot.party || shop.partySize])].sort((a, b) => a - b);
   if (list.length <= 1) return String(list[0] ?? shop.partySize);
   if (list.length === 2) return `${list[0]} or ${list[1]}`;
-  return `${list[0]}–${list[list.length - 1]}`;
+  return `${list[0]}–${list.at(-1)}`;
 }
 
 const trim = (value, max) => {
@@ -47,6 +47,16 @@ function windowText(shop, date) {
   if (target.before) return `before ${target.before}`;
   if (target.after) return `after ${target.after}`;
   return null;
+}
+
+function slotDescription(slot, shop) {
+  if (slot.unknown) {
+    return "A previous paid checkout for this shop and date may have created a reservation or payment. Automatic booking is paused; use the booking link to check.";
+  }
+  if (slot.attempted) return "Checkout was not confirmed; availability is unknown. Use the booking link to check.";
+  if (slot.mode === "waitlist") return "A waitlist seat just opened.";
+  if (shop.provider === "tabelog") return "A table just opened. Sign in to Tabelog to finish the booking.";
+  return "A table just opened.";
 }
 
 export function slotEmbed(slot, image) {
@@ -74,15 +84,7 @@ export function slotEmbed(slot, image) {
       waitlist ? " (waitlist)" : ""
     }`,
     url,
-    description: slot.unknown
-      ? "A previous paid checkout for this shop and date may have created a reservation or payment. Automatic booking is paused; use the booking link to check."
-      : slot.attempted
-        ? "Checkout was not confirmed; availability is unknown. Use the booking link to check."
-        : waitlist
-        ? "A waitlist seat just opened."
-        : shop.provider === "tabelog"
-          ? "A table just opened. Sign in to Tabelog to finish the booking."
-          : "A table just opened.",
+    description: slotDescription(slot, shop),
     color: waitlist || slot.attempted || slot.unknown ? COLORS.warn : COLORS.slot,
     thumbnail: image ? { url: image } : undefined,
     fields,
@@ -130,7 +132,7 @@ export function slotButtons(found) {
 
 function priceText(summary, provider) {
   const price = summary.price;
-  if (price === null || price === undefined || price === "") return null;
+  if (price == null || price === "") return null;
   const n = Number(price);
   if (!Number.isFinite(n)) return String(price);
   return provider === "resy" ? `$${n.toLocaleString("en-US")}` : `¥${n.toLocaleString("ja-JP")}`;
