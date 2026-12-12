@@ -367,8 +367,9 @@ retried on the next one:
    edition id or `ferId` is hardcoded.
 2. That edition’s catalog is listed over every region until the page that
    holds the configured slug. No row for the slug means the catalog is not
-   published yet: the check reports no slots, not an error and not sold
-   out, and asks again on the next check.
+   published yet: the check reports no slots with partial coverage, not an
+   error and not sold out, so it never marks a seen slot gone, and asks
+   again on the next check.
 3. `slots` is asked for the target date. A slot is reported only when the
    answer lists the watched party size in `sizes`; an empty `sizes` holds
    nothing for anyone.

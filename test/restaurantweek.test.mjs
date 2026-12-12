@@ -101,6 +101,7 @@ const catalogPage = (nodes, hasNextPage = false) => ({
 });
 const grid = (date = "2027-03-12") => [{ ...ROWS[0], date }];
 const EDITION = { currentFestivalEdition: { id: "17" } };
+const UNPUBLISHED = { status: "ok", slots: [], coverage: "partial", coverageDetail: "not in the current RestaurantWeek edition" };
 
 /** An API that answers each operation from `answers`; an operation it leaves out gets an empty catalog. */
 const serving = (answers) => (call) => json({ data: answers[operation(call)] ?? catalogPage([]) });
@@ -179,7 +180,7 @@ test("a complete final catalog page may omit its cursor and still prove unpublis
   const page = catalogPage([]);
   delete page.festivalEditionRestaurants.pageInfo.endCursor;
   const { result } = await against(serving({ edition: EDITION, catalog: page }), () => availability(shop("final-page"), target));
-  assert.deepEqual(result, { status: "ok", slots: [] });
+  assert.deepEqual(result, UNPUBLISHED);
 });
 
 test("a resolved restaurant costs one slots request per date while its row is kept", async () => {
@@ -215,14 +216,14 @@ test("party jobs share one in-flight grid but the next check fetches fresh inven
   assert.deepEqual(ops(calls), ["edition", "catalog", "slots", "slots"]);
 });
 
-test("a restaurant with no row in the current edition is unpublished: no slots, and no error", async () => {
+test("a restaurant with no row in the current edition is unpublished: no slots, partial coverage, and no error", async () => {
   const { result, calls } = await against(serving({ edition: EDITION }), async () => [
     await availability(shop("newcomer"), target),
     await availability(shop("newcomer"), { date: "2027-03-13" }),
   ]);
   assert.deepEqual(result, [
-    { status: "ok", slots: [] },
-    { status: "ok", slots: [] },
+    UNPUBLISHED,
+    UNPUBLISHED,
   ]);
   // Nothing is kept for a restaurant until the catalog has a row for it.
   assert.deepEqual(ops(calls), ["edition", "catalog", "edition", "catalog"]);
@@ -235,8 +236,8 @@ test("one cycle reads the catalog once for an unpublished restaurant, whatever i
     await availability(shop("absent", 4), { date: "2027-03-13" }, { context }),
   ]);
   assert.deepEqual(result, [
-    { status: "ok", slots: [] },
-    { status: "ok", slots: [] },
+    UNPUBLISHED,
+    UNPUBLISHED,
   ]);
   assert.deepEqual(ops(calls), ["edition", "catalog"]);
 });
