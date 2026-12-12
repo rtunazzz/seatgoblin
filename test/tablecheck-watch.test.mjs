@@ -130,6 +130,23 @@ test("epoch-qualified hub state suppresses a duplicate", async () => {
   }
 });
 
+test("partial hub coverage never turns an empty answer into a disappearance", async () => {
+  const cfg = config([hubShop([window("2027-01-10")])]);
+  try {
+    const key = `tablecheck:fixture-hub|2027-01-10|65700|2|${Date.parse(stamp) / 1000}`;
+    writeState(cfg.dir, { seen: [key] });
+    const observation = () => JSON.parse(fs.readFileSync(path.join(cfg.dir, "state.json"), "utf8")).observations[0];
+    await execute("src/watch.mjs", cfg.file, mockLoader({ hubReplies: [{ body: available() }] }), ["--once"]);
+    assert.equal(observation().status, "available");
+    for (const offset of [1000, 61_000]) {
+      await execute("src/watch.mjs", cfg.file, mockLoader({ hubReplies: [{ body: calendar }] }), ["--once"], { SEATGOBLIN_TEST_NOW: String(START + offset) });
+      assert.equal(observation().status, "available");
+    }
+  } finally {
+    fs.rmSync(cfg.dir, { recursive: true, force: true });
+  }
+});
+
 test("a booking-enabled hub-only watcher never spawns checkout", async () => {
   const cfg = config([hubShop([window("2027-01-10")], true)]);
   const checkoutLog = path.join(cfg.dir, "checkouts");

@@ -43,6 +43,7 @@ export function mergePartySlots(found) {
     same.attempted ||= slot.attempted;
     same.bookingBlocked ||= slot.bookingBlocked;
     same.unknown ||= slot.unknown;
+    same.reopenedKeys = [...same.reopenedKeys, ...slot.reopenedKeys];
     if (slot.party < same.party) {
       same.party = slot.party;
       same.key = slot.key;

@@ -191,7 +191,9 @@ function loadCalendar(id, shop) {
     const enDays = en.value ?? null;
     const jaDays = ja.value ?? null;
     const days = enDays && jaDays ? mergeCalendars(enDays, jaDays) : enDays || jaDays;
-    return { days, jaDays };
+    // One side alone still finds seats, but cannot prove the other has none.
+    const failed = [en.status === "rejected" && "English", ja.status === "rejected" && "Japanese"].filter(Boolean);
+    return { days, jaDays, gap: failed.length ? `${failed[0]} calendar request failed` : null };
   });
 }
 
@@ -206,8 +208,13 @@ export function vacancySlots(body, date, partySize, timezone) {
     throw new Error("unexpected vacancy payload");
   }
 
-  return Object.values(body.selection)
-    .filter((slot) => typeof slot?.time === "string" && /^\d{1,2}:\d{2}$/.test(slot.time))
+  // An entry that cannot be read may be a seat: it fails the poll rather than
+  // reading as an empty day.
+  const entries = Object.values(body.selection);
+  if (entries.some((slot) => typeof slot?.time !== "string" || !/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(slot.time))) {
+    throw new Error("unexpected vacancy payload");
+  }
+  return entries
     .map((slot) => ({
       ...slotTime(date, slot.time.padStart(5, "0"), timezone),
       meal: null,
@@ -229,27 +236,35 @@ async function vacancy(shop, date, partySize, { base = API, dropOnBlock = true }
 
 /**
  * Open slots for one target date, in the same shape the watcher already uses.
- * `disabled` means the date is outside Tabelog's calendar or not bookable
- * online — never "sold out".
+ * `disabled` means the date is outside Tabelog's calendar; a date it lists as
+ * not bookable online answers no slots.
  */
 export async function availability(shop, target, { context = createContext() } = {}) {
   prepare(shop);
-  const { days, jaDays } = await context.calendar(shop.shop, shop);
-  if (!BOOKABLE.has(days.get(target.date))) return { status: "disabled", slots: [] };
+  const { days, jaDays, gap } = await context.calendar(shop.shop, shop);
+  // Positives from a partial read still alert; its empty answer is not a proven absence.
+  const answer = (slots, missed = gap) => (missed ? { status: "ok", slots, coverage: "partial", coverageDetail: missed } : { status: "ok", slots });
+  // Beyond the calendar's window nothing is known. A date it lists as not
+  // bookable is an empty answer: a seat seen there before has gone.
+  if (!days.has(target.date)) return { status: "disabled", slots: [] };
+  if (!BOOKABLE.has(days.get(target.date))) return answer([]);
 
   const slots = await vacancy(shop, target.date, shop.partySize);
-  if (slots.length || !savedCookies(shop.dir) || !BOOKABLE.has(jaDays?.get(target.date))) {
-    return { status: "ok", slots };
+  if (slots.length || !BOOKABLE.has(jaDays?.get(target.date))) return answer(slots);
+  // An empty English answer for a date the Japanese calendar keeps open can be
+  // wrong; without a session the Japanese times cannot be asked.
+  if (!savedCookies(shop.dir)) {
+    return answer(slots, [gap, "the Japanese calendar lists this date but no session can read its times"].filter(Boolean).join("; "));
   }
 
   // The English path can list no times for a date the Japanese calendar keeps
   // open. With a session, ask the Japanese path once before calling it empty;
-  // a refusal there leaves the English answer standing.
+  // a refusal there leaves the English answer standing, but incomplete.
   try {
     const more = await vacancy(shop, target.date, shop.partySize, { base: JA_API, dropOnBlock: false });
-    return { status: "ok", slots: more.length ? more : slots };
+    return answer(more.length ? more : slots);
   } catch (err) {
     if (err.status === undefined) throw err;
-    return { status: "ok", slots };
+    return answer(slots, [gap, `Japanese vacancy fallback failed: ${err.message}`].filter(Boolean).join("; "));
   }
 }

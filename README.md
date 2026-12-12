@@ -28,7 +28,7 @@ SeatGoblin watches seven booking platforms and posts a Discord alert the moment 
 - **Watches many shops and platforms from one process.** TableCheck, Tabelog, Pocket Concierge, Hot Pepper, Resy, Dish Cult, RestaurantWeek, or Nesnězeno per entry. Reservation providers use party sizes and date targets — exact dates, inclusive ranges, or a rolling window; the offer provider is dateless.
 - **Filters what reaches you.** Exact dates, inclusive ranges, or a rolling window with weekday filters, narrowed by `after` / `before`; several party sizes at once, meal service, price ceiling, waitlist off, and a minimum-notice cutoff.
 - **Burst-polls the release window.** Every 120 s by default, every 60 s from 08:55 to 09:15, with jitter, exponential backoff (max 15 min), and `Retry-After` support on 429s.
-- **Notifies once per slot, once per offer change.** Discord embeds with the appropriate provider link; `state.json` stops restarts from re-pinging, and a slot is remembered per platform, so the same restaurant id on two platforms is two alerts. The first complete offer scan is a silent baseline.
+- **Notifies once per opening, once per offer change.** Discord embeds with the appropriate provider link; `state.json` stops restarts from re-pinging, a slot that was confirmed gone alerts once more when it comes back, and a slot is remembered per platform, so the same restaurant id on two platforms is two alerts. The first complete offer scan is a silent baseline.
 - **Runs on a schedule.** Sleeps outside `poll.from`–`poll.to`, exits at `stopAt`, and a state-file lock blocks a second writer (`--once --dry-run` excepted).
 - **Read-only by default.** The optional checkout can hold and pay, but stays off until you enable it.
 
@@ -281,6 +281,8 @@ Colours mean the same thing on every post: green a new table or offer, bright gr
 
 Nesnězeno embeds instead show live stock, the CZK price with its discount, and the pickup window with when it starts. They alert only for positive-stock new offer/day/window identities and stock increases; decreases, sellouts, and equal stock are silent state updates. They never claim table availability. Offer and slot batches keep their own buttons.
 
+A slot you were alerted to stays quiet until it is confirmed gone: two complete empty answers for its provider, shop, date, and party at least 60 seconds apart. If that exact seating then comes back, its alert says **Available again** once (or, when merged with party sizes that are new, names the ones that came back); a positive before the second empty answer keeps the original alert, and a slot you were never alerted to comes back as new. Only a complete answer counts as empty: a failed, disabled, or malformed check, a partial or filtered answer (a TableCheck v2 hub, a Tabelog read missing a calendar, its Japanese fallback, or the session that fallback needs, a Pocket Concierge `course`, every Hot Pepper answer), a slot your filters hold back, and a time outside the target window never make a slot gone. Each party size is tracked on its own. A reopened seating whose checkout was already attempted keeps its warning and never books again.
+
 For Nesnězeno, the first fully successful scan saves a silent baseline; a failed scan never does. Dry runs never save baselines or observations. Removing an area from the config drops its saved observations on the next writing run, so adding it back starts with a new silent baseline.
 
 On Tabelog the link goes straight to the checkout page for that date and time, with a note that signing in is required. Lifecycle embeds cover startup (which also says whether auto-checkout is on, and when the watcher stops), failed checks (with the next retry), crashes, and the stop time.
@@ -295,7 +297,7 @@ The webhook URL comes from the environment variable named by `notify.discordWebh
 |---|---|
 | `--config <file>` | Config JSON (default `config.json` in the working directory) |
 | `--once` | One check, then exit (no startup test); takes the state-file lock unless combined with `--dry-run` |
-| `--dry-run` | Print slots, never notify or book |
+| `--dry-run` | Print slots, never notify, book, or write state |
 | `--no-test` | Skip the startup lifecycle post |
 | `--log <file>` | Log file name inside the config directory |
 | `-h`, `--help` | Usage for `seatgoblin`, `seatgoblin-cli`, and each of its subcommands |

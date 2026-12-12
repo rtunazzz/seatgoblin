@@ -78,16 +78,25 @@ const catalogRow = memoAsync(
     const edition = data.currentFestivalEdition?.id;
     if (typeof edition !== "string") throw new Error("unexpected RestaurantWeek edition payload");
 
+    // A truncated catalog must fail, not read as "not published": that empty
+    // answer would mark the restaurant's slots gone.
     let after = null;
+    const cursors = new Set();
     do {
       const page = (await gql(CATALOG, { edition, after })).festivalEditionRestaurants;
-      if (!Array.isArray(page?.nodes)) throw new Error("unexpected RestaurantWeek catalog payload");
+      if (!Array.isArray(page?.nodes) || typeof page.pageInfo?.hasNextPage !== "boolean") {
+        throw new Error("unexpected RestaurantWeek catalog payload");
+      }
       const row = page.nodes.find((item) => item.restaurant?.slug === slug);
       if (row) {
         if (typeof row.id !== "string") throw new Error("unexpected RestaurantWeek catalog payload");
         return row;
       }
-      after = page.pageInfo?.hasNextPage ? page.pageInfo.endCursor : null;
+      after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+      if (page.pageInfo.hasNextPage && (typeof after !== "string" || !after || cursors.has(after))) {
+        throw new Error("unexpected RestaurantWeek catalog pagination");
+      }
+      cursors.add(after);
     } while (after);
     return null;
   },

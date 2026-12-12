@@ -43,14 +43,19 @@ function windowText(shop, date) {
 // folded into a list of fresh openings.
 const warning = (slot) => slot.attempted || slot.unknown;
 
+// Every party of the seating came back after being gone, or only some did.
+const reopened = (slot) => slot.reopenedKeys.length === slot.keys.length;
+const partlyReopened = (slot) => slot.reopenedKeys.length > 0 && !reopened(slot);
+
 /**
- * Slots as Discord alerts: one per shop and mode, with every warning slot on
- * its own. `slots` is sorted by time, so each group leads with its earliest.
+ * Slots as Discord alerts: one per shop, mode, and new or reopened, with every
+ * warning or partly reopened slot on its own. `slots` is sorted by time, so
+ * each group leads with its earliest.
  */
 export function groupSlots(slots) {
   const groups = new Map();
   for (const slot of slots) {
-    const key = warning(slot) ? slot : `${slot.shop.provider}:${slot.shop.shop}:${slot.mode === "waitlist"}`;
+    const key = warning(slot) || partlyReopened(slot) ? slot : `${slot.shop.provider}:${slot.shop.shop}:${slot.mode === "waitlist"}:${reopened(slot)}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(slot);
   }
@@ -58,14 +63,22 @@ export function groupSlots(slots) {
 }
 
 function status(slot) {
-  if (slot.unknown) {
-    return [
-      "**Payment outcome unknown**",
+  const [label, detail] = slot.unknown
+    ? [
+      "Payment outcome unknown",
       "A previous paid checkout for this shop and date may have created a reservation or payment. Automatic booking is paused; use the booking link to check.",
-    ];
+    ]
+    : slot.attempted
+      ? ["Checkout not confirmed", "Checkout was not confirmed; availability is unknown. Use the booking link to check."]
+      : [slot.mode === "waitlist" ? "Waitlist seat" : "New table", PROVIDERS[slot.shop.provider].alertHint];
+  // A seating that was gone and came back says so, without hiding a checkout
+  // warning; when only some parties came back, it names them.
+  if (partlyReopened(slot)) {
+    const parties = slot.reopenedKeys.map((key) => Number(key.split("|")[3]));
+    return [`**${label}** · available again for party of ${partyText({ parties }, slot.shop)}`, detail];
   }
-  if (slot.attempted) return ["**Checkout not confirmed**", "Checkout was not confirmed; availability is unknown. Use the booking link to check."];
-  return [slot.mode === "waitlist" ? "**Waitlist seat**" : "**New table**", PROVIDERS[slot.shop.provider].alertHint];
+  if (!reopened(slot)) return [`**${label}**`, detail];
+  return [label === "New table" ? "**Available again**" : `**Available again** · ${label}`, detail];
 }
 
 function slotColor(slot) {
@@ -148,7 +161,7 @@ export function slotEmbed(slots, image) {
 
   const url = groupUrl(slots);
   const dates = new Set(slots.map((slot) => slot.date));
-  const what = waitlist ? "waitlist seats" : "tables";
+  const what = `${waitlist ? "waitlist seats" : "tables"}${reopened(first) ? " available again" : ""}`;
   return embed({
     title: trim(`${shopName(shop)} — ${slots.length} ${what} ${dates.size === 1 ? "on" : "from"} ${humanDate(first.date, shop.timezone)}`, 256),
     url,

@@ -49,7 +49,7 @@ The day calendar is read first: one request per shop, party size, and month in e
 
 Arrival times are read from the shop page once and reused, and the target's `after`/`before` window limits which times are requested at all — a shop with 25 arrival times costs 25 requests on an open date unless you narrow it. If the calendar cannot be read, the date fails like any other failed request rather than being treated as closed or checked time by time.
 
-Seats come through with their type in the alert, so a counter seat and a private room are distinguishable before you click.
+Seats come through with their type in the alert, so a counter seat and a private room are distinguishable before you click. Because every answer covers one course at the selected arrival times, it is filtered coverage: its seats alert, but its silence never marks an earlier slot gone.
 
 ## Status
 

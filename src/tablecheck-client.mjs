@@ -1,6 +1,7 @@
 // TableCheck legacy timetable client: shop parsing, page URLs, and the weekly
 // timetable. Shared by the provider, the catalogue, checkout and discover.
 import { readJson, USER_AGENT, XHR_ACCEPT } from "./http.mjs";
+import { record } from "./operations-contract.mjs";
 
 const SHOP_URL = /^https?:\/\/(?:www\.)?tablecheck\.com\/(?:([a-z]{2}(?:-[a-z]{2})?)\/)?shops\/([a-z0-9][a-z0-9-]*)(?:[/?#]|$)/i;
 const HUB_URL = /^https?:\/\/(?:www\.)?tablecheck\.com\/(?:([a-z]{2}(?:-[a-z]{2})?)\/)?([a-z0-9][a-z0-9-]*)\/reserve\/landing\/?(?:[?#].*)?$/i;
@@ -50,17 +51,30 @@ export async function fetchTimetable({ shop, locale, date, partySize, timeoutMs 
   });
   const body = await readJson(res, "TableCheck timetable");
   if (body?.status === "disabled") return { status: "disabled", slots: {} };
-  if (!body?.data?.slots || typeof body.data.slots !== "object") {
-    throw new Error("unexpected timetable payload");
-  }
+  if (!record(body?.data?.slots)) throw new Error("unexpected timetable payload");
   return { status: "ok", slots: body.data.slots };
 }
 
-/** Every `available: true` slot (not request-only) for one date. */
+/**
+ * Every `available: true` slot (not request-only) for one date. An entry that
+ * cannot be read may be a seat, so it fails the poll rather than reading as an
+ * empty day; a date the timetable does not list has no seats.
+ */
 export function openSlots(slots, date) {
-  const day = slots[date] || {};
+  if (!Object.hasOwn(slots, date)) return [];
+  const day = slots[date];
+  if (!record(day)) throw new Error("unexpected timetable payload");
+  for (const [epoch, slot] of Object.entries(day)) {
+    if (!record(slot) || typeof slot.available !== "boolean") throw new Error("unexpected timetable payload");
+    if (!slot.available) continue;
+    if (!/^\d+$/.test(epoch) || !Number.isSafeInteger(Number(epoch)) ||
+        !Number.isInteger(slot.seconds) || slot.seconds < 0 || slot.seconds >= 86_400 ||
+        (slot.meal != null && typeof slot.meal !== "string")) {
+      throw new Error("unexpected timetable payload");
+    }
+  }
   return Object.entries(day)
-    .filter(([, slot]) => slot?.available === true)
+    .filter(([, slot]) => slot.available)
     .map(([epoch, slot]) => ({
       epoch: Number(epoch),
       seconds: slot.seconds,

@@ -152,6 +152,36 @@ test("a catalog longer than one page is read to the page that holds the restaura
   );
 });
 
+test("a truncated catalog without an advancing cursor fails instead of reading as unpublished", async () => {
+  for (const [i, endCursor] of [null, "", 150, undefined].entries()) {
+    const page = catalogPage([], true);
+    if (endCursor === undefined) delete page.festivalEditionRestaurants.pageInfo.endCursor;
+    else page.festivalEditionRestaurants.pageInfo.endCursor = endCursor;
+    await against(
+      serving({ edition: EDITION, catalog: page }),
+      () => assert.rejects(availability(shop(`truncated-${i}`), target), /unexpected RestaurantWeek catalog pagination/),
+    );
+  }
+  // Every page promises another under the same cursor.
+  await against(
+    serving({ edition: EDITION, catalog: catalogPage([], true) }),
+    () => assert.rejects(availability(shop("non-advancing"), target), /unexpected RestaurantWeek catalog pagination/),
+  );
+  const unpaged = catalogPage([]);
+  delete unpaged.festivalEditionRestaurants.pageInfo.hasNextPage;
+  await against(
+    serving({ edition: EDITION, catalog: unpaged }),
+    () => assert.rejects(availability(shop("unpaged"), target), /unexpected RestaurantWeek catalog payload/),
+  );
+});
+
+test("a complete final catalog page may omit its cursor and still prove unpublished", async () => {
+  const page = catalogPage([]);
+  delete page.festivalEditionRestaurants.pageInfo.endCursor;
+  const { result } = await against(serving({ edition: EDITION, catalog: page }), () => availability(shop("final-page"), target));
+  assert.deepEqual(result, { status: "ok", slots: [] });
+});
+
 test("a resolved restaurant costs one slots request per date while its row is kept", async () => {
   const { result, calls } = await against(
     (call) => {

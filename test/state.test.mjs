@@ -38,9 +38,21 @@ test("state rejects invalid schemas and entries instead of dropping safety recor
     timezone: "America/New_York",
     createdAt: "2026-12-10T00:00:00.000Z",
   };
+  const validObservation = { key: "tablecheck:shop|2026-12-20|68400|2", status: "available", absentSince: null, reopenPending: false };
   const invalid = [
     null,
     [],
+    { observations: {} },
+    { observations: [null] },
+    { observations: [{}] },
+    { observations: [{ ...validObservation, key: "shop|2026-12-20|68400|2" }] },
+    { observations: [{ ...validObservation, status: "unknown" }] },
+    { observations: [{ ...validObservation, absentSince: 1 }] },
+    { observations: [{ ...validObservation, status: "missing" }] },
+    { observations: [{ ...validObservation, status: "gone", absentSince: -1 }] },
+    { observations: [{ ...validObservation, reopenPending: null }] },
+    { observations: [{ ...validObservation, extra: true }] },
+    { observations: [validObservation, validObservation] },
     { seen: {} },
     { attempted: {} },
     { unknown: {} },
@@ -152,6 +164,106 @@ for (const key of [
   });
 }
 
+test("a state saved before slot observations loads with none and keeps its file until something changes", () => {
+  const key = "tablecheck:shop|2026-12-20|39600|2";
+  const { file, dir } = stateFile([key]);
+  const original = fs.readFileSync(file, "utf8");
+  const state = openState(file);
+  state.save();
+  assert.equal(fs.readFileSync(file, "utf8"), original);
+  assert.equal(state.observePositive(key), null, "an announced key is not new");
+  state.save();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).observations, [
+    { key, status: "available", absentSince: null, reopenPending: false },
+  ]);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("two authoritative absences 60 seconds apart make a slot gone, and its return alerts until acknowledged", () => {
+  const key = "tablecheck:shop|2026-12-20|39600|2";
+  const scope = { provider: "tablecheck", shop: "shop", date: "2026-12-20", party: 2 };
+  const all = () => true;
+  const { file, dir } = stateFile([]);
+  let state = openState(file);
+  const record = () => JSON.parse(fs.readFileSync(file, "utf8")).observations[0];
+  assert.equal(state.observePositive(key), "new");
+  assert.equal(state.observePositive(key), "new", "an undelivered opening stays new");
+  state.add(key);
+  assert.equal(state.observePositive(key), null);
+
+  state.observeAbsences(scope, new Set(), all, 2000);
+  state.observeAbsences(scope, new Set(), all, 61_999);
+  state.save();
+  assert.deepEqual(record(), { key, status: "missing", absentSince: 2000, reopenPending: false });
+  assert.equal(state.observePositive(key), null, "a positive before the second absence keeps the original opening");
+  state.save();
+  assert.deepEqual(record(), { key, status: "available", absentSince: null, reopenPending: false });
+
+  state.observeAbsences(scope, new Set(), all, 70_000);
+  state.observeAbsences(scope, new Set(), all, 130_000);
+  state.save();
+  state = openState(file);
+  assert.equal(record().status, "gone");
+  assert.equal(state.observePositive(key), "reopen");
+  state.observeAbsences(scope, new Set(), all, 140_000);
+  assert.equal(state.observePositive(key), "reopen", "an unpresented reopening survives a missing poll");
+  state.add(key);
+  assert.equal(state.observePositive(key), "reopen", "ordinary delivery does not acknowledge a reopening");
+  state.acknowledgeReopening(key);
+  assert.equal(state.observePositive(key), null);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a gone slot that was never delivered comes back new, not available again", () => {
+  const key = "tablecheck:shop|2026-12-20|39600|2";
+  const scope = { provider: "tablecheck", shop: "shop", date: "2026-12-20", party: 2 };
+  const { file, dir } = stateFile([]);
+  const state = openState(file);
+  assert.equal(state.observePositive(key), "new");
+  state.observeAbsences(scope, new Set(), () => true, 1000);
+  state.observeAbsences(scope, new Set(), () => true, 61_000);
+  assert.equal(state.observePositive(key), "new");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a large state costs each job only its own scope", () => {
+  const { file, dir } = stateFile([]);
+  const state = openState(file);
+  const date = (i) => `2027-${String(1 + (i % 12)).padStart(2, "0")}-${String(1 + (i % 28)).padStart(2, "0")}`;
+  const jobs = Array.from({ length: 3000 }, (_, i) => ({ provider: "tablecheck", shop: `shop-${Math.floor(i / 336)}`, date: date(i), party: 1 + (i % 12) }));
+  for (const job of jobs) {
+    for (let n = 0; n < 20; n++) state.observePositive(`tablecheck:${job.shop}|${job.date}|${36000 + n * 900}|${job.party}`);
+  }
+  const started = performance.now();
+  for (const job of jobs) state.observeAbsences(job, new Set(), () => true, 1000);
+  assert.ok(performance.now() - started < 1000, `${Math.round(performance.now() - started)} ms`);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("absences are scoped to their provider, shop, date, party, and covered keys", () => {
+  const first = "tablecheck:shop|2026-12-20|39600|1";
+  const second = "tablecheck:shop|2026-12-20|39600|2";
+  const late = "tablecheck:shop|2026-12-20|72000|2";
+  const elsewhere = "resy:shop|2026-12-20|39600|2";
+  const otherShop = "tablecheck:other|2026-12-20|39600|2";
+  const otherDate = "tablecheck:shop|2026-12-21|39600|2";
+  const { file, dir } = stateFile([]);
+  const state = openState(file);
+  for (const key of [first, second, late, elsewhere, otherShop, otherDate]) state.observePositive(key);
+  state.observeAbsences({ provider: "tablecheck", shop: "shop", date: "2026-12-20", party: 2 }, new Set(), (parsed) => parsed.seconds < 72000, 2000);
+  state.save();
+  const status = Object.fromEntries(JSON.parse(fs.readFileSync(file, "utf8")).observations.map((record) => [record.key, record.status]));
+  assert.deepEqual(status, {
+    [first]: "available",
+    [second]: "missing",
+    [late]: "available",
+    [elsewhere]: "available",
+    [otherShop]: "available",
+    [otherDate]: "available",
+  });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("attempted and announced persist independently and match seating across party keys", () => {
   const announced = "tablecheck:shop|2026-12-20|39600|1";
   const retry = "tablecheck:shop|2026-12-20|39600|2";
@@ -223,11 +335,14 @@ test("prune expires attempted keys too", () => {
   const state = openState(file);
   state.attempt(past);
   state.attempt(future);
+  state.observePositive(past);
+  state.observePositive(future);
   state.prune("2026-12-09");
   state.save();
 
   const raw = JSON.parse(fs.readFileSync(file, "utf8"));
   assert.deepEqual(raw.attempted, [future]);
+  assert.deepEqual(raw.observations.map((record) => record.key), [future]);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -319,6 +434,7 @@ test("pending checkout alerts persist only safe public display fields and clear 
     epoch: slot.epoch,
     party: 2,
     parties: [2],
+    reopenedKeys: [],
     attempted: true,
     unknown: true,
     url: "https://www.tablecheck.com/en/shops/fake-shop/reserve",

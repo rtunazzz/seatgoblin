@@ -32,6 +32,8 @@ const slot = (over = {}) => ({
   epoch: 1797762600,
   seconds: 70_200,
   url: "https://www.tablecheck.com/en/shops/ginza-x/reserve",
+  keys: ["k"],
+  reopenedKeys: [],
   ...over,
 });
 
@@ -81,6 +83,35 @@ test("an attempted slot warns that checkout and availability are unconfirmed", (
   assert.match(e.description, /Checkout was not confirmed; availability is unknown/);
   assert.doesNotMatch(e.description, /New table/);
   assert.equal(e.url, slot().url);
+});
+
+test("a reopened slot says available again without hiding checkout warnings", () => {
+  const fresh = single({ reopenedKeys: ["k"] });
+  assert.equal(fresh.description, "**Available again** · <t:1797762600:R>");
+  assert.equal(fresh.color, COLORS.slot);
+  assert.match(single({ reopenedKeys: ["k"], mode: "waitlist" }).description, /^\*\*Available again\*\* · Waitlist seat/);
+  const attempted = single({ reopenedKeys: ["k"], attempted: true });
+  assert.match(attempted.description, /^\*\*Available again\*\* · Checkout not confirmed/);
+  assert.match(attempted.description, /Checkout was not confirmed; availability is unknown/);
+  assert.equal(attempted.color, COLORS.warn);
+  const unknown = single({ reopenedKeys: ["k"], attempted: true, unknown: true });
+  assert.match(unknown.description, /^\*\*Available again\*\* · Payment outcome unknown/);
+  assert.match(unknown.description, /may have created a reservation or payment/);
+  assert.equal(unknown.color, COLORS.action);
+});
+
+test("a merged alert names the parties that came back when the others are new", () => {
+  const keys = ["tablecheck:ginza-x|2026-12-20|70200|2", "tablecheck:ginza-x|2026-12-20|70200|4"];
+  const e = single({ keys, parties: [2, 4], reopenedKeys: [keys[1]] });
+  assert.equal(e.description, "**New table** · available again for party of 4 · <t:1797762600:R>");
+  assert.equal(single({ keys, parties: [2, 4], reopenedKeys: keys }).description, "**Available again** · <t:1797762600:R>");
+  assert.equal(groupSlots([slot(), slot({ keys, reopenedKeys: [keys[1]] })]).length, 2);
+});
+
+test("reopened slots group apart from new ones and say so in a list title", () => {
+  const groups = groupSlots([slot(), slot({ reopenedKeys: ["a"] }), slot({ seconds: 72_900, reopenedKeys: ["b"] })]);
+  assert.deepEqual(groups.map((g) => g.length), [1, 2]);
+  assert.equal(slotEmbed(groups[1], null).title, "Ginza X — 2 tables available again on Sun, Dec 20");
 });
 
 test("service, window and details are fields only when present", () => {

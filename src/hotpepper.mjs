@@ -199,5 +199,6 @@ export async function availability(shop, target, { context = createContext() } =
       url: seats[0].url,
     });
   }
-  return { status: "ok", slots };
+  // Only the required course at the selected arrival times was asked about.
+  return { status: "ok", coverage: "filtered", slots };
 }

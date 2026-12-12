@@ -87,8 +87,9 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
   // `reply` is switched by a test: an error status, or `null` to leave the
   // request hanging so the watcher is stuck inside a delivery. `rewind` puts the
   // clock header on every reply. `delayMs` holds each timetable reply, and
-  // `fail` names the (date, party) checks to answer with an error.
-  const hub = { reply: 204, rewind: null, delayMs: 0, fail: null, inFlight: 0, maxInFlight: 0 };
+  // `fail`, `disabled` and `malformed` name the (date, party) checks to answer
+  // with an error, a disabled shop, or an unreadable timetable.
+  const hub = { reply: 204, rewind: null, delayMs: 0, fail: null, disabled: null, malformed: null, inFlight: 0, maxInFlight: 0 };
   const server = http.createServer((req, res) => {
     if (req.method === "POST") {
       let body = "";
@@ -114,6 +115,9 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
       const reply = () => {
         hub.inFlight--;
         if (hub.fail?.(query.date, query.party)) return res.writeHead(500).end();
+        res.setHeader("content-type", "application/json");
+        if (hub.disabled?.(query.date, query.party)) return res.end(JSON.stringify({ status: "disabled" }));
+        if (hub.malformed?.(query.date, query.party)) return res.end(JSON.stringify({ data: { slots: { [query.date]: { 100: null } } } }));
         const serving = typeof times === "function" ? times(query) : times;
         const open = Object.fromEntries(
           [on].flat().map((day) => [
@@ -129,6 +133,13 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
       // A held reply is what keeps several checks in flight at once.
       if (hub.delayMs) setTimeout(reply, hub.delayMs);
       else reply();
+      return;
+    }
+    // A disabled timetable asks the v2 hub; a legacy-mode shop answers disabled there too.
+    if (req.url.includes("/v2/shops/")) {
+      const slug = decodeURIComponent(req.url.split("/v2/shops/")[1].split(/[?/]/)[0]);
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ shops: [{ slug, booking_page_mode: "legacy" }] }));
       return;
     }
     // Dish Cult: the Setup read once per process, then one AvailabilitySearch per date.
@@ -184,6 +195,8 @@ function setup(t, { partySize = 2, booking, targets = [{ date }], shops } = {}) 
     attempted: () => state().attempted,
     unknown: () => state().unknown,
     pending: () => state().pending,
+    // The observation of one party's 19:00 seating, by default party 2.
+    observation: (party = 2, time = "19:00") => (state().observations ?? []).find((record) => record.key === key(party, time)),
     state,
     values: () => state().values,
     checkouts: () => fs.existsSync(path.join(dir, "checkouts")) ? fs.readFileSync(path.join(dir, "checkouts"), "utf8").split("\n").length - 1 : 0,
@@ -1768,4 +1781,306 @@ test("checkout follows a range's remaining dates, after an undelivered warning",
   assert.equal(again.code, 0, again.output);
   assert.deepEqual(hub.titles(), [noMatch], "neither the warning nor the attempt repeats");
   assert.equal(checkouts(), 2);
+});
+
+// Slot lifecycle: a seating seen, then missing, then gone after a second
+// absence at least 60 s later, alerts once more when it returns.
+const iso = (ms) => new Date(ms).toISOString();
+const title = (party = 2) => `Fake Shop — ${day} · 19:00 · party of ${party}`;
+const AGAIN = /^\*\*Available again\*\*/;
+
+/** Announce the 19:00 seating, then confirm it gone over two empty polls; returns the start instant. */
+async function seenThenGone(dir, hub, setOpen, { checkout } = {}) {
+  const now = Date.now();
+  setOpen(["19:00"]);
+  await startWatcher(dir, hub, { now: iso(now), checkout }).exited;
+  setOpen([]);
+  await startWatcher(dir, hub, { now: iso(now + 1000) }).exited;
+  await startWatcher(dir, hub, { now: iso(now + 65_000) }).exited;
+  return now;
+}
+
+test("a confirmed reopening alerts once as available again, persisted across restarts, and a dry run writes nothing", async (t) => {
+  let open = ["19:00"];
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, observation } = setup(t);
+  // A state saved before observations existed loads as none yet.
+  writeState(dir, {});
+  const file = path.join(dir, "state.json");
+  const now = Date.now();
+
+  await startWatcher(dir, hub, { now: iso(now) }).exited;
+  assert.deepEqual(hub.titles(), [title()]);
+  assert.equal(observation().status, "available");
+
+  open = [];
+  const beforeDry = fs.readFileSync(file, "utf8");
+  await startWatcher(dir, hub, { dry: true, now: iso(now + 500) }).exited;
+  assert.equal(fs.readFileSync(file, "utf8"), beforeDry, "a dry absence does not touch the state");
+
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { now: iso(now + 1000) }).exited;
+  assert.equal(observation().status, "missing", "an empty one-shot persists its absence");
+  await startWatcher(dir, hub, { now: iso(now + 65_000) }).exited;
+  assert.equal(observation().status, "gone", "a restarted watcher confirms the earlier absence");
+  assert.deepEqual(hub.titles(), [noMatch, noMatch]);
+
+  open = ["19:00"];
+  hub.posts.length = 0;
+  const reopened = await startWatcher(dir, hub, { now: iso(now + 66_000) }).exited;
+  assert.equal(reopened.code, 0, reopened.output);
+  assert.deepEqual(hub.titles(), [title()]);
+  assert.match(hub.posts[0].embeds[0].description, AGAIN);
+  assert.equal(hub.posts[0].embeds[0].color, COLORS.slot);
+  assert.deepEqual(observation(), { key: key(2, "19:00"), status: "available", absentSince: null, reopenPending: false });
+
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { now: iso(now + 67_000) }).exited;
+  assert.deepEqual(hub.titles(), [noMatch], "the delivered reopening does not repeat");
+});
+
+test("two absences less than 60 seconds apart do not make a slot reopen", async (t) => {
+  let open = ["19:00"];
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, observation } = setup(t);
+  const now = Date.now();
+
+  await startWatcher(dir, hub, { now: iso(now) }).exited;
+  open = [];
+  for (const at of [now + 1000, now + 30_000]) {
+    await startWatcher(dir, hub, { now: iso(at) }).exited;
+    assert.equal(observation().status, "missing");
+  }
+  open = ["19:00"];
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { now: iso(now + 31_000) }).exited;
+  assert.deepEqual(hub.titles(), [noMatch]);
+  assert.equal(observation().status, "available");
+  assert.equal(observation().reopenPending, false);
+});
+
+test("a failed reopening delivery retries without resetting its observation", async (t) => {
+  let open;
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, observation, seen } = setup(t);
+  const now = await seenThenGone(dir, hub, (times) => (open = times));
+
+  open = ["19:00"];
+  hub.reply = 404;
+  hub.posts.length = 0;
+  const rejected = await startWatcher(dir, hub, { now: iso(now + 66_000) }).exited;
+  assert.equal(rejected.code, 1, rejected.output);
+  assert.match(hub.posts[0].embeds[0].description, AGAIN);
+  assert.equal(observation().reopenPending, true);
+  assert.deepEqual(seen(), [key(2, "19:00")]);
+
+  hub.reply = 204;
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { now: iso(now + 67_000) }).exited;
+  assert.deepEqual(hub.titles(), [title()]);
+  assert.match(hub.posts[0].embeds[0].description, AGAIN);
+  assert.equal(observation().reopenPending, false);
+});
+
+// A delivered, attempted seating that is now gone, with its checkout warning
+// for `parties` still undelivered.
+function seedGoneWithPendingWarning(dir, parties) {
+  const keys = parties.map((party) => key(party, "19:00"));
+  writeState(dir, {
+    seen: keys,
+    attempted: [key(parties[0], "19:00")],
+    pending: [{ ...pendingAlert, keys: [keys[0]], parties: [parties[0]] }],
+    observations: keys.map((k) => ({ key: k, status: "gone", absentSince: Date.now(), reopenPending: false })),
+  });
+}
+
+test("delivering an old pending warning does not acknowledge an undelivered reopening, which never re-enables checkout", async (t) => {
+  let open = ["19:00"];
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, observation, pending, checkouts } = setup(t, { booking });
+  seedGoneWithPendingWarning(dir, [2]);
+  const now = Date.now();
+
+  hub.reply = 404;
+  assert.equal((await startWatcher(dir, hub, { now: iso(now) }).exited).code, 1);
+  assert.match(hub.posts.findLast((post) => post.embeds[0].title === title()).embeds[0].description, /^\*\*Available again\*\* · Checkout not confirmed/);
+  assert.equal(observation().reopenPending, true);
+
+  // The seating is missing again when the webhook recovers: only the old warning goes out.
+  open = [];
+  hub.reply = 204;
+  hub.posts.length = 0;
+  assert.equal((await startWatcher(dir, hub, { now: iso(now + 1000) }).exited).code, 0);
+  assert.deepEqual(hub.titles(), [title()]);
+  assertUnknownAlert(hub.posts[0]);
+  assert.deepEqual(pending(), []);
+  assert.equal(observation().reopenPending, true, "the old warning presented no reopening");
+
+  open = ["19:00"];
+  hub.posts.length = 0;
+  assert.equal((await startWatcher(dir, hub, { now: iso(now + 2000) }).exited).code, 0);
+  assert.match(hub.posts[0].embeds[0].description, /^\*\*Available again\*\* · Checkout not confirmed/);
+  assert.equal(observation().reopenPending, false);
+  assert.equal(checkouts(), 0, "reopening never re-enables checkout");
+});
+
+test("a merged pending party cannot acknowledge an absent party's reopening", async (t) => {
+  let parties = [1];
+  const hub = await startHub(({ party }) => (parties.includes(party) ? ["19:00"] : []));
+  t.after(() => hub.close());
+  const { dir, observation, pending } = setup(t, { partySize: [1, 2], booking });
+  seedGoneWithPendingWarning(dir, [1, 2]);
+  const now = Date.now();
+
+  // Party 1 reopens while the webhook refuses.
+  hub.reply = 404;
+  await startWatcher(dir, hub, { now: iso(now) }).exited;
+  assert.equal(observation(1).reopenPending, true);
+
+  // Party 2 reopens and carries party 1's pending key; party 1 is absent.
+  parties = [2];
+  hub.reply = 204;
+  hub.posts.length = 0;
+  assert.equal((await startWatcher(dir, hub, { now: iso(now + 1000) }).exited).code, 0);
+  assert.match(hub.posts[0].embeds[0].description, /^\*\*Checkout not confirmed\*\* · available again for party of 2/);
+  assert.deepEqual(pending(), []);
+  assert.equal(observation(2).reopenPending, false);
+  assert.equal(observation(1).reopenPending, true, "party 2 did not present party 1's reopening");
+
+  parties = [1, 2];
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { now: iso(now + 2000) }).exited;
+  assert.match(hub.posts[0].embeds[0].description, AGAIN);
+  assert.equal(observation(1).reopenPending, false);
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { now: iso(now + 3000) }).exited;
+  assert.deepEqual(hub.titles(), [noMatch]);
+});
+
+test("a failed party request cannot make that party's slot gone", async (t) => {
+  let open;
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, observation } = setup(t, { partySize: [1, 2] });
+  const now = Date.now();
+  open = ["19:00"];
+  await startWatcher(dir, hub, { now: iso(now) }).exited;
+  open = [];
+  hub.fail = (date, party) => party === 1;
+  await startWatcher(dir, hub, { now: iso(now + 1000) }).exited;
+  await startWatcher(dir, hub, { now: iso(now + 65_000) }).exited;
+  assert.equal(observation(1).status, "available");
+  assert.equal(observation(2).status, "gone");
+
+  open = ["19:00"];
+  hub.fail = null;
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { now: iso(now + 66_000) }).exited;
+  assert.deepEqual(hub.titles(), [title()], "only party 2 reopened");
+  assert.match(hub.posts[0].embeds[0].description, AGAIN);
+});
+
+test("a new party merged with a reopened one names the party that came back", async (t) => {
+  let open;
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, observation } = setup(t, { partySize: 1 });
+  const now = await seenThenGone(dir, hub, (times) => (open = times));
+
+  // Party 2 is newly configured and sorts first; party 1 carries the reopening.
+  setPartySizes(dir, [2, 1]);
+  open = ["19:00"];
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { now: iso(now + 66_000) }).exited;
+  assert.deepEqual(hub.titles(), [title("1 or 2")]);
+  assert.match(hub.posts[0].embeds[0].description, /^\*\*New table\*\* · available again for party of 1 ·/);
+  for (const party of [1, 2]) assert.equal(observation(party).reopenPending, false);
+});
+
+for (const kind of ["fail", "disabled", "malformed"]) {
+  test(`a ${kind} answer never counts as an absence`, async (t) => {
+    let open = ["19:00"];
+    const hub = await startHub(() => open);
+    t.after(() => hub.close());
+    const { dir, observation } = setup(t);
+    const now = Date.now();
+    await startWatcher(dir, hub, { now: iso(now) }).exited;
+
+    open = [];
+    hub[kind] = () => true;
+    for (const at of [now + 1000, now + 65_000]) {
+      const run = await startWatcher(dir, hub, { now: iso(at) }).exited;
+      assert.equal(run.code, kind === "disabled" ? 0 : 1, run.output);
+      assert.equal(observation().status, "available");
+    }
+    hub[kind] = null;
+    open = ["19:00"];
+    hub.posts.length = 0;
+    await startWatcher(dir, hub, { now: iso(now + 66_000) }).exited;
+    assert.deepEqual(hub.titles(), [noMatch], "an uninterrupted positive is not a reopening");
+  });
+}
+
+test("a seating outside the window or held back by a filter is not absent", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, observation } = setup(t, { targets: [{ date, after: "18:00", before: "20:00" }] });
+  const file = path.join(dir, "config.json");
+  const config = JSON.parse(fs.readFileSync(file, "utf8"));
+  const now = Date.now();
+  await startWatcher(dir, hub, { now: iso(now) }).exited;
+
+  for (const shop of [
+    { ...config.shops[0], targets: [{ date, after: "20:00", before: "21:00" }] },
+    { ...config.shops[0], filter: { minNoticeHours: 1000 } },
+  ]) {
+    fs.writeFileSync(file, JSON.stringify({ ...config, shops: [shop] }));
+    for (const at of [now + 1000, now + 65_000]) await startWatcher(dir, hub, { now: iso(at) }).exited;
+    assert.equal(observation().status, "available");
+  }
+  fs.writeFileSync(file, JSON.stringify(config));
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { now: iso(now + 66_000) }).exited;
+  assert.deepEqual(hub.titles(), [noMatch]);
+});
+
+test("reopening keeps the attempted and paid-unknown booking guards", async (t) => {
+  let open;
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, attempted, unknown, checkouts } = setup(t, { booking: paidBooking });
+  const now = await seenThenGone(dir, hub, (times) => (open = times), { checkout: "1" });
+  assert.equal(checkouts(), 1);
+  assert.equal(unknown().length, 1);
+
+  open = ["19:00"];
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { checkout: "0", now: iso(now + 66_000) }).exited;
+  assert.equal(checkouts(), 1, "a reopened seating cannot trigger another checkout");
+  assert.deepEqual(attempted(), [key(2, "19:00")]);
+  assert.equal(unknown().length, 1);
+  assert.deepEqual(hub.titles(), [paused, title()]);
+  assert.match(hub.posts[1].embeds[0].description, /^\*\*Available again\*\* · Payment outcome unknown/);
+});
+
+test("dateless offer scans never create or age slot observations", async (t) => {
+  let open = ["19:00"];
+  const hub = await startHub(() => open, { offers: [PRODUCT] });
+  t.after(() => hub.close());
+  const { dir, state, values } = setupMixed(t);
+  const now = Date.parse(OFFER_NOW);
+  const statuses = () => state().observations.map((record) => [record.key, record.status]);
+
+  await startWatcher(dir, hub, { now: OFFER_NOW }).exited;
+  assert.deepEqual(statuses(), [[key(2, "19:00"), "available"]]);
+  open = [];
+  for (const [at, status] of [[now + 1000, "missing"], [now + 65_000, "gone"]]) {
+    await startWatcher(dir, hub, { now: iso(at) }).exited;
+    assert.deepEqual(statuses(), [[key(2, "19:00"), status]]);
+    assert.equal(values()[OFFER_KEY], 3);
+  }
 });
