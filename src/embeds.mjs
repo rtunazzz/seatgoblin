@@ -1,12 +1,18 @@
-// Discord payloads. One place for the slot and booking embeds so the alert and
-// the confirmation cannot drift apart.
+// Discord payloads. One place for every alert, confirmation and checkout notice
+// so they cannot drift apart: the title says where and when, the description
+// leads with what happened, and the colour (COLORS) says what it means.
 import { embed, COLORS } from "./notify.mjs";
 import { PROVIDERS } from "./providers.mjs";
-import { fmtClock, humanDate, weekday } from "./time.mjs";
+import { epochAt, fmtClock, humanDate, isCalendarDate, validClock } from "./time.mjs";
 
-const footer = (shop) => `${PROVIDERS[shop.provider].label} · SeatGoblin`;
+const footer = (shop) => `${PROVIDERS[shop.provider].label} · ${shop.timezone} time`;
 
 const shopName = (shop) => shop.name || shop.shop;
+
+const relative = (epoch) => `<t:${epoch}:R>`;
+
+/** "Sun, Dec 20 · 19:30". */
+const when = (date, time, timezone) => `${humanDate(date, timezone)} · ${time}`;
 
 /** "2", or "1 or 2" when several sizes fit the same seating. */
 export function partyText(slot, shop) {
@@ -21,54 +27,146 @@ const trim = (value, max) => {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 };
 
+/** The message text of an error, without the "Error: " a String() adds. */
+export const errorText = (err) => trim(err?.message ?? err, 1000);
+
 function windowText(shop, date) {
   const target = shop.targets.find((t) => t.date === date);
   if (!target) return null;
-  if (target.before && target.after) return `between ${target.after} and ${target.before}`;
+  if (target.before && target.after) return `${target.after}–${target.before}`;
   if (target.before) return `before ${target.before}`;
-  if (target.after) return `after ${target.after}`;
+  if (target.after) return `from ${target.after}`;
   return null;
 }
 
-function slotDescription(slot, shop) {
-  if (slot.unknown) {
-    return "A previous paid checkout for this shop and date may have created a reservation or payment. Automatic booking is paused; use the booking link to check.";
+// A seating whose checkout was tried stays a warning of its own: it is never
+// folded into a list of fresh openings.
+const warning = (slot) => slot.attempted || slot.unknown;
+
+/**
+ * Slots as Discord alerts: one per shop and mode, with every warning slot on
+ * its own. `slots` is sorted by time, so each group leads with its earliest.
+ */
+export function groupSlots(slots) {
+  const groups = new Map();
+  for (const slot of slots) {
+    const key = warning(slot) ? slot : `${slot.shop.provider}:${slot.shop.shop}:${slot.mode === "waitlist"}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(slot);
   }
-  if (slot.attempted) return "Checkout was not confirmed; availability is unknown. Use the booking link to check.";
-  if (slot.mode === "waitlist") return "A waitlist seat just opened.";
-  return ["A table just opened.", PROVIDERS[shop.provider].alertHint].filter(Boolean).join(" ");
+  return [...groups.values()];
 }
 
-export function slotEmbed(slot, image) {
-  const shop = slot.shop;
-  const time = fmtClock(slot.seconds);
-  const waitlist = slot.mode === "waitlist";
-  const url = slot.url || PROVIDERS[shop.provider].shopUrl(shop);
+function status(slot) {
+  if (slot.unknown) {
+    return [
+      "**Payment outcome unknown**",
+      "A previous paid checkout for this shop and date may have created a reservation or payment. Automatic booking is paused; use the booking link to check.",
+    ];
+  }
+  if (slot.attempted) return ["**Checkout not confirmed**", "Checkout was not confirmed; availability is unknown. Use the booking link to check."];
+  return [slot.mode === "waitlist" ? "**Waitlist seat**" : "**New table**", PROVIDERS[slot.shop.provider].alertHint];
+}
 
-  const fields = [
-    {
-      name: "Date",
-      value: `${weekday(slot.date, shop.timezone)} ${slot.date} · <t:${slot.epoch}:R>`,
-      inline: true,
-    },
-    { name: "Time", value: `${time} (${shop.timezone})`, inline: true },
-  ];
+function slotColor(slot) {
+  if (slot.unknown) return COLORS.action;
+  return slot.attempted || slot.mode === "waitlist" ? COLORS.warn : COLORS.slot;
+}
 
-  const window = windowText(shop, slot.date);
-  if (window) fields.push({ name: "Window", value: window, inline: true });
-  if (slot.meal) fields.push({ name: "Service", value: slot.meal, inline: true });
-  if (slot.note) fields.push({ name: "Option", value: trim(slot.note, 200), inline: true });
+/** What a list line says about its slots beyond the time. */
+const extras = (slot) => [`party of ${partyText(slot, slot.shop)}`, slot.meal, slot.note && trim(slot.note, 120)].filter(Boolean).join(" · ");
 
+// A list stays well inside one message's 6000 characters, with room for the
+// other alerts batched beside it.
+const LIST_CHARS = 3000;
+
+/** One line per date and set of extras: "19:30 · [20:15](url) — party of 2 · dinner". */
+function slotList(slots, url) {
+  const rows = new Map();
+  for (const slot of slots) {
+    const detail = extras(slot);
+    const key = `${slot.date}\n${detail}`;
+    if (!rows.has(key)) rows.set(key, { date: slot.date, detail, slots: [] });
+    rows.get(key).slots.push(slot);
+  }
+  const lines = [];
+  let shown = 0;
+  let date = null;
+  for (const row of rows.values()) {
+    const [first] = row.slots;
+    const line = row.date === date ? [] : [`**${humanDate(row.date, first.shop.timezone)}** · ${relative(first.epoch)}`];
+    const times = row.slots.map((slot) => (slot.url && slot.url !== url ? `[${fmtClock(slot.seconds)}](${slot.url})` : fmtClock(slot.seconds)));
+    line.push(`${times.join(" · ")} — ${row.detail}`);
+    if ([...lines, ...line].join("\n").length > LIST_CHARS) break;
+    lines.push(...line);
+    date = row.date;
+    shown += row.slots.length;
+  }
+  if (shown < slots.length) lines.push(`…and ${slots.length - shown} more; the shop page lists them all.`);
+  return lines.join("\n");
+}
+
+/** Where a group's alert links: the slot's own page, or the shop's when the slots differ. */
+function groupUrl(slots) {
+  const [first] = slots;
+  const own = slots.every((slot) => slot.url === first.url) && first.url;
+  return own || PROVIDERS[first.shop.provider].shopUrl(first.shop);
+}
+
+/** The alert for one group from `groupSlots`. */
+export function slotEmbed(slots, image) {
+  const [first] = slots;
+  const shop = first.shop;
+  const time = fmtClock(first.seconds);
+  const waitlist = first.mode === "waitlist";
+  const [headline, detail] = status(first);
+  const fields = [];
+
+  if (slots.length === 1) {
+    if (first.meal) fields.push({ name: "Service", value: first.meal, inline: true });
+    const window = windowText(shop, first.date);
+    if (window) fields.push({ name: "Window", value: window, inline: true });
+    if (first.note) fields.push({ name: "Details", value: trim(first.note, 500) });
+    return embed({
+      title: trim(`${shopName(shop)} — ${when(first.date, time, shop.timezone)} · party of ${partyText(first, shop)}${waitlist ? " · waitlist" : ""}`, 256),
+      url: groupUrl(slots),
+      description: [`${headline} · ${relative(first.epoch)}`, detail].filter(Boolean).join("\n"),
+      color: slotColor(first),
+      thumbnail: image ? { url: image } : undefined,
+      fields,
+      footer: footer(shop),
+    });
+  }
+
+  const url = groupUrl(slots);
+  const dates = new Set(slots.map((slot) => slot.date));
+  const what = waitlist ? "waitlist seats" : "tables";
   return embed({
-    title: `${shopName(shop)}: ${humanDate(slot.date, shop.timezone)} ${time} — party of ${partyText(slot, shop)}${
-      waitlist ? " (waitlist)" : ""
-    }`,
+    title: trim(`${shopName(shop)} — ${slots.length} ${what} ${dates.size === 1 ? "on" : "from"} ${humanDate(first.date, shop.timezone)}`, 256),
     url,
-    description: slotDescription(slot, shop),
-    color: waitlist || slot.attempted || slot.unknown ? COLORS.warn : COLORS.slot,
+    description: [detail, slotList(slots, url)].filter(Boolean).join("\n\n"),
+    color: slotColor(first),
     thumbnail: image ? { url: image } : undefined,
-    fields,
     footer: footer(shop),
+  });
+}
+
+/** A link button, or null when Discord would refuse its URL. */
+export function linkButton(label, url) {
+  if (!/^https?:\/\//.test(url || "") || url.length > 512) return null;
+  return { type: 2, style: 5, label: trim(label, 80), url };
+}
+
+/** The book button for each slot group, named by shop when the batch has several. */
+export function slotButtons(groups) {
+  const shops = new Set(groups.map(([slot]) => `${slot.shop.provider}:${slot.shop.shop}`));
+  return groups.map((slots) => {
+    const [first] = slots;
+    const url = groupUrl(slots);
+    const name = shopName(first.shop);
+    if (slots.length > 1) return linkButton(`Book at ${name}`, url);
+    const time = `${humanDate(first.date, first.shop.timezone).replace(/^\w+, /, "")} ${fmtClock(first.seconds)}`;
+    return linkButton(shops.size > 1 ? `${name} · ${time}` : `Book ${time}`, url);
   });
 }
 
@@ -80,83 +178,93 @@ function money(value, provider) {
   return n.toLocaleString("en-US", { style: "currency", currency, minimumFractionDigits: 0, maximumFractionDigits: 2 });
 }
 
+function priceText(offer) {
+  const now = money(offer.price, offer.shop.provider);
+  const was = money(offer.originalPrice, offer.shop.provider);
+  const off = Math.round((1 - Number(offer.price) / Number(offer.originalPrice)) * 100);
+  return off > 0 && off < 100 ? `**${now}** ~~${was}~~ (−${off}%)` : `${now} (was ${was})`;
+}
+
+function pickupText(offer) {
+  const tz = offer.shop.timezone;
+  const start = /^(\d{2}:\d{2})/.exec(offer.pickupWindow)?.[1];
+  const window = offer.pickupWindow.replace(/\s*-\s*/, "–");
+  if (!isCalendarDate(offer.pickupDate)) return `${offer.pickupDate} · ${window}`;
+  const day = `${humanDate(offer.pickupDate, tz)} · ${window}`;
+  return validClock(start) ? `${day}\n${relative(Math.floor(epochAt(offer.pickupDate, start, tz) / 1000))}` : day;
+}
+
 export function offerEmbed(offer) {
   return embed({
     title: trim(`${offer.vendor}: ${offer.name}`, 256),
     url: offer.url,
-    description: offer.change === "restock" ? `Offer restocked: ${offer.previous} → ${offer.stock} available.` : "A new discounted offer is available.",
+    description: offer.change === "restock"
+      ? `**Restocked** · ${offer.previous} → ${offer.stock} left`
+      : `**New offer** · ${offer.stock} left`,
     color: COLORS.slot,
     thumbnail: offer.image ? { url: offer.image } : undefined,
     fields: [
-      { name: "Vendor", value: trim(offer.vendor, 1024), inline: true },
-      { name: "Stock", value: `${offer.stock} available`, inline: true },
-      { name: "Price", value: `${money(offer.price, offer.shop.provider)} (was ${money(offer.originalPrice, offer.shop.provider)})`, inline: true },
-      { name: "Pickup window", value: `${offer.pickupDate} · ${offer.pickupWindow} (${offer.shop.timezone})` },
+      { name: "Price", value: priceText(offer), inline: true },
+      { name: "Pickup", value: pickupText(offer), inline: true },
     ],
     footer: footer(offer.shop),
   });
 }
 
-/** A link button per offer, up to Discord's five-button limit. */
-export function offerButtons(found) {
-  if (!found.length || found.length > 5 || found.some((item) => !item.url)) return undefined;
-  return [{ type: 1, components: found.map((item) => ({ type: 2, style: 5, label: "View offer", url: item.url })) }];
-}
-
-/** A link button per slot, up to Discord's five-button limit. */
-export function slotButtons(found) {
-  if (!found.length || found.length > 5) return undefined;
-  const components = found.map((slot) => ({
-    type: 2,
-    style: 5,
-    label: fmtClock(slot.seconds),
-    url: slot.url,
-  }));
-  if (components.some((c) => !c.url)) return undefined;
-  return [{ type: 1, components }];
-}
+export const offerButton = (offer) => linkButton(`${offer.vendor} · ${offer.name}`, offer.url);
 
 function reservationId(result) {
   const r = result.reservation || {};
   return r.id || r.reservation_id || r.confirmation_id || null;
 }
 
-export function bookingEmbed({ shop, slot, summary = {}, result = {}, image }) {
-  const date = summary.date || slot.date;
-  const time = summary.time || slot.time;
-  const direct = result.url || null;
-  const url = direct || PROVIDERS[shop.provider].reservationsUrl || null;
-
-  const fields = [
-    {
-      name: "Date",
-      value: `${weekday(date, shop.timezone)} ${date}${slot.epoch ? ` · <t:${slot.epoch}:R>` : ""}`,
-      inline: true,
-    },
-    { name: "Time", value: `${time} (${shop.timezone})`, inline: true },
-    { name: "Party", value: String(summary.party || partyText(slot, shop)), inline: true },
-  ];
-
-  if (summary.course) fields.push({ name: "Course", value: trim(summary.course, 250), inline: false });
-  if (summary.price != null && summary.price !== "") fields.push({ name: "Price", value: money(summary.price, shop.provider), inline: true });
-  if (summary.card && summary.card !== "none on file") fields.push({ name: "Card", value: summary.card, inline: true });
-  const id = reservationId(result);
-  if (id) fields.push({ name: "Reservation", value: String(id), inline: true });
-  if (summary.cancelPolicy) fields.push({ name: "Cancellation", value: trim(summary.cancelPolicy, 500), inline: false });
-
+/**
+ * A checkout event for one seating: "Payment failed — Ginza X", with the
+ * seating it concerns on the first line. `time` is the shop's HH:MM.
+ */
+export function noticeEmbed({ shop, date, time, party, epoch, title, description, color, url, fields, image }) {
+  const seating = [
+    date && time ? `**${when(date, time, shop.timezone)}**` : date,
+    party ? `party of ${party}` : null,
+    epoch ? relative(epoch) : null,
+  ].filter(Boolean).join(" · ");
   return embed({
-    title: `Booked: ${shopName(shop)}`,
-    url,
-    description: `Reservation confirmed for ${date} at ${time}, party of ${summary.party || partyText(slot, shop)}.`,
-    color: COLORS.booked,
+    title: trim(`${title} — ${shopName(shop)}`, 256),
+    url: url === undefined ? PROVIDERS[shop.provider].shopUrl(shop) : url,
+    description: [seating, description].filter(Boolean).join("\n"),
+    color,
     thumbnail: image ? { url: image } : undefined,
     fields,
     footer: footer(shop),
   });
 }
 
-export function bookingButtons(url, label) {
-  if (!url) return undefined;
-  const text = label || (url.includes("/account/") || url.includes("/mypage") ? "Your reservations" : "View reservation");
-  return [{ type: 1, components: [{ type: 2, style: 5, label: text, url }] }];
+export function bookingEmbed({ shop, slot, summary = {}, result = {}, image }) {
+  const date = summary.date || slot.date;
+  const time = summary.time || slot.time;
+  const fields = [];
+  const id = reservationId(result);
+  if (id) fields.push({ name: "Reservation", value: String(id), inline: true });
+  if (summary.price != null && summary.price !== "") fields.push({ name: "Price", value: money(summary.price, shop.provider), inline: true });
+  if (summary.card && summary.card !== "none on file") fields.push({ name: "Card", value: summary.card, inline: true });
+  if (summary.course) fields.push({ name: "Course", value: trim(summary.course, 250) });
+  if (summary.cancelPolicy) fields.push({ name: "Cancellation", value: trim(summary.cancelPolicy, 500) });
+
+  return noticeEmbed({
+    shop,
+    date,
+    time,
+    party: summary.party || partyText(slot, shop),
+    epoch: slot.epoch,
+    title: "Booked",
+    description: "**Reservation confirmed.**",
+    color: COLORS.booked,
+    url: result.url || PROVIDERS[shop.provider].reservationsUrl || null,
+    fields,
+    image,
+  });
+}
+
+export function bookingButton(url) {
+  return linkButton(url?.includes("/account/") || url?.includes("/mypage") ? "Your reservations" : "View reservation", url);
 }

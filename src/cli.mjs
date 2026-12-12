@@ -7,13 +7,22 @@ function exit(message) {
   process.exit(1);
 }
 
-/** The flags `options` names; an unknown flag, a stray argument, or a missing value exits. */
-export function cliArgs(options) {
+/**
+ * The flags `options` names; an unknown flag, a stray argument, or a missing
+ * value exits. `--help` prints `usage` and exits.
+ */
+export function cliArgs(options, usage) {
+  let values;
   try {
-    return parseArgs({ options, strict: true }).values;
+    values = parseArgs({ options: { ...options, help: { type: "boolean", short: "h" } }, strict: true }).values;
   } catch (err) {
-    exit(err.message);
+    exit(`${err.message}\nRun with --help for usage.`);
   }
+  if (values.help) {
+    console.log(usage.trim());
+    process.exit(0);
+  }
+  return values;
 }
 
 export function loadConfigOrExit(file) {

@@ -251,7 +251,7 @@ function assertUnknownAlert(post) {
   const alert = post.embeds[0];
   assert.equal(alert.url, LINK);
   assert.equal(alert.color, COLORS.warn);
-  assert.equal(alert.description, "Checkout was not confirmed; availability is unknown. Use the booking link to check.");
+  assert.match(alert.description, /^\*\*Checkout not confirmed\*\* · <t:\d+:R>\nCheckout was not confirmed; availability is unknown\. Use the booking link to check\.$/);
 }
 
 // kill(pid, 0) still sees a zombie that nobody has reaped, so read its state.
@@ -270,13 +270,13 @@ function dead(pid) {
 
 const booking = { enabled: true };
 const paidBooking = { enabled: true, pay: true };
-const attempting = "Slot found — attempting checkout";
+const attempting = "Booking now — Fake Shop";
 const paused = "Automatic booking paused — payment outcome unknown";
 
 function assertPaidUnknownAlert(post) {
   const alert = post.embeds[0];
   assert.equal(alert.url, LINK);
-  assert.equal(alert.color, COLORS.warn);
+  assert.equal(alert.color, COLORS.action);
   assert.match(alert.description, /may have created a reservation or payment/);
   assert.match(alert.description, /Automatic booking is paused/);
 }
@@ -354,7 +354,7 @@ test("a failed checkout sends a warning with its booking link, not an open-slot 
 
   const { code, output } = await startWatcher(dir, hub, { checkout: "1" }).exited;
   assert.equal(code, 0, output);
-  assert.deepEqual(hub.titles(), [attempting, `Fake Shop: ${day} 19:00 — party of 2`]);
+  assert.deepEqual(hub.titles(), [attempting, `Fake Shop — ${day} · 19:00 · party of 2`]);
   assertUnknownAlert(hub.posts[1]);
   assert.deepEqual(seen(), [key(2, "19:00")]);
   assert.deepEqual(attempted(), [key(2, "19:00")]);
@@ -366,8 +366,9 @@ test("a missing session exits 3 and still links the slot", async (t) => {
   const { dir } = setup(t, { booking });
 
   await startWatcher(dir, hub, { checkout: "3" }).exited;
-  assert.deepEqual(hub.titles(), [attempting, "Booking needs a sign-in", `Fake Shop: ${day} 19:00 — party of 2`]);
-  assertUnknownAlert(hub.posts[2]);
+  // The sign-in notice is book.mjs's to send; the watcher only re-links the slot.
+  assert.deepEqual(hub.titles(), [attempting, `Fake Shop — ${day} · 19:00 · party of 2`]);
+  assertUnknownAlert(hub.posts[1]);
 });
 
 test("a hold-only checkout withholds the held seat and marks every party size", async (t) => {
@@ -376,7 +377,7 @@ test("a hold-only checkout withholds the held seat and marks every party size", 
   const { dir, seen, attempted } = setup(t, { partySize: [1, 2], booking });
 
   await startWatcher(dir, hub, { checkout: "0" }).exited;
-  assert.deepEqual(hub.titles(), [attempting, `Fake Shop: ${day} 20:00 — party of 1 or 2`]);
+  assert.deepEqual(hub.titles(), [attempting, `Fake Shop — ${day} · 20:00 · party of 1 or 2`]);
   assert.deepEqual(seen(), [key(1, "19:00"), key(2, "19:00"), key(1, "20:00"), key(2, "20:00")]);
   assert.deepEqual(attempted(), [key(1, "19:00"), key(2, "19:00")]);
 });
@@ -387,7 +388,7 @@ test("party sizes merged into one slot are attempted and announced once", async 
   const { dir, checkouts } = setup(t, { partySize: [1, 2], booking });
 
   await startWatcher(dir, hub, { checkout: "1" }).exited;
-  assert.deepEqual(hub.titles(), [attempting, `Fake Shop: ${day} 19:00 — party of 1 or 2`]);
+  assert.deepEqual(hub.titles(), [attempting, `Fake Shop — ${day} · 19:00 · party of 1 or 2`]);
   assertUnknownAlert(hub.posts[1]);
 
   // A restart finds nothing left to attempt or announce for that seat.
@@ -413,7 +414,7 @@ test("one previously attempted party size blocks checkout for the merged seating
   await startWatcher(dir, hub).exited;
 
   assert.equal(checkouts(), 1);
-  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 1 or 2`]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 1 or 2`]);
   assertUnknownAlert(hub.posts[0]);
   assert.deepEqual(attempted(), [key(1, "19:00")]);
   assert.deepEqual(seen(), [key(1, "19:00"), key(2, "19:00")]);
@@ -430,7 +431,7 @@ test("a paid announced party blocks a newly configured party at the same seating
   await startWatcher(dir, hub, { checkout: "0" }).exited;
 
   assert.equal(checkouts(), 1);
-  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`]);
   assertUnknownAlert(hub.posts[0]);
 });
 
@@ -447,7 +448,7 @@ test("a party that opens after another party was announced cannot check out the 
   await startWatcher(dir, hub, { checkout: "0" }).exited;
 
   assert.equal(checkouts(), 1);
-  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`]);
   assertUnknownAlert(hub.posts[0]);
 });
 
@@ -480,7 +481,7 @@ test("a Tokyo global date cannot prune New York's current-day attempt", async (t
     // Only the Tokyo shop has work left: New York's 19:00 was already attempted.
     assert.deepEqual(
       hub.titles(),
-      run === 1 ? [attempting, `Fake Shop: Sat, Dec 12 19:00 — party of 2`] : [noMatch],
+      run === 1 ? [attempting, `Fake Shop — Sat, Dec 12 · 19:00 · party of 2`] : [noMatch],
       "New York's slot is neither re-announced nor re-attempted",
     );
     assert.equal(checkouts(), 1);
@@ -496,15 +497,15 @@ test("a seating announced for another party blocks checkout but keeps the ordina
 
   await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(checkouts(), 0, "an announced seating blocks checkout");
-  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`]);
   // Nothing proves a checkout ran, so the slot is not presented as a failed attempt.
   assert.equal(hub.posts[0].embeds[0].color, COLORS.slot);
-  assert.equal(hub.posts[0].embeds[0].description, "A table just opened.");
+  assert.match(hub.posts[0].embeds[0].description, /^\*\*New table\*\* · <t:\d+:R>$/);
   assert.equal(hub.posts[0].embeds[0].url, LINK);
 });
 
 const CULT = { provider: "dishcult", shop: SHOP, name: "Fake Cult", targets: [{ date }] };
-const seatTitle = (name, party) => `${name}: ${day} 19:00 — party of ${party}`;
+const seatTitle = (name, party) => `${name} — ${day} · 19:00 · party of ${party}`;
 
 test("the same shop id, date, time, and party on two providers alert and persist separately", async (t) => {
   const hub = await startHub(["19:00"], { cult: ["19:00"] });
@@ -568,7 +569,7 @@ test("a paid pre-auth failure clears its unknown record", async (t) => {
 
   await startWatcher(dir, hub, { checkout: "3" }).exited;
   assert.deepEqual(unknown(), []);
-  assertUnknownAlert(hub.posts[2]);
+  assertUnknownAlert(hub.posts[1]);
 });
 
 test("a known-unpaid paid checkout clears its unknown record and another time can book after restart", async (t) => {
@@ -580,7 +581,7 @@ test("a known-unpaid paid checkout clears its unknown record and another time ca
   await startWatcher(dir, hub, { checkout: "4" }).exited;
   assert.deepEqual(unknown(), [], "nothing was charged, so the shop/date is not paused");
   assert.deepEqual(attempted(), [key(2, "19:00")], "the failed seating itself stays attempted");
-  assert.deepEqual(hub.titles(), [attempting, `Fake Shop: ${day} 19:00 — party of 2`]);
+  assert.deepEqual(hub.titles(), [attempting, `Fake Shop — ${day} · 19:00 · party of 2`]);
   assertUnknownAlert(hub.posts[1]);
 
   hub.posts.length = 0;
@@ -617,7 +618,7 @@ test("a multiline 3-D Secure contradiction keeps paid-unknown and blocks a secon
   assert.equal(restart.code, 0, restart.output);
   assert.equal(checkouts(), 1, "the restart cannot start another paid checkout");
   assert.equal(unknown().length, 1);
-  assert.deepEqual(hub.titles(), [paused, `Fake Shop: ${day} 20:00 — party of 2`]);
+  assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 20:00 · party of 2`]);
 });
 
 test("a complete URL with explicit not-yet-booked text keeps paid-unknown and blocks another time after restart", async (t) => {
@@ -635,7 +636,7 @@ test("a complete URL with explicit not-yet-booked text keeps paid-unknown and bl
   hub.posts.length = 0;
   await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(checkouts(), 1, "the new time must not start a paid child");
-  assert.deepEqual(hub.titles(), [paused, `Fake Shop: ${day} 20:00 — party of 2`]);
+  assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 20:00 · party of 2`]);
   assertPaidUnknownAlert(hub.posts[1]);
   assert.equal(unknown().length, 1, "Discord delivery is not payment resolution");
 
@@ -664,7 +665,7 @@ test("confirmation plus contradictory payment failure keeps paid-unknown and blo
   assert.equal(restart.code, 0, restart.output);
   assert.equal(checkouts(), 1, "the contradictory outcome cannot clear the paid-unknown guard");
   assert.equal(unknown().length, 1);
-  assert.deepEqual(hub.titles(), [paused, `Fake Shop: ${day} 20:00 — party of 2`]);
+  assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 20:00 · party of 2`]);
 });
 
 for (const signal of ["SIGTERM", "SIGKILL"]) {
@@ -685,10 +686,10 @@ for (const signal of ["SIGTERM", "SIGKILL"]) {
     hub.posts.length = 0;
     await startWatcher(dir, hub, { checkout: "0" }).exited;
     assert.equal(checkouts(), 1);
-    assert.deepEqual(hub.titles(), [paused, `Fake Shop: ${day} 19:00 — party of 2`]);
+    assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 19:00 · party of 2`]);
     assert.deepEqual(hub.posts[1].embeds.map((item) => item.title), [
-      `Fake Shop: ${day} 19:00 — party of 2`,
-      `Fake Shop: ${day} 20:00 — party of 2`,
+      `Fake Shop — ${day} · 19:00 · party of 2`,
+      `Fake Shop — ${day} · 20:00 · party of 2`,
     ]);
     assertPaidUnknownAlert(hub.posts[1]);
     assert.match(hub.posts[1].embeds[1].description, /may have created a reservation or payment/);
@@ -777,7 +778,7 @@ test("a failed checkout without a webhook retries only its alert after restart",
 
   hub.posts.length = 0;
   await startWatcher(dir, hub).exited;
-  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`]);
   assertUnknownAlert(hub.posts[0]);
   assert.equal(checkouts(), 1);
   assert.deepEqual(seen(), [key(2, "19:00")]);
@@ -791,14 +792,14 @@ test("a rejected failed-checkout alert retries after restart without a second ch
   hub.reply = 404;
   const run = await startWatcher(dir, hub).exited;
   assert.equal(run.code, 1, run.output);
-  assert.deepEqual(hub.titles(), [attempting, `Fake Shop: ${day} 19:00 — party of 2`, "Watcher crashed"]);
+  assert.deepEqual(hub.titles(), [attempting, `Fake Shop — ${day} · 19:00 · party of 2`, "Watcher crashed"]);
   assert.deepEqual(seen(), []);
   assert.deepEqual(attempted(), [key(2, "19:00")]);
 
   hub.reply = 204;
   hub.posts.length = 0;
   await startWatcher(dir, hub).exited;
-  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`]);
   assertUnknownAlert(hub.posts[0]);
   assert.equal(checkouts(), 1);
   assert.deepEqual(seen(), [key(2, "19:00")]);
@@ -831,7 +832,7 @@ test("a failed checkout alert retries after its slot closes and clears only afte
   hub.posts.length = 0;
   const retry = await startWatcher(dir, hub).exited;
   assert.equal(retry.code, 0, retry.output);
-  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`]);
   assertUnknownAlert(hub.posts[0]);
   assert.equal(checkouts(), 1);
   assert.deepEqual(pending(), []);
@@ -897,16 +898,16 @@ test("a mixed batch delivers a pending checkout alert, a fresh failed checkout, 
   const run = await startWatcher(dir, hub, { checkout: "1", now: OFFER_NOW }).exited;
   assert.equal(run.code, 0, run.output);
   assert.deepEqual(hub.titles(), [
-    `Fake Shop: ${day} 19:00 — party of 2`,
+    `Fake Shop — ${day} · 19:00 · party of 2`,
     attempting,
-    `Fake Shop: ${day} 20:00 — party of 2`,
+    `Fake Shop — ${day} · 20:00 · party of 2`,
     offerTitle,
   ]);
   // Only the fresh seating ran a checkout; the pending one was alerted as unconfirmed.
   assert.equal(checkouts(), 1);
   assertUnknownAlert(hub.posts[0]);
   assertUnknownAlert(hub.posts[2]);
-  assert.match(hub.posts[3].embeds[0].description, /Offer restocked: 1 → 3/);
+  assert.match(hub.posts[3].embeds[0].description, /Restocked\*\* · 1 → 3 left/);
   assert.deepEqual(pending(), []);
   assert.deepEqual(seen(), [key(2, "19:00"), key(2, "20:00")]);
   assert.deepEqual(attempted(), [key(2, "19:00"), key(2, "20:00")]);
@@ -921,7 +922,7 @@ test("a rejected pending retry leaves the offer uncommitted and redelivers both 
   hub.reply = 404;
   const first = await startWatcher(dir, hub, { checkout: "1", now: OFFER_NOW }).exited;
   assert.equal(first.code, 1, first.output);
-  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`, "Watcher crashed"]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`, "Watcher crashed"]);
   assert.equal(pending().length, 1);
   assert.deepEqual(seen(), []);
   assert.equal(values()[OFFER_KEY], 1, "an undelivered restock stays above its old stock");
@@ -930,7 +931,7 @@ test("a rejected pending retry leaves the offer uncommitted and redelivers both 
   hub.posts.length = 0;
   const retry = await startWatcher(dir, hub, { checkout: "1", now: OFFER_NOW }).exited;
   assert.equal(retry.code, 0, retry.output);
-  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`, offerTitle]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`, offerTitle]);
   assertUnknownAlert(hub.posts[0]);
   assert.deepEqual(pending(), []);
   assert.deepEqual(seen(), [key(2, "19:00")]);
@@ -977,7 +978,7 @@ test("a rolling window and a dateless source are checked in the same cycle", asy
   const run = await startWatcher(dir, hub, { now: OFFER_NOW }).exited;
   assert.equal(run.code, 0, run.output);
   assert.deepEqual(hub.asked(SHOP), ["2026-12-10", "2026-12-11"]);
-  assert.deepEqual(hub.titles(), [`Fake Shop: ${humanDate("2026-12-11", "Asia/Tokyo")} 19:00 — party of 2`, offerTitle]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${humanDate("2026-12-11", "Asia/Tokyo")} · 19:00 · party of 2`, offerTitle]);
   assert.equal(values()[OFFER_KEY], 3);
 });
 
@@ -1058,7 +1059,7 @@ test("a disappeared shop's pending alert is delivered before another shop's paid
   const failedRetry = await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(failedRetry.code, 1, failedRetry.output);
   assert.equal(checkouts(), 1, "failed pending delivery prevents B's paid dispatch");
-  assert.deepEqual(hub.titles(), [paused, `Fake Shop: ${day} 19:00 — party of 2`, "Watcher crashed"]);
+  assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 19:00 · party of 2`, "Watcher crashed"]);
   assertPaidUnknownAlert(hub.posts[1]);
   assert.equal(state().pending.length, 1);
   assert.equal(state().unknown.length, 1);
@@ -1067,7 +1068,7 @@ test("a disappeared shop's pending alert is delivered before another shop's paid
   hub.posts.length = 0;
   const delivered = await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(delivered.code, 0, delivered.output);
-  assert.deepEqual(hub.titles(), [paused, `Fake Shop: ${day} 19:00 — party of 2`, attempting]);
+  assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 19:00 · party of 2`, "Booking now — Other Shop"]);
   assertPaidUnknownAlert(hub.posts[1]);
   assert.equal(checkouts(), 2, "B checks out only after A's alert succeeds");
   assert.deepEqual(state().pending, []);
@@ -1115,7 +1116,7 @@ test("a changed-party pending retry merges its seating and still checks out fres
   const retry = await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(retry.code, 0, retry.output);
   assert.equal(checkouts(), 2, "fresh B checks out after A's pending alert");
-  assert.deepEqual(hub.titles(), [paused, `Fake Shop: ${day} 19:00 — party of 1 or 2`, attempting]);
+  assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 19:00 · party of 1 or 2`, "Booking now — Other Shop"]);
   assertPaidUnknownAlert(hub.posts[1]);
   assert.deepEqual(state().pending, []);
   assert.deepEqual(state().seen, [
@@ -1190,7 +1191,7 @@ test("SIGTERM during a failed checkout's alert leaves it eligible for alert retr
   hub.reply = 204;
   hub.posts.length = 0;
   await startWatcher(dir, hub).exited;
-  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`]);
   assertUnknownAlert(hub.posts[0]);
   assert.equal(checkouts(), 1);
 });
@@ -1212,7 +1213,7 @@ test("SIGKILL releases the mutex, leaves a stale pid, and never duplicates check
   const restarted = await startWatcher(dir, hub).exited;
   assert.equal(restarted.code, 0, restarted.output);
   assert.equal(fs.existsSync(path.join(dir, "seatgoblin.pid")), false, "the replacement cleans its own pid");
-  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 1 or 2`]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 1 or 2`]);
   assertUnknownAlert(hub.posts[0]);
   assert.deepEqual(seen(), [key(1, "19:00"), key(2, "19:00")]);
   assert.equal(checkouts(), 1);
@@ -1529,8 +1530,8 @@ test("a rolling window follows each shop's own calendar day", async (t) => {
   assert.deepEqual(hub.asked("fake-shop-la"), ["2026-12-11", "2026-12-12"]);
   // The 12th is open and lies in both windows, so both shops announce it.
   assert.deepEqual(hub.posts[0].embeds.map((post) => post.title), [
-    `Fake Shop: ${humanDate("2026-12-12", "Asia/Tokyo")} 19:00 — party of 2`,
-    `LA Shop: ${humanDate("2026-12-12", "America/Los_Angeles")} 19:00 — party of 2`,
+    `Fake Shop — ${humanDate("2026-12-12", "Asia/Tokyo")} · 19:00 · party of 2`,
+    `LA Shop — ${humanDate("2026-12-12", "America/Los_Angeles")} · 19:00 · party of 2`,
   ]);
 });
 
@@ -1542,9 +1543,9 @@ test("a window comes from the first selector that names the date", async (t) => 
 
   const { code, output } = await startWatcher(dir, hub).exited;
   assert.equal(code, 0, output);
-  assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`]);
   const window = hub.posts[0].embeds[0].fields.find((field) => field.name === "Window");
-  assert.equal(window.value, "after 18:00");
+  assert.equal(window.value, "from 18:00");
 });
 
 test("a rolling window moves on at the shop's midnight and never asks for a passed date again", async (t) => {
@@ -1556,14 +1557,14 @@ test("a rolling window moves on at the shop's midnight and never asks for a pass
   const first = await startWatcher(dir, hub, { now: "2026-12-12T09:00:00Z" }).exited;
   assert.equal(first.code, 0, first.output);
   assert.deepEqual(hub.asked(SHOP), ["2026-12-12"]);
-  assert.deepEqual(hub.titles(), [`Fake Shop: ${humanDate("2026-12-12", "Asia/Tokyo")} 19:00 — party of 2`]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${humanDate("2026-12-12", "Asia/Tokyo")} · 19:00 · party of 2`]);
   assert.deepEqual(seen(), [slotKey({ provider: "tablecheck", shop: SHOP }, "2026-12-12", parseClock("19:00"), null, 2)]);
 
   hub.posts.length = 0;
   const second = await startWatcher(dir, hub, { now: "2026-12-13T09:00:00Z" }).exited;
   assert.equal(second.code, 0, second.output);
   assert.deepEqual(hub.asked(SHOP), ["2026-12-12", "2026-12-13"]);
-  assert.deepEqual(hub.titles(), [`Fake Shop: ${humanDate("2026-12-13", "Asia/Tokyo")} 19:00 — party of 2`]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${humanDate("2026-12-13", "Asia/Tokyo")} · 19:00 · party of 2`]);
   // The alert for the 13th is new, and the passed 12th no longer needs a record.
   assert.deepEqual(seen(), [slotKey({ provider: "tablecheck", shop: SHOP }, "2026-12-13", parseClock("19:00"), null, 2)]);
 });
@@ -1628,13 +1629,10 @@ test("a failed check is counted in its own place: the rest keep their date and p
   const { code, output } = await startWatcher(dir, hub, { now: noon }).exited;
   assert.equal(code, 0, output);
   // The 11th lost its party of 2 to a failure, and the 14th its party of 1.
-  assert.deepEqual(
-    hub.posts[0].embeds.map((post) => post.title),
-    [
-      `Fake Shop: ${humanDate("2026-12-11", "Asia/Tokyo")} 19:00 — party of 1`,
-      `Fake Shop: ${humanDate("2026-12-14", "Asia/Tokyo")} 19:00 — party of 2`,
-    ],
-  );
+  const [alert] = hub.posts[0].embeds;
+  assert.equal(hub.posts[0].embeds.length, 1, "one shop's slots are one alert");
+  assert.equal(alert.title, `Fake Shop — 2 tables from ${humanDate("2026-12-11", "Asia/Tokyo")}`);
+  assert.deepEqual(alert.description.split("\n").filter((line) => !line.startsWith("**")), ["19:00 — party of 1", "19:00 — party of 2"]);
   assert.match(output, /"failed":5/);
 });
 
@@ -1659,7 +1657,7 @@ test("a check that has grown past the shop's limit is refused before any request
 
 const evening = (day) => String(epochAt(day, "19:00", "Asia/Tokyo") / 1000);
 const seat = (day) => slotKey({ provider: "tablecheck", shop: SHOP }, day, parseClock("19:00"), null, 2);
-const eveningTitle = (day) => `Fake Shop: ${humanDate(day, "Asia/Tokyo")} 19:00 — party of 2`;
+const eveningTitle = (day) => `Fake Shop — ${humanDate(day, "Asia/Tokyo")} · 19:00 · party of 2`;
 
 test("checkout follows a rolling window as its dates come due, and attempts a date once", async (t) => {
   let open = ["2026-12-11", "2026-12-12"];

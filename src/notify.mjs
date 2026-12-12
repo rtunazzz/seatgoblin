@@ -1,11 +1,19 @@
-// Discord webhook notifier. Batches embeds into Discord's 10-per-message limit.
+// Discord webhook notifier. Batches embeds into Discord's per-message limits:
+// 10 embeds and 6000 characters of embed text.
 const MAX_EMBEDS = 10;
+const MAX_CHARS = 6000;
 // The published PNG. The query string is load-bearing: Discord's image proxy
 // cached the 404 it saw before the first deploy, and an exact repeat of that URL
 // still renders nothing. Bump the version when the icon changes.
 const ICON_URL = "https://rtunazzz.github.io/seatgoblin/assets/icon.png?v=1";
 
 async function post(webhook, payload, { attempts = 3, timeoutMs = 15000 } = {}) {
+  // A webhook that no application owns drops link buttons unless asked to keep them.
+  if (payload.components) {
+    const url = new URL(webhook);
+    url.searchParams.set("with_components", "true");
+    webhook = url.href;
+  }
   let lastError;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
@@ -37,34 +45,58 @@ async function post(webhook, payload, { attempts = 3, timeoutMs = 15000 } = {}) 
   throw new Error(`discord post failed: ${lastError}`);
 }
 
-export function embed({ title, url, description, color = 0xed4245, fields = [], thumbnail, footer }) {
+const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+// Provider text is unbounded; an embed over Discord's limits fails the whole message.
+export function embed({ title, url, description, color = COLORS.error, fields = [], thumbnail, footer }) {
   return {
-    title,
+    title: clip(title, 256),
     ...(url ? { url } : {}),
-    description,
+    ...(description ? { description: clip(description, 4096) } : {}),
     color,
     ...(thumbnail ? { thumbnail } : {}),
-    ...(fields.length ? { fields } : {}),
+    ...(fields.length
+      ? { fields: fields.slice(0, 25).map((f) => ({ ...f, name: clip(f.name, 256), value: clip(f.value, 1024) })) }
+      : {}),
     timestamp: new Date().toISOString(),
-    footer: { text: footer || "SeatGoblin", icon_url: ICON_URL },
+    footer: { text: clip(footer || "SeatGoblin", 2048), icon_url: ICON_URL },
   };
 }
 
-export async function sendEmbeds(webhook, embeds, { username = "SeatGoblin", components } = {}) {
-  for (let i = 0; i < embeds.length; i += MAX_EMBEDS) {
+const embedChars = (e) =>
+  (e.title?.length ?? 0) + (e.description?.length ?? 0) + e.footer.text.length +
+  (e.fields ?? []).reduce((n, f) => n + f.name.length + f.value.length, 0);
+
+/**
+ * Posts `embeds` in as few messages as Discord allows. `buttons[i]` is the link
+ * button for `embeds[i]` (or null); each message carries the buttons of its own
+ * embeds, five to a row.
+ */
+export async function sendEmbeds(webhook, embeds, { username = "SeatGoblin", buttons = [] } = {}) {
+  for (let i = 0; i < embeds.length; ) {
+    let end = i + 1;
+    let chars = embedChars(embeds[i]);
+    while (end < embeds.length && end - i < MAX_EMBEDS && chars + embedChars(embeds[end]) <= MAX_CHARS) {
+      chars += embedChars(embeds[end++]);
+    }
+    const links = buttons.slice(i, end).filter(Boolean);
+    const components = [];
+    for (let r = 0; r < links.length; r += 5) components.push({ type: 1, components: links.slice(r, r + 5) });
     await post(webhook, {
       username,
       allowed_mentions: { parse: [] },
-      embeds: embeds.slice(i, i + MAX_EMBEDS),
-      ...(i === 0 && components?.length ? { components } : {}),
+      embeds: embeds.slice(i, end),
+      ...(components.length ? { components } : {}),
     });
+    i = end;
   }
 }
 
 export const COLORS = {
   booked: 0x39ff14, // bright green: confirmed reservation
-  slot: 0x57f287, // green: a new bookable slot
-  info: 0x5865f2, // blue: lifecycle
-  warn: 0xfee75c, // yellow: degraded
+  slot: 0x57f287, // green: a new table or offer
+  info: 0x5865f2, // blue: lifecycle and checkout progress
+  warn: 0xfee75c, // yellow: degraded or uncertain (waitlist, unconfirmed, check failed)
+  action: 0xff9900, // orange: needs you now (3-D Secure, sign-in, unknown payment)
   error: 0xed4245, // red: failure
 };

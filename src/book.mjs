@@ -4,13 +4,34 @@
 import path from "node:path";
 import { cliArgs, loadConfigOrExit, pickShop } from "./cli.mjs";
 import { createLogger } from "./log.mjs";
-import { sendEmbeds, embed, COLORS } from "./notify.mjs";
+import { sendEmbeds, COLORS } from "./notify.mjs";
 import { USER_AGENT } from "./http.mjs";
 import { createHold, expireHold, payHold, paymentOutcome } from "./checkout.mjs";
 import { PROVIDERS } from "./providers.mjs";
-import { bookingEmbed, bookingButtons } from "./embeds.mjs";
+import { bookingButton, bookingEmbed, errorText, noticeEmbed } from "./embeds.mjs";
 import { shopImage } from "./shopimage.mjs";
 import { fmtClock, localParts } from "./time.mjs";
+
+const USAGE = `
+usage: node src/book.mjs --shop <id> --date YYYY-MM-DD --epoch <unix> [options]
+
+One checkout attempt for one slot. The watcher runs this itself when booking
+is enabled; run it by hand to rehearse a checkout.
+
+  --config <file>   config JSON (default: config.json)
+  --shop <id>       configured shop id (default: the first shop)
+  --date <date>     slot date, YYYY-MM-DD
+  --epoch <unix>    slot start, Unix seconds (tools/discover.mjs prints them)
+  --party <n>       party size (default: the shop's first)
+  --mode <mode>     instant or waitlist (Pocket Concierge; waitlist is refused)
+  --course <id>     TableCheck menu item id (default: booking.courseId)
+  --pay             pay / confirm (also booking.pay or AUTO_PAY=1); otherwise hold only
+  --mock            TableCheck only: test card and customer, payment fails, nothing charged
+  --no-notify       do not post to Discord
+  -h, --help        show this help
+
+Exit codes: 0 booked or hold made, 2 not confirmed, 3 sign-in needed,
+4 failed without payment, 1 anything else (the outcome may be unknown).`;
 
 const args = cliArgs({
   config: { type: "string", default: "config.json" },
@@ -23,7 +44,7 @@ const args = cliArgs({
   pay: { type: "boolean", default: false },
   mock: { type: "boolean", default: false },
   "no-notify": { type: "boolean", default: false },
-});
+}, USAGE);
 
 const cfg = loadConfigOrExit(args.config);
 const log = createLogger(path.join(cfg.dir, "booking.log"));
@@ -73,18 +94,20 @@ async function notifyBooked({ summary = {}, result = {} } = {}) {
   try {
     const image = await shopImage(shop);
     const payload = bookingEmbed({ shop, slot, summary, result, image });
-    await sendEmbeds(webhook, [payload], { components: bookingButtons(payload.url) });
+    await sendEmbeds(webhook, [payload], { buttons: [bookingButton(payload.url)] });
   } catch (err) {
     log.error("booked-notify-failed", { error: String(err) });
   }
 }
 
+// Every checkout notice names the shop and seating it is about.
 async function notify(title, description, color) {
   if (noNotify || !webhook) return;
-  await sendEmbeds(webhook, [embed({ title, description, color, url: api.shopUrl(shop) })]).catch((err) =>
-    log.error("notify-failed", { error: String(err) }),
-  );
+  const payload = noticeEmbed({ shop, date, time: slot.time, party: shop.partySize, epoch, title, description, color });
+  await sendEmbeds(webhook, [payload]).catch((err) => log.error("notify-failed", { error: String(err) }));
 }
+
+const loginCommand = () => `\`node tools/login.mjs --provider ${shop.provider} --config ${path.resolve(args.config)}\``;
 
 async function complete3ds(hold, target, { timeoutMs = 10 * 60 * 1000 } = {}) {
   let chromium;
@@ -108,9 +131,9 @@ async function complete3ds(hold, target, { timeoutMs = 10 * 60 * 1000 } = {}) {
     }
 
     await notify(
-      `3-D Secure required: ${date}`,
-      "Complete the card challenge in the browser window. The watcher will confirm when the reservation returns to TableCheck.",
-      COLORS.warn,
+      "3-D Secure needed",
+      "**Complete the card challenge in the browser window now** (10 minutes). The booking is confirmed here once TableCheck shows the reservation.",
+      COLORS.action,
     );
 
     // Give the issuer page time to run its device check before reading the DOM.
@@ -179,11 +202,11 @@ async function runTableCheck() {
   } catch (err) {
     if (err.code === "SLOT_GONE") {
       log.info("slot-gone", { date, epoch });
-      await notify("Slot already gone", `${date} at the watched time was taken before checkout.`, COLORS.warn);
+      await notify("Slot already gone", "Someone else took it before the hold. Nothing was charged.", COLORS.warn);
       process.exit(4);
     }
     log.error("create-failed", { error: String(err) });
-    await notify("Checkout failed", String(err).slice(0, 500), COLORS.error);
+    await notify("Checkout failed", errorText(err), COLORS.error);
     process.exit(1);
   }
 
@@ -191,8 +214,8 @@ async function runTableCheck() {
 
   if (!pay) {
     await notify(
-      "Hold created (not paid)",
-      `A ~5 minute hold exists for ${date} but the review page is session-bound. Use --pay to complete it.`,
+      "Hold made, not paid",
+      "A hold exists for about 5 minutes, but its review page only opens in this session. Enable booking.pay (or pass --pay) to complete a checkout.",
       COLORS.warn,
     );
     return;
@@ -208,7 +231,7 @@ async function runTableCheck() {
   } catch (err) {
     log.error("payment-failed", { error: String(err) });
     await expireHold(hold);
-    await notify("Payment failed", String(err).slice(0, 500), COLORS.error);
+    await notify("Payment failed", errorText(err), COLORS.error);
     // Card validation throws before gateway/token/payment dispatch, so it is
     // known-unpaid. Other payHold failures may follow a mutating request.
     process.exit(err.code === "CARD_VALIDATION" ? 4 : 1);
@@ -235,7 +258,7 @@ async function runTableCheck() {
     await expireHold(hold);
     await notify(
       "3-D Secure not completed",
-      result.reason || "The challenge was not completed in the browser. The hold will expire.",
+      `${result.reason || "The challenge was not completed in the browser."} The hold was released.`,
       COLORS.warn,
     );
     process.exit(result.definite ? 4 : 2);
@@ -259,10 +282,10 @@ async function runProvider() {
   const booking = api.booking;
   const session = booking.needsSession ? booking.loadSession(cfg.dir) : null;
   if (booking.needsSession && !session) {
-    const message = `${shop.provider} has no saved session. Run: node tools/login.mjs --provider ${shop.provider} --config ${path.resolve(args.config)}`;
+    const message = `${api.label} has no saved session, so nothing was booked. Sign in:\n${loginCommand()}`;
     log.error("auth-missing", { provider: shop.provider });
-    await notify("Sign-in required", message, COLORS.warn);
-    console.error(`Error: ${message}`);
+    await notify("Sign-in needed", message, COLORS.action);
+    console.error(`Error: ${message.replaceAll("`", "")}`);
     process.exit(3);
   }
 
@@ -283,13 +306,13 @@ async function runProvider() {
   } catch (err) {
     log.error("prepare-failed", { error: String(err), code: err.code || null });
     if (err.auth) {
-      await notify("Sign-in expired", `Re-run: node tools/login.mjs --provider ${shop.provider}`, COLORS.warn);
+      await notify("Sign-in expired", `${api.label} rejected the saved session, so nothing was booked. Sign in again:\n${loginCommand()}`, COLORS.action);
       process.exit(3);
     }
     if (err.code === "WAITLIST") {
-      await notify("Waitlist seat skipped", String(err), COLORS.warn);
+      await notify("Waitlist seat skipped", `${errorText(err)} Join the waitlist on the site if you want it.`, COLORS.warn);
     } else {
-      await notify("Checkout failed", String(err).slice(0, 500), COLORS.error);
+      await notify("Checkout failed", `${errorText(err)}\nNothing was booked or charged.`, COLORS.error);
     }
     // Provider prepare is read-only, so every non-auth failure is definite.
     process.exit(4);
@@ -297,12 +320,10 @@ async function runProvider() {
 
   const summary = prepared.summary || {};
   const detail = [
-    `${summary.date || date} ${summary.time || ""}`.trim(),
-    `party of ${summary.party || shop.partySize}`,
-    summary.course ? `course: ${summary.course}` : null,
-    summary.price != null ? `price: ${summary.price}` : null,
-    summary.card ? `card: ${summary.card}` : null,
-    summary.cancelPolicy ? `cancellation: ${summary.cancelPolicy}` : null,
+    summary.course ? `Course: ${summary.course}` : null,
+    summary.price != null ? `Price: ${summary.price}` : null,
+    summary.card ? `Card: ${summary.card}` : null,
+    summary.cancelPolicy ? `Cancellation: ${summary.cancelPolicy}` : null,
   ]
     .filter(Boolean)
     .join("\n");
@@ -310,7 +331,7 @@ async function runProvider() {
   log.info("prepared", { shop: shop.shop, provider: shop.provider, summary });
 
   if (!pay) {
-    await notify("Hold ready (not confirmed)", `${detail}\n\nRe-run with --pay to confirm.`, COLORS.warn);
+    await notify("Ready, not confirmed", [detail, "Nothing was booked. Enable booking.pay (or pass --pay) to confirm."].filter(Boolean).join("\n\n"), COLORS.warn);
     return;
   }
 
@@ -319,7 +340,8 @@ async function runProvider() {
     result = await booking.confirm(shop, prepared, { session, dir: cfg.dir, mock });
   } catch (err) {
     log.error("confirm-failed", { error: String(err) });
-    await notify("Booking failed", String(err).slice(0, 500), COLORS.error);
+    const outcome = err.code === "PRE_CONFIRM" ? "Nothing was sent to the provider." : `Check your ${api.label} reservations before retrying: it may have gone through.`;
+    await notify("Booking failed", `${errorText(err)}\n${outcome}`, COLORS.error);
     // Only local validation before dispatch is definite. In particular, an
     // auth rejection from reservationCreate or /3/book has an unknown outcome.
     process.exit(err.code === "PRE_CONFIRM" ? 4 : 1);
@@ -332,19 +354,17 @@ async function runProvider() {
   }
 
   log.info("booking-incomplete", { status: result.status, reason: result.reason || null });
-  await notify("Booking not confirmed", result.reason || "The provider did not confirm the booking.", COLORS.warn);
+  await notify("Booking not confirmed", `${result.reason || "The provider did not confirm the booking."}\nCheck your ${api.label} reservations.`, COLORS.warn);
   process.exit(2);
 }
 
 async function main() {
   if (!date || !epoch) {
-    console.error(
-      "usage: node src/book.mjs --shop <id> --date YYYY-MM-DD --epoch <unix> [--party N] [--mode instant|waitlist] [--pay] [--mock]",
-    );
+    console.error(`Error: --date and --epoch are required\n${USAGE}`);
     process.exit(1);
   }
   if (!api.booking) {
-    console.error(`Error: ${shop.provider} is monitor-only (no booking adapter yet)`);
+    console.error(`Error: ${api.label} is monitor-only; there is no checkout for it.`);
     process.exit(1);
   }
   if (shop.provider === "tablecheck") return runTableCheck();

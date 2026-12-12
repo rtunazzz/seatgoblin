@@ -6,6 +6,25 @@ import { cliArgs, loadConfigOrExit } from "../src/cli.mjs";
 import { PROVIDERS } from "../src/providers.mjs";
 import { clearSession, loadSession as readSession, parseCookieHeader, saveSession } from "../src/auth.mjs";
 
+const names = (kind) => Object.keys(PROVIDERS).filter((name) => PROVIDERS[name].signIn === kind).join(", ");
+
+const USAGE = `
+usage: node tools/login.mjs --provider <name> [--config config.json] [options]
+
+Saves a signed-in session to <config dir>/<provider>.session.json (mode 0600).
+No browser: credential providers log in over HTTP, cookie providers take a
+Cookie header you copy from a signed-in browser tab.
+
+  --provider <name>      ${names("credentials")} (credentials) or ${names("cookies")} (cookies)
+  --config <file>        put the session next to this config (default: current directory)
+  --email, --password    credentials; or set <PROVIDER>_EMAIL / <PROVIDER>_PASSWORD
+  --cookies "<a=b; c=d>" the Cookie request header, for cookie providers
+  --cookie-file <file>   read that header from a file instead
+  --signup               create an account (with --first, --last, --birthday)
+  --confirm <token>      finish a signup with the emailed confirmation token
+  --logout               delete the saved session
+  -h, --help             show this help`;
+
 const args = cliArgs({
   provider: { type: "string" },
   config: { type: "string" },
@@ -19,20 +38,17 @@ const args = cliArgs({
   birthday: { type: "string", default: "1990-01-01" },
   cookies: { type: "string" },
   "cookie-file": { type: "string" },
-});
+}, USAGE);
 
-const names = (kind) => Object.keys(PROVIDERS).filter((name) => PROVIDERS[name].signIn === kind).join(", ");
 const providerName = args.provider;
 if (!providerName) {
-  console.error("usage: node tools/login.mjs --provider <name> [--config config.json] [--logout]");
-  console.error(`providers with a login endpoint: ${names("credentials")}`);
-  console.error(`cookie providers: ${names("cookies")} (use --cookies "a=b; c=d")`);
+  console.error(`Error: --provider is required\n${USAGE}`);
   process.exit(1);
 }
 
 const api = PROVIDERS[providerName];
 if (!api) {
-  console.error(`unknown provider "${providerName}" (${Object.keys(PROVIDERS).join(", ")})`);
+  console.error(`Error: unknown provider "${providerName}"; one of: ${Object.keys(PROVIDERS).join(", ")}`);
   process.exit(1);
 }
 
@@ -45,7 +61,7 @@ if (args.logout) {
 }
 
 if (!api.signIn) {
-  console.error(`${providerName} has no sign-in (watching it needs no session)`);
+  console.error(`Error: ${api.label} has no sign-in; watching it needs no session. Sign-in providers: ${names("credentials")}, ${names("cookies")}`);
   process.exit(1);
 }
 
@@ -54,7 +70,7 @@ async function main() {
   if (api.signIn === "credentials") {
     if (args.confirm !== undefined) {
       if (!booking.confirmSignup) {
-        console.error(`${providerName} has no signup confirmation`);
+        console.error(`Error: ${api.label} has no signup confirmation`);
         process.exit(1);
       }
       const pending = readSession(dir, providerName) || { cookies: {}, csrf: null };
@@ -68,13 +84,13 @@ async function main() {
     const email = args.email || process.env[`${prefix}_EMAIL`];
     const password = args.password || process.env[`${prefix}_PASSWORD`];
     if (!email || !password) {
-      console.error(`missing credentials: set ${prefix}_EMAIL and ${prefix}_PASSWORD`);
+      console.error(`Error: missing credentials; set ${prefix}_EMAIL and ${prefix}_PASSWORD, or pass --email and --password`);
       process.exit(1);
     }
 
     if (args.signup) {
       if (!booking.signup) {
-        console.error(`${providerName} has no HTTP signup`);
+        console.error(`Error: ${api.label} has no HTTP signup`);
         process.exit(1);
       }
       const session = await booking.signup({
@@ -98,13 +114,13 @@ async function main() {
 
   const raw = args.cookies || (args["cookie-file"] ? fs.readFileSync(args["cookie-file"], "utf8").trim() : null);
   if (!raw) {
-    console.error(`usage: node tools/login.mjs --provider ${providerName} --cookies "name=value; name2=value2"`);
-    console.error("Copy the Cookie request header from a signed-in browser tab on the provider's site.");
+    console.error(`Error: ${api.label} takes cookies: node tools/login.mjs --provider ${providerName} --cookies "name=value; name2=value2"`);
+    console.error("Sign in on the site, open the browser's network tab, and copy the Cookie request header of any page request.");
     process.exit(1);
   }
   const cookies = parseCookieHeader(raw);
   if (!Object.keys(cookies).length) {
-    console.error("no cookies parsed from the value");
+    console.error('Error: no cookies found in that value; it should look like "name=value; name2=value2"');
     process.exit(1);
   }
   const file = saveSession(dir, providerName, { cookies });

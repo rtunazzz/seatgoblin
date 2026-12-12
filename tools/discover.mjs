@@ -11,14 +11,30 @@ import { parseMenuItems, parseQuestions } from "../src/tablecheck-forms.mjs";
 import { fmtClock, isCalendarDate, localParts } from "../src/time.mjs";
 import { expandTargets } from "../src/targets.mjs";
 
+const USAGE = `
+usage: node tools/discover.mjs [--config config.json] [--shop <slug>] [--date YYYY-MM-DD] [--party N]
+
+Probes a configured TableCheck shop over HTTP: open times with their epochs,
+courses, and required checkout questions. Saves the raw report to data/.
+
+  --config <file>  config JSON (default: config.json)
+  --shop <slug>    configured shop id (default: the first shop)
+  --date <date>    date to probe (default: the shop's first watched date)
+  --party <n>      party size (default: the shop's first)
+  -h, --help       show this help`;
+
 const args = cliArgs({
   config: { type: "string", default: "config.json" },
   shop: { type: "string" },
   date: { type: "string" },
   party: { type: "string" },
-});
+}, USAGE);
 const cfg = loadConfigOrExit(args.config);
 const shop = pickShop(cfg, args.shop);
+if (shop.provider !== "tablecheck") {
+  console.error(`Error: discover probes TableCheck shops; ${shop.shop} is ${shop.provider}. For other providers see node tools/ops.mjs --help`);
+  process.exit(1);
+}
 
 const today = localParts(Date.now(), shop.timezone).date;
 // The first date the shop is watching today, for a config of ranges or rolling

@@ -5,7 +5,7 @@ import { EXIT, OperationError, failure, invalid, success } from "../src/operatio
 function parse(argv) {
   const candidate = argv.length >= 2 ? `${argv[0]}.${argv[1]}` : null;
   if (!hasOperation(candidate)) {
-    throw invalid("expected providers list, venues search, venues get, or availability search");
+    throw invalid("expected providers list, venues search, venues get, or availability search (see --help)");
   }
   const grammar = optionsFor(candidate);
   const options = {};
@@ -25,9 +25,26 @@ function parse(argv) {
   return { operation: candidate, options };
 }
 
+const USAGE = `usage: node tools/ops.mjs <command> [--option value ...]
+
+Read-only provider queries; prints one JSON object. Reference: docs/cli.md
+
+  providers list
+  venues search        --provider <name> [--query TEXT] ...
+  venues get           --url URL | --provider <name> --id ID | --slug SLUG
+  availability search  <venue selector> --date YYYY-MM-DD --party N [--after HH:MM] [--before HH:MM]
+
+"providers list" shows the options each provider accepts.`;
+
+const argv = process.argv.slice(2);
+if (argv[0] === "help" || argv.includes("--help") || argv.includes("-h")) {
+  process.stdout.write(`${USAGE}\n`);
+  process.exit(0);
+}
+
 let operation = null;
 try {
-  const parsed = parse(process.argv.slice(2));
+  const parsed = parse(argv);
   operation = parsed.operation;
   const data = await execute(operation, parsed.options);
   process.stdout.write(`${JSON.stringify(success(operation, data))}\n`);

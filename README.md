@@ -189,15 +189,17 @@ Requests go out at most four at a time across every shop, so a large watch takes
 
 ## Notifications
 
-One Discord embed per new slot: the shop photo as a thumbnail, name, date with a relative "in 3 days" stamp, time, party size, service, the matched window (only when you set one), and the provider in the footer. Waitlist seats and unconfirmed checkout attempts are yellow; new instant seats are green. Up to five slots per message carry a link button labelled with their time.
+Each alert's title is the restaurant and when (`Ginza X — Sun, Dec 20 · 19:30 · party of 2`), and its first line says what happened with a relative "in 8 days" stamp. A lone slot adds its service, details (course, seating, fees) and your matched window as fields; several new slots at one restaurant in one check become one alert that lists the times per date, linking each time that has its own booking page. Times are the shop's local time, named in the footer with the provider; the shop photo is the thumbnail. Every alert has a book button under the message.
 
-Nesnězeno embeds instead show vendor, live stock, current/original CZK price, and pickup window. They alert only for positive-stock new offer/day/window identities and stock increases; decreases, sellouts, and equal stock are silent state updates. They never claim table availability. Offer and slot batches keep their own buttons.
+Colours mean the same thing on every post: green a new table or offer, bright green a confirmed booking, yellow something uncertain (waitlist seat, unconfirmed checkout, failed check), orange something that needs you now (3-D Secure, sign-in, unknown payment outcome), red a failure, blue watcher status.
+
+Nesnězeno embeds instead show live stock, the CZK price with its discount, and the pickup window with when it starts. They alert only for positive-stock new offer/day/window identities and stock increases; decreases, sellouts, and equal stock are silent state updates. They never claim table availability. Offer and slot batches keep their own buttons.
 
 For Nesnězeno, the first fully successful scan saves a silent baseline; a failed scan never does. Dry runs never save baselines or observations. Removing an area from the config drops its saved observations on the next writing run, so adding it back starts with a new silent baseline.
 
-On Tabelog the link goes straight to the checkout page for that date and time, with a note that signing in is required. Lifecycle embeds cover startup, fatal errors, and the stop time.
+On Tabelog the link goes straight to the checkout page for that date and time, with a note that signing in is required. Lifecycle embeds cover startup (which also says whether auto-checkout is on, and when the watcher stops), failed checks (with the next retry), crashes, and the stop time.
 
-A confirmed booking gets its own embed: restaurant, date, time, party, course, price, card last four, reservation id when the provider returns one, the cancellation policy, and a link button to the reservation. It is sent by `book.mjs`, so it only appears when a webhook is configured.
+A confirmed booking gets its own embed: restaurant, date, time, party, reservation id when the provider returns one, price, card last four, course, the cancellation policy, and a link button to the reservation. Every other checkout notice (3-D Secure, payment failed, sign-in needed) is titled with the event and restaurant and starts with the seating it concerns. They are sent by `book.mjs`, so they only appear when a webhook is configured.
 
 The webhook URL comes from the environment variable named by `notify.discordWebhookEnv`; [SECURITY.md](SECURITY.md) covers what is stored and what is not.
 
@@ -210,6 +212,7 @@ The webhook URL comes from the environment variable named by `notify.discordWebh
 | `--dry-run` | Print slots, never notify or book |
 | `--no-test` | Skip the startup lifecycle post |
 | `--log <file>` | Log file name inside the config directory |
+| `-h`, `--help` | Usage for `src/watch.mjs`, `src/book.mjs`, and every `tools/` script |
 | `LOG_LEVEL` | `debug`, `info`, `warn`, `error` |
 | `DISCORD_WEBHOOK_URL` | Webhook URL; env name is configurable |
 | `AUTO_BOOK=1` / `AUTO_PAY=1` | Enable the optional checkout module |

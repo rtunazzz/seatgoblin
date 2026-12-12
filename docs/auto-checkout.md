@@ -111,7 +111,7 @@ Keep them in a chmod-600 env file, not in the repo. The script never logs the fu
 
 ## Confirmation embed
 
-A confirmed booking posts one embed from `book.mjs`: restaurant name, date, time, party, course, price, card last four, the provider's reservation id when it returns one, the cancellation policy, the shop photo as a thumbnail, and a link button to the reservation. Bright green, footer names the platform.
+A confirmed booking posts one embed from `book.mjs`: restaurant name, date, time, party, the provider's reservation id when it returns one, price, card last four, course, the cancellation policy, the shop photo as a thumbnail, and a link button to the reservation. Bright green, footer names the platform.
 
 It is sent only when the webhook env var is set, and only after the provider confirms — a hold or a prepared booking still gets the warning embed, not this one.
 
@@ -133,7 +133,7 @@ or `AUTO_BOOK=1 AUTO_PAY=1`. On a matching slot the watcher spawns `book.mjs` an
 
 Before checkout starts, every party-size key represented by the alert is recorded as attempted and a pending notification is saved. Successful Discord delivery marks those keys as announced and clears the pending record. An unset webhook, a rejected alert, or an interrupted delivery leaves it pending, so a restart retries the warning without another checkout even when the slot has disappeared or reopens at another party size. Persisted alerts are delivered before any different fresh checkout; failed delivery blocks that checkout so a paid-success exit cannot strand them. A non-dry one-shot with a persisted alert but no webhook exits nonzero without another checkout. The record contains only the slot's public display fields and its public provider booking page; it never contains provider booking tokens, session-bound or review URLs, cookies, raw responses, secrets, or card data.
 
-Checkout is blocked for a provider/shop/date/time/mode regardless of party size, so an attempted seating is never booked again even if another party size opens later. Announced keys block it too: one written before `attempted` existed cannot prove whether checkout ran. Blocking alone leaves the alert ordinary, with its provider hint and booking link. A yellow warning is reserved for a seating whose checkout was attempted and for any slot of a shop/date holding an `unknown` record.
+Checkout is blocked for a provider/shop/date/time/mode regardless of party size, so an attempted seating is never booked again even if another party size opens later. Announced keys block it too: one written before `attempted` existed cannot prove whether checkout ran. Blocking alone leaves the alert ordinary, with its provider hint and booking link. A warning is reserved for a seating whose checkout was attempted (yellow) and for any slot of a shop/date holding an `unknown` record (orange); either one gets its own alert, never a line in a list of fresh slots.
 
 A paid attempt also writes an `unknown` record to `state.json` before its child starts. While that record exists, every slot for its provider/shop/date is ineligible for automatic checkout, including a different time after restart; other shops and dates remain eligible. Each process warns at startup even when no matching slot is visible, and an alert for an affected slot says that a reservation or payment may already exist.
 

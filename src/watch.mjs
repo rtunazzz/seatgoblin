@@ -18,24 +18,39 @@ import {
   slotKey,
   wanted,
 } from "./gate.mjs";
-import { slotEmbed, slotButtons, offerEmbed, offerButtons } from "./embeds.mjs";
+import { errorText, groupSlots, noticeEmbed, offerButton, offerEmbed, slotButtons, slotEmbed } from "./embeds.mjs";
 import { availabilityJobs } from "./jobs.mjs";
 import { observeScan, commitObservations } from "./observations.mjs";
 import { shopImage } from "./shopimage.mjs";
 import { sendEmbeds, embed, COLORS } from "./notify.mjs";
 import { nextPollDelay } from "./schedule.mjs";
-import { localParts, fmtClock } from "./time.mjs";
+import { localParts, fmtClock, humanDate } from "./time.mjs";
 import { isRolling, shopTargets } from "./targets.mjs";
 import { mapLimit } from "./maplimit.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
+const USAGE = `
+usage: node src/watch.mjs [--config config.json] [--once] [--dry-run] [--no-test] [--log watcher.log]
+
+Watches every shop in the config and posts new slots and offers to Discord.
+
+  --config <file>  config JSON (default: config.json next to src/)
+  --once           one check, then exit; posts "No matching slots" when nothing is new
+  --dry-run        log what would be alerted; never notify, book, or save state
+  --no-test        skip the "Watcher started" post
+  --log <file>     log file name inside the config directory (default: watcher.log)
+  -h, --help       show this help
+
+The webhook URL is read from the env var named by notify.discordWebhookEnv
+(default DISCORD_WEBHOOK_URL). Try a config with: --once --dry-run`;
+
 const args = cliArgs({
   config: { type: "string", default: path.join(DIR, "..", "config.json") },
   log: { type: "string", default: "watcher.log" },
   once: { type: "boolean", default: false },
   "dry-run": { type: "boolean", default: false },
   "no-test": { type: "boolean", default: false },
-});
+}, USAGE);
 const { once, "dry-run": dryRun, "no-test": skipStartupTest } = args;
 const configPath = args.config;
 const cfg = loadConfigOrExit(configPath);
@@ -53,6 +68,8 @@ const diagnosticWarned = new Set();
 // The public page a provider resolved a shop to, when it differs from the configured one.
 const resolvedUrls = new Map();
 const shopRef = (shop) => `${shop.provider}:${shop.shop}`;
+
+const plural = (n, word, bold = false) => `${bold ? `**${n}**` : n} ${word}${n === 1 ? "" : "s"}`;
 
 const retryHint = (failures) => Math.max(0, ...failures.map((f) => f.retryAfterMs || 0));
 
@@ -168,7 +185,11 @@ async function check() {
   }
 
   if (failures.length === jobs.length) {
-    const err = new Error(`all availability requests failed: ${failures.map((f) => f.error).join("; ")}`);
+    // One line per distinct error: a whole cycle of 404s is one cause.
+    const counts = new Map();
+    for (const f of failures) counts.set(f.error, (counts.get(f.error) ?? 0) + 1);
+    const reasons = [...counts].map(([error, n]) => (n > 1 ? `${error} (×${n})` : error));
+    const err = new Error(`all availability requests failed: ${reasons.join("; ")}`);
     err.failures = failures;
     throw err;
   }
@@ -199,14 +220,15 @@ async function notifyFound(found) {
 
   const slots = found.filter(isSlot);
   if (slots.length) {
-    const embeds = await Promise.all(slots.map(async (slot) => slotEmbed(slot, await shopImage(slot.shop))));
-    await sendEmbeds(webhook, embeds, { components: slotButtons(slots) });
+    const groups = groupSlots(slots);
+    const embeds = await Promise.all(groups.map(async (group) => slotEmbed(group, await shopImage(group[0].shop))));
+    await sendEmbeds(webhook, embeds, { buttons: slotButtons(groups) });
     markAnnounced(slots);
     for (const slot of slots) log.info("notified", { kind: "slot", shop: slot.shop.shop, date: slot.date, time: fmtClock(slot.seconds) });
   }
   const offers = found.filter((item) => !isSlot(item));
   if (offers.length) {
-    await sendEmbeds(webhook, offers.map(offerEmbed), { components: offerButtons(offers) });
+    await sendEmbeds(webhook, offers.map(offerEmbed), { buttons: offers.map(offerButton) });
     commitObservations(state, offers);
     saveState();
     for (const offer of offers) log.info("notified", { kind: offer.kind, shop: offer.shop.shop, offer: offer.name, stock: offer.stock });
@@ -341,13 +363,13 @@ async function handleFound(found) {
     }
   }
 
-  await sendLifecycle(
-    "Slot found — attempting checkout",
-    `${slot.shop.name} ${slot.date} ${fmtClock(slot.seconds)}. Card: ${
-      process.env.CARD_NUMBER ? `****${process.env.CARD_NUMBER.slice(-4)}` : "unset"
+  await sendLifecycle(seatingNotice(slot, {
+    title: "Booking now",
+    description: `Checkout started${bookingPay(slot.shop) ? " and will pay" : " (hold only, no payment)"}. Card: ${
+      process.env.CARD_NUMBER ? `****${process.env.CARD_NUMBER.slice(-4)}` : "on file or unset"
     }.`,
-    COLORS.warn,
-  );
+    color: COLORS.info,
+  }));
 
   markAttempted(slot);
   log.info("booking-attempt", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch });
@@ -378,14 +400,6 @@ async function handleFound(found) {
     saveState();
   }
 
-  if (code === 3) {
-    await sendLifecycle(
-      "Booking needs a sign-in",
-      `${slot.shop.name}: the ${slot.shop.provider} session is missing or expired. Run: node tools/login.mjs --provider ${slot.shop.provider} --config ${configPath}`,
-      COLORS.warn,
-    );
-  }
-
   // One attempt per process: a bad card must not create a string of holds.
   bookingBlocked = true;
 
@@ -399,19 +413,30 @@ async function handleFound(found) {
   await notifyFound(found);
 }
 
-async function postLifecycle(title, description, color) {
-  if (dryRun || !webhook) return;
+/** A watcher event; a single-shop watch links its shop. */
+function lifecycle(title, description, color) {
   const only = cfg.shops.length === 1 ? cfg.shops[0] : null;
   const url = only ? resolvedUrls.get(shopRef(only)) ?? PROVIDERS[only.provider].shopUrl(only) : undefined;
-  await sendEmbeds(webhook, [embed({ title, description, color, url })]);
+  return embed({ title, description, color, url });
+}
+
+/** A checkout event for a found slot. */
+function seatingNotice(slot, notice) {
+  const { shop } = slot;
+  return noticeEmbed({ shop, date: slot.date, time: fmtClock(slot.seconds), party: slot.party || shop.partySize, epoch: slot.epoch, ...notice });
+}
+
+async function postLifecycle(payload) {
+  if (dryRun || !webhook) return;
+  await sendEmbeds(webhook, [payload]);
 }
 
 // A lifecycle post never stops the watcher; a failed one is only logged.
-async function sendLifecycle(title, description, color) {
+async function sendLifecycle(payload) {
   try {
-    await postLifecycle(title, description, color);
+    await postLifecycle(payload);
   } catch (err) {
-    log.error("lifecycle-failed", { title, error: String(err) });
+    log.error("lifecycle-failed", { title: payload.title, error: String(err) });
   }
 }
 
@@ -419,21 +444,23 @@ async function warnUnknownPaidAttempts() {
   for (const attempt of state.unknown) {
     const where = { provider: attempt.provider, shop: attempt.shop, date: attempt.date };
     log.warn("paid-outcome-unknown", where);
-    await sendLifecycle(
+    const shop = cfg.shops.find((s) => s.provider === attempt.provider && s.shop === attempt.shop);
+    const place = `**${shop?.name || attempt.shop}** (${PROVIDERS[attempt.provider].label}) on **${humanDate(attempt.date, attempt.timezone)} · ${fmtClock(attempt.seconds)}**`;
+    await sendLifecycle(lifecycle(
       "Automatic booking paused — payment outcome unknown",
-      `${attempt.provider}/${attempt.shop} on ${attempt.date}: a previous paid checkout may have created a reservation or payment. Automatic booking for this shop/date is paused. Verify the provider reservation and payment, then remove only this resolved entry from the state.json unknown array.`,
-      COLORS.warn,
-    );
+      `${place}: a previous paid checkout may have created a reservation or payment. Automatic booking for this shop/date is paused.\n**Next:** check the reservation and the card charge with the provider, then delete only this entry from the \`unknown\` array in \`${path.join(cfg.dir, "state.json")}\`.`,
+      COLORS.action,
+    ));
   }
 }
 
 /** The title and body of a one-shot check that found nothing new. */
 function nothingFound(result) {
   const dateless = cfg.shops.filter((shop) => PROVIDERS[shop.provider].dateless).length;
-  if (dateless === cfg.shops.length) return ["No new offers", `Checked ${cfg.shops.length} configured offer source(s).`];
-  let body = `Checked ${cfg.shops.length} shop(s) for the configured dates.`;
-  if (result.incomplete) body += ` Availability is incomplete for ${result.incomplete} target(s); this is not a confirmed empty result.`;
-  if (result.unsupported) body += ` ${result.unsupported} target(s) have unsupported options; see the diagnostic log.`;
+  if (dateless === cfg.shops.length) return ["No new offers", `Checked ${plural(cfg.shops.length, "offer area")}.`];
+  let body = `Checked ${plural(cfg.shops.length, "shop")} for the configured dates.`;
+  if (result.incomplete) body += ` Availability is incomplete for ${plural(result.incomplete, "target")}; this is not a confirmed empty result.`;
+  if (result.unsupported) body += ` ${plural(result.unsupported, "target")} use options the provider does not support; see the availability-diagnostic lines in the log.`;
   return [dateless ? "No new slots or offers" : "No matching slots right now", body];
 }
 
@@ -453,7 +480,7 @@ async function main() {
   }
 
   if (!dryRun && !webhook && !once) {
-    log.error("fatal", { reason: `${cfg.notify.discordWebhookEnv} is not set` });
+    log.error("fatal", { reason: `${cfg.notify.discordWebhookEnv} is not set; export it, or use --dry-run` });
     process.exit(1);
   }
 
@@ -472,14 +499,20 @@ async function main() {
     // Offer shops carry their own pickup dates, so they have no date targets to count.
     const offers = cfg.shops.filter((shop) => PROVIDERS[shop.provider].dateless).length;
     const dates = watched.reduce((n, count) => n + count, 0);
-    const areas = offers ? `**${offers}** offer area${offers === 1 ? "" : "s"}` : null;
+    const areas = offers ? plural(offers, "offer area", true) : null;
     const targets = offers < cfg.shops.length
-      ? `**${cfg.shops.length - offers}** shop${cfg.shops.length - offers === 1 ? "" : "s"} across **${dates}** date target${dates === 1 ? "" : "s"}`
+      ? `${plural(cfg.shops.length - offers, "shop", true)} across ${plural(dates, "date target", true)}`
       : null;
     const label = cfg.shops.length === 1
       ? ` (${cfg.shops[0].name})`
       : `: ${cfg.shops.map((shop) => shop.name).join(", ")}`;
-    await sendLifecycle("Watcher started", `Watching ${[areas, targets].filter(Boolean).join(" and ")}${label}.`, COLORS.info);
+    // Whether money can move this run is the first thing to know about it.
+    const booking = cfg.shops.filter(bookingEnabled);
+    const checkout = booking.length
+      ? `\nAuto-checkout is **on** for ${booking.map((shop) => `${shop.name}${bookingPay(shop) ? " (pays)" : " (hold only)"}`).join(", ")}.`
+      : "";
+    const stop = cfg.stopAt ? `\nStops <t:${Math.floor(Date.parse(cfg.stopAt) / 1000)}:R>.` : "";
+    await sendLifecycle(lifecycle("Watcher started", `Watching ${[areas, targets].filter(Boolean).join(" and ")}${label}.${checkout}${stop}`, COLORS.info));
   }
 
   if (once) {
@@ -494,7 +527,7 @@ async function main() {
     const found = dryRun ? result.found : withPendingSlots(result.found);
     await handleFound(found);
     // --once is the webhook smoke test, so a failed post fails the run.
-    if (!found.length) await postLifecycle(...nothingFound(result), COLORS.info);
+    if (!found.length) await postLifecycle(lifecycle(...nothingFound(result), COLORS.info));
     log.info("stop", { reason: "once" });
     return;
   }
@@ -506,6 +539,7 @@ async function main() {
   let ending = { reason: "deadline", note: "Reached the configured stop time." };
 
   while (!stopAt || Date.now() < stopAt) {
+    let failed = null;
     try {
       const result = await check();
       if (result.empty) {
@@ -532,25 +566,29 @@ async function main() {
       backoff = Math.min(Math.max(hint || 60_000, backoff ? backoff * 2 : 60_000), maxBackoff);
       log.warn("check-failed", { error: String(err), backoffMs: backoff });
       if (!dryRun) await notifyFound(state.pendingSlots());
-      await sendLifecycle("Check failed", String(err).slice(0, 500), COLORS.warn);
+      failed = err;
     }
 
     const next = nextPollDelay(cfg, Date.now());
     let delay = Math.max(next, backoff, retryAfter);
     if (stopAt) delay = Math.min(delay, stopAt - Date.now());
+    if (failed) {
+      const retry = delay > 0 ? `Next check <t:${Math.floor((Date.now() + delay) / 1000)}:R>.` : "The stop time has come; no retry.";
+      await sendLifecycle(lifecycle("Check failed", `${errorText(failed)}\n${retry}`, COLORS.warn));
+    }
     if (delay <= 0) break;
 
     log.debug("sleep", { seconds: Math.round(delay / 1000) });
     await sleep(delay);
   }
 
-  await sendLifecycle("Watcher finished", ending.note, COLORS.info);
+  await sendLifecycle(lifecycle("Watcher finished", ending.note, COLORS.info));
   log.info("stop", { reason: ending.reason });
 }
 
 async function fatal(err, event) {
   log.error(event, { error: String(err), stack: err?.stack });
-  await sendLifecycle("Watcher crashed", String(err).slice(0, 500), COLORS.error);
+  await sendLifecycle(lifecycle("Watcher crashed", `${errorText(err)}\nDetails are in \`${path.join(cfg.dir, args.log)}\`.`, COLORS.error));
   process.exit(1);
 }
 
