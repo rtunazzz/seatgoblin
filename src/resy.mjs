@@ -7,13 +7,24 @@ import {
   ambiguous,
   availabilityDisabled,
   availabilityIncomplete,
+  availabilityTarget,
+  invalid,
   lookupLimited,
   notFound,
+  OperationError,
   presentText,
   providerSchema,
   record,
 } from "./operations-contract.mjs";
 import { inWindow, isCalendarDate, slotTime, validClock, validTimezone } from "./time.mjs";
+
+export const label = "Resy";
+export const hosts = /(^|\.)resy\.com$/i;
+export const features = {};
+export const currency = "USD";
+// The account page route from Resy's own bundle.
+export const reservationsUrl = "https://resy.com/account/reservations";
+export const signIn = "credentials";
 
 const API = "https://api.resy.com";
 const PUBLIC_KEY = "VbWk7s3L4KiK5fzlO7JD3Q5EYolJI7n5";
@@ -90,8 +101,8 @@ async function call(path, { method = "GET", query, form, json, session } = {}) {
 
 const slugCache = new Map();
 const SEARCH_LIMIT = 20;
-export const SEARCH_LIMITATION = "Only the first 20 Resy search hits are available; this endpoint has no verified cursor.";
-export const SLUG_LOOKUP_LIMITATION =
+const SEARCH_LIMITATION = "Only the first 20 Resy search hits are available; this endpoint has no verified cursor.";
+const SLUG_LOOKUP_LIMITATION =
   "Exact slugs use bounded search; a full page without an exact match is inconclusive because direct slug detail is unsupported.";
 
 function optionalText(value) {
@@ -165,12 +176,12 @@ async function venueId(shop) {
   return id;
 }
 
-export async function searchVenues(query) {
+async function searchVenues(query) {
   const venues = (await searchHits(query)).slice(0, SEARCH_LIMIT).map((hit) => projectVenue(hit));
   return { venues, count: venues.length, limit: SEARCH_LIMIT, limitations: [SEARCH_LIMITATION] };
 }
 
-export async function getVenue(shop) {
+async function getVenue(shop) {
   if (!/^\d+$/.test(shop.shop)) {
     const hit = await exactSlugHit(shop.slug || shop.shop);
     return hit ? projectVenue(hit) : null;
@@ -315,6 +326,53 @@ export async function availabilityDetails(shop, target) {
     }));
   return { date: target.date, party: shop.partySize, slots };
 }
+
+// `--id` is a numeric venue id, `--slug` a venue slug, and `--url` a venue URL the watcher accepts.
+function venueIdentity(args) {
+  try {
+    if (args.id !== undefined) {
+      if (!/^\d+$/.test(args.id)) throw invalid("--id must be a numeric Resy venue id");
+      return parseShop({ shop: args.id });
+    }
+    if (args.slug !== undefined) {
+      if (!/^[a-z0-9][a-z0-9-]*$/i.test(args.slug)) throw invalid("--slug must be a Resy venue slug");
+      return parseShop({ shop: `https://resy.com/venues/${args.slug}` });
+    }
+    return parseShop({ shop: args.url });
+  } catch (err) {
+    if (err instanceof OperationError) throw err;
+    throw invalid("invalid Resy venue selector");
+  }
+}
+
+/** Read-only handlers in the shape `src/operations.mjs` routes per provider. */
+export const operations = {
+  "venues.search": {
+    options: { query: "string" },
+    required: ["query"],
+    limitations: [SEARCH_LIMITATION],
+    run(args) {
+      if (!args.query.trim()) throw invalid("--query must not be empty");
+      return searchVenues(args.query.trim());
+    },
+  },
+  "venues.get": {
+    options: { id: "string", slug: "string", url: "string" },
+    oneOf: ["id", "slug", "url"],
+    limitations: [SLUG_LOOKUP_LIMITATION],
+    async run(args) {
+      const venue = await getVenue(venueIdentity(args));
+      if (!venue) throw notFound();
+      return { venue };
+    },
+  },
+  "availability.search": {
+    options: { id: "string", slug: "string", url: "string", date: "string", party: "string", after: "string", before: "string" },
+    required: ["date", "party"],
+    oneOf: ["id", "slug", "url"],
+    run: (args) => availabilityDetails({ ...venueIdentity(args), partySize: Number(args.party) }, availabilityTarget(args)),
+  },
+};
 
 export function loadSession(dir) {
   const session = readSession(dir, NAME);

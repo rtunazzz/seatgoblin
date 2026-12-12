@@ -4,26 +4,7 @@ import { embed, COLORS } from "./notify.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import { fmtClock, humanDate, weekday } from "./time.mjs";
 
-const LABELS = {
-  tablecheck: "TableCheck",
-  tabelog: "Tabelog",
-  pocketconcierge: "Pocket Concierge",
-  hotpepper: "Hot Pepper",
-  resy: "Resy",
-  dishcult: "Dish Cult",
-  restaurantweek: "RestaurantWeek",
-  nesnezeno: "Nesnězeno",
-};
-
-const providerLabel = (provider) => LABELS[provider] || provider;
-
-// Where a signed-in user finds the booking when the provider gives no direct
-// reservation URL. Resy's route comes from its own bundle; Pocket Concierge's
-// member area is the Rails /mypage tree.
-const RESERVATIONS = {
-  resy: "https://resy.com/account/reservations",
-  pocketconcierge: "https://www.pocket-concierge.jp/mypage/reservations",
-};
+const footer = (shop) => `${PROVIDERS[shop.provider].label} · SeatGoblin`;
 
 const shopName = (shop) => shop.name || shop.shop;
 
@@ -55,8 +36,7 @@ function slotDescription(slot, shop) {
   }
   if (slot.attempted) return "Checkout was not confirmed; availability is unknown. Use the booking link to check.";
   if (slot.mode === "waitlist") return "A waitlist seat just opened.";
-  if (shop.provider === "tabelog") return "A table just opened. Sign in to Tabelog to finish the booking.";
-  return "A table just opened.";
+  return ["A table just opened.", PROVIDERS[shop.provider].alertHint].filter(Boolean).join(" ");
 }
 
 export function slotEmbed(slot, image) {
@@ -88,11 +68,17 @@ export function slotEmbed(slot, image) {
     color: waitlist || slot.attempted || slot.unknown ? COLORS.warn : COLORS.slot,
     thumbnail: image ? { url: image } : undefined,
     fields,
-    footer: `${providerLabel(shop.provider)} · SeatGoblin`,
+    footer: footer(shop),
   });
 }
 
-const czk = (value) => `${Number(value).toLocaleString("en-US", { maximumFractionDigits: 2 })} CZK`;
+/** An amount in the provider's currency, or as given when it is not a number. */
+function money(value, provider) {
+  const n = Number(value);
+  const currency = PROVIDERS[provider].currency;
+  if (!Number.isFinite(n) || !currency) return String(value);
+  return n.toLocaleString("en-US", { style: "currency", currency, minimumFractionDigits: 0, maximumFractionDigits: 2 });
+}
 
 export function offerEmbed(offer) {
   return embed({
@@ -104,10 +90,10 @@ export function offerEmbed(offer) {
     fields: [
       { name: "Vendor", value: trim(offer.vendor, 1024), inline: true },
       { name: "Stock", value: `${offer.stock} available`, inline: true },
-      { name: "Price", value: `${czk(offer.price)} (was ${czk(offer.originalPrice)})`, inline: true },
+      { name: "Price", value: `${money(offer.price, offer.shop.provider)} (was ${money(offer.originalPrice, offer.shop.provider)})`, inline: true },
       { name: "Pickup window", value: `${offer.pickupDate} · ${offer.pickupWindow} (${offer.shop.timezone})` },
     ],
-    footer: `${providerLabel(offer.shop.provider)} · SeatGoblin`,
+    footer: footer(offer.shop),
   });
 }
 
@@ -130,14 +116,6 @@ export function slotButtons(found) {
   return [{ type: 1, components }];
 }
 
-function priceText(summary, provider) {
-  const price = summary.price;
-  if (price == null || price === "") return null;
-  const n = Number(price);
-  if (!Number.isFinite(n)) return String(price);
-  return provider === "resy" ? `$${n.toLocaleString("en-US")}` : `¥${n.toLocaleString("ja-JP")}`;
-}
-
 function reservationId(result) {
   const r = result.reservation || {};
   return r.id || r.reservation_id || r.confirmation_id || null;
@@ -147,7 +125,7 @@ export function bookingEmbed({ shop, slot, summary = {}, result = {}, image }) {
   const date = summary.date || slot.date;
   const time = summary.time || slot.time;
   const direct = result.url || null;
-  const url = direct || RESERVATIONS[shop.provider] || null;
+  const url = direct || PROVIDERS[shop.provider].reservationsUrl || null;
 
   const fields = [
     {
@@ -160,8 +138,7 @@ export function bookingEmbed({ shop, slot, summary = {}, result = {}, image }) {
   ];
 
   if (summary.course) fields.push({ name: "Course", value: trim(summary.course, 250), inline: false });
-  const price = priceText(summary, shop.provider);
-  if (price) fields.push({ name: "Price", value: price, inline: true });
+  if (summary.price != null && summary.price !== "") fields.push({ name: "Price", value: money(summary.price, shop.provider), inline: true });
   if (summary.card && summary.card !== "none on file") fields.push({ name: "Card", value: summary.card, inline: true });
   const id = reservationId(result);
   if (id) fields.push({ name: "Reservation", value: String(id), inline: true });
@@ -174,7 +151,7 @@ export function bookingEmbed({ shop, slot, summary = {}, result = {}, image }) {
     color: COLORS.booked,
     thumbnail: image ? { url: image } : undefined,
     fields,
-    footer: `${providerLabel(shop.provider)} · SeatGoblin`,
+    footer: footer(shop),
   });
 }
 

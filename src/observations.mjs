@@ -1,3 +1,5 @@
+import { isSlot } from "./gate.mjs";
+
 // Persistent observations for dateless offers. The complete scan replaces
 // silent state immediately; alerts keep their old value until delivered.
 export function observeScan(state, result, { eligible = () => true, today } = {}) {
@@ -31,6 +33,6 @@ export function observeScan(state, result, { eligible = () => true, today } = {}
 
 export function commitObservations(state, found) {
   for (const item of found) {
-    if ((item.kind || "slot") !== "slot") state.setValue(item.stateKey, item.stateValue);
+    if (!isSlot(item)) state.setValue(item.stateKey, item.stateValue);
   }
 }

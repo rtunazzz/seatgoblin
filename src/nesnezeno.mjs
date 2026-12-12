@@ -7,6 +7,10 @@ const API = "https://api.service.munch.eco/v1";
 const SITE = "https://shop.nesnezeno.eco";
 const WINDOW = /^(\d{2}:\d{2}) - (\d{2}:\d{2})$/;
 
+export const label = "Nesnězeno";
+export const hosts = /(^|\.)nesnezeno\.eco$/i;
+export const features = { price: true, minPollSeconds: 60 };
+export const currency = "CZK";
 export const kind = "offer";
 export const dateless = true;
 export const timezone = "Europe/Prague";

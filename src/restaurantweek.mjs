@@ -6,6 +6,12 @@
 import { memoAsync, readJson } from "./http.mjs";
 import { fmtClock, slotTime } from "./time.mjs";
 
+export const label = "RestaurantWeek";
+export const hosts = /(^|\.)restaurant-week\.cz$/i;
+export const features = {};
+// Every venue is in Prague; a shop that names no timezone takes it.
+export const timezone = "Europe/Prague";
+
 const API = "https://api.restaurant-week.cz/graphql";
 const SITE = "https://restaurant-week.cz";
 const SLUG = /^[a-z0-9][a-z0-9-]*$/i;

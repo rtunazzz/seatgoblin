@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseShop, availabilitySlots, buildReservationInput } from "../src/pocketconcierge.mjs";
+import { parseShop, availabilitySlots } from "../src/pocketconcierge.mjs";
+import { buildReservationInput } from "../src/pocketconcierge-booking.mjs";
 import { localParts } from "../src/time.mjs";
 
 // The parser is told the date that was requested, and reads each session in

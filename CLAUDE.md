@@ -17,22 +17,23 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 
 ## Layout
 
-- `src/watch.mjs` — polling loop, schedule, dedupe, notifications, booking spawn.
-- `src/tablecheck.mjs` — TableCheck timetable client and shop URLs.
+- `src/watch.mjs` — polling loop, schedule, dedupe, notifications, booking spawn. Knows no provider by name: each cycle hands every provider its own `createContext()` result.
+- `src/lock.mjs` — the one-watcher-per-state-file lock (Linux abstract socket) and the canonical state-file path.
+- `src/tablecheck.mjs` — TableCheck provider: legacy timetable client and shop URLs, falling back to the v2 hub (`src/tablecheck-hub.mjs`) for a disabled timetable. `src/tablecheck-catalogue.mjs` holds its read-only ops handlers; `src/tablecheck-forms.mjs` parses the storefront's reserve and review forms for checkout and discover.
 - `src/tabelog.mjs` — Tabelog calendar client: session cookies, 1.5 s request spacing, single-flight calendar.
-- `src/pocketconcierge.mjs` — Pocket Concierge GraphQL availability and booking (login, secret seats, reservationCreate), plus the anonymous catalogue reads.
+- `src/pocketconcierge.mjs` — Pocket Concierge GraphQL availability; `-booking.mjs` the signed-in flow (login, secret seats, reservationCreate), `-catalogue.mjs` the anonymous ops reads.
 - `src/hotpepper.mjs` — Hot Pepper day-calendar prefilter, then course-calendar seat checks (one request per arrival time on a date the calendar leaves open).
 - `src/resy.mjs` — Resy `/4/find`, `/3/details`, `/3/book`; venue slug resolution via `venuesearch/search`.
 - `src/dishcult.mjs` — Dish Cult monitor over ResDiary's widget API: `Setup` cached per shop, one `AvailabilitySearch` per date.
 - `src/restaurantweek.mjs` — RestaurantWeek monitor: current edition, the restaurant's catalog row, then `slots` for a date.
-- `src/providers.mjs` — the provider map; each entry owns `parseShop`, `shopUrl`, `availability`, and optionally `booking`.
+- `src/providers.mjs` — the provider map (`import * as` each module) and URL detection; its header lists what a provider module exports. Labels, hosts, features, currency, sign-in kind, and image extraction live on the module, never in a table elsewhere.
 - `src/nesnezeno.mjs` — dateless offer stock scans; `src/observations.mjs` owns the silent baseline and new/restock change semantics.
 - `src/auth.mjs` — atomic 0600 file writes (`state.json`, the pid file, `*.session.json`), session files, and cookie helpers.
 - `src/http.mjs` — the shared User-Agent, Retry-After/429 errors, `readJson`, request pacing, and the single-flight `memoAsync` cache.
 - `src/cli.mjs` — strict flag parsing, config loading, and shop selection for the watch, book, login, and discover CLIs.
 - `src/gate.mjs` — what counts as a slot match, the shop filters, and which slot may book (tested in `test/gate.test.mjs`).
 - `src/schedule.mjs` — the poll delay: day window, burst, jitter, and the provider pacing floor.
-- `src/embeds.mjs` — the slot, offer, and booking embeds, provider labels, and link buttons.
+- `src/embeds.mjs` — the slot, offer, and booking embeds and their link buttons.
 - `src/shopimage.mjs` — per-shop photo for thumbnails, cached per process, 4 s timeout, null on failure.
 - `src/state.mjs` — announced and attempted slot keys, offer observation values, safe pending checkout alerts, and the unknown paid-attempt ledger; a malformed file stops startup.
 - `src/targets.mjs` — the date target selectors (exact, range, rolling) and their expansion into the concrete `{ date, after, before }` a provider is asked for.
@@ -42,7 +43,7 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `src/gmo.mjs` — GMO/mul-pay tokenizer (AES-128-CBC, RSA-PKCS1, SHA-1 seal).
 - `src/book.mjs` — provider-dispatched checkout CLI; opens Playwright only for TableCheck 3-D Secure.
 - `src/config.mjs` — `shops[]` config normalization and validation.
-- `tools/login.mjs` — HTTP login (`pocketconcierge`, `resy`) or pasted cookies (`tabelog`, `hotpepper`). No browser.
+- `tools/login.mjs` — HTTP login or a pasted Cookie header, chosen by the provider module's `signIn` (`credentials` or `cookies`); a provider without one has nothing to sign in to. No browser.
 - `tools/discover.mjs` — HTTP storefront probe; no browser.
 - `tools/ops.mjs` — read-only JSON operations CLI; `src/operations.mjs` routes each command to the `operations` handlers a provider module exports (`docs/cli.md`).
 - `docs/providers/` — one page per platform (endpoint, quirks, checkout). README links here instead of repeating protocol detail.

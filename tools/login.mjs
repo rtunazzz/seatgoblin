@@ -21,11 +21,12 @@ const args = cliArgs({
   "cookie-file": { type: "string" },
 });
 
+const names = (kind) => Object.keys(PROVIDERS).filter((name) => PROVIDERS[name].signIn === kind).join(", ");
 const providerName = args.provider;
 if (!providerName) {
   console.error("usage: node tools/login.mjs --provider <name> [--config config.json] [--logout]");
-  console.error("providers with a login endpoint: pocketconcierge, resy");
-  console.error("cookie providers: tabelog, hotpepper (use --cookies \"a=b; c=d\")");
+  console.error(`providers with a login endpoint: ${names("credentials")}`);
+  console.error(`cookie providers: ${names("cookies")} (use --cookies "a=b; c=d")`);
   process.exit(1);
 }
 
@@ -43,16 +44,14 @@ if (args.logout) {
   process.exit(0);
 }
 
+if (!api.signIn) {
+  console.error(`${providerName} has no sign-in (watching it needs no session)`);
+  process.exit(1);
+}
+
 async function main() {
   const booking = api.booking;
-  if (providerName === "tablecheck") {
-    console.error("tablecheck needs no session (the checkout holds its own cookies)");
-    process.exit(1);
-  }
-
-  const ENV_PREFIX = { pocketconcierge: "PC", resy: "RESY" };
-
-  if (booking?.login) {
+  if (api.signIn === "credentials") {
     if (args.confirm !== undefined) {
       if (!booking.confirmSignup) {
         console.error(`${providerName} has no signup confirmation`);
@@ -65,10 +64,9 @@ async function main() {
       return;
     }
 
-    const prefix = ENV_PREFIX[providerName] || providerName.toUpperCase();
-    const email = args.email || process.env[`${prefix}_EMAIL`] || process.env[`${providerName.toUpperCase()}_EMAIL`];
-    const password =
-      args.password || process.env[`${prefix}_PASSWORD`] || process.env[`${providerName.toUpperCase()}_PASSWORD`];
+    const prefix = api.envPrefix || providerName.toUpperCase();
+    const email = args.email || process.env[`${prefix}_EMAIL`];
+    const password = args.password || process.env[`${prefix}_PASSWORD`];
     if (!email || !password) {
       console.error(`missing credentials: set ${prefix}_EMAIL and ${prefix}_PASSWORD`);
       process.exit(1);

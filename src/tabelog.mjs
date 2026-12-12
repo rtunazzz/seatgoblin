@@ -4,7 +4,14 @@ import { absorbCookies, cookieHeader, loadSession } from "./auth.mjs";
 import { createPacer, httpError, memoAsync, readJson, USER_AGENT, XHR_ACCEPT } from "./http.mjs";
 import { slotTime } from "./time.mjs";
 
+export const label = "Tabelog";
+export const hosts = /(^|\.)tabelog\.com$/i;
+export const features = { minPollSeconds: 120 };
+export const signIn = "cookies";
+export const alertHint = "Sign in to Tabelog to finish the booking.";
+
 const ORIGIN = "https://tabelog.com";
+const RST_PHOTO = /class="p-main-photos__slider-image"[^>]*src="([^"]+)"/i;
 // The bare Japanese path serves the date list but refuses find_vacancy to
 // anonymous clients; the locale-prefixed paths serve both for the same rst_id.
 const API = `${ORIGIN}/en/booking/calendar`;
@@ -61,6 +68,11 @@ export function parseShop(raw) {
 
 export function shopUrl(shop) {
   return shop.url;
+}
+
+// The restaurant page's first photo, for a page without a usable og:image.
+export function imageFrom(html) {
+  return RST_PHOTO.exec(html)?.[1];
 }
 
 let jar = {};

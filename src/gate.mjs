@@ -4,14 +4,25 @@
 import { inWindow } from "./time.mjs";
 import { PROVIDERS } from "./providers.mjs";
 
+/** A dated slot, as opposed to a dateless observation such as an offer. */
+export const isSlot = (item) => (item.kind || "slot") === "slot";
+
 /**
  * The alert identity of one party size at one slot, `provider:shop|date|time|party`,
- * so two platforms sharing a shop id never suppress each other's alerts. A
- * `shop` without a provider gives the bare `shop|…` form of state written
- * before keys carried the platform.
+ * so two platforms sharing a shop id never suppress each other's alerts.
  */
 export function slotKey(shop, date, seconds, mode, party, epoch) {
-  return `${shop.provider ? `${shop.provider}:` : ""}${shop.shop}|${date}|${seconds}|${party}${mode ? `|${mode}` : ""}${epoch === undefined ? "" : `|${epoch}`}`;
+  return `${shop.provider}:${shop.shop}|${date}|${seconds}|${party}${mode ? `|${mode}` : ""}${epoch === undefined ? "" : `|${epoch}`}`;
+}
+
+/** The same seating of the same shop, whatever the party size. */
+export function sameSeating(a, b) {
+  return a.shop.provider === b.shop.provider &&
+    a.shop.shop === b.shop.shop &&
+    a.date === b.date &&
+    a.seconds === b.seconds &&
+    (a.mode || null) === (b.mode || null) &&
+    a.epoch === b.epoch;
 }
 
 // Merge party sizes only for the same shop's instant, offer, and checkout eligibility.
@@ -20,12 +31,7 @@ export function mergePartySlots(found) {
   for (const slot of found) {
     const same = merged.find(
       (m) =>
-        m.shop.provider === slot.shop.provider &&
-        m.shop.shop === slot.shop.shop &&
-        m.date === slot.date &&
-        m.seconds === slot.seconds &&
-        m.epoch === slot.epoch &&
-        (m.mode || null) === (slot.mode || null) &&
+        sameSeating(m, slot) &&
         (m.offerKey || null) === (slot.offerKey || null) &&
         (m.bookingSupported === false) === (slot.bookingSupported === false),
     );
@@ -76,6 +82,6 @@ export function bookingPay(shop, env = process.env) {
 /** The first slot allowed to attempt checkout: a supported, unblocked slot and provider, not a waitlist. */
 export function pickBookingSlot(found, env = process.env) {
   return found.find(
-    (item) => (item.kind || "slot") === "slot" && !item.bookingBlocked && bookingEnabled(item.shop, env) && item.bookingSupported !== false && item.mode !== "waitlist",
+    (item) => isSlot(item) && !item.bookingBlocked && bookingEnabled(item.shop, env) && item.bookingSupported !== false && item.mode !== "waitlist",
   ) || null;
 }

@@ -146,16 +146,16 @@ for (const key of [
 }
 
 test("attempted and announced persist independently and match seating across party keys", () => {
-  const legacy = "shop|2026-12-20|39600|1";
-  const retry = "shop|2026-12-20|39600|2";
+  const announced = "tablecheck:shop|2026-12-20|39600|1";
+  const retry = "tablecheck:shop|2026-12-20|39600|2";
   const identity = { provider: "tablecheck", shop: "shop", date: "2026-12-20", seconds: 39600, mode: null };
-  const { file, dir } = stateFile([legacy]);
+  const { file, dir } = stateFile([announced]);
   let state = openState(file);
-  assert.equal(state.bookingBlocked(identity), true, "legacy seen conservatively blocks checkout");
-  assert.equal(state.wasAttempted(identity), false, "legacy seen does not prove checkout ran");
+  assert.equal(state.bookingBlocked(identity), true, "an announced seating blocks checkout");
+  assert.equal(state.wasAttempted(identity), false, "an announced seating does not prove checkout ran");
   assert.equal(state.bookingBlocked({ ...identity, seconds: 39601 }), false);
   assert.equal(state.bookingBlocked({ ...identity, mode: "waitlist" }), false);
-  assert.equal(state.has(legacy), true);
+  assert.equal(state.has(announced), true);
 
   state.attempt(retry);
   state.save();
@@ -171,7 +171,7 @@ test("attempted and announced persist independently and match seating across par
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("a provider-qualified key matches its own provider only, and a bare key matches every provider sharing the shop id", () => {
+test("a provider-qualified key matches its own provider only, and a bare key matches none", () => {
   const tablecheck = { provider: "tablecheck", shop: "shared", date: "2026-12-20", seconds: 39600, mode: null };
   const dishcult = { ...tablecheck, provider: "dishcult" };
   const own = "tablecheck:shared|2026-12-20|39600|2";
@@ -190,36 +190,24 @@ test("a provider-qualified key matches its own provider only, and a bare key mat
   state.add("shared|2026-12-20|39600|4");
   state.save();
   state = openState(file);
-  assert.equal(state.bookingBlocked(dishcult), true, "a bare key blocks the same shop id on any provider");
-  assert.equal(state.bookingBlocked(tablecheck), true);
-  assert.equal(state.wasAttempted(tablecheck), false, "a bare announced key still does not prove a checkout ran");
+  assert.equal(state.bookingBlocked(dishcult), true, "dishcult's own attempt still blocks it");
+  assert.equal(state.has("shared|2026-12-20|39600|4"), true, "a bare key still loads");
+  state.add("shared|2026-12-20|43200|4");
+  assert.equal(state.bookingBlocked({ ...tablecheck, seconds: 43200 }), false, "a bare key blocks no provider");
+  assert.equal(state.bookingBlocked({ ...dishcult, seconds: 43200 }), false);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("legacy party-less keys match their mode without treating it as a party", () => {
-  const { file, dir } = stateFile([
-    "shop|2026-12-20|39600|instant",
-    "shop|2026-12-20|43200",
-  ]);
-  const state = openState(file);
-  const identity = { provider: "resy", shop: "shop", date: "2026-12-20", seconds: 39600, mode: "instant" };
-  assert.equal(state.bookingBlocked(identity), true);
-  assert.equal(state.bookingBlocked({ ...identity, mode: "waitlist" }), false);
-  assert.equal(state.bookingBlocked({ ...identity, seconds: 43200, mode: null }), true);
-  assert.equal(state.wasAttempted(identity), false, "legacy seen is not evidence of checkout");
-  fs.rmSync(dir, { recursive: true, force: true });
-});
-
-test("current-main epoch keys load and distinguish fold instants while legacy keys still match", () => {
-  const first = "shop|2026-11-01|5400|2|instant|1793503200";
-  const second = "shop|2026-11-01|5400|2|instant|1793506800";
-  const legacy = "shop|2026-11-01|5400|2|instant";
-  const { file, dir } = stateFile([first, second, legacy]);
+test("epoch keys distinguish fold instants while a key without an epoch matches either", () => {
+  const first = "tablecheck:shop|2026-11-01|5400|2|instant|1793503200";
+  const second = "tablecheck:shop|2026-11-01|5400|2|instant|1793506800";
+  const unqualified = "tablecheck:shop|2026-11-01|5400|2|instant";
+  const { file, dir } = stateFile([first, second, unqualified]);
   const state = openState(file);
   const identity = { provider: "tablecheck", shop: "shop", date: "2026-11-01", seconds: 5400, mode: "instant" };
   assert.equal(state.bookingBlocked({ ...identity, epoch: 1793503200 }), true);
   assert.equal(state.bookingBlocked({ ...identity, epoch: 1793506800 }), true);
-  assert.equal(state.bookingBlocked({ ...identity, epoch: 1793510400 }), true, "an unqualified legacy key remains a conservative match");
+  assert.equal(state.bookingBlocked({ ...identity, epoch: 1793510400 }), true, "a key without an epoch remains a conservative match");
 
   const epochOnly = stateFile([first]);
   const folded = openState(epochOnly.file);
@@ -245,7 +233,7 @@ test("prune expires attempted keys too", () => {
 });
 
 test("Tokyo global time cannot prune New York's current-day seen or attempted keys", () => {
-  const current = "new-york|2026-12-10|68400|2|instant";
+  const current = "resy:new-york|2026-12-10|68400|2|instant";
   const { file, dir } = stateFile([current]);
   const state = openState(file);
   state.attempt(current);

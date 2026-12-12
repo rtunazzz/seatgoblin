@@ -8,6 +8,11 @@ const MODES = new Set(["instant", "waitlist"]);
 const UNKNOWN_FIELDS = ["provider", "shop", "date", "seconds", "mode", "epoch", "party", "timezone", "createdAt"];
 const PENDING_FIELDS = ["keys", "provider", "shop", "name", "date", "seconds", "mode", "epoch", "parties", "timezone", "url", "unknown"];
 
+/** Remove every item of `list` that `drop` matches, in place. */
+function removeWhere(list, drop) {
+  for (let i = list.length - 1; i >= 0; i--) if (drop(list[i])) list.splice(i, 1);
+}
+
 function invalid(file, message) {
   throw new Error(`state: ${file}: ${message}; repair or restore the file before restarting`);
 }
@@ -53,34 +58,51 @@ function parseSlotKey(key) {
   return { shop, date, seconds, party, mode, epoch };
 }
 
-function validatePending(record, file, i) {
-  if (!record || typeof record !== "object" || Array.isArray(record)) invalid(file, `pending[${i}] must be an object`);
+// A pending alert and an unknown payment each name one seating of one shop.
+function validateRecord(record, file, where, fields, strings) {
+  if (!record || typeof record !== "object" || Array.isArray(record)) invalid(file, `${where} must be an object`);
   for (const field of Object.keys(record)) {
-    if (!PENDING_FIELDS.includes(field)) invalid(file, `pending[${i}].${field} is not a supported field`);
+    if (!fields.includes(field)) invalid(file, `${where}.${field} is not a supported field`);
   }
-  for (const field of ["provider", "shop", "name", "date", "timezone", "url"]) {
-    if (typeof record[field] !== "string" || !record[field]) invalid(file, `pending[${i}].${field} must be a non-empty string`);
+  for (const field of strings) {
+    if (typeof record[field] !== "string" || !record[field]) invalid(file, `${where}.${field} must be a non-empty string`);
   }
-  if (!Object.hasOwn(PROVIDERS, record.provider)) invalid(file, `pending[${i}].provider is unknown`);
-  if (!isCalendarDate(record.date)) invalid(file, `pending[${i}].date must be an actual YYYY-MM-DD date`);
+  if (!Object.hasOwn(PROVIDERS, record.provider)) invalid(file, `${where}.provider is unknown`);
+  if (!isCalendarDate(record.date)) invalid(file, `${where}.date must be an actual YYYY-MM-DD date`);
   if (!Number.isInteger(record.seconds) || record.seconds < 0 || record.seconds > 86399) {
-    invalid(file, `pending[${i}].seconds must be an integer from 0 to 86399`);
+    invalid(file, `${where}.seconds must be an integer from 0 to 86399`);
   }
-  if (!Number.isSafeInteger(record.epoch) || record.epoch < 0) invalid(file, `pending[${i}].epoch must be a non-negative integer`);
+  if (!Number.isSafeInteger(record.epoch) || record.epoch < 0) invalid(file, `${where}.epoch must be a non-negative integer`);
+  if (record.mode !== null && !MODES.has(record.mode)) invalid(file, `${where}.mode must be instant, waitlist, or null`);
+  if (!validTimezone(record.timezone)) invalid(file, `${where}.timezone is invalid`);
+}
+
+function validatePending(record, file, i) {
+  const where = `pending[${i}]`;
+  validateRecord(record, file, where, PENDING_FIELDS, ["provider", "shop", "name", "date", "timezone", "url"]);
   if (!Array.isArray(record.keys) || !record.keys.length || record.keys.some((key) => !parseSlotKey(key))) {
-    invalid(file, `pending[${i}].keys must contain supported slot keys`);
+    invalid(file, `${where}.keys must contain supported slot keys`);
   }
   if (!Array.isArray(record.parties) || !record.parties.length ||
       record.parties.some((party) => !Number.isInteger(party) || party < 1 || party > MAX_PARTY)) {
-    invalid(file, `pending[${i}].parties must contain integers from 1 to ${MAX_PARTY}`);
+    invalid(file, `${where}.parties must contain integers from 1 to ${MAX_PARTY}`);
   }
-  if (record.mode !== null && !MODES.has(record.mode)) invalid(file, `pending[${i}].mode must be instant, waitlist, or null`);
-  if (typeof record.unknown !== "boolean") invalid(file, `pending[${i}].unknown must be a boolean`);
+  if (typeof record.unknown !== "boolean") invalid(file, `${where}.unknown must be a boolean`);
   const url = URL.canParse(record.url) && new URL(record.url);
   if (!url || url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
-      /\/reserve\/(?:review|complete)/i.test(url.pathname) || !validTimezone(record.timezone)) {
-    invalid(file, `pending[${i}] has an invalid public URL or timezone`);
+      /\/reserve\/(?:review|complete)/i.test(url.pathname)) {
+    invalid(file, `${where} has an invalid public URL`);
   }
+}
+
+function validateUnknown(record, file, i) {
+  const where = `unknown[${i}]`;
+  validateRecord(record, file, where, UNKNOWN_FIELDS, ["provider", "shop", "date", "timezone", "createdAt"]);
+  if (record.shop.includes("|")) invalid(file, `${where}.shop must not contain |`);
+  if (!Number.isInteger(record.party) || record.party < 1 || record.party > MAX_PARTY) {
+    invalid(file, `${where}.party must be an integer from 1 to ${MAX_PARTY}`);
+  }
+  if (Number.isNaN(Date.parse(record.createdAt))) invalid(file, `${where}.createdAt must be a valid timestamp`);
 }
 
 function validate(raw, file) {
@@ -96,28 +118,7 @@ function validate(raw, file) {
   if (raw.pending !== undefined && !Array.isArray(raw.pending)) invalid(file, "pending must be an array");
   for (const [i, record] of (raw.pending || []).entries()) validatePending(record, file, i);
   if (raw.unknown !== undefined && !Array.isArray(raw.unknown)) invalid(file, "unknown must be an array");
-  for (const [i, record] of (raw.unknown || []).entries()) {
-    if (!record || typeof record !== "object" || Array.isArray(record)) invalid(file, `unknown[${i}] must be an object`);
-    for (const field of Object.keys(record)) {
-      if (!UNKNOWN_FIELDS.includes(field)) invalid(file, `unknown[${i}].${field} is not a supported field`);
-    }
-    for (const field of ["provider", "shop", "date", "timezone", "createdAt"]) {
-      if (typeof record[field] !== "string" || !record[field]) invalid(file, `unknown[${i}].${field} must be a non-empty string`);
-    }
-    if (!Object.hasOwn(PROVIDERS, record.provider)) invalid(file, `unknown[${i}].provider is unknown`);
-    if (record.shop.includes("|")) invalid(file, `unknown[${i}].shop must not contain |`);
-    if (!isCalendarDate(record.date)) invalid(file, `unknown[${i}].date must be an actual YYYY-MM-DD date`);
-    if (!Number.isInteger(record.seconds) || record.seconds < 0 || record.seconds > 86399) {
-      invalid(file, `unknown[${i}].seconds must be an integer from 0 to 86399`);
-    }
-    if (!Number.isSafeInteger(record.epoch) || record.epoch < 0) invalid(file, `unknown[${i}].epoch must be a non-negative integer`);
-    if (!Number.isInteger(record.party) || record.party < 1 || record.party > MAX_PARTY) {
-      invalid(file, `unknown[${i}].party must be an integer from 1 to ${MAX_PARTY}`);
-    }
-    if (record.mode !== null && !MODES.has(record.mode)) invalid(file, `unknown[${i}].mode must be instant, waitlist, or null`);
-    if (Number.isNaN(Date.parse(record.createdAt))) invalid(file, `unknown[${i}].createdAt must be a valid timestamp`);
-    if (!validTimezone(record.timezone)) invalid(file, `unknown[${i}].timezone is invalid`);
-  }
+  for (const [i, record] of (raw.unknown || []).entries()) validateUnknown(record, file, i);
   if (raw.updatedAt !== undefined && typeof raw.updatedAt !== "string") invalid(file, "updatedAt must be a string");
   validateValues(raw, file);
 }
@@ -138,20 +139,20 @@ function validateValues(raw, file) {
   }
 }
 
-// Seating identity ignores party size. A key names its provider's shop
-// (`provider:shop|…`), or is a legacy bare `shop|…` key that cannot prove
-// which provider wrote it: the same shop id on another provider is then safer
-// to suppress than to book again.
-function sameSeating(key, identity) {
+// Seating identity ignores party size. A key names its provider's shop as
+// `provider:shop|…`; a key without the provider matches nothing.
+function keyMatches(key, identity) {
   const parsed = parseSlotKey(key);
   return parsed !== null &&
-    (parsed.shop === `${identity.provider}:${identity.shop}` || parsed.shop === identity.shop) &&
+    parsed.shop === `${identity.provider}:${identity.shop}` &&
     parsed.date === identity.date &&
     parsed.seconds === identity.seconds &&
     parsed.mode === identity.mode &&
     (parsed.epoch === null || identity.epoch === undefined || parsed.epoch === identity.epoch);
 }
 
+// A pending alert or unknown payment is the attempt at a seating whatever its
+// epoch: the epoch is not part of an attempt's identity.
 function sameAttempt(record, slot) {
   return record.provider === slot.shop.provider &&
     record.shop === slot.shop.shop &&
@@ -166,7 +167,7 @@ export function earliestShopDate(shops, now = Date.now()) {
     const today = localParts(now, shop.timezone).date;
     if (!earliest || today < earliest) earliest = today;
   }
-  return earliest || localParts(now, "UTC").date;
+  return earliest;
 }
 
 export function openState(file) {
@@ -198,7 +199,7 @@ export function openState(file) {
     }
   };
   const matches = (keys, identity) => {
-    for (const key of keys) if (sameSeating(key, identity)) return true;
+    for (const key of keys) if (keyMatches(key, identity)) return true;
     return false;
   };
   return {
@@ -290,9 +291,7 @@ export function openState(file) {
       }));
     },
     clearPending(slot) {
-      for (let i = pending.length - 1; i >= 0; i--) {
-        if (sameAttempt(pending[i], slot) || pending[i].keys.some((key) => slot.keys.includes(key))) pending.splice(i, 1);
-      }
+      removeWhere(pending, (record) => sameAttempt(record, slot) || record.keys.some((key) => slot.keys.includes(key)));
     },
     hasUnknown(shop, date) {
       return unknown.some((record) => record.provider === shop.provider && record.shop === shop.shop && record.date === date);
@@ -312,9 +311,7 @@ export function openState(file) {
       });
     },
     resolveUnknown(slot) {
-      for (let i = unknown.length - 1; i >= 0; i--) {
-        if (sameAttempt(unknown[i], slot)) unknown.splice(i, 1);
-      }
+      removeWhere(unknown, (record) => sameAttempt(record, slot));
       for (const record of pending) {
         if (sameAttempt(record, slot)) record.unknown = false;
       }
@@ -333,14 +330,8 @@ export function openState(file) {
           if (parsed && parsed.date < today) keys.delete(key);
         }
       }
-      for (let i = pending.length - 1; i >= 0; i--) {
-        const parsed = parseSlotKey(pending[i].keys[0]);
-        if (parsed && parsed.date < today) pending.splice(i, 1);
-      }
-      for (let i = unknown.length - 1; i >= 0; i--) {
-        const record = unknown[i];
-        if (record.date < localParts(now, record.timezone).date) unknown.splice(i, 1);
-      }
+      removeWhere(pending, (record) => parseSlotKey(record.keys[0]).date < today);
+      removeWhere(unknown, (record) => record.date < localParts(now, record.timezone).date);
     },
     save() {
       const data = {

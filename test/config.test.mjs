@@ -606,10 +606,13 @@ test("a dateless shop changes neither its neighbours' target validation nor its 
   assert.throws(() => loadConfig(file), /dateless providers use targets: \[\]/);
 });
 
-test("Nesnezeno normal and burst polling cannot run faster than once a minute", () => {
-  for (const poll of [{ seconds: 30 }, { seconds: 60, burst: { seconds: 30 } }]) {
-    const { file, dir } = writeConfig({ poll, shops: [{ provider: "nesnezeno", shop: "50.0755,14.4378", targets: [] }] });
-    assert.throws(() => loadConfig(file), /at least 60/);
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+test("Nesnezeno polling cannot run faster than once a minute, and a faster burst is held to that floor", () => {
+  const shops = [{ provider: "nesnezeno", shop: "50.0755,14.4378", targets: [] }];
+  const slow = writeConfig({ poll: { seconds: 30 }, shops });
+  assert.throws(() => loadConfig(slow.file), /at least 60/);
+  fs.rmSync(slow.dir, { recursive: true, force: true });
+
+  const burst = writeConfig({ poll: { seconds: 60, burst: { seconds: 30 } }, shops });
+  assert.equal(loadConfig(burst.file).poll.floor, 60);
+  fs.rmSync(burst.dir, { recursive: true, force: true });
 });

@@ -6,6 +6,10 @@
 import { createPacer, httpError, memoAsync, rateLimitError, USER_AGENT } from "./http.mjs";
 import { inWindow, parseClock, slotTime, validClock } from "./time.mjs";
 
+export const label = "Hot Pepper";
+export const hosts = /(^|\.)hotpepper\.jp$/i;
+export const features = {};
+
 const BASE = "https://www.hotpepper.jp";
 const CALENDAR = "/CSP/psi060/ajaxCalendar";
 const STOCK = "/CSP/imrCourseCalendar/ajaxCourseFullDateStock";

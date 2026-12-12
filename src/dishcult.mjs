@@ -6,6 +6,12 @@
 import { memoAsync, readJson } from "./http.mjs";
 import { slotTime } from "./time.mjs";
 
+export const label = "Dish Cult";
+export const hosts = /(^|\.)dishcult\.com$/i;
+export const features = {};
+// Every venue is in Prague; a shop that names no timezone takes it.
+export const timezone = "Europe/Prague";
+
 const API = "https://booking.resdiary.com/api/Restaurant";
 const SLUG = /^[a-zA-Z0-9_-]+$/;
 const PATH = /^\/restaurant\/([a-zA-Z0-9_-]+)\/?$/;

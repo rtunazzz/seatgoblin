@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { PROVIDERS, FEATURES, detectProvider } from "./providers.mjs";
-import { MAX_PARTY, MAX_TARGET_DATES, MAX_SHOP_CHECKS, WEEKDAYS, daysBetween, expandTargets } from "./targets.mjs";
+import { PROVIDERS, detectProvider } from "./providers.mjs";
+import { MAX_PARTY, MAX_TARGET_DATES, WEEKDAYS, checkBudget, daysBetween, expandTargets } from "./targets.mjs";
 import { isCalendarDate, localParts, validClock, validTimezone } from "./time.mjs";
 
 const DEFAULTS = {
@@ -41,7 +41,7 @@ function partyList(value, where) {
 
 function normalizeFilter(raw, global, provider, where) {
   const merged = { ...DEFAULTS.filter, ...global.filter, ...raw };
-  const features = FEATURES[provider] || {};
+  const { features } = PROVIDERS[provider];
 
   let meal = merged.meal;
   if (meal != null) {
@@ -165,18 +165,6 @@ function normalizeTargets(targets, where, dateless) {
   });
 }
 
-/**
- * A shop's dates, once expanded, make one check per date and party size. The
- * watcher repeats this at every check: a rolling window's dates are only known
- * then, and a clock that steps back can bring passed ones back.
- */
-export function checkBudget(where, targets, partySizes) {
-  const checks = targets.length * partySizes.length;
-  if (checks > MAX_SHOP_CHECKS) {
-    fail(`${where}: targets make ${checks} checks per cycle (${targets.length} dates × ${partySizes.length} party sizes); at most ${MAX_SHOP_CHECKS}`);
-  }
-}
-
 function normalizeShop(raw, global, index) {
   const where = `shops[${index}]`;
   const detected = detectProvider(raw.shop);
@@ -209,8 +197,9 @@ function normalizeShop(raw, global, index) {
   const targets = normalizeTargets(raw.targets, where, api.dateless);
   // A shop never asks for more than on the day it is loaded: dates only pass.
   checkBudget(where, expandTargets(targets, localParts(Date.now(), timezone).date), partySizes);
-  const booking = { ...global.booking, ...raw.booking };
-  if (booking.enabled && !PROVIDERS[provider].booking) {
+  // A shop's course filter is also the course its checkout books, unless booking names one.
+  const booking = { ...(identity.course && { courseId: identity.course }), ...global.booking, ...raw.booking };
+  if (booking.enabled && !api.booking) {
     fail(`${where}.booking.enabled is not available for ${provider} yet (monitor-only)`);
   }
 
@@ -274,7 +263,7 @@ export function loadConfig(file) {
 
   if (global.poll.from >= global.poll.to) fail("poll.from must be earlier than poll.to");
   if (!Number.isInteger(global.poll.seconds) || global.poll.seconds < 15) fail("poll.seconds must be at least 15");
-  const minPoll = (s) => FEATURES[s.provider].minPollSeconds || 0;
+  const minPoll = (s) => PROVIDERS[s.provider].features.minPollSeconds || 0;
   const slowest = shops.reduce((a, s) => (minPoll(s) > minPoll(a) ? s : a));
   const floor = minPoll(slowest);
   if (global.poll.seconds < floor) {
@@ -288,9 +277,6 @@ export function loadConfig(file) {
     if (global.poll.burst.from >= global.poll.burst.to) fail("poll.burst.from must be earlier than poll.burst.to");
     if (!Number.isInteger(global.poll.burst.seconds) || global.poll.burst.seconds < 15) {
       fail("poll.burst.seconds must be at least 15");
-    }
-    if (shops.some((s) => s.provider === "nesnezeno") && global.poll.burst.seconds < 60) {
-      fail("poll.burst.seconds must be at least 60 when a Nesnězeno area is configured");
     }
   }
   if (global.stopAt && Number.isNaN(Date.parse(global.stopAt))) fail("stopAt must be an ISO timestamp with an offset");

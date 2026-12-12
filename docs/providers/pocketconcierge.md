@@ -47,7 +47,7 @@ What was verified on 2026-12-10:
 - **An unpublished venue has no public page.** `isPublished: false` venues are addressed by `limitedScopeUrlHash`, a 64-character hex value that `venue(id:)` also accepts as `id`. `/restaurants/<hash>` returns 404, so SeatGoblin reports these venues with a `null` URL. The watcher parses no hash, so it can select such a venue only by its numeric id; whether an unpublished venue has public availability was not verified, and SeatGoblin does not check `isPublished` when it reads availability.
 - Not verified, so not used: `orderBy`, `venueTypes`, `ids`, `seatingTypes`, `serviceTypes`, and how `keyword` matches (substring or token).
 
-`operations` in `src/pocketconcierge.mjs` supplies the read-only handlers for the operations CLI ([operations CLI]({{ site.baseurl }}/cli/)). They use only the three queries above and the public availability query. Flags and output are the CLI's; what follows is specific to this provider:
+`operations` in `src/pocketconcierge-catalogue.mjs` supplies the read-only handlers for the operations CLI ([operations CLI]({{ site.baseurl }}/cli/)). They use only the three queries above and the public availability query. Flags and output are the CLI's; what follows is specific to this provider:
 
 - Filter names resolve against the English property list, while venue and course reads keep the Japanese locale, so a course id from `venues get` is one the watcher can show.
 - An availability `price` is the course's price per guest in yen, and `cancellationFee` is `null`.

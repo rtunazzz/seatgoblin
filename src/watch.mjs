@@ -1,16 +1,23 @@
-import fs from "node:fs";
 import path from "node:path";
-import net from "node:net";
-import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { writeFileAtomic } from "./auth.mjs";
 import { cliArgs, loadConfigOrExit } from "./cli.mjs";
 import { createLogger } from "./log.mjs";
+import { acquireLock, canonicalStateFile } from "./lock.mjs";
 import { earliestShopDate, openState } from "./state.mjs";
 import { PROVIDERS } from "./providers.mjs";
-import { createTableCheckContext } from "./tablecheck.mjs";
-import { slotKey, slotIdentity, mergePartySlots, wanted, passesFilters, bookingEnabled, bookingPay, pickBookingSlot } from "./gate.mjs";
+import {
+  bookingEnabled,
+  bookingPay,
+  isSlot,
+  mergePartySlots,
+  passesFilters,
+  pickBookingSlot,
+  sameSeating,
+  slotIdentity,
+  slotKey,
+  wanted,
+} from "./gate.mjs";
 import { slotEmbed, slotButtons, offerEmbed, offerButtons } from "./embeds.mjs";
 import { availabilityJobs } from "./jobs.mjs";
 import { observeScan, commitObservations } from "./observations.mjs";
@@ -18,7 +25,7 @@ import { shopImage } from "./shopimage.mjs";
 import { sendEmbeds, embed, COLORS } from "./notify.mjs";
 import { nextPollDelay } from "./schedule.mjs";
 import { localParts, fmtClock } from "./time.mjs";
-import { expandTargets, isRolling } from "./targets.mjs";
+import { isRolling, shopTargets } from "./targets.mjs";
 import { mapLimit } from "./maplimit.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -43,15 +50,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const AVAILABILITY_CONCURRENCY = 4;
 let disabledWarned = false;
 const diagnosticWarned = new Set();
-const tableCheckShopUrls = new Map();
+// The public page a provider resolved a shop to, when it differs from the configured one.
+const resolvedUrls = new Map();
+const shopRef = (shop) => `${shop.provider}:${shop.shop}`;
 
 const retryHint = (failures) => Math.max(0, ...failures.map((f) => f.retryAfterMs || 0));
-
-
-/** The dates a shop is watching at `now`, by its own calendar. */
-function shopTargets(shop, now) {
-  return expandTargets(shop.targets, localParts(now, shop.timezone).date);
-}
 
 async function check() {
   const now = Date.now();
@@ -67,9 +70,11 @@ async function check() {
   let incomplete = 0;
   let unsupported = 0;
   let observed = 0;
-  const hubContext = createTableCheckContext();
+  // Each provider may share state across one cycle's requests, never across cycles.
+  const contexts = Object.fromEntries(Object.entries(PROVIDERS).map(([name, api]) => [name, api.createContext?.()]));
 
-  const results = await mapLimit(jobs, AVAILABILITY_CONCURRENCY, ({ shop, target, api }) => api.availability(shop, target, { hubContext, state, now }));
+  const results = await mapLimit(jobs, AVAILABILITY_CONCURRENCY, ({ shop, target, api }) =>
+    api.availability(shop, target, { context: contexts[shop.provider], state, now }));
 
   results.forEach((result, i) => {
     const { shop, target, size } = jobs[i];
@@ -82,12 +87,12 @@ async function check() {
       });
       return;
     }
-    if (result.value.source === "v2") {
-      shop.v2Url = result.value.url;
-      tableCheckShopUrls.set(shop.shop, result.value.url);
-      if (bookingEnabled(shop)) {
-        diagnostics.push({ shop: shop.shop, code: "checkout-unsupported", message: "TableCheck v2 slots are monitor-only; disable booking for this shop" });
-      }
+    if (result.value.url) {
+      shop.url = result.value.url;
+      resolvedUrls.set(shopRef(shop), result.value.url);
+    }
+    if (bookingEnabled(shop) && result.value.slots?.some((slot) => slot.bookingSupported === false)) {
+      diagnostics.push({ shop: shop.shop, code: "checkout-unsupported", message: "these slots are monitor-only; disable booking for this shop" });
     }
     for (const message of result.value.diagnostics || []) {
       diagnostics.push({ shop: shop.shop, code: "unsupported", message });
@@ -104,7 +109,7 @@ async function check() {
       unsupported++;
       return;
     }
-    if (result.value.kind && result.value.kind !== "slot") {
+    if (!isSlot(result.value)) {
       const alerts = observeScan(state, result.value, {
         eligible: (item) => passesFilters(shop, item, now),
         today: localParts(now, shop.timezone).date,
@@ -120,32 +125,28 @@ async function check() {
         : localParts(slot.epoch * 1000, shop.timezone).seconds;
       if (!wanted(shop, target.date, seconds)) continue;
       if (slot.epoch * 1000 <= now) continue;
-      if (!passesFilters(shop, { ...slot, epoch: slot.epoch }, now)) continue;
-      const epoch = result.value.source === "v2" ? slot.epoch : undefined;
+      if (!passesFilters(shop, slot, now)) continue;
+      const epoch = slot.epochKey ? slot.epoch : undefined;
       const key = slotKey(shop, target.date, seconds, slot.mode, size, epoch);
       const identity = slotIdentity(shop, target.date, seconds, slot.mode, epoch);
       const unknown = state.hasUnknown(shop, target.date);
       const bookingBlocked = unknown || state.bookingBlocked(identity);
       const attempted = state.wasAttempted(identity);
-      // State written before keys carried the provider announced this slot under its bare key.
-      if (state.has(key) || state.has(slotKey({ shop: shop.shop }, target.date, seconds, slot.mode, size, epoch))) continue;
+      if (state.has(key)) continue;
       // Offers are already in this batch; only slot keys are merged per party.
       if (found.some((f) => isSlot(f) && f.keys.includes(key))) continue;
       found.push({ key, keys: [key], shop, date: target.date, party: size, parties: [size], attempted, bookingBlocked, unknown, ...slot, seconds });
     }
   });
 
-  const slots = found.filter(isSlot);
-  const observations = found.filter((item) => !isSlot(item));
-  slots.sort((a, b) => a.epoch - b.epoch);
-  found.length = 0;
-  found.push(...mergePartySlots(slots), ...observations);
+  const slots = found.filter(isSlot).sort((a, b) => a.epoch - b.epoch);
+  const merged = [...mergePartySlots(slots), ...found.filter((item) => !isSlot(item))];
   // A scan that changed observations is durable before any alert goes out.
   if (observed && !dryRun) saveState();
   log.info("check", {
     shops: cfg.shops.length,
     dates: jobs.length,
-    open: found.length,
+    open: merged.length,
     failed: failures.length,
     disabled,
     incomplete,
@@ -171,10 +172,8 @@ async function check() {
     throw err;
   }
 
-  return { found, failures, disabled, incomplete, unsupported, empty: false };
+  return { found: merged, failures, disabled, incomplete, unsupported, empty: false };
 }
-
-const isSlot = (item) => (item.kind || "slot") === "slot";
 
 // Slots and offers keep their own embeds and buttons. A delivered slot is
 // announced (clearing its pending alert); a delivered offer commits its
@@ -183,11 +182,10 @@ async function notifyFound(found) {
   if (!found.length) return 0;
   if (dryRun) {
     for (const item of found) {
-      const kind = item.kind || "slot";
-      if (kind === "offer") {
-        log.info("offer", { shop: item.shop.shop, vendor: item.vendor, offer: item.name, date: item.pickupDate, window: item.pickupWindow, stock: item.stock, price: item.price, change: item.change, dryRun: true });
-      } else {
+      if (isSlot(item)) {
         log.info("slot", { shop: item.shop.shop, date: item.date, time: fmtClock(item.seconds), party: item.parties, dryRun: true });
+      } else {
+        log.info("offer", { shop: item.shop.shop, vendor: item.vendor, offer: item.name, date: item.pickupDate, window: item.pickupWindow, stock: item.stock, price: item.price, change: item.change, dryRun: true });
       }
     }
     commitObservations(state, found);
@@ -198,25 +196,19 @@ async function notifyFound(found) {
     return 0;
   }
 
-  const notifiers = {
-    slot: { embed: slotEmbed, buttons: slotButtons },
-    offer: { embed: offerEmbed, buttons: offerButtons },
-  };
-  for (const kind of ["slot", "offer"]) {
-    const group = found.filter((item) => (item.kind || "slot") === kind);
-    if (!group.length) continue;
-    const embeds = kind === "slot"
-      ? await Promise.all(group.map(async (slot) => slotEmbed(slot, await shopImage(slot.shop))))
-      : group.map((item) => notifiers[kind].embed(item));
-    await sendEmbeds(webhook, embeds, { components: notifiers[kind].buttons(group) });
-    if (kind === "slot") markAnnounced(group);
-    else {
-      commitObservations(state, group);
-      saveState();
-    }
-    for (const item of group) {
-      log.info("notified", { kind, shop: item.shop.shop, ...(kind === "slot" ? { date: item.date, time: fmtClock(item.seconds) } : { offer: item.name, stock: item.stock }) });
-    }
+  const slots = found.filter(isSlot);
+  if (slots.length) {
+    const embeds = await Promise.all(slots.map(async (slot) => slotEmbed(slot, await shopImage(slot.shop))));
+    await sendEmbeds(webhook, embeds, { components: slotButtons(slots) });
+    markAnnounced(slots);
+    for (const slot of slots) log.info("notified", { kind: "slot", shop: slot.shop.shop, date: slot.date, time: fmtClock(slot.seconds) });
+  }
+  const offers = found.filter((item) => !isSlot(item));
+  if (offers.length) {
+    await sendEmbeds(webhook, offers.map(offerEmbed), { components: offerButtons(offers) });
+    commitObservations(state, offers);
+    saveState();
+    for (const offer of offers) log.info("notified", { kind: offer.kind, shop: offer.shop.shop, offer: offer.name, stock: offer.stock });
   }
   return found.length;
 }
@@ -268,7 +260,7 @@ function runBooking(slot) {
         "--epoch", String(slot.epoch),
         "--party", String(slot.party || shop.partySize),
         ...(slot.mode ? ["--mode", slot.mode] : []),
-        ...(shop.booking.courseId || shop.course ? ["--course", shop.booking.courseId || shop.course] : []),
+        ...(shop.booking.courseId ? ["--course", shop.booking.courseId] : []),
         ...(bookingPay(shop) ? ["--pay"] : []),
       ],
       { cwd: cfg.dir, env: process.env, stdio: "inherit" },
@@ -300,15 +292,6 @@ function shutdown(signal, code) {
     log.warn("booking-killed", slot);
     active.child.kill("SIGKILL");
   }, STOP_GRACE_MS);
-}
-
-function sameSeating(a, b) {
-  return a.shop.provider === b.shop.provider &&
-    a.shop.shop === b.shop.shop &&
-    a.date === b.date &&
-    a.seconds === b.seconds &&
-    (a.mode || null) === (b.mode || null) &&
-    a.epoch === b.epoch;
 }
 
 function withPendingSlots(found) {
@@ -363,7 +346,7 @@ async function handleFound(found) {
       process.env.CARD_NUMBER ? `****${process.env.CARD_NUMBER.slice(-4)}` : "unset"
     }.`,
     COLORS.warn,
-  ).catch(() => {});
+  );
 
   markAttempted(slot);
   log.info("booking-attempt", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch });
@@ -399,7 +382,7 @@ async function handleFound(found) {
       "Booking needs a sign-in",
       `${slot.shop.name}: the ${slot.shop.provider} session is missing or expired. Run: node tools/login.mjs --provider ${slot.shop.provider} --config ${configPath}`,
       COLORS.warn,
-    ).catch(() => {});
+    );
   }
 
   // One attempt per process: a bad card must not create a string of holds.
@@ -415,13 +398,20 @@ async function handleFound(found) {
   await notifyFound(found);
 }
 
-async function sendLifecycle(title, description, color) {
+async function postLifecycle(title, description, color) {
   if (dryRun || !webhook) return;
   const only = cfg.shops.length === 1 ? cfg.shops[0] : null;
-  const url = only
-    ? PROVIDERS[only.provider].shopUrl({ ...only, v2Url: tableCheckShopUrls.get(only.shop) })
-    : undefined;
+  const url = only ? resolvedUrls.get(shopRef(only)) ?? PROVIDERS[only.provider].shopUrl(only) : undefined;
   await sendEmbeds(webhook, [embed({ title, description, color, url })]);
+}
+
+// A lifecycle post never stops the watcher; a failed one is only logged.
+async function sendLifecycle(title, description, color) {
+  try {
+    await postLifecycle(title, description, color);
+  } catch (err) {
+    log.error("lifecycle-failed", { title, error: String(err) });
+  }
 }
 
 async function warnUnknownPaidAttempts() {
@@ -432,89 +422,26 @@ async function warnUnknownPaidAttempts() {
       "Automatic booking paused — payment outcome unknown",
       `${attempt.provider}/${attempt.shop} on ${attempt.date}: a previous paid checkout may have created a reservation or payment. Automatic booking for this shop/date is paused. Verify the provider reservation and payment, then remove only this resolved entry from the state.json unknown array.`,
       COLORS.warn,
-    ).catch(() => {});
+    );
   }
 }
 
-let mutex;
-let stateFile = path.join(cfg.dir, "state.json");
-
-function canonicalStateFile(file) {
-  const absolute = path.resolve(file);
-  try {
-    return fs.realpathSync(absolute);
-  } catch (err) {
-    if (err.code !== "ENOENT") throw new Error(`cannot resolve ${file}: ${err.message}`);
-  }
-
-  // realpath cannot follow a dangling link. Follow that link ourselves, then
-  // canonicalize its target even when the final state file does not exist yet.
-  try {
-    const target = fs.readlinkSync(absolute);
-    return canonicalStateFile(path.resolve(path.dirname(absolute), target));
-  } catch (err) {
-    if (err.code !== "EINVAL" && err.code !== "ENOENT") {
-      throw new Error(`cannot resolve ${file}: ${err.message}`);
-    }
-  }
-
-  // Resolve every existing ancestor so directory links and relative links in a
-  // missing tail still produce the same identity for every config directory.
-  return path.join(canonicalStateFile(path.dirname(absolute)), path.basename(absolute));
-}
-
-function acquireLock() {
-  if (process.platform !== "linux") {
-    return Promise.reject(new Error(`watcher locking requires Linux abstract sockets; ${process.platform} is unsupported`));
-  }
-  const resolved = canonicalStateFile(stateFile);
-  stateFile = resolved;
-  const address = `\0seatgoblin-${createHash("sha256").update(resolved).digest("hex")}`;
-  const file = path.join(cfg.dir, "seatgoblin.pid");
-  const socket = net.createServer();
-
-  return new Promise((resolve, reject) => {
-    socket.on("error", (err) => {
-      if (err.code !== "EADDRINUSE") {
-        reject(new Error(`cannot acquire watcher lock: ${err.message}`));
-        return;
-      }
-      // The pid is only diagnostic. The kernel socket alone owns the lock.
-      let holder = "";
-      try {
-        holder = fs.readFileSync(file, "utf8").trim();
-      } catch {}
-      reject(new Error(/^\d+$/.test(holder) ? `already running as pid ${holder}` : `already running for ${resolved}`));
-    });
-    socket.listen(address, () => {
-      mutex = socket;
-      socket.unref();
-
-      // Replace stale information atomically; never unlink another lock.
-      try {
-        writeFileAtomic(file, String(process.pid));
-      } catch (err) {
-        socket.close();
-        reject(new Error(`cannot write ${file}: ${err.message}`));
-        return;
-      }
-      process.on("exit", () => {
-        try {
-          if (fs.readFileSync(file, "utf8") === String(process.pid)) fs.unlinkSync(file);
-        } catch {}
-      });
-      resolve();
-    });
-  });
+/** The title and body of a one-shot check that found nothing new. */
+function nothingFound(result) {
+  const dateless = cfg.shops.filter((shop) => PROVIDERS[shop.provider].dateless).length;
+  if (dateless === cfg.shops.length) return ["No new offers", `Checked ${cfg.shops.length} configured offer source(s).`];
+  let body = `Checked ${cfg.shops.length} shop(s) for the configured dates.`;
+  if (result.incomplete) body += ` Availability is incomplete for ${result.incomplete} target(s); this is not a confirmed empty result.`;
+  if (result.unsupported) body += ` ${result.unsupported} target(s) have unsupported options; see the diagnostic log.`;
+  return [dateless ? "No new slots or offers" : "No matching slots right now", body];
 }
 
 async function main() {
   // The kernel mutex precedes state reads and every externally visible effect.
   // A one-shot dry run remains read-only and lock-free.
   try {
-    if (!once || !dryRun) await acquireLock();
-    else stateFile = canonicalStateFile(stateFile);
-    state = openState(stateFile);
+    const file = path.join(cfg.dir, "state.json");
+    state = openState(!once || !dryRun ? await acquireLock(file, path.join(cfg.dir, "seatgoblin.pid")) : canonicalStateFile(file));
     // Observations of a source that is no longer configured must not outlive
     // it: its stale baseline would alert the whole inventory once it returns.
     const observed = cfg.shops.map((shop) => PROVIDERS[shop.provider].statePrefix?.(shop)).filter(Boolean);
@@ -546,7 +473,7 @@ async function main() {
       "Watcher started",
       `Watching **${cfg.shops.length}** shop(s) across **${dates}** date target(s).`,
       COLORS.info,
-    ).catch((err) => log.error("startup-test-failed", { error: String(err) }));
+    );
   }
 
   if (once) {
@@ -560,19 +487,8 @@ async function main() {
     // A failed alert survives even when checkout consumed the visible slot.
     const found = dryRun ? result.found : withPendingSlots(result.found);
     await handleFound(found);
-    if (!found.length) {
-      const hasObservations = cfg.shops.some((shop) => PROVIDERS[shop.provider].dateless);
-      const onlyObservations = cfg.shops.every((shop) => PROVIDERS[shop.provider].dateless);
-      await sendLifecycle(
-        onlyObservations ? "No new offers" : hasObservations ? "No new slots or offers" : "No matching slots right now",
-        onlyObservations
-          ? `Checked ${cfg.shops.length} configured offer source(s).`
-          : `Checked ${cfg.shops.length} shop(s) for the configured dates.${
-            result.incomplete ? ` Availability is incomplete for ${result.incomplete} target(s); this is not a confirmed empty result.` : ""
-          }${result.unsupported ? ` ${result.unsupported} target(s) have unsupported v2 options; see the diagnostic log.` : ""}`,
-        COLORS.info,
-      );
-    }
+    // --once is the webhook smoke test, so a failed post fails the run.
+    if (!found.length) await postLifecycle(...nothingFound(result), COLORS.info);
     log.info("stop", { reason: "once" });
     return;
   }
@@ -610,7 +526,7 @@ async function main() {
       backoff = Math.min(Math.max(hint || 60_000, backoff ? backoff * 2 : 60_000), maxBackoff);
       log.warn("check-failed", { error: String(err), backoffMs: backoff });
       if (!dryRun) await notifyFound(state.pendingSlots());
-      await sendLifecycle("Check failed", String(err).slice(0, 500), COLORS.warn).catch(() => {});
+      await sendLifecycle("Check failed", String(err).slice(0, 500), COLORS.warn);
     }
 
     const next = nextPollDelay(cfg, Date.now());
@@ -622,13 +538,13 @@ async function main() {
     await sleep(delay);
   }
 
-  await sendLifecycle("Watcher finished", ending.note, COLORS.info).catch(() => {});
+  await sendLifecycle("Watcher finished", ending.note, COLORS.info);
   log.info("stop", { reason: ending.reason });
 }
 
 async function fatal(err, event) {
   log.error(event, { error: String(err), stack: err?.stack });
-  await sendLifecycle("Watcher crashed", String(err).slice(0, 500), COLORS.error).catch(() => {});
+  await sendLifecycle("Watcher crashed", String(err).slice(0, 500), COLORS.error);
   process.exit(1);
 }
 

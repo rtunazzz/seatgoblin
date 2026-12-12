@@ -100,11 +100,11 @@ test("watch dry-run preserves off-grid positives and reports partial coverage an
   }
 });
 
-test("current-main epoch-qualified hub state still suppresses a duplicate after the safety rebase", async () => {
+test("epoch-qualified hub state suppresses a duplicate", async () => {
   const cfg = config([hubShop([window("2027-01-10")])]);
   try {
     const epoch = Date.parse(stamp) / 1000;
-    const key = `fixture-hub|2027-01-10|65700|2|${epoch}`;
+    const key = `tablecheck:fixture-hub|2027-01-10|65700|2|${epoch}`;
     fs.writeFileSync(path.join(cfg.dir, "state.json"), JSON.stringify({ seen: [key] }));
     const { stdout } = await execute("src/watch.mjs", cfg.file, mockLoader({ hubReplies: [{ body: available() }] }));
     const lines = parseLines(stdout);

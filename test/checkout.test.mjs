@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardBrand, parseMenuItems, parseQuestions, parseReview, paymentOutcome } from "../src/checkout.mjs";
+import { cardBrand, paymentOutcome } from "../src/checkout.mjs";
+import { parseMenuItems, parseQuestions, parseReview } from "../src/tablecheck-forms.mjs";
 
 const menuHtml = `
 <div class="menu-item-data" data-id="m1" data-name="Regular online booking" data-payment-type="prepay_required"

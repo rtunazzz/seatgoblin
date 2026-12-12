@@ -485,16 +485,14 @@ test("a Tokyo global date cannot prune New York's current-day attempt", async (t
   }
 });
 
-test("a legacy seen key blocks checkout but keeps the ordinary alert", async (t) => {
+test("a seating announced for another party blocks checkout but keeps the ordinary alert", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
   const { dir, checkouts } = setup(t, { booking });
-  // State from before the attempt ledger: the key has no party size.
-  const legacy = `${SHOP}|${date}|${parseClock("19:00")}`;
-  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ seen: [legacy] }));
+  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ seen: [key(4, "19:00")] }));
 
   await startWatcher(dir, hub, { checkout: "0" }).exited;
-  assert.equal(checkouts(), 0, "a legacy announced key still blocks checkout");
+  assert.equal(checkouts(), 0, "an announced seating blocks checkout");
   assert.deepEqual(hub.titles(), [`Fake Shop: ${day} 19:00 — party of 2`]);
   // Nothing proves a checkout ran, so the slot is not presented as a failed attempt.
   assert.equal(hub.posts[0].embeds[0].color, COLORS.slot);
@@ -502,8 +500,6 @@ test("a legacy seen key blocks checkout but keeps the ordinary alert", async (t)
   assert.equal(hub.posts[0].embeds[0].url, LINK);
 });
 
-// A key as written before providers qualified them: the bare shop id.
-const bareKey = (party, time) => slotKey({ shop: SHOP }, date, parseClock(time), null, party);
 const CULT = { provider: "dishcult", shop: SHOP, name: "Fake Cult", targets: [{ date }] };
 const seatTitle = (name, party) => `${name}: ${day} 19:00 — party of ${party}`;
 
@@ -515,7 +511,7 @@ test("the same shop id, date, time, and party on two providers alert and persist
   const run = await startWatcher(dir, hub).exited;
   assert.equal(run.code, 0, run.output);
   assert.deepEqual(hub.alerts(), [seatTitle("Fake Shop", 2), seatTitle("Fake Cult", 2)]);
-  assert.deepEqual(seen(), [`dishcult:${bareKey(2, "19:00")}|instant`, key(2, "19:00")]);
+  assert.deepEqual(seen(), [slotKey({ provider: "dishcult", shop: SHOP }, date, parseClock("19:00"), "instant", 2), key(2, "19:00")]);
   assert.deepEqual(attempted(), []);
 
   hub.posts.length = 0;
@@ -523,21 +519,7 @@ test("the same shop id, date, time, and party on two providers alert and persist
   assert.deepEqual(hub.alerts(), [noMatch]);
 });
 
-test("a bare key from before providers qualified them still suppresses its party without re-alerting", async (t) => {
-  const hub = await startHub();
-  t.after(() => hub.close());
-  const { dir, seen, checkouts } = setup(t, { partySize: [2, 4], booking });
-  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ seen: [bareKey(2, "19:00")], attempted: [] }));
-
-  await startWatcher(dir, hub, { checkout: "0" }).exited;
-  // Party 2 is already announced. Party 4 is a new alert of the same seating,
-  // which the bare key keeps from a checkout as before the upgrade.
-  assert.deepEqual(hub.alerts(), [seatTitle("Fake Shop", 4)]);
-  assert.equal(checkouts(), 0);
-  assert.deepEqual(seen(), [bareKey(2, "19:00"), key(4, "19:00")]);
-});
-
-test("a provider-qualified key blocks checkout and a second alert like a bare key", async (t) => {
+test("a provider-qualified key blocks checkout and a second alert", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
   const { dir, seen, attempted, checkouts } = setup(t, { booking });
@@ -554,39 +536,6 @@ test("a provider-qualified key blocks checkout and a second alert like a bare ke
   assert.deepEqual(hub.alerts(), [noMatch]);
   assert.equal(checkouts(), 0);
   assert.deepEqual(seen(), [key(2, "19:00")]);
-});
-
-test("a pending checkout alert recorded with bare keys is delivered again and never re-attempted", async (t) => {
-  const hub = await startHub();
-  t.after(() => hub.close());
-  const { dir, seen, attempted, pending, checkouts } = setup(t, { booking });
-  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({
-    seen: [],
-    attempted: [bareKey(2, "19:00")],
-    unknown: [],
-    pending: [{
-      keys: [bareKey(2, "19:00")],
-      provider: "tablecheck",
-      shop: SHOP,
-      name: "Fake Shop",
-      date,
-      seconds: parseClock("19:00"),
-      mode: null,
-      epoch: epochAt(date, "19:00", "Asia/Tokyo") / 1000,
-      parties: [2],
-      timezone: "Asia/Tokyo",
-      url: LINK,
-      unknown: false,
-    }],
-  }));
-
-  await startWatcher(dir, hub, { checkout: "0" }).exited;
-  assert.equal(checkouts(), 0);
-  assert.deepEqual(hub.titles(), [seatTitle("Fake Shop", 2)]);
-  assertUnknownAlert(hub.posts[0]);
-  assert.deepEqual(pending(), []);
-  assert.deepEqual(attempted(), [bareKey(2, "19:00")]);
-  assert.deepEqual(seen(), [bareKey(2, "19:00"), key(2, "19:00")]);
 });
 
 test("a paid booking is on record before the watcher exits, so a restart does not pay again", async (t) => {

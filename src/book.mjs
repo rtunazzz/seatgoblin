@@ -1,6 +1,6 @@
 // One-shot checkout for a single slot. TableCheck keeps its HTTP hold/pay flow
 // (plus a visible browser only for 3-D Secure); other providers answer through
-// their `booking` hooks in src/providers.mjs. One attempt per process.
+// the `booking` hooks their provider module exports. One attempt per process.
 import path from "node:path";
 import { cliArgs, loadConfigOrExit, pickShop } from "./cli.mjs";
 import { createLogger } from "./log.mjs";
@@ -36,7 +36,7 @@ const api = PROVIDERS[shop.provider];
 const date = args.date;
 const epoch = Number(args.epoch);
 const mode = args.mode || null;
-const courseId = args.course || shop.booking.courseId || shop.course || process.env.COURSE_ID || null;
+const courseId = args.course || shop.booking.courseId || process.env.COURSE_ID || null;
 const pay = args.pay || shop.booking.pay || process.env.AUTO_PAY === "1";
 const mock = args.mock || process.env.MOCK_CARD === "1";
 const noNotify = args["no-notify"] || process.env.NO_NOTIFY === "1";

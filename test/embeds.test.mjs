@@ -167,7 +167,7 @@ test("offer alerts describe stock, CZK prices and pickup without table or party 
   assert.match(e.description, /restocked: 1 → 3/);
   const fields = Object.fromEntries(e.fields.map((field) => [field.name, field.value]));
   assert.equal(fields.Stock, "3 available");
-  assert.equal(fields.Price, "99 CZK (was 198 CZK)");
+  assert.equal(fields.Price, "CZK\u00a099 (was CZK\u00a0198)");
   assert.match(fields["Pickup window"], /2026-12-12 · 17:00 - 19:45/);
   assert.doesNotMatch(JSON.stringify(e), /table|party/i);
   assert.equal(offerButtons([offer()])[0].components[0].label, "View offer");

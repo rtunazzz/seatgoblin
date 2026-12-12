@@ -1,30 +1,31 @@
-// Pocket Concierge availability and booking. Anonymous GraphQL reads;
-// userLogin + availabilitySearch/secretAvailabilitySearch + reservationCreate
-// for the signed-in flow. No browser.
-import { absorbCookies, cookieHeader, loadSession as readSession, saveSession } from "./auth.mjs";
+// Pocket Concierge availability: anonymous GraphQL sessions for one venue and
+// date. Catalogue reads live in pocketconcierge-catalogue.mjs and the signed-in
+// booking flow in pocketconcierge-booking.mjs. No browser.
+import { absorbCookies, cookieHeader, saveSession } from "./auth.mjs";
 import { readJson, USER_AGENT } from "./http.mjs";
-import {
-  availabilityTarget,
-  invalid,
-  notFound,
-  nullableText,
-  presentText,
-  providerFailure,
-  providerSchema,
-  record,
-} from "./operations-contract.mjs";
-import { fmtClock, inWindow, localParts } from "./time.mjs";
+import { presentText, providerSchema, record } from "./operations-contract.mjs";
+import { localParts } from "./time.mjs";
 
-const ENDPOINT = "https://www.pocket-concierge.jp/graphql";
-const HOME = "https://www.pocket-concierge.jp/";
-const RESTAURANT = /^https:\/\/www\.pocket-concierge\.jp\/(?:(?:ja|en)\/)?restaurants\/(\d+)\/?$/;
-const NAME = "pocketconcierge";
+export { booking } from "./pocketconcierge-booking.mjs";
+export { operations } from "./pocketconcierge-catalogue.mjs";
+
+export const label = "Pocket Concierge";
+export const hosts = /(^|\.)pocket-concierge\.jp$/i;
+export const features = { meal: true, price: true };
+export const currency = "JPY";
+export const reservationsUrl = "https://www.pocket-concierge.jp/mypage/reservations";
+export const signIn = "credentials";
+export const envPrefix = "PC";
+
+export const ENDPOINT = "https://www.pocket-concierge.jp/graphql";
+export const RESTAURANT = /^https:\/\/www\.pocket-concierge\.jp\/(?:(?:ja|en)\/)?restaurants\/(\d+)\/?$/;
+export const NAME = "pocketconcierge";
 // Pocket Concierge publishes Japan time, and every venue is in Japan.
-const TIMEZONE = "Asia/Tokyo";
+export const TIMEZONE = "Asia/Tokyo";
 
 // Reservation windows, so a party size outside a slot's range is filtered here
 // rather than advertised as bookable.
-const SLOTS_QUERY = `query Slots($id: ID!, $date: ISO8601Date!) {
+export const SLOTS_QUERY = `query Slots($id: ID!, $date: ISO8601Date!) {
   availabilitySearch(venueId: $id, date: $date) {
     __typename
     ... on ReservableAvailability {
@@ -46,45 +47,6 @@ const SLOTS_QUERY = `query Slots($id: ID!, $date: ISO8601Date!) {
   }
 }`;
 
-const SECRET_QUERY = `query Secret($id: ID!) {
-  secretAvailabilitySearch(venueId: $id) {
-    __typename
-    ... on ReservableAvailability {
-      id
-      startTime
-      endTime
-      seatingType
-      minPartySize
-      maxPartySize
-      secretSeatExpiration
-      course { id name serviceType fixedPrice costPerGuest }
-    }
-  }
-}`;
-
-const CARDS_QUERY = `query Cards($includeExpired: Boolean) {
-  creditCardSearch(includeExpired: $includeExpired) {
-    id cardBrand cardExpiryMonth cardExpiryYear cardLast4 defaultCard cardInUse
-  }
-}`;
-
-const TERMS_QUERY = `query Terms($id: ID!) {
-  venue(id: $id) { id name reservationTerms realTimeBooking }
-}`;
-
-const LOGIN = `mutation login($email: String!, $password: String!) {
-  userLogin(email: $email, password: $password) {
-    credentials { accessToken uid tokenType expiry client }
-  }
-}`;
-
-const CREATE = `mutation createReservation($input: ReservationCreateInput!) {
-  reservationCreate(input: $input) {
-    clientMutationId
-    reservation { id }
-  }
-}`;
-
 export function parseShop(raw) {
   if (!raw.shop) throw new Error("shop is required (the Pocket Concierge restaurant URL or id)");
   const value = String(raw.shop).trim();
@@ -101,7 +63,7 @@ export function shopUrl(shop) {
   return shop.url;
 }
 
-function requestHeaders(session, { csrf = true, authOrigin = true } = {}) {
+export function requestHeaders(session, { csrf = true, authOrigin = true } = {}) {
   const headers = {
     "content-type": "application/json",
     accept: "application/json",
@@ -123,7 +85,7 @@ function requestHeaders(session, { csrf = true, authOrigin = true } = {}) {
   return headers;
 }
 
-async function graphql(query, variables, { session, dir, csrf = true, authOrigin = true } = {}) {
+export async function graphql(query, variables, { session, dir, csrf = true, authOrigin = true } = {}) {
   const headers = requestHeaders(session, { csrf, authOrigin });
   const res = await fetch(ENDPOINT, {
     method: "POST",
@@ -188,6 +150,32 @@ function sessionStart(startTime) {
   return { epoch: Math.floor(epoch / 1000), ...localParts(epoch, TIMEZONE) };
 }
 
+export function numericId(value) {
+  return typeof value === "string" && /^\d+$/.test(value) ? value : null;
+}
+
+const INVALID = Symbol();
+
+// A nullable field: null when absent, the value when it has the given type.
+function optional(value, type) {
+  if (value == null) return null;
+  return typeof value === type && (type !== "number" || Number.isFinite(value)) ? value : INVALID;
+}
+
+// The nullable fields of a course. Every one is checked, used or not: a present
+// name or service type is a string, and a present price a finite number.
+export function courseFields(value) {
+  const fields = {
+    name: optional(value.name, "string"),
+    serviceType: optional(value.serviceType, "string"),
+    fixedPrice: optional(value.fixedPrice, "number"),
+    costPerGuest: optional(value.costPerGuest, "number"),
+  };
+  if (Object.values(fields).includes(INVALID)) return null;
+  const price = fields.fixedPrice ?? fields.costPerGuest;
+  return { name: presentText(fields.name), serviceType: presentText(fields.serviceType), price: price > 0 ? price : null };
+}
+
 const NO_COURSE = Object.freeze({ id: null, name: null, serviceType: null, price: null });
 
 // A session's course: null fields when the seat is sold without one. A present
@@ -213,7 +201,7 @@ function sessionSeat(session) {
   return start && course && { session, start, course };
 }
 
-function projectSeats(seats, { partySize, course, url }) {
+export function projectSeats(seats, { partySize, course, url }) {
   return seats
     .filter((seat) => seat.session.minPartySize <= partySize && partySize <= seat.session.maxPartySize)
     .filter((seat) => !course || seat.course.id === String(course))
@@ -235,7 +223,7 @@ function projectSeats(seats, { partySize, course, url }) {
 // that starts on another local date than the one requested is refused the same
 // way: the caller names the date of every slot it reports, so the session
 // would be reported under a date that is not its own.
-function dateSeats(sessions, date) {
+export function dateSeats(sessions, date) {
   const seats = sessions.map(sessionSeat);
   if (seats.some((seat) => !seat || seat.start.date !== date)) throw providerSchema();
   return seats;
@@ -259,480 +247,3 @@ export async function availability(shop, target) {
     }),
   };
 }
-
-// --- read-only catalogue (tools/ops.mjs) ----------------------------------
-// Anonymous guest queries. Never route these through availabilitySearch's
-// secret sibling or any signed-in call.
-
-const PROPERTIES_QUERY = `query SearchProperties {
-  areas {
-    id
-    name
-  }
-  cuisines {
-    id
-    name
-  }
-}`;
-
-const CATALOGUE_QUERY = `query searchVenues($areaIds: [ID!], $cuisines: [ID!], $keyword: String, $pagination: PaginationInput) {
-  venuesSearch(paginationInput: $pagination, areaIds: $areaIds, cuisines: $cuisines, keyword: $keyword) {
-    collection {
-      id
-      name
-      blurb
-      address { prefecture { id name } town { name } }
-      area { id name }
-      cuisines { id name }
-      priceRanges { min max serviceType }
-      isPublished
-      limitedScopeUrlHash
-    }
-    metadata { totalCount totalPages }
-  }
-}`;
-
-const DETAIL_QUERY = `query PartialVenueWithCourses($id: ID!) {
-  venue(id: $id) {
-    id
-    name
-    blurb
-    address { prefecture { id name } town { name } }
-    area { id name }
-    cuisines { id name }
-    priceRanges { min max serviceType }
-    isPublished
-    limitedScopeUrlHash
-    addressHidden
-    businessHours
-    holidays
-    localizedAddress
-    latitude
-    longitude
-    nearestStations
-    phoneNumber
-    websiteUrl
-    courses { id name fixedPrice costPerGuest serviceType summary }
-  }
-}`;
-
-const CATALOGUE_PAGE = 50;
-// A limited-scope venue is addressed by this hash, which has no public page.
-const SCOPE_HASH = /^[0-9a-f]{64}$/;
-const SEARCH_LIMITATION = `Only one page of up to ${CATALOGUE_PAGE} Pocket Concierge venues is returned per call; continue with --page. Absence from search does not prove a venue does not exist.`;
-const UNPUBLISHED_LIMITATION =
-  "Unpublished venues are returned with a limitedScopeHash and a null url. They have no public page, and the watcher cannot select one by hash: a numeric id is accepted, and availability reads do not check the published flag.";
-const AVAILABILITY_LIMITATION =
-  "Only public availability is read; secret seats need a signed-in session and are not included.";
-
-// A requested list that is absent or malformed is a schema error; null is empty.
-function list(value) {
-  if (!Array.isArray(value) && value !== null) throw providerSchema();
-  return value ?? [];
-}
-
-function decimal(value) {
-  if (value == null) return null;
-  if (typeof value !== "number" || !Number.isFinite(value)) throw providerSchema();
-  return value;
-}
-
-function count(value) {
-  if (!Number.isInteger(value) || value < 0) throw providerSchema();
-  return value;
-}
-
-function numericId(value) {
-  return typeof value === "string" && /^\d+$/.test(value) ? value : null;
-}
-
-// An id/name pair. Absent is null; present means valid.
-function label(value) {
-  if (value == null) return null;
-  const id = numericId(value?.id);
-  const name = presentText(value?.name);
-  if (!id || !name) throw providerSchema();
-  return { id, name };
-}
-
-function entry(value) {
-  const item = label(value);
-  if (!item) throw providerSchema();
-  return item;
-}
-
-const INVALID = Symbol();
-
-// A nullable field: null when absent, the value when it has the given type.
-function optional(value, type) {
-  if (value == null) return null;
-  return typeof value === type && (type !== "number" || Number.isFinite(value)) ? value : INVALID;
-}
-
-// The nullable fields of a course. Every one is checked, used or not: a present
-// name or service type is a string, and a present price a finite number.
-function courseFields(value) {
-  const fields = {
-    name: optional(value.name, "string"),
-    serviceType: optional(value.serviceType, "string"),
-    fixedPrice: optional(value.fixedPrice, "number"),
-    costPerGuest: optional(value.costPerGuest, "number"),
-  };
-  if (Object.values(fields).includes(INVALID)) return null;
-  const price = fields.fixedPrice ?? fields.costPerGuest;
-  return { name: presentText(fields.name), serviceType: presentText(fields.serviceType), price: price > 0 ? price : null };
-}
-
-function projectCourse(value) {
-  const id = record(value) ? numericId(value.id) : null;
-  const fields = id ? courseFields(value) : null;
-  if (!fields) throw providerSchema();
-  return { id, ...fields };
-}
-
-function projectVenue(venue, { detail = false } = {}) {
-  if (!record(venue)) throw providerSchema();
-  const id = numericId(venue.id);
-  const hash = presentText(venue.limitedScopeUrlHash);
-  if (!id || (venue.limitedScopeUrlHash != null && !SCOPE_HASH.test(hash))) throw providerSchema();
-  if (venue.isPublished != null && typeof venue.isPublished !== "boolean") throw providerSchema();
-  const published = venue.isPublished === true;
-  const address = venue.address ?? {};
-  const town = address.town ?? {};
-  if (!record(address) || !record(town)) throw providerSchema();
-  return {
-    id,
-    name: nullableText(venue.name),
-    url: published ? `https://www.pocket-concierge.jp/restaurants/${id}` : null,
-    published,
-    limitedScopeHash: hash,
-    area: label(venue.area)?.name ?? null,
-    region: label(address.prefecture)?.name ?? null,
-    locality: nullableText(town.name),
-    cuisines: list(venue.cuisines).map((item) => entry(item).name),
-    priceRanges: list(venue.priceRanges).map((item) => {
-      if (!record(item)) throw providerSchema();
-      const serviceType = presentText(item.serviceType);
-      if (!serviceType) throw providerSchema();
-      return { min: decimal(item.min), max: decimal(item.max), serviceType };
-    }),
-    ...(detail
-      ? {
-          blurb: nullableText(venue.blurb),
-          address: nullableText(venue.localizedAddress),
-          latitude: decimal(venue.latitude),
-          longitude: decimal(venue.longitude),
-          phoneNumber: nullableText(venue.phoneNumber),
-          businessHours: nullableText(venue.businessHours),
-          holidays: nullableText(venue.holidays),
-          nearestStations: list(venue.nearestStations).map((item) => {
-            const station = presentText(item);
-            if (!station) throw providerSchema();
-            return station;
-          }),
-          websiteUrl: nullableText(venue.websiteUrl),
-          courses: list(venue.courses).map(projectCourse),
-        }
-      : {}),
-  };
-}
-
-// Venue reads share the watcher's Japanese locale: course ids are per locale,
-// so an English detail would name courses the watcher's availability never shows.
-async function guest(query, variables, { language = "ja" } = {}) {
-  let res;
-  try {
-    res = await fetch(ENDPOINT, {
-      method: "POST",
-      headers: { ...requestHeaders(undefined, { csrf: false }), "accept-language": language },
-      body: JSON.stringify({ query, variables }),
-      signal: AbortSignal.timeout(20000),
-    });
-  } catch {
-    throw providerFailure();
-  }
-  // A block (403), a rate limit (429) and an upstream error are all failures.
-  if (!res.ok) throw providerFailure();
-  const body = await res.json().catch(() => null);
-  if (!record(body)) throw providerSchema();
-  if (body.errors != null) {
-    if (!Array.isArray(body.errors) || !body.errors.length) throw providerSchema();
-    if (body.errors.some((error) => error?.extensions?.code === "NOT_FOUND_ERROR")) throw notFound();
-    throw providerFailure();
-  }
-  if (!record(body.data)) throw providerSchema();
-  return body.data;
-}
-
-// `--id` takes a numeric id or a limited-scope hash; `--url` only the public
-// form, because an unpublished venue has no URL to paste.
-function venueKey({ id, url }) {
-  if (id !== undefined) {
-    const value = id.trim();
-    if (!/^\d+$/.test(value) && !SCOPE_HASH.test(value)) {
-      throw invalid("--id must be a Pocket Concierge venue id or limited-scope hash");
-    }
-    return value;
-  }
-  const match = RESTAURANT.exec(String(url).trim());
-  if (!match) throw invalid("--url must be a Pocket Concierge restaurant URL");
-  return match[1];
-}
-
-function filterValues(value, flag) {
-  const values = [...new Set([].concat(value ?? []).map((item) => String(item).trim()))].filter(Boolean);
-  if (value !== undefined && !values.length) throw invalid(`--${flag} must not be empty`);
-  return values;
-}
-
-// Areas and cuisines are ids, the same in every locale. A non-numeric value is
-// resolved against the English property list by exact name, case-insensitively.
-async function filterIds(areas, cuisines) {
-  if ([...areas, ...cuisines].every((value) => /^\d+$/.test(value))) return { areaIds: areas, cuisines };
-  const data = await guest(PROPERTIES_QUERY, undefined, { language: "en" });
-  if (!Array.isArray(data.areas) || !Array.isArray(data.cuisines)) throw providerSchema();
-  const options = { area: data.areas.map(entry), cuisine: data.cuisines.map(entry) };
-  const resolve = (flag, value) => {
-    const matches = options[flag].filter((option) => option.name.toLowerCase() === value.toLowerCase());
-    if (matches.length !== 1) throw invalid(`--${flag} must be a Pocket Concierge id or exact name`);
-    return matches[0].id;
-  };
-  return { areaIds: areas.map((value) => resolve("area", value)), cuisines: cuisines.map((value) => resolve("cuisine", value)) };
-}
-
-async function searchCatalogue(args) {
-  if (args.query !== undefined && !args.query.trim()) throw invalid("--query must not be empty");
-  if (args.page !== undefined && !/^[1-9]\d{0,3}$/.test(args.page)) throw invalid("--page must be a positive page number");
-  const page = Number(args.page ?? 1);
-  const { areaIds, cuisines } = await filterIds(filterValues(args.area, "area"), filterValues(args.cuisine, "cuisine"));
-  const search = (await guest(CATALOGUE_QUERY, {
-    pagination: { page, limit: CATALOGUE_PAGE },
-    keyword: args.query?.trim() || undefined,
-    areaIds: areaIds.length ? areaIds : undefined,
-    cuisines: cuisines.length ? cuisines : undefined,
-  })).venuesSearch;
-  if (!record(search)) throw providerSchema();
-  const collection = list(search.collection);
-  // A page longer than the limit asked for is not truncated: nothing says
-  // which records a next page would then skip.
-  if (collection.length > CATALOGUE_PAGE) throw providerSchema();
-  const venues = collection.map((item) => projectVenue(item));
-  if (!record(search.metadata)) throw providerSchema();
-  // The requested page is the authority: metadata.currentPage is neither
-  // requested nor trusted.
-  const totalPages = count(search.metadata.totalPages);
-  return {
-    venues,
-    count: venues.length,
-    page,
-    limit: CATALOGUE_PAGE,
-    totalCount: count(search.metadata.totalCount),
-    totalPages,
-    hasMore: page < totalPages,
-    limitations: [SEARCH_LIMITATION, UNPUBLISHED_LIMITATION],
-  };
-}
-
-async function getCatalogueVenue(args) {
-  const data = await guest(DETAIL_QUERY, { id: venueKey(args) });
-  if (!record(data.venue)) throw providerSchema();
-  return { venue: projectVenue(data.venue, { detail: true }) };
-}
-
-async function catalogueAvailability(args) {
-  // The public session query has only been verified with a numeric venue id.
-  if (args.id !== undefined && !/^\d+$/.test(args.id.trim())) {
-    throw invalid("--id must be a numeric Pocket Concierge venue id");
-  }
-  const id = venueKey(args);
-  const partySize = availabilityTarget(args).partySize;
-  const url = `https://www.pocket-concierge.jp/restaurants/${id}`;
-
-  const sessions = (await guest(SLOTS_QUERY, { id, date: args.date }))?.availabilitySearch;
-  if (!Array.isArray(sessions)) throw providerSchema();
-  const seats = dateSeats(sessions, args.date);
-  const courseNames = new Map(seats.map((seat) => [`${seat.start.epoch}|${seat.course.id}`, seat.course.name]));
-  const slots = projectSeats(seats, { partySize, url })
-    .filter((slot) => inWindow(args, slot.seconds))
-    .map((slot) => ({
-      date: args.date,
-      time: fmtClock(slot.seconds),
-      timezone: TIMEZONE,
-      epoch: slot.epoch,
-      course: courseNames.get(`${slot.epoch}|${slot.course}`),
-      courseId: slot.course,
-      mode: slot.mode,
-      price: slot.price,
-      cancellationFee: null,
-      url,
-    }));
-  return { date: args.date, party: partySize, slots };
-}
-
-/** Read-only handlers in the shape `src/operations.mjs` registers per provider. */
-export const operations = {
-  "venues.search": {
-    options: { query: "string", area: "string[]", cuisine: "string[]", page: "string" },
-    limitations: [SEARCH_LIMITATION, UNPUBLISHED_LIMITATION],
-    run: searchCatalogue,
-  },
-  "venues.get": {
-    options: { id: "string", url: "string" },
-    oneOf: ["id", "url"],
-    limitations: [UNPUBLISHED_LIMITATION],
-    run: getCatalogueVenue,
-  },
-  "availability.search": {
-    options: { id: "string", url: "string", date: "string", party: "string", after: "string", before: "string" },
-    required: ["date", "party"],
-    oneOf: ["id", "url"],
-    limitations: [AVAILABILITY_LIMITATION],
-    run: catalogueAvailability,
-  },
-};
-
-// --- signed-in flow -------------------------------------------------------
-
-export function loadSession(dir) {
-  const session = readSession(dir, NAME);
-  if (!session?.credentials) return null;
-  const expiry = Number(session.credentials.expiry);
-  // devise-token-auth returns an absolute Unix expiry in seconds.
-  if (Number.isFinite(expiry) && expiry > 0 && expiry * 1000 <= Date.now()) return null;
-  return session;
-}
-
-export function saveLogin(dir, session) {
-  return saveSession(dir, NAME, session);
-}
-
-// The home page sets the cookies and CSRF token a guest mutation needs.
-async function guestSession() {
-  const page = await fetch(HOME, {
-    headers: { "user-agent": USER_AGENT, "accept-language": "ja,en;q=0.8" },
-    signal: AbortSignal.timeout(20000),
-  });
-  const cookies = absorbCookies(page, {});
-  const csrf = /<meta name="csrf-token" content="([^"]+)"/.exec(await page.text())?.[1] || null;
-  return { cookies, csrf };
-}
-
-/** Log in over HTTP and return `{ credentials, cookies, csrf }`. */
-export async function login({ email, password }) {
-  if (!email || !password) throw new Error("Pocket Concierge login needs an email and password");
-  const session = await guestSession();
-  const data = await graphql(LOGIN, { email, password }, { session });
-  const credentials = data?.userLogin?.credentials;
-  if (!credentials?.accessToken) throw new Error("Pocket Concierge login did not return credentials");
-  session.credentials = credentials;
-  return session;
-}
-
-/** Sign up over HTTP. The account still needs the emailed confirmation link. */
-export async function signup({ email, password, firstName, lastName, birthday }) {
-  const mutation = `mutation signup($birthday: ISO8601Date!, $email: String!, $firstName: String!, $lastName: String!, $newsletter: Boolean!, $password: String!, $confirmationRedirectUrl: String) {
-    userSignUp(input: { birthday: $birthday, email: $email, firstName: $firstName, lastName: $lastName, newsletter: $newsletter, password: $password, confirmationRedirectUrl: $confirmationRedirectUrl }) {
-      clientMutationId
-    }
-  }`;
-  const session = await guestSession();
-  await graphql(
-    mutation,
-    { email, password, firstName, lastName, birthday, newsletter: false, confirmationRedirectUrl: HOME },
-    { session },
-  );
-  return session;
-}
-
-/** Exchange the emailed confirmation token for a signed-in session. */
-export async function confirmSignup(token, session = { cookies: {}, csrf: null }) {
-  const mutation = `mutation confirm($token: String!) {
-    userConfirmRegistrationWithToken(confirmationToken: $token) {
-      authenticatable { id }
-      credentials { accessToken client expiry tokenType uid }
-    }
-  }`;
-  const data = await graphql(mutation, { token }, { session, csrf: false, authOrigin: false });
-  const credentials = data?.userConfirmRegistrationWithToken?.credentials;
-  if (!credentials?.accessToken) throw new Error("confirmation did not return credentials");
-  return { ...session, credentials };
-}
-
-function matchSession(sessions, slot) {
-  const epoch = slot.epoch;
-  return sessions?.find((session) => {
-    if (!session || session.__typename !== "ReservableAvailability") return false;
-    if (slot.course && String(session.course?.id) !== String(slot.course)) return false;
-    return Math.floor(new Date(session.startTime).getTime() / 1000) === epoch;
-  });
-}
-
-function pickCard(cards) {
-  return cards?.find((card) => card.defaultCard) || cards?.[0] || null;
-}
-
-/** Pure input builder; kept separate so the shape is testable without a login. */
-export function buildReservationInput({ seat, shop, card, partySize }) {
-  const course = seat.course || {};
-  return {
-    allergy: "",
-    couponCode: "",
-    courseId: String(course.id || ""),
-    creditCardId: card ? String(card.id) : "",
-    dateTime: new Date(seat.startTime).toISOString(),
-    numberOfPeople: partySize,
-    seatingType: seat.seatingType,
-    secretSeatId: String(seat.id),
-    serviceType: course.serviceType,
-    venueId: String(shop.shop),
-    visitFrequency: "FIRST_VISIT",
-    visitPurpose: "OTHER",
-  };
-}
-
-export async function prepare(shop, slot, { session, dir }) {
-  if (!session?.credentials) throw Object.assign(new Error("Pocket Concierge session is missing"), { auth: true });
-  if (slot.mode === "waitlist") {
-    const err = new Error("waitlist seats are not booked automatically (only instant seats)");
-    err.code = "WAITLIST";
-    throw err;
-  }
-
-  const availability = (await graphql(SLOTS_QUERY, { id: shop.shop, date: slot.date }, { session, dir }))?.availabilitySearch;
-  let seat = matchSession(availability, slot);
-
-  if (!seat) {
-    const secret = (await graphql(SECRET_QUERY, { id: shop.shop }, { session, dir }))?.secretAvailabilitySearch;
-    seat = matchSession(secret, slot);
-  }
-  if (!seat) throw Object.assign(new Error("that seat is gone (it was not in availability or secret availability)"), { code: "SLOT_GONE" });
-
-  const cards = (await graphql(CARDS_QUERY, { includeExpired: false }, { session, dir }))?.creditCardSearch;
-  const card = pickCard(cards);
-
-  const terms = (await graphql(TERMS_QUERY, { id: shop.shop }, { session, dir }))?.venue;
-  const course = seat.course || {};
-
-  return {
-    summary: {
-      date: slot.date,
-      time: slot.time,
-      party: shop.partySize,
-      course: course.name || null,
-      price: course.fixedPrice ?? course.costPerGuest ?? null,
-      card: card ? `${card.cardBrand || "card"} ****${card.cardLast4}` : "none on file",
-      cancelPolicy: terms?.reservationTerms || null,
-    },
-    input: buildReservationInput({ seat, shop, card, partySize: shop.partySize }),
-  };
-}
-
-export async function confirm(shop, prepared, { session, dir }) {
-  const data = await graphql(CREATE, { input: prepared.input }, { session, dir });
-  const reservation = data?.reservationCreate?.reservation;
-  if (!reservation?.id) throw new Error("Pocket Concierge did not return a reservation id");
-  return { status: "booked", url: shop.url, reservation };
-}
-
-// Pocket Concierge seats expire on their own (secretSeatExpiration), so there is no release.
-export const booking = { prepare, confirm, loadSession, login, signup, confirmSignup, saveLogin, needsSession: true };

@@ -5,8 +5,9 @@ import path from "node:path";
 import fs from "node:fs";
 import { cliArgs, loadConfigOrExit, pickShop } from "../src/cli.mjs";
 import { USER_AGENT, XHR_ACCEPT } from "../src/http.mjs";
-import { shopUrl, menuItemsUrl, timetableUrl, openSlots, fetchHubAvailability } from "../src/tablecheck.mjs";
-import { parseMenuItems, parseQuestions } from "../src/checkout.mjs";
+import { reserveUrl, menuItemsUrl, timetableUrl, openSlots } from "../src/tablecheck.mjs";
+import { fetchHubAvailability } from "../src/tablecheck-hub.mjs";
+import { parseMenuItems, parseQuestions } from "../src/tablecheck-forms.mjs";
 import { fmtClock, isCalendarDate, localParts } from "../src/time.mjs";
 import { expandTargets } from "../src/targets.mjs";
 
@@ -42,7 +43,7 @@ async function get(url, accept) {
   return { status: res.status, contentType: res.headers.get("content-type") || "", text: await res.text(), url };
 }
 
-const reserve = await get(shopUrl(shop.shop, shop.locale), "text/html");
+const reserve = await get(reserveUrl(shop.shop, shop.locale), "text/html");
 const [timetable, menuItems] = await Promise.all([
   get(timetableUrl(shop.shop, shop.locale, date, partySize), XHR_ACCEPT),
   get(menuItemsUrl(shop.shop, shop.locale, date, partySize), XHR_ACCEPT),

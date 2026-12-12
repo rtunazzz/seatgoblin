@@ -158,7 +158,7 @@ For a run you care about, use systemd instead: `deploy/seatgoblin.service` resta
 
 Unsupported filters fail at startup: Nesnězeno supports only `maxPrice` among the meal, price, and notice filters. Check each provider page for meal and waitlist support.
 
-Defaults are `timezone` `Asia/Tokyo`, a 08:00–22:00 window every 120 s ±10%, and a 08:55–09:15 burst every 60 s. Nesnězeno normal and burst intervals must both be at least 60 s, and no poll runs sooner than 60 s after the last one, jitter included. Poll windows follow the global `timezone`, not per-shop ones. A shop's own `timezone` always wins; below that, Dish Cult, RestaurantWeek, and Nesnězeno shops use `Europe/Prague` whatever the global `timezone` says, so set a shop's `timezone` only for a venue elsewhere — Dish Cult also operates in the UK, Ireland, Australia, and New Zealand. Every other platform uses the global `timezone`. A config made only of Czech platforms polls on `Europe/Prague` unless `timezone` is set. Outside the window the watcher sleeps until the next `poll.from`; `stopAt` caps every sleep. A single top-level `shop` / `targets` config is still accepted and normalized to one shop.
+Defaults are `timezone` `Asia/Tokyo`, a 08:00–22:00 window every 120 s ±10%, and a 08:55–09:15 burst every 60 s. Nesnězeno's `poll.seconds` must be at least 60 s, and no poll runs sooner than 60 s after the last one, burst and jitter included. Poll windows follow the global `timezone`, not per-shop ones. A shop's own `timezone` always wins; below that, Dish Cult, RestaurantWeek, and Nesnězeno shops use `Europe/Prague` whatever the global `timezone` says, so set a shop's `timezone` only for a venue elsewhere — Dish Cult also operates in the UK, Ireland, Australia, and New Zealand. Every other platform uses the global `timezone`. A config made only of Czech platforms polls on `Europe/Prague` unless `timezone` is set. Outside the window the watcher sleeps until the next `poll.from`; `stopAt` caps every sleep. A single top-level `shop` / `targets` config is still accepted and normalized to one shop.
 
 ### Date targets
 
@@ -256,7 +256,7 @@ RESY_EMAIL=you@example.com RESY_PASSWORD=... node tools/login.mjs --provider res
 node tools/login.mjs --provider tabelog --cookies "name=value; name2=value2"
 ```
 
-Pocket Concierge and Resy take credentials directly. Tabelog and Hot Pepper are cookie-walled: sign in in your browser, copy the site's `Cookie` request header, and pass it with `--cookies` (or `--cookie-file`). Sessions are written to `<config dir>/<provider>.session.json` with mode `0600` and are gitignored; the file only holds cookies/tokens, never a password. For Tabelog the session is optional: watching works anonymously, and the watcher sends the saved cookie when the file exists and drops it for the run if Tabelog rejects it. `--logout` removes it. When booking needs a sign-in before anything is written, the alert tells you which login command to run.
+Pocket Concierge and Resy take credentials directly. Tabelog takes cookies: sign in in your browser, copy the site's `Cookie` request header, and pass it with `--cookies` (or `--cookie-file`). The other providers have nothing to sign in to, and `tools/login.mjs` refuses them. Sessions are written to `<config dir>/<provider>.session.json` with mode `0600` and are gitignored; the file only holds cookies/tokens, never a password. For Tabelog the session is optional: watching works anonymously, and the watcher sends the saved cookie when the file exists and drops it for the run if Tabelog rejects it. `--logout` removes it. When booking needs a sign-in before anything is written, the alert tells you which login command to run.
 
 Pocket Concierge signup is also HTTP: `--signup` creates the account, then `--confirm <token>` consumes the emailed confirmation token. Akamai occasionally challenges rapid account creation from one IP; the normal login flow is unaffected.
 
@@ -308,7 +308,7 @@ No for watching. Auto-checkout needs a provider session for Pocket Concierge or 
 
 ## Contributing
 
-A provider is one entry in `src/providers.mjs` (`parseShop`, `shopUrl`, `availability`, optional `booking`) plus a page under `docs/providers/`. Run `node --test` before a PR. The hard rules — no browser for login, checkout off by default, no real cards in tests — are in [AGENTS.md](AGENTS.md); security reports go through [SECURITY.md](SECURITY.md).
+A provider is one module under `src/` that exports plain data and functions, listed in `src/providers.mjs` (its header names every export the rest of the code reads), plus a page under `docs/providers/`. Run `node --test` before a PR. The hard rules — no browser for login, checkout off by default, no real cards in tests — are in [AGENTS.md](AGENTS.md); security reports go through [SECURITY.md](SECURITY.md).
 
 ## License
 
