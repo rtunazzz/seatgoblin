@@ -452,7 +452,7 @@ test("a Tokyo global date cannot prune New York's current-day attempt", async (t
   // 00:30 on Dec 12 in Tokyo is still 10:30 on Dec 11 in New York.
   const now = "2026-12-11T15:30:00Z";
   const ny = "ny-shop";
-  const hub = await startHub(() => ["19:00"], { zones: { [ny]: "America/New_York" } });
+  const hub = await startHub(() => ["19:00"], { on: "2026-12-12", zones: { [ny]: "America/New_York" } });
   t.after(() => hub.close());
   const { dir, checkouts, state } = setup(t, { booking });
   const attemptedKey = slotKey({ provider: "tablecheck", shop: ny }, "2026-12-11", parseClock("19:00"), null, 2);
