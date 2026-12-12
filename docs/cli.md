@@ -1,7 +1,7 @@
 ---
 layout: default
 title: "Machine-readable operations CLI"
-description: "Versioned JSON provider capabilities, Resy, Pocket Concierge and TableCheck venue discovery, and read-only availability with stable errors and exit codes."
+description: "Versioned JSON provider capabilities, Resy, Pocket Concierge, TableCheck and Tabelog venue discovery, and read-only availability with stable errors and exit codes."
 permalink: /cli/
 ---
 
@@ -26,6 +26,11 @@ bun tools/ops.mjs venues search --provider tablecheck \
   --lat 35.681236 --lon 139.767125 --radius 3000 --cuisine sushi
 bun tools/ops.mjs venues get --provider tablecheck --slug sushi-tokyo81
 bun tools/ops.mjs availability search --provider tablecheck --slug sushi-tokyo81 --date 2026-12-20 --party 2
+bun tools/ops.mjs venues search --provider tabelog --query "sushi ginza"
+bun tools/ops.mjs venues search --provider tabelog --area tokyo/A1301/A130101 --cuisine sushi
+bun tools/ops.mjs venues get --url "https://tabelog.com/en/tokyo/A1301/A130101/13300481/"
+bun tools/ops.mjs availability search --url "https://tabelog.com/en/tokyo/A1301/A130101/13300481/" \
+  --date 2026-12-20 --party 2
 ```
 
 ## Commands
@@ -39,11 +44,13 @@ bun tools/ops.mjs availability search --provider tablecheck --slug sushi-tokyo81
 | `venues get` (Pocket Concierge) | exactly one of `--id ID`, `--url URL` | `--provider pocketconcierge` |
 | `venues search` (TableCheck) | `--provider tablecheck` | `--cuisine` (repeatable), `--lat`, `--lon`, `--radius`, `--cursor CURSOR` |
 | `venues get` (TableCheck) | exactly one of `--slug SLUG`, `--url URL` | `--provider tablecheck` |
+| `venues search` (Tabelog) | `--provider tabelog`, and either `--query TEXT` or `--area AREA` | with `--area`: `--cuisine KEY` or `--query TEXT`, `--cursor CURSOR` |
+| `venues get` (Tabelog) | exactly one of `--url URL` | `--provider tabelog` |
 | `availability search` | one venue selector that provider's `venues get` accepts, `--date YYYY-MM-DD`, `--party N` | `--provider NAME`, `--after HH:MM`, `--before HH:MM` |
 
-Search always requires an explicit provider. Get and availability can infer the provider from a recognized venue URL; an explicit provider that conflicts with the URL is invalid. Tabelog and Hot Pepper have no operations yet and return `UNSUPPORTED_CAPABILITY` rather than pretending to return an empty result.
+Search always requires an explicit provider. Get and availability can infer the provider from a recognized venue URL; an explicit provider that conflicts with the URL is invalid. Hot Pepper has no operations yet and returns `UNSUPPORTED_CAPABILITY` rather than pretending to return an empty result.
 
-Options use `--name value` or `--name=value`. Unknown, duplicate, conflicting, and unsupported options are rejected before any provider request. An option that only some providers accept is `UNSUPPORTED_OPTION` for the others. `--area` and `--cuisine` are the only options that may repeat, for Pocket Concierge search, and `--cuisine` for TableCheck search; each value is one filter. Dates must be real calendar dates, party sizes are 1–20, and clocks use 24-hour `HH:MM`. `after` is inclusive and `before` is exclusive.
+Options use `--name value` or `--name=value`. Unknown, duplicate, conflicting, and unsupported options are rejected before any provider request. An option that only some providers accept is `UNSUPPORTED_OPTION` for the others. `--area` and `--cuisine` are the only options that may repeat, for Pocket Concierge search, and `--cuisine` for TableCheck search; each value is one filter. Which options repeat is decided by the provider named with `--provider`, wherever it is given on the command line. Dates must be real calendar dates, party sizes are 1–20, and clocks use 24-hour `HH:MM`. `after` is inclusive and `before` is exclusive.
 
 `providers list` prints, offline, which operations each provider supports, the options each one takes, and its limitations.
 
@@ -84,7 +91,7 @@ Failures use the same envelope:
 | 4 | Venue not found | `NOT_FOUND` |
 | 5 | Provider, network, response-schema, disabled, block, or rate-limit failure | `PROVIDER_REQUEST_FAILED`, `PROVIDER_RESPONSE_INVALID`, `AVAILABILITY_DISABLED`, `AVAILABILITY_INCOMPLETE` |
 
-For Resy, only HTTP 404 or an established `{venue:null}` detail response means `NOT_FOUND`. For Pocket Concierge, only a GraphQL `NOT_FOUND_ERROR` does. For TableCheck, only an empty shop detail page does. JSON `null`, an empty body, non-JSON, and JSON parse failures are `PROVIDER_RESPONSE_INVALID`.
+For Resy, only HTTP 404 or an established `{venue:null}` detail response means `NOT_FOUND`. For Pocket Concierge, only a GraphQL `NOT_FOUND_ERROR` does. For TableCheck, only an empty shop detail page does. For Tabelog, only an HTTP 404 on the restaurant page does. JSON `null`, an empty body, non-JSON, and JSON parse failures are `PROVIDER_RESPONSE_INVALID`.
 
 Error messages are fixed and safe: provider response bodies, request headers, and network error details are not copied into JSON output.
 
@@ -116,3 +123,19 @@ TableCheck reads are anonymous: no cookie, account, or card. How the catalogue a
 - Availability data adds `source` and `coverage`. A timetable answer has `source: "timetable"` and `coverage: "full"`. A hub answer has `source: "hub"` and `coverage: "partial"`: the hub does not establish exhaustive coverage, so its slots are real but its silence is not. Slots carry `meal` on the timetable and `null` on the hub. The timetable does not name the venue's timezone, so its slots have `timezone: null`; their `time` is the provider's own local time.
 - `course`, `price`, and `cancellationFee` are always `null`: neither availability read exposes a course or a price, and the v2 venue detail exposes no course list.
 - `AVAILABILITY_DISABLED` (exit 5) means legacy booking is off and the venue is not on the v2 hub. `AVAILABILITY_INCOMPLETE` (exit 5) means a timetable that does not list the requested date, which a rolling window can hide, or a hub answer with no slot. Neither is reported as an empty day. A venue with `booking_page_mode: both` is `UNSUPPORTED_CAPABILITY` (exit 3).
+
+## Tabelog
+
+Tabelog reads are anonymous and send no cookie or credential. The operations CLI reads no saved session, never calls the Japanese vacancy path, and never writes a session. How the catalogue pages and the vacancy call answer is documented in [Tabelog]({{ site.baseurl }}/providers/tabelog/). Requests are spaced 1.5 seconds apart, as the watcher's are, and Tabelog throttles by IP, so repeated calls can be refused.
+
+- `venues search` has two forms, told apart by `source`.
+  - `--query TEXT` asks for Tabelog's keyword suggestions and answers `source: "suggest"`: `venues` is a short unpaginated list of the restaurants the keyword matched, each with `id`, `name`, `url`, `area`, `station` and `cuisines`; `areas` holds the stations and prefectures it matched, and `cuisines` the cuisine keys. `count` is the number of `venues` and `limit` is 20, the most each of `venues`, `areas` and `cuisines` holds. An answer with a longer list is `PROVIDER_RESPONSE_INVALID` (exit 5); it is never truncated. There is no cursor: a keyword that matches nothing returns empty lists, and a restaurant the keyword does not suggest may still exist.
+  - `--area AREA` lists one area and answers `source: "listing"`. `AREA` is the `area` of a station in `areas`, such as `tokyo/A1301/A130101`; a prefecture row has a `null` `area`, because a prefecture-wide listing was not verified. `--cuisine KEY` (a `cuisine` from `cuisines`, such as `sushi`) or `--query TEXT` narrows the listing; the two cannot be given together. Without either, the listing is the area's, highest rated first.
+- One listing call returns one page of up to 20 restaurants. Search data adds `totalCount`, `hasMore` and `nextCursor` to `venues`, `count` and `limitations`. A page longer than 20 restaurants is `PROVIDER_RESPONSE_INVALID` (exit 5); it is never truncated.
+- `--cursor` takes the `nextCursor` of the previous page. The cursor is opaque and valid only for the area, cuisine and keyword of the search that returned it. A cursor used with other filters, one that is damaged, edited or not issued by the CLI, and one whose page link leaves its listing or changes its parameters, is `INVALID_ARGUMENT` (exit 2) before any request.
+- A listing is read only when the page describes itself. Its result count must start where the requested page starts, at 20 results per page, and match the cards on it. A page with results left must link to the next page and to no other, so a page that repeats an earlier one or skips one is refused. A narrowed listing must still state its filter. A page that fails any of these, and a page with no cards at all, is `PROVIDER_RESPONSE_INVALID` (exit 5). Tabelog's zero-result page was not captured, so an empty listing is never reported.
+- A listed restaurant has `id`, `name`, `url`, `area`, `timezone`, `station`, `distance` in metres from the station, `cuisines`, `rating`, `reviewCount`, `budget` with a JPY `dinner` and `lunch` range, `closed`, and `facilities`. A field the card does not carry is `null`. A price written in another form than `JPY <amount> - JPY <amount>` makes the page invalid.
+- `venues get --url URL` takes a restaurant page URL in any locale Tabelog serves and reads the English page. It adds `latitude`, `longitude`, `address`, `transportation`, `businessHours` and `reservation`. `--id` is not a selector: a restaurant page is addressed by its URL, which carries its area. A 404 is `NOT_FOUND` (exit 4). A page whose canonical link or JSON-LD names another restaurant is `PROVIDER_RESPONSE_INVALID` (exit 5), and so is a challenge page.
+- `availability search` takes a restaurant URL and the usual date, party and clock options. It reads both date lists, as the watcher does, and asks the English vacancy call for the date and party. A full answer has `coverage: "full"`. A partial one has `coverage: "partial"` and a `coverageDetail`, and its slots are real seats.
+- A date outside the calendar, and a partial read that found no slot, are `AVAILABILITY_INCOMPLETE` (exit 5), not an empty day. A complete answer with no slot is `slots: []`.
+- Slots carry `date`, `time`, `timezone`, `epoch` and the restaurant page `url`. `course`, `mode`, `price`, `cancellationFee` and `meal` are `null`: Tabelog's vacancy call names a time and a booking-form link only, and the link is not included.

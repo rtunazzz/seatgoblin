@@ -1,0 +1,109 @@
+[
+  {
+    "name": "Tokyo",
+    "id_in_datatype": 13,
+    "datatype": "Prefecture",
+    "exact_match": true,
+    "pal": "tokyo"
+  },
+  {
+    "name": "Tokyo Sta.（Tokyo）",
+    "id_in_datatype": 6586,
+    "datatype": "RailroadStation",
+    "exact_match": true,
+    "pal": "tokyo",
+    "LstPrf": "A1302",
+    "LstAre": "A130201",
+    "station_id": "6586"
+  },
+  {
+    "name": "Pista & Tokyo toukyou gifuto paretto ten",
+    "id_in_datatype": 13250248,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Tokyo] Tokyo Sta. / Sweets (Western style)",
+    "url": "https://tabelog.com/en/tokyo/A1302/A130201/13250248/"
+  },
+  {
+    "name": "Tokyo Gyoza Ro sangenjaya ten",
+    "id_in_datatype": 13004530,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Tokyo] Nishi Taishido Sta. / Dumpling",
+    "url": "https://tabelog.com/en/tokyo/A1317/A131706/13004530/"
+  },
+  {
+    "name": "Kitchen Tokyo",
+    "id_in_datatype": 23000347,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Aichi] Osu Kannon Sta. / Yoshoku (Japanese style western cuisine)",
+    "url": "https://tabelog.com/en/aichi/A2301/A230105/23000347/"
+  },
+  {
+    "name": "TOKYO CIRCUS CAFE",
+    "id_in_datatype": 13024559,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Tokyo] Mita Sta. / Cafe",
+    "url": "https://tabelog.com/en/tokyo/A1314/A131402/13024559/"
+  },
+  {
+    "name": "Tokyo Horumon",
+    "id_in_datatype": 1001649,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Hokkaido] Yuni Town, Yubari District / Tripe",
+    "url": "https://tabelog.com/en/hokkaido/A0107/A010704/1001649/"
+  },
+  {
+    "name": "Tokyo",
+    "id_in_datatype": 12002640,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Chiba] Chuo Ward, Chiba City / Chinese",
+    "url": "https://tabelog.com/en/chiba/A1201/A120101/12002640/"
+  },
+  {
+    "name": "Tokyo Shokudo ",
+    "id_in_datatype": 31004251,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Tottori] Yonago City / French",
+    "url": "https://tabelog.com/en/tottori/A3103/A310301/31004251/"
+  },
+  {
+    "name": "TOKYO",
+    "id_in_datatype": 13137402,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Tokyo] Toranomon Hills Sta. / Chinese",
+    "url": "https://tabelog.com/en/tokyo/A1308/A130802/13137402/"
+  },
+  {
+    "name": "Soup Stock Tokyo amyu puraza hakata ten",
+    "id_in_datatype": 40043893,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Fukuoka] Hakata Sta. / Soup",
+    "url": "https://tabelog.com/en/fukuoka/A4001/A400101/40043893/"
+  },
+  {
+    "name": "Soup Stock Tokyo perie nishifunabashi ten",
+    "id_in_datatype": 12026394,
+    "datatype": "AreaRestaurant",
+    "sub_name": "[Chiba] Nishi Funabashi Sta. / Soup",
+    "url": "https://tabelog.com/en/chiba/A1202/A120201/12026394/"
+  },
+  {
+    "name": "Tokyo Disneyland Station Sta.（Chiba）",
+    "id_in_datatype": 6596,
+    "datatype": "RailroadStation",
+    "exact_match": false,
+    "pal": "chiba",
+    "LstPrf": "A1202",
+    "LstAre": "A120203",
+    "station_id": "6596"
+  },
+  {
+    "name": "Tokyo Disneysea Station Sta.（Chiba）",
+    "id_in_datatype": 6595,
+    "datatype": "RailroadStation",
+    "exact_match": false,
+    "pal": "chiba",
+    "LstPrf": "A1202",
+    "LstAre": "A120203",
+    "station_id": "6595"
+  }
+]

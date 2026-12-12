@@ -34,7 +34,9 @@ test("command grammar and provider requirements have stable errors", async () =>
     { args: ["venues", "get", "--provider", "resy"], code: 3, error: "MISSING_REQUIREMENT" },
     { args: ["venues", "get", "--provider", "resy", "--id", "101", "--slug", "demo"], code: 2, error: "INVALID_ARGUMENT" },
     { args: ["venues", "get", "--url", "https://unknown.example/venue"], code: 3, error: "MISSING_REQUIREMENT" },
-    { args: ["venues", "get", "--url", "https://tabelog.com/en/"], code: 3, error: "UNSUPPORTED_CAPABILITY" },
+    { args: ["venues", "get", "--url", "https://hotpepper.jp/"], code: 3, error: "UNSUPPORTED_CAPABILITY" },
+    // The URL names Tabelog, which reads it: a URL that is not a restaurant page is invalid before any request.
+    { args: ["venues", "get", "--url", "https://tabelog.com/en/"], code: 2, error: "INVALID_ARGUMENT" },
     { args: ["venues", "get", "--provider", "tablecheck", "--id", "647ea7571d18a9019778a695"], code: 3, error: "UNSUPPORTED_OPTION" },
     {
       args: ["venues", "get", "--provider", "tablecheck", "--url", "https://resy.com/venues/demo"],
