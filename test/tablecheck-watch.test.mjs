@@ -37,8 +37,9 @@ function mockLoader({ metadataStatus = 200, hubReplies = [{ body: calendar }], l
     const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers });
     globalThis.fetch = async (url) => {
       url = String(url);
+      if (url.startsWith('http://webhook/')) return new Response(null, { status: 204 });
       const kind = ['/available/timetable', '/v2/shops/', '/v2/hub/'].find((part) => url.includes(part));
-      ${trace ? "console.log(JSON.stringify({ event: 'fake-request', kind, at: Date.now() }));" : ""}
+      ${trace ? "console.log(JSON.stringify({ event: 'fake-request', kind, shop: url.split('/shops/')[1]?.split('/')[0], at: Date.now() }));" : ""}
       if (kind === '/available/timetable') {
         return json(url.includes('/shops/fixture-legacy/') ? { data: { slots: legacy } } : { status: 'disabled' });
       }
@@ -93,6 +94,9 @@ test("watch dry-run preserves off-grid positives and reports partial coverage an
     const lines = parseLines(stdout);
     const check = lines.find((line) => line.event === "check");
     assert.equal(check.failed, 0);
+    assert.equal(check.complete, 0);
+    assert.equal(check.partial, 2);
+    assert.equal(check.deferred, 0);
     assert.equal(check.open, 2);
     assert.equal(check.incomplete, 2);
     assert.equal(lines.filter((line) => line.event === "slot" && line.time === "18:15").length, 2);
@@ -195,40 +199,68 @@ async function poll(shops, hubReplies, seconds, legacy = null) {
     const cycleOf = (index) => requests.filter((line) => lines.indexOf(line) <= index).at(-1)?.at;
     const slots = lines.flatMap((line, index) => (line.event === "slot" ? [{ ...line, cycle: cycleOf(index) }] : []));
     const hubs = requests.filter((line) => line.kind === "/v2/hub/").map((line) => (line.at - START) / 1000);
-    return { lines, hubs, slots };
+    return { lines, requests, hubs, slots };
   } finally {
     fs.rmSync(cfg.dir, { recursive: true, force: true });
   }
 }
 
-test("a hub 429 beside a successful shop holds the next cycle and keeps this cycle's alerts", { timeout: 30_000 }, async () => {
-  const legacy = { "2027-01-10": { [Date.parse(stamp) / 1000]: { available: true, seconds: 65_700 } } };
-  const { lines, hubs, slots } = await poll([hubShop([window("2027-01-10")]), legacyShop], [limited, { body: available() }], 50, legacy);
+test("a real failure-to-partial transition clears stale retry in degraded status", { timeout: 30_000 }, async () => {
+  const cfg = config([hubShop([window("2027-01-10")])], {
+    poll: { seconds: 15, jitter: 0, burst: null },
+    stopAt: new Date(START + 80_000).toISOString(),
+  });
+  try {
+    const { stdout } = await execute(
+      "src/watch.mjs",
+      cfg.file,
+      mockLoader({ hubReplies: [{ status: 500 }, { body: calendar }] }),
+      ["--no-test"],
+      { DISCORD_WEBHOOK_URL: "http://webhook/" },
+    );
+    assert.equal(parseLines(stdout).filter((line) => line.event === "stop")[0].reason, "deadline");
+    const status = JSON.parse(fs.readFileSync(path.join(cfg.dir, "status.json"), "utf8"));
+    assert.equal(status.summary.partial, 1);
+    assert.equal(status.shops[0].health, "degraded");
+    assert.equal(status.shops[0].consecutiveUnsuccessfulRounds, 3);
+    assert.equal(status.shops[0].retryAt, null);
+    assert.equal(status.providers[0].retryAt, null);
+    assert.equal(status.nextCheckAt, null);
+  } finally {
+    fs.rmSync(cfg.dir, { recursive: true, force: true });
+  }
+});
 
-  assert.deepEqual(hubs, [0, 20, 35]);
+test("a hub 429 backs off only its provider for at least 60 s and keeps every sibling cycle's alerts", { timeout: 30_000 }, async () => {
+  const legacy = { "2027-01-10": { [Date.parse(stamp) / 1000]: { available: true, seconds: 65_700 } } };
+  const { lines, requests, hubs, slots } = await poll([hubShop([window("2027-01-10")]), legacyShop], [limited, { body: available() }], 80, legacy);
+
+  assert.deepEqual(hubs, [0, 60, 75]);
+  const legacyChecks = requests.filter((line) => line.kind === "/available/timetable" && line.shop === "fixture-legacy").map((line) => (line.at - START) / 1000);
+  assert.deepEqual(legacyChecks, [0, 60, 75]);
   const shopsAt = (second) => slots.filter((slot) => slot.cycle === START + second * 1000).map((slot) => slot.shop).sort();
   assert.deepEqual(shopsAt(0), ["fixture-legacy"]);
-  assert.deepEqual(shopsAt(20), ["fixture-hub", "fixture-legacy"]);
-  const warns = lines.filter((line) => line.event === "check-partial-failed");
+  assert.deepEqual(shopsAt(60), ["fixture-hub", "fixture-legacy"]);
+  const warns = lines.filter((line) => line.event === "availability-failed");
   assert.equal(warns.length, 1);
   assert.equal(warns[0].retryAfterMs, 20_000);
   assert.equal(lines.filter((line) => line.event === "check-failed").length, 0);
 });
 
-test("a hub failure without a Retry-After hint beside a successful shop keeps the poll interval", { timeout: 30_000 }, async () => {
+test("a hub failure backs off only that shop while a healthy shop keeps the poll interval", { timeout: 30_000 }, async () => {
   const legacy = { "2027-01-10": { [Date.parse(stamp) / 1000]: { available: true, seconds: 65_700 } } };
-  const { lines, hubs, slots } = await poll([hubShop([window("2027-01-10")]), legacyShop], [{ status: 500 }], 50, legacy);
+  const { lines, hubs, slots } = await poll([hubShop([window("2027-01-10")]), legacyShop], [{ status: 500 }], 80, legacy);
 
-  assert.deepEqual(hubs, [0, 15, 30, 45]);
-  assert.deepEqual([...new Set(slots.map((slot) => slot.shop))], ["fixture-legacy"]);
+  assert.deepEqual(hubs, [0, 60]);
+  assert.ok(slots.filter((slot) => slot.shop === "fixture-legacy").length >= 5);
   assert.equal(lines.filter((line) => line.event === "check-partial-failed" || line.event === "check-failed").length, 0);
 });
 
-test("a long Retry-After beside a successful shop is held up to the backoff ceiling", { timeout: 30_000 }, async () => {
+test("a long Retry-After remains a hard minimum beyond the exponential ceiling", { timeout: 30_000 }, async () => {
   const legacy = { "2027-01-10": { [Date.parse(stamp) / 1000]: { available: true, seconds: 65_700 } } };
-  const { hubs } = await poll([hubShop([window("2027-01-10")]), legacyShop], [{ ...limited, retryAfter: 3600 }, { body: available() }], 915, legacy);
+  const { hubs } = await poll([hubShop([window("2027-01-10")]), legacyShop], [{ ...limited, retryAfter: 3600 }, { body: available() }], 3610, legacy);
 
-  assert.deepEqual(hubs, [0, 900]);
+  assert.deepEqual(hubs, [0, 3600]);
 });
 
 test("a total failure keeps the exponential backoff floor above a shorter Retry-After", { timeout: 30_000 }, async () => {
@@ -237,8 +269,8 @@ test("a total failure keeps the exponential backoff floor above a shorter Retry-
   assert.deepEqual(hubs, [0, 60, 180]);
   assert.deepEqual(slots, []);
   assert.deepEqual(
-    lines.filter((line) => line.event === "check-failed").map((line) => line.backoffMs),
-    [60_000, 120_000, 240_000],
+    lines.filter((line) => line.event === "availability-failed").map((line) => line.failed),
+    [1, 1, 1],
   );
 });
 

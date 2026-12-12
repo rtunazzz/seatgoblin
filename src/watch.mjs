@@ -25,9 +25,11 @@ import { observeScan, commitObservations } from "./observations.mjs";
 import { shopImage } from "./shopimage.mjs";
 import { sendEmbeds, embed, COLORS } from "./notify.mjs";
 import { nextPollDelay } from "./schedule.mjs";
+import { createHealth } from "./health.mjs";
+import { runAvailabilityJobs } from "./lanes.mjs";
+import { statusDocument, writeStatus } from "./status.mjs";
 import { epochAt, localParts, fmtClock, humanDate } from "./time.mjs";
 import { isRolling, shopTargets } from "./targets.mjs";
-import { mapLimit } from "./maplimit.mjs";
 import { WATCH } from "./commands.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -37,7 +39,7 @@ usage: ${WATCH} [--config config.json] [--once] [--dry-run] [--no-test] [--log w
 Watches every shop in the config and posts new slots and offers to Discord.
 
   --config <file>  config JSON (default: config.json in the current directory)
-  --once           one check, then exit; posts "No matching slots" when nothing is new
+  --once           one check with observation counts, then exit; posts a summary when nothing is new
   --dry-run        log what would be alerted; never notify, book, or save state
   --no-test        skip the "Watcher started" post
   --log <file>     log file name inside the config directory (default: watcher.log)
@@ -70,32 +72,52 @@ const diagnosticWarned = new Set();
 // The public page a provider resolved a shop to, when it differs from the configured one.
 const resolvedUrls = new Map();
 const shopRef = (shop) => `${shop.provider}:${shop.shop}`;
+const health = createHealth(cfg.shops);
+const statusFile = path.join(cfg.dir, "status.json");
 
 const plural = (n, word, bold = false) => `${bold ? `**${n}**` : n} ${word}${n === 1 ? "" : "s"}`;
 
-const retryHint = (failures) => Math.max(0, ...failures.map((f) => f.retryAfterMs || 0));
+function publishStatus(result, nextCheckAt = null) {
+  if (dryRun) return;
+  const now = Date.now();
+  const grace = Math.max(60_000, nextPollDelay(cfg, now) * 2);
+  const freshUntil = nextCheckAt === null ? now + grace : nextCheckAt + grace;
+  writeStatus(statusFile, statusDocument(health.snapshot(), result, { now, nextCheckAt, freshUntil }));
+}
 
 async function check() {
   const now = Date.now();
   const jobs = availabilityJobs(cfg.shops, now);
   // A rolling shop with nothing today still has dates coming; a shop whose
   // last date passed is done.
-  if (!jobs.length) return { empty: true, exhausted: !cfg.shops.some(isRolling), found: [], failures: [] };
+  if (!jobs.length) return { ...health.finish([], [], now), empty: true, exhausted: !cfg.shops.some(isRolling), found: [], failures: [] };
 
+  const active = [];
+  const activeIndexes = [];
+  const results = new Array(jobs.length);
+  jobs.forEach((job, index) => {
+    if (health.deferred(job, now)) {
+      results[index] = { status: "fulfilled", value: { status: "deferred" } };
+    } else {
+      active.push(job);
+      activeIndexes.push(index);
+    }
+  });
   const found = [];
   const failures = [];
   const diagnostics = [];
-  let disabled = 0;
   let incomplete = 0;
   let unsupported = 0;
   // Each provider may share state across one cycle's requests, never across cycles.
   const contexts = Object.fromEntries(Object.entries(PROVIDERS).map(([name, api]) => [name, api.createContext?.()]));
 
-  const results = await mapLimit(jobs, AVAILABILITY_CONCURRENCY, ({ shop, target, api }) =>
-    api.availability(shop, target, { context: contexts[shop.provider], state, now }));
+  const settled = await runAvailabilityJobs(active, ({ shop, target, api }) =>
+    api.availability(shop, target, { context: contexts[shop.provider], state, now }), AVAILABILITY_CONCURRENCY);
+  settled.forEach((result, i) => (results[activeIndexes[i]] = result));
 
   results.forEach((result, i) => {
     const { shop, target, size } = jobs[i];
+    if (result.status === "fulfilled" && result.value.status === "deferred") return;
     if (result.status === "rejected") {
       failures.push({
         shop: shop.shop,
@@ -120,7 +142,6 @@ async function check() {
       diagnostics.push({ shop: shop.shop, code: "coverage-partial", message: result.value.coverageDetail });
     }
     if (result.value.status === "disabled") {
-      disabled++;
       return;
     }
     if (result.value.status === "unsupported") {
@@ -167,6 +188,8 @@ async function check() {
     }
   });
 
+  const summary = health.finish(jobs, results, Date.now());
+  const { disabled } = summary;
   const slots = found.filter(isSlot).sort((a, b) => a.epoch - b.epoch);
   const merged = [...mergePartySlots(slots), ...found.filter((item) => !isSlot(item))];
   // Offer and slot observations are durable before any alert goes out, even
@@ -180,8 +203,7 @@ async function check() {
     shops: cfg.shops.length,
     dates: jobs.length,
     open: merged.length,
-    failed: failures.length,
-    disabled,
+    ...summary,
     incomplete,
     unsupported,
   });
@@ -192,24 +214,23 @@ async function check() {
     log.warn("availability-diagnostic", diagnostic);
   }
 
-  if (disabled === jobs.length) {
+  if (jobs.length && disabled === jobs.length) {
     if (!disabledWarned) log.warn("all-dates-disabled", { dates: jobs.length });
     disabledWarned = true;
   } else {
     disabledWarned = false;
   }
 
-  if (failures.length === jobs.length) {
-    // One line per distinct error: a whole cycle of 404s is one cause.
-    const counts = new Map();
-    for (const f of failures) counts.set(f.error, (counts.get(f.error) ?? 0) + 1);
-    const reasons = [...counts].map(([error, n]) => (n > 1 ? `${error} (×${n})` : error));
-    const err = new Error(`all availability requests failed: ${reasons.join("; ")}`);
-    err.failures = failures;
-    throw err;
+  if (failures.length) {
+    log.warn("availability-failed", {
+      shops: [...new Set(failures.map((failure) => failure.shop))],
+      failed: failures.length,
+      errors: [...new Set(failures.map((failure) => failure.error))],
+      retryAfterMs: Math.max(0, ...failures.map((failure) => failure.retryAfterMs || 0)),
+    });
   }
 
-  return { found: merged, failures, disabled, incomplete, unsupported, empty: false };
+  return { ...summary, found: merged, failures, incomplete, unsupported, empty: false };
 }
 
 // Slots and offers keep their own embeds and buttons. A delivered slot is
@@ -461,6 +482,25 @@ async function sendLifecycle(payload) {
   }
 }
 
+async function sendHealthNotification() {
+  if (dryRun || !webhook) return;
+  const notification = health.pendingNotification(Date.now());
+  if (!notification) return;
+  const degraded = notification.kind === "degraded";
+  const title = degraded ? "Availability degraded" : "Availability recovered";
+  const description = notification.entries.map((entry) => {
+    const name = entry.id.startsWith("provider:") ? PROVIDERS[entry.provider].label : entry.name;
+    const retry = degraded && entry.retryAt ? `; retry <t:${Math.floor(Date.parse(entry.retryAt) / 1000)}:R>` : "";
+    return `**${name}** (${PROVIDERS[entry.provider].label})${degraded ? `: ${entry.consecutiveUnsuccessfulRounds} unsuccessful rounds${retry}` : ""}`;
+  }).join("\n");
+  try {
+    await postLifecycle(lifecycle(title, description, degraded ? COLORS.warn : COLORS.info));
+    health.markNotified(notification, Date.now());
+  } catch (err) {
+    log.error("lifecycle-failed", { title, error: String(err) });
+  }
+}
+
 async function warnUnknownPaidAttempts() {
   for (const attempt of state.unknown) {
     const where = { provider: attempt.provider, shop: attempt.shop, date: attempt.date };
@@ -478,11 +518,14 @@ async function warnUnknownPaidAttempts() {
 /** The title and body of a one-shot check that found nothing new. */
 function nothingFound(result) {
   const dateless = cfg.shops.filter((shop) => PROVIDERS[shop.provider].dateless).length;
-  if (dateless === cfg.shops.length) return ["No new offers", `Checked ${plural(cfg.shops.length, "offer area")}.`];
-  let body = `Checked ${plural(cfg.shops.length, "shop")} for the configured dates.`;
+  const uncertain = result.failed || result.partial || result.disabled || result.deferred;
+  const counts = `Observations: planned ${result.planned}, complete ${result.complete}, partial ${result.partial}, failed ${result.failed}, disabled ${result.disabled}, deferred ${result.deferred}.`;
+  if (!uncertain && dateless === cfg.shops.length) return ["No new offers", `${counts} Checked ${plural(cfg.shops.length, "offer area")}.`];
+  let body = `${counts} Checked ${plural(cfg.shops.length, "shop")} for the configured dates.`;
   if (result.incomplete) body += ` Availability is incomplete for ${plural(result.incomplete, "target")}; this is not a confirmed empty result.`;
   if (result.unsupported) body += ` ${plural(result.unsupported, "target")} use options the provider does not support; see the availability-diagnostic lines in the log.`;
-  return [dateless ? "No new slots or offers" : "No matching slots right now", body];
+  if (result.deferred) body += ` ${plural(result.deferred, "target")} deferred until their shop or provider retry deadline.`;
+  return [uncertain ? "Availability check incomplete" : dateless ? "No new slots or offers" : "No matching slots right now", body];
 }
 
 async function main() {
@@ -545,10 +588,12 @@ async function main() {
       throw err;
     }
     // A failed alert survives even when checkout consumed the visible slot.
+    publishStatus(result);
     const found = dryRun ? result.found : withPendingSlots(result.found);
     await handleFound(found);
     // --once is the webhook smoke test, so a failed post fails the run.
-    if (!found.length) await postLifecycle(lifecycle(...nothingFound(result), COLORS.info));
+    if (!found.length) await postLifecycle(lifecycle(...nothingFound(result), result.failed || result.partial || result.deferred ? COLORS.warn : COLORS.info));
+    if (result.failed && !result.complete && !result.partial) process.exitCode = 1;
     log.info("stop", { reason: "once" });
     return;
   }
@@ -556,17 +601,18 @@ async function main() {
   const stopAt = cfg.stopAt ? Date.parse(cfg.stopAt) : null;
   const maxBackoff = 900_000;
   let backoff = 0;
-  let retryAfter = 0;
   let ending = { reason: "deadline", note: "Reached the configured stop time." };
 
   while (!stopAt || Date.now() < stopAt) {
     let failed = null;
+    let result = null;
     try {
-      const result = await check();
+      result = await check();
       if (result.empty) {
         if (result.exhausted) {
           log.info("no-target-dates", {});
           ending = { reason: "no-target-dates", note: "Every configured date has passed." };
+          publishStatus(result);
           break;
         }
         // A weekday filter can leave a rolling window empty until the shop's
@@ -574,16 +620,9 @@ async function main() {
         log.debug("no-target-dates", { waiting: true });
       }
       await handleFound(dryRun ? result.found : withPendingSlots(result.found));
-      // The shops that answered were alerted above; a 429 on any other shop still
-      // holds the whole next cycle.
-      retryAfter = Math.min(retryHint(result.failures), maxBackoff);
       backoff = 0;
-      if (retryAfter) {
-        log.warn("check-partial-failed", { errors: result.failures.map((f) => f.error), retryAfterMs: retryAfter });
-      }
     } catch (err) {
-      const hint = retryHint(err.failures || []);
-      retryAfter = 0;
+      const hint = Math.max(0, ...(err.failures || []).map((failure) => failure.retryAfterMs || 0));
       backoff = Math.min(Math.max(hint || 60_000, backoff ? backoff * 2 : 60_000), maxBackoff);
       log.warn("check-failed", { error: String(err), backoffMs: backoff });
       if (!dryRun) await notifyFound(state.pendingSlots());
@@ -591,8 +630,13 @@ async function main() {
     }
 
     const next = nextPollDelay(cfg, Date.now());
-    let delay = Math.max(next, backoff, retryAfter);
+    let delay = Math.max(next, backoff);
     if (stopAt) delay = Math.min(delay, stopAt - Date.now());
+    const nextCheckAt = Date.now() + delay;
+    if (result) {
+      publishStatus(result, delay > 0 && (!stopAt || nextCheckAt < stopAt) ? nextCheckAt : null);
+      await sendHealthNotification();
+    }
     if (failed) {
       const retry = delay > 0 ? `Next check <t:${Math.floor((Date.now() + delay) / 1000)}:R>.` : "The stop time has come; no retry.";
       await sendLifecycle(lifecycle("Check failed", `${errorText(failed)}\n${retry}`, COLORS.warn));

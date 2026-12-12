@@ -40,6 +40,9 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - `src/auth.mjs` — 0600 session files (`*.session.json`) and cookie helpers.
 - `src/gate.mjs` — what counts as a slot match, the shop filters, and which slot may book (tested in `test/gate.test.mjs`).
 - `src/schedule.mjs` — the poll delay: day window, burst, jitter, and the provider pacing floor.
+- `src/health.mjs` — shop-round outcomes, shop/provider backoff, health digest transitions, and health snapshots.
+- `src/lanes.mjs` — fair, bounded provider lanes within the global availability concurrency.
+- `src/status.mjs` — the versioned, allowlisted `status.json` document, atomic writer, and stale-as-unknown reader.
 - `src/embeds.mjs` — the slot, offer, and booking embeds, provider labels, and link buttons.
 - `src/notify.mjs` — Discord webhook sender: batches embeds within message limits, `COLORS`.
 - `src/shopimage.mjs` — per-shop photo for thumbnails, cached per process, 4 s timeout, null on failure.
@@ -81,7 +84,7 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - Pocket Concierge booking uses the default card on file; never call addCard, setDefaultCard, or setup-intent. Refuse waitlist seats.
 - Resy booking needs `x-resy-auth-token`; the client key is an app identifier and may be overridden with `RESY_API_KEY`.
 - Dish Cult and RestaurantWeek are monitor-only: no booking adapter, no login, no voucher purchase. Never call the Dish Cult frontend API (Cloudflare-blocked from Node) or request RestaurantWeek's `menusCount` or capacity counters.
-- Do not commit `config.json`, `state.json`, `*.log`, `data/`, or `.env*` (`.env.example` is the template).
+- Do not commit `config.json`, `state.json`, `status.json`, `*.log`, `data/`, or `.env*` (`.env.example` is the template).
 - The review URL is session-bound; a browser is required to finish 3-D Secure with the same cookies.
 - A hold lasts ~5 minutes. `expireHold()` is best-effort; avoid leaving holds behind during tests.
 - Real booking requires a card. Every verified Hikiniku course was `prepay_required`.

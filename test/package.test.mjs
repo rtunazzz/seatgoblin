@@ -91,7 +91,7 @@ const SECONDS = 68400;
 const EPOCH = epochAt(DATE, "19:00", "Asia/Tokyo") / 1000;
 const SLOT = slotKey({ provider: "tablecheck", shop: "fake-shop" }, DATE, SECONDS, null, 2);
 const NEVER_SHIPPED =
-  /(^|\/)(test|assets|\.github|\.site|node_modules)\/|\.env|\.session\.json$|\.log$|(^|\/)(config|state)\.json$|\.tgz$|\.lock$|(^|\/)(CLAUDE|AGENTS)\.md$/;
+  /(^|\/)(test|assets|\.github|\.site|node_modules)\/|\.env|\.session\.json$|\.log$|(^|\/)(config|state|status)\.json$|\.tgz$|\.lock$|(^|\/)(CLAUDE|AGENTS)\.md$/;
 
 function files(dir, prefix = "") {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -192,7 +192,7 @@ test("the packed package installs offline and its bins keep state in the working
     fs.mkdirSync(path.dirname(path.join(source, file)), { recursive: true });
     fs.copyFileSync(path.join(root, file), path.join(source, file));
   }
-  const JUNK = [".env", "config.json", "src/.env", "src/pocketconcierge.session.json", "src/state.json", "src/watcher.log", "tools/.env", "deploy/.env.local", "docs/providers/notes.log"];
+  const JUNK = [".env", "config.json", "src/.env", "src/pocketconcierge.session.json", "src/state.json", "src/status.json", "src/watcher.log", "tools/.env", "deploy/.env.local", "docs/providers/notes.log"];
   for (const file of JUNK) fs.writeFileSync(path.join(source, file), "secret");
   const pack = spawnSync(bun, ["pm", "pack", "--destination", scratch], { cwd: source, env: installer, encoding: "utf8" });
   assert.equal(pack.status, 0, pack.stderr);
@@ -273,6 +273,7 @@ test("the packed package installs offline and its bins keep state in the working
     assert.equal(dry.code, 0, dry.stderr || dry.stdout);
     assert.match(fs.readFileSync(path.join(watch, "watcher.log"), "utf8"), new RegExp(`"event":"slot".*"date":"${DATE}".*"time":"19:00".*"dryRun":true`));
     assert.equal(fs.existsSync(path.join(watch, "state.json")), false, "a dry run writes no ledger");
+    assert.equal(fs.existsSync(path.join(watch, "status.json")), false, "a dry run writes no status");
 
     const missing = await run(other, "seatgoblin", ["--once", "--dry-run"]);
     assert.equal(missing.code, 1);
@@ -284,6 +285,7 @@ test("the packed package installs offline and its bins keep state in the working
     const once = await run(watch, "seatgoblin", ["--once"], { DISCORD_WEBHOOK_URL: `${hub.origin}/webhook` });
     assert.equal(once.code, 0, once.stderr);
     assert.equal(JSON.parse(fs.readFileSync(path.join(watch, "state.json"), "utf8")).seen.join(), SLOT);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(watch, "status.json"), "utf8")).shops[0].health, "healthy");
     const posts = hub.requests.filter((request) => request.method === "POST");
     assert.match(JSON.parse(posts.at(-1).body).embeds[0].title, /^Fake Shop — .* · 19:00 · party of 2$/);
     assert.equal(fs.existsSync(path.join(watch, "seatgoblin.pid")), false, "the lock is released at exit");

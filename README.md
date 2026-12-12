@@ -27,8 +27,9 @@ SeatGoblin watches seven booking platforms and posts a Discord alert the moment 
 
 - **Watches many shops and platforms from one process.** TableCheck, Tabelog, Pocket Concierge, Hot Pepper, Resy, Dish Cult, RestaurantWeek, or Nesnězeno per entry. Reservation providers use party sizes and date targets — exact dates, inclusive ranges, or a rolling window; the offer provider is dateless.
 - **Filters what reaches you.** Exact dates, inclusive ranges, or a rolling window with weekday filters, narrowed by `after` / `before`; several party sizes at once, meal service, price ceiling, waitlist off, and a minimum-notice cutoff.
-- **Burst-polls the release window.** Every 120 s by default, every 60 s from 08:55 to 09:15, with jitter, exponential backoff (max 15 min), and `Retry-After` support on 429s.
+- **Burst-polls the release window.** Every 120 s by default, every 60 s from 08:55 to 09:15, with jitter, fair provider lanes, independent shop/provider backoff (max 15 min), and `Retry-After` support on explicit throttling.
 - **Notifies once per opening, once per offer change.** Discord embeds with the appropriate provider link; `state.json` stops restarts from re-pinging, a slot that was confirmed gone alerts once more when it comes back, and a slot is remembered per platform, so the same restaurant id on two platforms is two alerts. The first complete offer scan is a silent baseline.
+- **Reports degraded availability without hiding partial results.** Successful siblings still alert, one coalesced health digest follows persistent degradation, and a recovery notice follows a healthy round. Writing runs also publish a redacted `status.json` with per-shop/provider health and retry timestamps.
 - **Runs on a schedule.** Sleeps outside `poll.from`–`poll.to`, exits at `stopAt`, and a state-file lock blocks a second writer (`--once --dry-run` excepted).
 - **Read-only by default.** The optional checkout can hold and pay, but stays off until you enable it.
 
@@ -271,7 +272,7 @@ A date that has passed is not asked for again. A shop of exact dates and ranges 
 
 Each check is one date for one party size, and a shop may make at most 366 per cycle, counted over all its entries together: days named by two entries count once, and passed days not at all. So two disjoint year-long ranges, or a 366-day window with two party sizes, are refused as a config error, for exact dates and ranges as much as for a rolling window. Shorten the window or drop party sizes. The count is taken when the config loads and again at every check.
 
-Requests go out at most four at a time across every shop, so a large watch takes a longer cycle instead of reaching the booking sites all at once.
+Requests go out at most four at a time across every shop, with at most two per provider and fair shop ordering inside each provider lane. A slow provider therefore does not consume every worker; a large watch still takes a longer cycle instead of reaching the booking sites all at once. Ordinary failures back off only their shop, starting at 60 s and doubling to 15 min per unsuccessful shop round. Explicit rate limits and blocks back off that provider's whole lane, and a valid `Retry-After` is a hard minimum even when it exceeds 15 min. Other shops and providers keep polling, while deferred observations are counted separately rather than treated as empty.
 
 ## Notifications
 
@@ -285,7 +286,13 @@ A slot you were alerted to stays quiet until it is confirmed gone: two complete 
 
 For Nesnězeno, the first fully successful scan saves a silent baseline; a failed scan never does. Dry runs never save baselines or observations. Removing an area from the config drops its saved observations on the next writing run, so adding it back starts with a new silent baseline.
 
-On Tabelog the link goes straight to the checkout page for that date and time, with a note that signing in is required. Lifecycle embeds cover startup (which also says whether auto-checkout is on, and when the watcher stops), failed checks (with the next retry), crashes, and the stop time.
+On Tabelog the link goes straight to the checkout page for that date and time, with a note that signing in is required. Lifecycle embeds cover startup (which also says whether auto-checkout is on, and when the watcher stops), crashes, and the stop time. Availability failures instead produce one coalesced **Availability degraded** digest after two unsuccessful shop rounds (or provider throttle rounds), at most one new digest per 30 minutes; a later healthy round sends **Availability recovered**. Positive results from sibling targets and shops are still delivered. Crash alerts are unchanged.
+
+### Operational status
+
+Every writing check atomically replaces `status.json` beside the config. Its versioned, allowlisted JSON contains the latest planned/complete/partial/failed/disabled/deferred counts, per-shop and per-provider health, consecutive unsuccessful rounds, last-attempt/success timestamps, retry deadlines, and the next scheduled check. It never contains raw errors, response bodies, shop display names, URLs, booking tokens, cookies, config, or secrets. The file is written `0600` and gitignored.
+
+Readers must treat a missing or malformed file, or one whose `freshUntil` has passed, as **unknown**, never healthy. `readStatus()` in `src/status.mjs` applies that rule for local consumers. `--once --dry-run` neither creates nor updates the file.
 
 A confirmed booking gets its own embed: restaurant, date, time, party, reservation id when the provider returns one, price, card last four, course, the cancellation policy, and a link button to the reservation. Every other checkout notice (3-D Secure, payment failed, sign-in needed) is titled with the event and restaurant and starts with the seating it concerns. They are sent by `book.mjs`, so they only appear when a webhook is configured.
 
@@ -296,8 +303,8 @@ The webhook URL comes from the environment variable named by `notify.discordWebh
 | Flag / env | Meaning |
 |---|---|
 | `--config <file>` | Config JSON (default `config.json` in the working directory) |
-| `--once` | One check, then exit (no startup test); takes the state-file lock unless combined with `--dry-run` |
-| `--dry-run` | Print slots, never notify, book, or write state |
+| `--once` | One check, then exit (no startup test); logs all six observation counts and never claims no matches after a failed, partial, disabled, or deferred observation; takes the state-file lock unless combined with `--dry-run` |
+| `--dry-run` | Print slots, never notify, book, or write state/status |
 | `--no-test` | Skip the startup lifecycle post |
 | `--log <file>` | Log file name inside the config directory |
 | `-h`, `--help` | Usage for `seatgoblin`, `seatgoblin-cli`, and each of its subcommands |

@@ -43,6 +43,13 @@ globalThis.Date = class extends RealDate {
 };
 
 const realFetch = globalThis.fetch;
+if (process.env.FAKE_FAST_TIMERS) {
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms = 0, ...args) => {
+    offset += ms;
+    return realSetTimeout(fn, 0, ...args);
+  };
+}
 let rewound = false;
 globalThis.fetch = async (url, options) => {
   const res = await realFetch(String(url).replace(/^https?:\/\/[^/]+/, origin), options);
@@ -102,6 +109,22 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
       });
       return;
     }
+    if (req.url.includes("/CSP/psi060/ajaxCalendar")) {
+      const url = new URL(req.url, "http://x");
+      const month = url.searchParams.get("CDT");
+      queries.push({ shop: url.searchParams.get("SP"), date, party: Number(url.searchParams.get("RPN")), operation: "hotpepper-calendar" });
+      res.setHeader("content-type", "text/html");
+      res.end(`<div class="calendarTitleDay">${month.slice(0, 4)}年 ${Number(month.slice(4))}月</div><table><p class="cellNumber">${Number(date.slice(8))}</p><p class="cellMark">◎</p></table>`);
+      return;
+    }
+    if (req.url.includes("/CSP/imrCourseCalendar/ajaxCourseFullDateStock")) {
+      const url = new URL(req.url, "http://x");
+      const stamp = url.searchParams.get("RDT");
+      queries.push({ shop: url.searchParams.get("SP"), date: `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6)}`, party: Number(url.searchParams.get("RPN")), operation: "hotpepper-stock" });
+      res.setHeader("content-type", "text/html");
+      res.end('<p class="seatListNotFoundTitle">No seats</p>');
+      return;
+    }
     if (req.url.includes("/available/timetable")) {
       const url = new URL(req.url, "http://x");
       const query = {
@@ -147,7 +170,7 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
       const url = new URL(req.url, "http://x");
       const [, , , slug, operation] = url.pathname.split("/");
       const date = url.searchParams.get("date");
-      queries.push({ shop: slug, date, party: Number(url.searchParams.get("covers")) });
+      queries.push({ shop: slug, date, party: Number(url.searchParams.get("covers")), operation });
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify(operation === "Setup"
         ? { CurrencyCode: "CZK", Services: [{ Name: "Dinner", TimeFrom: "18:00:00", LastBookingTime: "23:00:00", TimeSlotInterval: 15 }] }
@@ -166,6 +189,7 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
   return Object.assign(hub, {
     origin: `http://127.0.0.1:${server.address().port}`,
     posts,
+    queries,
     titles: () => posts.map((post) => post.embeds[0].title),
     // Every embed of every post, since one delivery carries several alerts.
     alerts: () => posts.flatMap((post) => post.embeds.map((item) => item.title)),
@@ -209,7 +233,7 @@ function setup(t, { partySize = 2, booking, targets = [{ date }], shops } = {}) 
   };
 }
 
-function startWatcher(dir, hub, { checkout = "1", once = true, webhook = true, dry = false, now = null, config = "config.json" } = {}) {
+function startWatcher(dir, hub, { checkout = "1", once = true, webhook = true, dry = false, now = null, fast = false, config = "config.json" } = {}) {
   const child = spawn(
     process.execPath,
     ["--import", PRELOAD, WATCH, "--config", path.isAbsolute(config) ? config : path.join(dir, config), ...(once ? ["--once"] : []), ...(dry ? ["--dry-run"] : [])],
@@ -223,6 +247,7 @@ function startWatcher(dir, hub, { checkout = "1", once = true, webhook = true, d
         FAKE_CHECKOUT_LOG: path.join(dir, "checkouts"),
         FAKE_CHECKOUT_EXIT: checkout,
         ...(now ? { FAKE_NOW: now } : {}),
+        ...(fast ? { FAKE_FAST_TIMERS: "1" } : {}),
         ...(webhook ? { DISCORD_WEBHOOK_URL: `${hub.origin}/webhook` } : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -1662,6 +1687,156 @@ test("a failed check is counted in its own place: the rest keep their date and p
   assert.equal(alert.title, `Fake Shop — 2 tables from ${humanDate("2026-12-11", "Asia/Tokyo")}`);
   assert.deepEqual(alert.description.split("\n").filter((line) => !line.startsWith("**")), ["19:00 — party of 1", "19:00 — party of 2"]);
   assert.match(output, /"failed":5/);
+});
+
+test("a slow provider lane does not delay another provider's real watcher checks", async (t) => {
+  const hub = await startHub([]);
+  hub.delayMs = 100;
+  t.after(() => hub.close());
+  const { dir } = setup(t, {
+    partySize: [1, 2, 3, 4, 5],
+    shops: [
+      { shop: SHOP, name: "Slow TableCheck", partySize: [1, 2, 3, 4, 5], targets: [{ date }] },
+      { ...CULT, partySize: 2 },
+    ],
+  });
+
+  const run = await startWatcher(dir, hub).exited;
+  assert.equal(run.code, 0, run.output);
+  const tablecheck = hub.queries.filter((query) => !query.operation);
+  const cult = hub.queries.findIndex((query) => query.operation === "AvailabilitySearch");
+  assert.ok(cult >= 0, "Dish Cult was checked");
+  assert.ok(cult < hub.queries.indexOf(tablecheck[2]), "Dish Cult finished before the third delayed TableCheck request could start");
+  assert.ok(hub.maxInFlight > 1, "a provider lane still overlaps its own shops");
+  assert.ok(hub.maxInFlight <= 2, "a provider cannot consume all four global workers");
+});
+
+test("--once reports mixed observation counts and writes status, while dry-run writes neither status nor state", async (t) => {
+  const hub = await startHub([]);
+  hub.fail = (_date, party) => party === 1;
+  t.after(() => hub.close());
+  const { dir } = setup(t, { partySize: [1, 2] });
+  const status = () => JSON.parse(fs.readFileSync(path.join(dir, "status.json"), "utf8"));
+
+  const dry = await startWatcher(dir, hub, { dry: true }).exited;
+  assert.equal(dry.code, 0, dry.output);
+  const dryCheck = dry.output.trim().split("\n").map(JSON.parse).find((line) => line.event === "check");
+  assert.deepEqual(
+    Object.fromEntries(["planned", "complete", "partial", "failed", "disabled", "deferred"].map((key) => [key, dryCheck[key]])),
+    { planned: 2, complete: 1, partial: 0, failed: 1, disabled: 0, deferred: 0 },
+  );
+  assert.equal(fs.existsSync(path.join(dir, "status.json")), false);
+  assert.equal(fs.existsSync(path.join(dir, "state.json")), false);
+
+  const run = await startWatcher(dir, hub).exited;
+  assert.equal(run.code, 0, run.output);
+  assert.deepEqual(hub.titles(), ["Availability check incomplete"]);
+  assert.match(hub.posts[0].embeds[0].description, /planned 2, complete 1, partial 0, failed 1, disabled 0, deferred 0/);
+  assert.deepEqual(status().summary, { planned: 2, complete: 1, partial: 0, failed: 1, disabled: 0, deferred: 0 });
+  assert.equal(status().version, 1);
+  assert.equal(status().shops[0].health, "degraded");
+  assert.equal(status().shops[0].consecutiveUnsuccessfulRounds, 1);
+  assert.ok(Date.parse(status().freshUntil) > Date.parse(status().updatedAt));
+  const text = fs.readFileSync(path.join(dir, "status.json"), "utf8");
+  assert.doesNotMatch(text, /timetable HTTP|errors|webhook|cookie|booking_token|config\.json/);
+});
+
+test("a disabled --once observation is counted and never called a confirmed empty result", async (t) => {
+  const hub = await startHub([]);
+  hub.disabled = () => true;
+  t.after(() => hub.close());
+  const { dir } = setup(t);
+
+  const run = await startWatcher(dir, hub).exited;
+  assert.equal(run.code, 0, run.output);
+  assert.deepEqual(hub.titles(), ["Availability check incomplete"]);
+  assert.match(hub.posts[0].embeds[0].description, /planned 1, complete 0, partial 0, failed 0, disabled 1, deferred 0/);
+});
+
+test("a wholly failed --once is incomplete and nonzero, not a crash or an empty result", async (t) => {
+  const hub = await startHub([]);
+  hub.fail = () => true;
+  t.after(() => hub.close());
+  const { dir } = setup(t);
+
+  const run = await startWatcher(dir, hub).exited;
+  assert.equal(run.code, 1, run.output);
+  assert.deepEqual(hub.titles(), ["Availability check incomplete"]);
+  assert.doesNotMatch(hub.posts[0].embeds[0].title, /No matching slots/);
+  assert.match(hub.posts[0].embeds[0].description, /planned 1, complete 0, partial 0, failed 1, disabled 0, deferred 0/);
+});
+
+test("two real filtered Hot Pepper rounds stay healthy, --once is complete, and a terminal stop has no next check", async (t) => {
+  const hub = await startHub([]);
+  t.after(() => hub.close());
+  const now = "2026-12-10T03:00:00Z";
+  const { dir } = setup(t, {
+    shops: [{ provider: "hotpepper", shop: "J123456789", name: "Filtered Shop", course: "d04", times: ["19:00"], targets: [{ date }] }],
+  });
+  const file = path.join(dir, "config.json");
+  const config = JSON.parse(fs.readFileSync(file, "utf8"));
+  config.poll = { seconds: 120, jitter: 0, burst: null };
+  config.stopAt = new Date(Date.parse(now) + 200_000).toISOString();
+  fs.writeFileSync(file, JSON.stringify(config));
+
+  const run = await startWatcher(dir, hub, { once: false, now, fast: true }).exited;
+  assert.equal(run.code, 0, run.output);
+  assert.equal(hub.queries.filter((query) => query.operation === "hotpepper-stock").length, 2);
+  assert.equal(hub.titles().includes("Availability degraded"), false);
+  const status = JSON.parse(fs.readFileSync(path.join(dir, "status.json"), "utf8"));
+  assert.deepEqual(status.summary, { planned: 1, complete: 1, partial: 0, failed: 0, disabled: 0, deferred: 0 });
+  assert.equal(status.shops[0].health, "healthy");
+  assert.equal(status.shops[0].consecutiveUnsuccessfulRounds, 0);
+  assert.equal(status.shops[0].lastSuccessAt, status.shops[0].lastAttemptAt);
+  assert.equal(status.shops[0].retryAt, null);
+  assert.equal(status.nextCheckAt, null, "the terminal deadline is not advertised as another poll");
+
+  hub.posts.length = 0;
+  const once = await startWatcher(dir, hub, { now }).exited;
+  assert.equal(once.code, 0, once.output);
+  assert.deepEqual(hub.titles(), [noMatch]);
+  assert.match(hub.posts[0].embeds[0].description, /planned 1, complete 1, partial 0, failed 0, disabled 0, deferred 0/);
+});
+
+test("persistent failures coalesce into one health digest, deferred rounds are counted, and recovery is reported", async (t) => {
+  const other = "other-shop";
+  const hub = await startHub([]);
+  hub.fail = () => true;
+  t.after(() => hub.close());
+  const now = "2026-12-10T03:00:00Z";
+  const { dir } = setup(t, {
+    shops: [
+      { shop: SHOP, name: "Fake Shop", targets: [{ date }] },
+      { shop: other, name: "Other Shop", targets: [{ date }] },
+    ],
+  });
+  const file = path.join(dir, "config.json");
+  const config = JSON.parse(fs.readFileSync(file, "utf8"));
+  config.poll = { seconds: 15, jitter: 0, burst: null };
+  config.stopAt = new Date(Date.parse(now) + 400_000).toISOString();
+  fs.writeFileSync(file, JSON.stringify(config));
+
+  const run = startWatcher(dir, hub, { once: false, now, fast: true });
+  t.after(() => run.child.kill("SIGKILL"));
+  await waitFor(() => run.output().includes('"deferred":2'), "deferred observation counts");
+  await waitFor(() => hub.titles().includes("Availability degraded"), "the coalesced degradation digest");
+  const degraded = hub.posts.filter((post) => post.embeds[0].title === "Availability degraded");
+  assert.equal(degraded.length, 1);
+  assert.match(degraded[0].embeds[0].description, /Fake Shop/);
+  assert.match(degraded[0].embeds[0].description, /Other Shop/);
+  assert.equal(hub.titles().filter((title) => title === "Check failed" || title === "Watcher crashed").length, 0);
+  const status = JSON.parse(fs.readFileSync(path.join(dir, "status.json"), "utf8"));
+  assert.equal(status.summary.failed + status.summary.deferred, 2);
+  assert.ok(Date.parse(status.nextCheckAt) > Date.parse(status.updatedAt), "ordinary rounds still publish their next check");
+  assert.ok(status.shops.every((shop) => shop.health === "degraded" && shop.consecutiveUnsuccessfulRounds === 2));
+
+  hub.fail = null;
+  await waitFor(() => hub.titles().includes("Availability recovered"), "the recovery notice");
+  const recovered = JSON.parse(fs.readFileSync(path.join(dir, "status.json"), "utf8"));
+  assert.ok(recovered.shops.every((shop) => shop.health === "healthy"));
+  assert.equal(hub.titles().filter((title) => title === "Availability recovered").length, 1);
+  run.child.kill("SIGINT");
+  assert.equal((await run.exited).code, 130);
 });
 
 test("a check that has grown past the shop's limit is refused before any request", async (t) => {

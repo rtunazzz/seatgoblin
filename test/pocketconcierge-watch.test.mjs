@@ -88,7 +88,8 @@ test("the watcher fails the poll on a malformed seatingType instead of describin
     const [check] = events(result, "check");
     assert.deepEqual([check.open, check.failed], [0, 1], date);
     assert.deepEqual(events(result, "slot"), [], date);
-    assert.match(events(result, "fatal")[0].error, /provider returned an invalid response/);
+    assert.match(events(result, "availability-failed")[0].errors.join("\n"), /provider returned an invalid response/);
+    assert.equal(events(result, "fatal").length, 0);
     assert.doesNotMatch(result.stdout, /\[object Object\]|private|canary/);
   }
 
@@ -119,7 +120,8 @@ test("the watcher fails the poll on a session that starts on another local date 
     // No slot is reported under the requested date.
     assert.deepEqual(events(result, "slot"), [], what);
     // The message of PROVIDER_RESPONSE_INVALID, the error the shared parser throws.
-    assert.match(events(result, "fatal")[0].error, /^Error: all availability requests failed: OperationError: provider returned an invalid response$/);
+    assert.match(events(result, "availability-failed")[0].errors.join("\n"), /^OperationError: provider returned an invalid response$/);
+    assert.equal(events(result, "fatal").length, 0);
     assert.deepEqual(
       result.calls.map((call) => [call.operation, call.mutation, call.variables.date]),
       [["Slots", false, date]],

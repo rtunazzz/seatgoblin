@@ -11,7 +11,7 @@ SeatGoblin holds provider sessions, a Discord webhook URL, and card details you 
 | Discord webhook URL | the environment | read by name from config, never logged or written to disk |
 | `config.json` | your repo or config dir | may name session files and webhook env vars; gitignored |
 
-`state.json`, `*.log`, `data/`, and `.env*` are gitignored for the same reason. `.env.example` is the only committed template and holds no values.
+`state.json`, `status.json`, `*.log`, `data/`, and `.env*` are gitignored for the same reason. `.env.example` is the only committed template and holds no values. `status.json` is also written `0600`; its versioned allowlist contains operational counts, health, and timestamps only—never raw errors, response bodies, config, URLs, booking tokens, cookies, paths, or secrets.
 
 ## Reporting a vulnerability
 
