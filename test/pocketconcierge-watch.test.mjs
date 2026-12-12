@@ -64,6 +64,16 @@ test("the watcher reads a long fraction inside its own second and day", async ()
   );
 });
 
+test("every party size of a date shares one availability request", async () => {
+  const result = await watch("2027-01-18", { partySize: [2, 3, 4] });
+  assert.equal(result.code, 0, result.stdout);
+  assert.equal(events(result, "check")[0].failed, 0);
+  assert.deepEqual(
+    result.calls.map((call) => [call.operation, call.variables.date]),
+    [["Slots", "2027-01-18"]],
+  );
+});
+
 test("the watcher fails the poll on a malformed seatingType instead of describing the seat with it", async () => {
   for (const [date, partySize] of [
     ["2027-01-21", 2],

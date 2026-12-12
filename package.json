@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Restaurant reservation monitor and sniper, plus Nesnězeno offer alerts, with Discord notifications.",
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "scripts": {
     "watch": "node src/watch.mjs --config config.json",

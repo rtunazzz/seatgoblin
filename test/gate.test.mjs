@@ -28,7 +28,6 @@ test("slotKey separates providers, a waitlist from an instant seat, and a party 
   const at = (over, mode = null, party = 2, epoch) => slotKey({ provider: "tablecheck", shop: "s", ...over }, "2026-12-20", 36_000, mode, party, epoch);
   assert.equal(at({}), "tablecheck:s|2026-12-20|36000|2");
   assert.notEqual(at({}), at({ provider: "dishcult" }));
-  assert.equal(at({ provider: undefined }), "s|2026-12-20|36000|2");
   assert.notEqual(at({}), at({}, "waitlist"));
   assert.notEqual(at({}), at({}, null, 1));
   assert.notEqual(at({}, null, 2, 1), at({}, null, 2, 2));

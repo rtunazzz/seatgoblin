@@ -1,7 +1,7 @@
 // Date targets: what a `targets[]` entry may look like, and the concrete
 // dates it stands for on a given day. Providers are always handed the
 // expanded `{ date, after, before }` form.
-import { addDays } from "./time.mjs";
+import { addDays, localParts } from "./time.mjs";
 
 // One selector may not stand for more dates than a year has.
 export const MAX_TARGET_DATES = 366;
@@ -10,21 +10,22 @@ export const MAX_TARGET_DATES = 366;
 // year-long window with twenty party sizes would be thousands of requests.
 export const MAX_SHOP_CHECKS = MAX_TARGET_DATES;
 
-export const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-
-/** True for a real calendar day: 2024-02-29 yes, 2026-02-29 no. */
-export function isCalendarDate(value) {
-  if (typeof value !== "string" || !DATE.test(value)) return false;
-  // A day past the end of a month rolls over instead of failing to parse.
-  const day = new Date(`${value}T00:00:00Z`);
-  try {
-    return day.toISOString().slice(0, 10) === value;
-  } catch {
-    return false;
+/**
+ * A shop's dates, once expanded, make one check per date and party size. The
+ * watcher repeats this at every check: a rolling window's dates are only known
+ * then, and a clock that steps back can bring passed ones back.
+ */
+export function checkBudget(where, targets, partySizes) {
+  const checks = targets.length * partySizes.length;
+  if (checks > MAX_SHOP_CHECKS) {
+    throw new Error(`config: ${where}: targets make ${checks} checks per cycle (${targets.length} dates × ${partySizes.length} party sizes); at most ${MAX_SHOP_CHECKS}`);
   }
 }
+
+// The party sizes a shop, a state record, or an availability read may name.
+export const MAX_PARTY = 20;
+
+export const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
 /** Calendar days from `a` up to `b`; negative when `b` is earlier. */
 export function daysBetween(a, b) {
@@ -38,6 +39,11 @@ export function weekdayOf(date) {
 
 export function isRolling(shop) {
   return shop.targets.some((t) => t.days !== undefined);
+}
+
+/** The dates a shop is watching at `now`, by its own calendar. */
+export function shopTargets(shop, now) {
+  return expandTargets(shop.targets, localParts(now, shop.timezone).date);
 }
 
 /**

@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2ea44f"></a>
-  <img alt="Node.js 18+" src="https://img.shields.io/badge/node-18%2B-339933?logo=node.js&logoColor=white">
+  <img alt="Node.js 20+" src="https://img.shields.io/badge/node-20%2B-339933?logo=node.js&logoColor=white">
   <img alt="No account to watch" src="https://img.shields.io/badge/account-not%20required-5865f2">
   <img alt="Notifications: Discord" src="https://img.shields.io/badge/notifications-Discord-5865f2?logo=discord&logoColor=white">
 </p>
@@ -34,7 +34,7 @@ SeatGoblin watches seven booking platforms and posts a Discord alert the moment 
 
 ## Requirements
 
-- Node.js 18+ — no `npm install`, no account, no API key for watching
+- Node.js 20+ — no `npm install`, no account, no API key for watching
 - Linux for every run that writes state or notifies/books: the single-writer lock uses a Linux kernel abstract socket. Other platforms only support `--once --dry-run`; there is no lock-file fallback.
 - A Discord webhook (Server Settings → Integrations → Webhooks)
 - Optional: Playwright + Chromium, only when a card triggers 3-D Secure
@@ -188,7 +188,7 @@ There is currently no favorite-vendor or food-category filter, so separate small
 | `shops[].name` | Display name in Discord; defaults to the provider identity |
 | `shops[].radius` | Nesnězeno search radius in kilometres, default 10, maximum 300 |
 | `shops[].locale` | `en`, `ja`, etc. |
-| `shops[].timezone` | Shop timezone, used for date rollover and slot/pickup labels. Dish Cult, RestaurantWeek, and Nesnězeno shops default to `Europe/Prague`; every other platform takes the global `timezone`, else `Asia/Tokyo` |
+| `shops[].timezone` | Shop timezone, used for date rollover and slot/pickup labels. Dish Cult, RestaurantWeek, and Nesnězeno shops default to `Europe/Prague`, and Pocket Concierge, Tabelog, and Hot Pepper shops to `Asia/Tokyo`; TableCheck and Resy take the global `timezone`, else `Asia/Tokyo` |
 | `shops[].partySize` | Reservation adults to query, 1–20. One size, an array (`[1, 2]`), or a range (`{ "min": 1, "max": 3 }`) — each is watched separately; unused by Nesnězeno |
 | `shops[].targets` | Dated targets for reservation providers; `[]` or omitted for Nesnězeno |
 | `shops[].targets[].date` | One day, `YYYY-MM-DD` |
@@ -221,7 +221,7 @@ There is currently no favorite-vendor or food-category filter, so separate small
 
 Unsupported filters fail at startup: Nesnězeno supports only `maxPrice` among the meal, price, and notice filters. Check each provider page for meal and waitlist support.
 
-Defaults are `timezone` `Asia/Tokyo`, a 08:00–22:00 window every 120 s ±10%, and a 08:55–09:15 burst every 60 s. Nesnězeno normal and burst intervals must both be at least 60 s, and no poll runs sooner than 60 s after the last one, jitter included. Poll windows follow the global `timezone`, not per-shop ones. A shop's own `timezone` always wins; below that, Dish Cult, RestaurantWeek, and Nesnězeno shops use `Europe/Prague` whatever the global `timezone` says, so set a shop's `timezone` only for a venue elsewhere — Dish Cult also operates in the UK, Ireland, Australia, and New Zealand. Every other platform uses the global `timezone`. A config made only of Czech platforms polls on `Europe/Prague` unless `timezone` is set. Outside the window the watcher sleeps until the next `poll.from`; `stopAt` caps every sleep. A single top-level `shop` / `targets` config is still accepted and normalized to one shop.
+Defaults are `timezone` `Asia/Tokyo`, a 08:00–22:00 window every 120 s ±10%, and a 08:55–09:15 burst every 60 s. Nesnězeno's `poll.seconds` must be at least 60 s, and no poll runs sooner than 60 s after the last one, burst and jitter included. Poll windows follow the global `timezone`, not per-shop ones. A shop's own `timezone` always wins; below that, Dish Cult, RestaurantWeek, and Nesnězeno shops use `Europe/Prague` and Pocket Concierge, Tabelog, and Hot Pepper shops `Asia/Tokyo` whatever the global `timezone` says, so set a shop's `timezone` only for a venue elsewhere — Dish Cult also operates in the UK, Ireland, Australia, and New Zealand. TableCheck and Resy use the global `timezone`. A config made only of Czech platforms polls on `Europe/Prague` unless `timezone` is set. Outside the window the watcher sleeps until the next `poll.from`; `stopAt` caps every sleep.
 
 ### Date targets
 
@@ -252,15 +252,17 @@ Requests go out at most four at a time across every shop, so a large watch takes
 
 ## Notifications
 
-One Discord embed per new slot: the shop photo as a thumbnail, name, date with a relative "in 3 days" stamp, time, party size, service, the matched window (only when you set one), and the provider in the footer. Waitlist seats and unconfirmed checkout attempts are yellow; new instant seats are green. Up to five slots per message carry a link button labelled with their time.
+Each alert's title is the restaurant and when (`Ginza X — Sun, Dec 20 · 19:30 · party of 2`), and its first line says what happened with a relative "in 8 days" stamp. A lone slot adds its service, details (course, seating, fees) and your matched window as fields; several new slots at one restaurant in one check become one alert that lists the times per date, linking each time that has its own booking page. Times are the shop's local time, named in the footer with the provider; the shop photo is the thumbnail. Every alert has a book button under the message.
 
-Nesnězeno embeds instead show vendor, live stock, current/original CZK price, and pickup window. They alert only for positive-stock new offer/day/window identities and stock increases; decreases, sellouts, and equal stock are silent state updates. They never claim table availability. Offer and slot batches keep their own buttons.
+Colours mean the same thing on every post: green a new table or offer, bright green a confirmed booking, yellow something uncertain (waitlist seat, unconfirmed checkout, failed check), orange something that needs you now (3-D Secure, sign-in, unknown payment outcome), red a failure, blue watcher status.
+
+Nesnězeno embeds instead show live stock, the CZK price with its discount, and the pickup window with when it starts. They alert only for positive-stock new offer/day/window identities and stock increases; decreases, sellouts, and equal stock are silent state updates. They never claim table availability. Offer and slot batches keep their own buttons.
 
 For Nesnězeno, the first fully successful scan saves a silent baseline; a failed scan never does. Dry runs never save baselines or observations. Removing an area from the config drops its saved observations on the next writing run, so adding it back starts with a new silent baseline.
 
-On Tabelog the link goes straight to the checkout page for that date and time, with a note that signing in is required. Lifecycle embeds cover startup, fatal errors, and the stop time.
+On Tabelog the link goes straight to the checkout page for that date and time, with a note that signing in is required. Lifecycle embeds cover startup (which also says whether auto-checkout is on, and when the watcher stops), failed checks (with the next retry), crashes, and the stop time.
 
-A confirmed booking gets its own embed: restaurant, date, time, party, course, price, card last four, reservation id when the provider returns one, the cancellation policy, and a link button to the reservation. It is sent by `book.mjs`, so it only appears when a webhook is configured.
+A confirmed booking gets its own embed: restaurant, date, time, party, reservation id when the provider returns one, price, card last four, course, the cancellation policy, and a link button to the reservation. Every other checkout notice (3-D Secure, payment failed, sign-in needed) is titled with the event and restaurant and starts with the seating it concerns. They are sent by `book.mjs`, so they only appear when a webhook is configured.
 
 The webhook URL comes from the environment variable named by `notify.discordWebhookEnv`; [SECURITY.md](SECURITY.md) covers what is stored and what is not.
 
@@ -273,6 +275,7 @@ The webhook URL comes from the environment variable named by `notify.discordWebh
 | `--dry-run` | Print slots, never notify or book |
 | `--no-test` | Skip the startup lifecycle post |
 | `--log <file>` | Log file name inside the config directory |
+| `-h`, `--help` | Usage for `src/watch.mjs`, `src/book.mjs`, and every `tools/` script |
 | `LOG_LEVEL` | `debug`, `info`, `warn`, `error` |
 | `DISCORD_WEBHOOK_URL` | Webhook URL; env name is configurable |
 | `AUTO_BOOK=1` / `AUTO_PAY=1` | Enable the optional checkout module |
@@ -319,7 +322,7 @@ RESY_EMAIL=you@example.com RESY_PASSWORD=... node tools/login.mjs --provider res
 node tools/login.mjs --provider tabelog --cookies "name=value; name2=value2"
 ```
 
-Pocket Concierge and Resy take credentials directly. Tabelog and Hot Pepper are cookie-walled: sign in in your browser, copy the site's `Cookie` request header, and pass it with `--cookies` (or `--cookie-file`). Sessions are written to `<config dir>/<provider>.session.json` with mode `0600` and are gitignored; the file only holds cookies/tokens, never a password. For Tabelog the session is optional: watching works anonymously, and the watcher sends the saved cookie when the file exists and drops it for the run if Tabelog rejects it. `--logout` removes it. When booking needs a sign-in before anything is written, the alert tells you which login command to run.
+Pocket Concierge and Resy take credentials directly. Tabelog takes cookies: sign in in your browser, copy the site's `Cookie` request header, and pass it with `--cookies` (or `--cookie-file`). The other providers have nothing to sign in to, and `tools/login.mjs` refuses them. Sessions are written to `<config dir>/<provider>.session.json` with mode `0600` and are gitignored; the file only holds cookies/tokens, never a password. For Tabelog the session is optional: watching works anonymously, and the watcher sends the saved cookie when the file exists and drops it for the run if Tabelog rejects it. `--logout` removes it. When booking needs a sign-in before anything is written, the alert tells you which login command to run.
 
 Pocket Concierge signup is also HTTP: `--signup` creates the account, then `--confirm <token>` consumes the emailed confirmation token. Akamai occasionally challenges rapid account creation from one IP; the normal login flow is unaffected.
 
@@ -371,7 +374,7 @@ No for watching. Auto-checkout needs a provider session for Pocket Concierge or 
 
 ## Contributing
 
-A provider is one entry in `src/providers.mjs` (`parseShop`, `shopUrl`, `availability`, optional `booking`) plus a page under `docs/providers/`. Run `node --test` before a PR. The hard rules — no browser for login, checkout off by default, no real cards in tests — are in [AGENTS.md](AGENTS.md); security reports go through [SECURITY.md](SECURITY.md).
+A provider is one module under `src/` that exports plain data and functions, listed in `src/providers.mjs` (its header names every export the rest of the code reads), plus a page under `docs/providers/`. Run `node --test` before a PR. The hard rules — no browser for login, checkout off by default, no real cards in tests — are in [AGENTS.md](AGENTS.md); security reports go through [SECURITY.md](SECURITY.md).
 
 ## License
 

@@ -358,7 +358,8 @@ rechecked when the sale opens.
 
 The `restaurantweek` provider resolves a restaurant and reads exact
 times. A found catalog row and the edition used to find it are cached
-together for one minute; a missing row is retried on the next check:
+together for one minute; a missing row is asked for once per cycle and
+retried on the next one:
 
 1. `currentFestivalEdition(code: rw)` names the current edition. No
    edition id or `ferId` is hardcoded.

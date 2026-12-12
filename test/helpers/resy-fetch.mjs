@@ -1,22 +1,11 @@
 import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fixture, json as response, logRequest, rawResponse } from "./http.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const fixture = (name) => JSON.parse(fs.readFileSync(path.join(root, "test/fixtures", name), "utf8"));
 const search = fixture("resy-search.json");
 const venue = fixture("resy-venue.json");
 const availability = fixture("resy-availability.json");
 const logFile = process.env.SEATGOBLIN_TEST_RESY_LOG;
 if (logFile) fs.writeFileSync(logFile, "[]\n");
-
-function rawResponse(body, status = 200, type = "application/json") {
-  return new Response(body, { status, headers: { "content-type": type } });
-}
-
-function response(body, status = 200) {
-  return rawResponse(body === null ? null : JSON.stringify(body), status);
-}
 
 function withSlots(slots) {
   const entry = availability.results.venues[0];
@@ -43,11 +32,7 @@ const malformedHits = {
 globalThis.fetch = async (input, options = {}) => {
   const url = new URL(input);
   const method = options.method || "GET";
-  if (logFile) {
-    const calls = JSON.parse(fs.readFileSync(logFile, "utf8"));
-    calls.push({ method, path: url.pathname });
-    fs.writeFileSync(logFile, `${JSON.stringify(calls, null, 2)}\n`);
-  }
+  logRequest(logFile, { method, path: url.pathname });
 
   if (url.pathname === "/3/venuesearch/search" && method === "POST") {
     const query = JSON.parse(options.body).query;

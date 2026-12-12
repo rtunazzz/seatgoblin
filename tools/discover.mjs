@@ -3,40 +3,43 @@
 // TableCheck change. No browser required.
 import path from "node:path";
 import fs from "node:fs";
-import { loadConfig } from "../src/config.mjs";
-import { shopUrl, timetableUrl, openSlots, fetchHubAvailability, USER_AGENT } from "../src/tablecheck.mjs";
-import { parseMenuItems, parseQuestions } from "../src/checkout.mjs";
-import { fmtClock, localParts } from "../src/time.mjs";
+import { cliArgs, loadConfigOrExit, pickShop } from "../src/cli.mjs";
+import { USER_AGENT, XHR_ACCEPT } from "../src/http.mjs";
+import { reserveUrl, menuItemsUrl, timetableUrl, openSlots } from "../src/tablecheck-client.mjs";
+import { fetchHubAvailability } from "../src/tablecheck-hub.mjs";
+import { parseMenuItems, parseQuestions } from "../src/tablecheck-forms.mjs";
+import { fmtClock, isCalendarDate, localParts } from "../src/time.mjs";
 import { expandTargets } from "../src/targets.mjs";
 
-const args = process.argv.slice(2);
-const arg = (name, fallback) => {
-  const i = args.indexOf(`--${name}`);
-  return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
-};
+const USAGE = `
+usage: node tools/discover.mjs [--config config.json] [--shop <slug>] [--date YYYY-MM-DD] [--party N]
 
-let cfg;
-try {
-  cfg = loadConfig(arg("config", path.resolve("config.json")));
-} catch (err) {
-  console.error(`Error: ${err.message}`);
-  process.exit(1);
-}
-const shopSlug = arg("shop") || cfg.shops[0].shop;
-const shop = cfg.shops.find((s) => s.shop === shopSlug);
-if (!shop) {
-  console.error(`unknown shop "${shopSlug}" (configured: ${cfg.shops.map((s) => s.shop).join(", ")})`);
-  process.exit(1);
-}
+Probes a configured TableCheck shop over HTTP: open times with their epochs,
+courses, and required checkout questions. Saves the raw report to data/.
+
+  --config <file>  config JSON (default: config.json)
+  --shop <slug>    configured TableCheck shop id (default: the first one)
+  --date <date>    date to probe (default: the shop's first watched date)
+  --party <n>      party size (default: the shop's first)
+  -h, --help       show this help`;
+
+const args = cliArgs({
+  config: { type: "string", default: "config.json" },
+  shop: { type: "string" },
+  date: { type: "string" },
+  party: { type: "string" },
+}, USAGE);
+const cfg = loadConfigOrExit(args.config);
+const shop = pickShop(cfg, args.shop, "tablecheck");
 
 const today = localParts(Date.now(), shop.timezone).date;
 // The first date the shop is watching today, for a config of ranges or rolling
 // windows too. A range that has passed keeps its own first day, as a probe of
 // a finished watch still names a date.
-const date = arg("date", expandTargets(shop.targets, today)[0]?.date ?? shop.targets[0].from ?? shop.targets[0].date);
-const partySize = Number(arg("party", shop.partySize));
-if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "")) {
-  console.error("Error: --date must be YYYY-MM-DD");
+const date = args.date ?? expandTargets(shop.targets, today)[0]?.date ?? shop.targets[0].from ?? shop.targets[0].date;
+const partySize = Number(args.party ?? shop.partySize);
+if (!isCalendarDate(date)) {
+  console.error("Error: --date must be a real date, YYYY-MM-DD");
   process.exit(1);
 }
 if (!Number.isInteger(partySize) || partySize < 1) {
@@ -52,16 +55,10 @@ async function get(url, accept) {
   return { status: res.status, contentType: res.headers.get("content-type") || "", text: await res.text(), url };
 }
 
-const reserve = await get(shopUrl(shop.shop, shop.locale), "text/html");
-const menuItemsUrl = `https://www.tablecheck.com/${shop.locale}/shops/${shop.shop}/menu_items?${new URLSearchParams({
-  num_people: String(partySize),
-  date,
-  duration: "",
-  service_category_id: "",
-})}`;
+const reserve = await get(reserveUrl(shop.shop, shop.locale), "text/html");
 const [timetable, menuItems] = await Promise.all([
-  get(timetableUrl(shop.shop, shop.locale, date, partySize), "application/json, text/javascript, */*; q=0.01"),
-  get(menuItemsUrl, "application/json, text/javascript, */*; q=0.01"),
+  get(timetableUrl(shop.shop, shop.locale, date, partySize), XHR_ACCEPT),
+  get(menuItemsUrl(shop.shop, shop.locale, date, partySize), XHR_ACCEPT),
 ]);
 
 const report = {
@@ -73,13 +70,7 @@ const report = {
     status: reserve.status,
     commonForm: /id="new_reservation"/.test(reserve.text),
     menuItems: parseMenuItems(reserve.text),
-    questions: parseQuestions(reserve.text).map(({ index, qid, menuId, required, kind }) => ({
-      index,
-      qid,
-      menuId,
-      required,
-      kind,
-    })),
+    questions: parseQuestions(reserve.text),
     scripts: [...reserve.text.matchAll(/<script[^>]+src="([^"]+)"/g)]
       .map((m) => m[1])
       .filter((src) => /application|availability|reservation/i.test(src)),

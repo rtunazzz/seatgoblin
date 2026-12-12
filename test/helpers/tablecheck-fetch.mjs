@@ -1,19 +1,16 @@
 import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fixture as readFixture, json, logRequest } from "./http.mjs";
 
 // Swaps fetch for TableCheck's captured catalogue answers and synthetic
 // timetable answers, so no test reaches the network. The catalogue fixtures
 // are anonymous captures trimmed to two shops; timetable and malformed answers
 // are synthetic. Any request outside the four anonymous reads answers 599.
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const fixture = (name) => JSON.parse(fs.readFileSync(path.join(root, "test/fixtures", `tablecheck-${name}.json`), "utf8"));
+const fixture = (name) => readFixture(`tablecheck-${name}.json`);
 // The caller creates this file and reads every CLI process's requests from it.
 const logFile = process.env.SEATGOBLIN_TEST_TABLECHECK_LOG;
 if (logFile) fs.writeFileSync(logFile, "[]\n");
 
-const response = (body, status = 200, type = "application/json") =>
-  new Response(body === null ? null : JSON.stringify(body), { status, headers: { "content-type": type } });
+const response = (body, status = 200, type = "application/json") => json(body, status, { "content-type": type });
 const page = (shops, meta) => ({ shops, meta });
 const shops = (name) => fixture(name).shops;
 
@@ -117,11 +114,7 @@ globalThis.fetch = async (input, options = {}) => {
   const url = new URL(input);
   const headers = Object.keys(options.headers || {}).map((name) => name.toLowerCase());
   const method = options.method || "GET";
-  if (logFile) {
-    const log = JSON.parse(fs.readFileSync(logFile, "utf8"));
-    log.push({ method, host: url.hostname, path: url.pathname, query: [...url.searchParams], headers, body: options.body ?? null });
-    fs.writeFileSync(logFile, `${JSON.stringify(log, null, 2)}\n`);
-  }
+  logRequest(logFile, { method, host: url.hostname, path: url.pathname, query: [...url.searchParams], headers, body: options.body ?? null });
   const result = answer(url, options);
   return result instanceof Response ? result : response(result);
 };

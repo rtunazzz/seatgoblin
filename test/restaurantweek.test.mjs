@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { availability, availabilitySlots, parseShop, shopUrl, slotUrl } from "../src/restaurantweek.mjs";
+import { availability, availabilitySlots, createContext, parseShop, shopUrl, slotUrl } from "../src/restaurantweek.mjs";
+import { against as fetching, json } from "./helpers/http.mjs";
 
 test("parseShop takes a restaurant slug or its page URL", () => {
   assert.deepEqual(parseShop({ shop: "le-petit-beefbar-au-grand-cafe" }), { shop: "le-petit-beefbar-au-grand-cafe" });
@@ -83,23 +84,12 @@ test("an empty grid stays empty and malformed, wrong-date, or out-of-day slot ro
   assert.equal(midnight.seconds, 0);
 });
 
-/** Run `check` against a fake RestaurantWeek; returns its result plus every GraphQL request. */
-async function against(respond, check) {
-  const calls = [];
-  const real = globalThis.fetch;
-  globalThis.fetch = async (url, init) => {
-    const call = JSON.parse(init.body);
-    calls.push({ ...call, variables: call.variables || {} });
-    return respond(call);
-  };
-  try {
-    return { result: await check(), calls };
-  } finally {
-    globalThis.fetch = real;
-  }
-}
-
-const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+// Each request as its GraphQL call, so a fake answers by operation.
+const graphql = (url, init) => {
+  const call = JSON.parse(init.body);
+  return { ...call, variables: call.variables || {} };
+};
+const against = (respond, check) => fetching(respond, check, graphql);
 const shop = (slug, partySize = 2) => ({ shop: slug, partySize, timezone: "Europe/Prague" });
 const target = { date: "2027-03-12" };
 const operation = (call) =>
@@ -206,6 +196,33 @@ test("a restaurant with no row in the current edition is unpublished: no slots, 
   ]);
   // Nothing is kept for a restaurant until the catalog has a row for it.
   assert.deepEqual(ops(calls), ["edition", "catalog", "edition", "catalog"]);
+});
+
+test("one cycle reads the catalog once for an unpublished restaurant, whatever its dates and parties", async () => {
+  const context = createContext();
+  const { result, calls } = await against(serving({ edition: EDITION }), async () => [
+    await availability(shop("absent"), target, { context }),
+    await availability(shop("absent", 4), { date: "2027-03-13" }, { context }),
+  ]);
+  assert.deepEqual(result, [
+    { status: "ok", slots: [] },
+    { status: "ok", slots: [] },
+  ]);
+  assert.deepEqual(ops(calls), ["edition", "catalog"]);
+});
+
+test("a failed catalog lookup is shared by the rest of its cycle; the next cycle asks again", async () => {
+  const context = createContext();
+  const respond = () => new Response("", { status: 503 });
+  const { calls } = await against(respond, async () => {
+    for (const [partySize, date] of [[2, target.date], [4, target.date], [2, "2027-03-13"]]) {
+      await assert.rejects(availability(shop("failing", partySize), { date }, { context }), /HTTP 503/);
+    }
+  });
+  assert.deepEqual(ops(calls), ["edition"]);
+  const next = await against(respond, () =>
+    assert.rejects(availability(shop("failing"), target, { context: createContext() }), /HTTP 503/));
+  assert.deepEqual(ops(next.calls), ["edition"]);
 });
 
 test("a day with no grid is empty; a party size nobody listed is empty too", async () => {

@@ -6,6 +6,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { writeState } from "./helpers/state.mjs";
 
 const run = promisify(execFile);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -100,12 +101,24 @@ test("watch dry-run preserves off-grid positives and reports partial coverage an
   }
 });
 
-test("current-main epoch-qualified hub state still suppresses a duplicate after the safety rebase", async () => {
+test("a booking-enabled hub shop is reported monitor-only before any slot appears", async () => {
+  const cfg = config([hubShop([window("2027-01-10")], true)]);
+  try {
+    const { stdout } = await execute("src/watch.mjs", cfg.file, mockLoader());
+    const lines = parseLines(stdout);
+    assert.equal(lines.find((line) => line.event === "check").open, 0);
+    assert.equal(lines.filter((line) => line.event === "availability-diagnostic" && line.code === "checkout-unsupported").length, 1);
+  } finally {
+    fs.rmSync(cfg.dir, { recursive: true, force: true });
+  }
+});
+
+test("epoch-qualified hub state suppresses a duplicate", async () => {
   const cfg = config([hubShop([window("2027-01-10")])]);
   try {
     const epoch = Date.parse(stamp) / 1000;
-    const key = `fixture-hub|2027-01-10|65700|2|${epoch}`;
-    fs.writeFileSync(path.join(cfg.dir, "state.json"), JSON.stringify({ seen: [key] }));
+    const key = `tablecheck:fixture-hub|2027-01-10|65700|2|${epoch}`;
+    writeState(cfg.dir, { seen: [key] });
     const { stdout } = await execute("src/watch.mjs", cfg.file, mockLoader({ hubReplies: [{ body: available() }] }));
     const lines = parseLines(stdout);
     assert.equal(lines.find((line) => line.event === "check").open, 0);
@@ -214,7 +227,7 @@ test("discover saves partial off-grid results from the real command surface", as
   const body = JSON.parse(fs.readFileSync(path.join(root, "test/fixtures/tablecheck-v2-capture-alternates.json"), "utf8"));
   const cfg = config([hubShop([{ date: "2026-12-12", after: "15:15", before: "15:50" }])]);
   try {
-    const { stdout } = await execute("tools/discover.mjs", cfg.file, mockLoader({ hubReplies: [{ body }] }));
+    const { stdout } = await execute("tools/discover.mjs", cfg.file, mockLoader({ hubReplies: [{ body }] }), []);
     assert.match(stdout, /coverage partial/);
     const report = JSON.parse(fs.readFileSync(path.join(cfg.dir, "data/discover-fixture-hub-2026-12-12.json"), "utf8"));
     assert.equal(report.hub.status, "ok");
@@ -240,7 +253,7 @@ test("discover saves safe metadata, HTTP, and normalization errors with anonymou
   ]) {
     const cfg = config([hubShop([{ date: "2027-01-10", after: "18:00", before: "19:00" }])]);
     try {
-      const { stdout } = await execute("tools/discover.mjs", cfg.file, mockLoader(scenario.options));
+      const { stdout } = await execute("tools/discover.mjs", cfg.file, mockLoader(scenario.options), []);
       assert.match(stdout, scenario.match);
       assert.match(stdout, /saved/);
       const report = JSON.parse(fs.readFileSync(path.join(cfg.dir, "data/discover-fixture-hub-2027-01-10.json"), "utf8"));

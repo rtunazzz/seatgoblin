@@ -1,17 +1,29 @@
+// Building a formatter costs far more than using one, and every slot of every
+// provider passes through here.
+const formatters = new Map();
+
+function formatter(timeZone) {
+  if (!formatters.has(timeZone)) {
+    formatters.set(
+      timeZone,
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+      }),
+    );
+  }
+  return formatters.get(timeZone);
+}
+
 // Wall-clock parts in a named timezone, with a numeric epoch for that same wall time.
 export function localParts(ms, timeZone) {
-  const d = new Date(ms);
-  const fmt = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  });
-  const p = Object.fromEntries(fmt.formatToParts(d).map((x) => [x.type, x.value]));
+  const p = Object.fromEntries(formatter(timeZone).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
   return {
     date: `${p.year}-${p.month}-${p.day}`,
     hour: Number(p.hour),
@@ -69,6 +81,40 @@ export function epochAt(date, hhmm, timeZone) {
   let guess = utc;
   for (let i = 0; i < 2; i++) guess = utc - offsetMs(guess, timeZone);
   return guess;
+}
+
+/** Epoch seconds and seconds past local midnight for a wall-clock slot. */
+export function slotTime(date, hhmm, timeZone) {
+  return { epoch: Math.floor(epochAt(date, hhmm, timeZone) / 1000), seconds: parseClock(hhmm) };
+}
+
+/** True for a real calendar day: 2024-02-29 yes, 2026-02-29 no. */
+export function isCalendarDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  // A day past the end of a month rolls over instead of failing to parse.
+  const day = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value;
+}
+
+/** HH:MM from 00:00 to 23:59. */
+export function validClock(value) {
+  return typeof value === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+export function validTimezone(value) {
+  if (typeof value !== "string" || !value) return false;
+  try {
+    formatter(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether seconds past local midnight fall in a target's window: `after` inclusive, `before` exclusive. */
+export function inWindow(target, seconds) {
+  return (target.after === undefined || seconds >= parseClock(target.after)) &&
+    (target.before === undefined || seconds < parseClock(target.before));
 }
 
 export function addDays(date, n) {

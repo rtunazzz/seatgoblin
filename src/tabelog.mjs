@@ -1,16 +1,24 @@
 // Tabelog calendar client. Anonymous and read-only: never signs in, never books.
 // The booking flow needs a signed-in account, so this only watches availability.
-import { loadSession } from "./auth.mjs";
-import { USER_AGENT } from "./tablecheck.mjs";
-import { epochAt, parseClock } from "./time.mjs";
+import { absorbCookies, cookieHeader, loadSession } from "./auth.mjs";
+import { createPacer, httpError, memoCycle, readJson, USER_AGENT, XHR_ACCEPT } from "./http.mjs";
+import { slotTime } from "./time.mjs";
+
+export const label = "Tabelog";
+export const hosts = /(^|\.)tabelog\.com$/i;
+export const features = { minPollSeconds: 120 };
+export const signIn = "cookies";
+export const alertHint = "Sign in to Tabelog to finish the booking.";
+// Every listed restaurant is in Japan.
+export const timezone = "Asia/Tokyo";
 
 const ORIGIN = "https://tabelog.com";
+const RST_PHOTO = /class="p-main-photos__slider-image"[^>]*src="([^"]+)"/i;
 // The bare Japanese path serves the date list but refuses find_vacancy to
 // anonymous clients; the locale-prefixed paths serve both for the same rst_id.
 const API = `${ORIGIN}/en/booking/calendar`;
 const JA_API = `${ORIGIN}/booking/calendar`;
 const SHOP_PATH = /^\/(?:(?:en|cn|tw|kr|th)\/)?([a-z]+)\/A\d{4}\/A\d{6}\/(\d{4,9})\/?$/;
-const JSON_ACCEPT = "application/json, text/javascript, */*; q=0.01";
 const HTML_ACCEPT = "text/html, application/xhtml+xml; q=0.9, */*; q=0.5";
 
 // Cloudflare refusals arrive fast and without Retry-After; these hints feed the
@@ -20,8 +28,7 @@ const RATE_LIMITED_MS = 600_000;
 
 // Requests are serialized and spaced; a burst from one process is what gets
 // refused, not the individual request.
-const SPACING_MS = 1500;
-const CALENDAR_TTL_MS = 60_000;
+const pace = createPacer(1500);
 
 // 1 = few seats left, 2 = available. 0/3/4 mean nothing is bookable online.
 const BOOKABLE = new Set([1, 2]);
@@ -57,17 +64,19 @@ export function parseShopUrl(input) {
 export function parseShop(raw) {
   if (!raw.shop) throw new Error("shop is required (the Tabelog restaurant URL)");
   const { url, rstId } = parseShopUrl(raw.shop);
-  return { shop: rstId, rstId, url };
+  return { shop: rstId, url };
 }
 
 export function shopUrl(shop) {
   return shop.url;
 }
 
-const jar = new Map();
-const calendars = new Map();
-let chain = Promise.resolve();
-let lastAt = 0;
+// The restaurant page's first photo, for a page without a usable og:image.
+export function imageFrom(html) {
+  return RST_PHOTO.exec(html)?.[1];
+}
+
+let jar = {};
 
 // A saved session is optional: availability is served anonymously. When one
 // exists its cookies ride along, and a 403 drops them for the rest of the run
@@ -86,9 +95,7 @@ function savedCookies(dir) {
 }
 
 function resetJar(shop) {
-  jar.clear();
-  const saved = savedCookies(shop.dir);
-  if (saved) for (const [name, value] of Object.entries(saved)) jar.set(name, value);
+  jar = { ...savedCookies(shop.dir) };
 }
 
 /** Seed the saved session once per run; warmups keep whatever Cloudflare sets. */
@@ -98,33 +105,6 @@ function prepare(shop) {
   resetJar(shop);
 }
 
-function pace() {
-  const run = chain.then(async () => {
-    const wait = lastAt + SPACING_MS - Date.now();
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    lastAt = Date.now();
-  });
-  chain = run.catch(() => {});
-  return run;
-}
-
-export function mergeCookies(target, list) {
-  for (const raw of list) {
-    const pair = String(raw).split(";")[0];
-    const at = pair.indexOf("=");
-    if (at > 0) target.set(pair.slice(0, at).trim(), pair.slice(at + 1).trim());
-  }
-  return target;
-}
-
-function absorb(res) {
-  const list =
-    typeof res.headers.getSetCookie === "function"
-      ? res.headers.getSetCookie()
-      : (res.headers.get("set-cookie") || "").split(", ").filter(Boolean);
-  mergeCookies(jar, list);
-}
-
 async function request(url, { referer, accept }) {
   await pace();
   const headers = {
@@ -132,33 +112,22 @@ async function request(url, { referer, accept }) {
     Accept: accept,
     "Accept-Language": "en,ja;q=0.9",
   };
-  if (jar.size) headers.Cookie = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+  const cookie = cookieHeader(jar);
+  if (cookie) headers.Cookie = cookie;
   if (referer) headers.Referer = referer;
-  if (accept === JSON_ACCEPT) headers["X-Requested-With"] = "XMLHttpRequest";
+  if (accept === XHR_ACCEPT) headers["X-Requested-With"] = "XMLHttpRequest";
 
   const res = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
-  absorb(res);
+  absorbCookies(res, jar);
   return res;
 }
 
-function failure(message, retryAfterMs) {
-  const err = new Error(message);
-  if (retryAfterMs) err.retryAfterMs = retryAfterMs;
-  return err;
-}
-
 async function getJson(url, referer) {
-  const res = await request(url, { accept: JSON_ACCEPT, referer });
-  if (res.status === 403) throw Object.assign(failure("blocked by Tabelog (403)", BLOCKED_MS), { blocked: true });
-  if (res.status === 429) throw failure("rate limited by Tabelog (429)", RATE_LIMITED_MS);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-  const text = await res.text();
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error("unexpected non-JSON response");
+  const res = await request(url, { accept: XHR_ACCEPT, referer });
+  if (res.status === 403) {
+    throw Object.assign(new Error("blocked by Tabelog (403)"), { status: 403, retryAfterMs: BLOCKED_MS, blocked: true });
   }
+  return readJson(res, "Tabelog", RATE_LIMITED_MS);
 }
 
 /** Load the restaurant page once to pick up the session cookies Cloudflare expects. */
@@ -166,7 +135,7 @@ async function warm(shop) {
   resetJar(shop);
   const res = await request(shop.url, { accept: HTML_ACCEPT });
   await res.text();
-  if (!res.ok) throw new Error(`HTTP ${res.status} while opening the restaurant page`);
+  if (!res.ok) throw httpError("Tabelog restaurant page", res);
 }
 
 async function withWarmup(shop, run, { dropOnBlock = true } = {}) {
@@ -206,42 +175,29 @@ export function mapCalendar(list) {
   return days;
 }
 
-// One calendar request per shop per minute; all target dates read from it.
-function calendar(shop) {
-  prepare(shop);
-  const cached = calendars.get(shop.rstId);
-  if (cached?.promise) return cached.promise;
-  if (cached && Date.now() - cached.at < CALENDAR_TTL_MS) return Promise.resolve({ days: cached.days, jaDays: cached.jaDays });
-
-  const promise = withWarmup(shop, async () => {
+function loadCalendar(id, shop) {
+  return withWarmup(shop, async () => {
     // The English calendar can mark a date unbookable while the Japanese one
     // still lists seats, so read both and take the union. The vacancy call
     // stays on the English path, which serves times anonymously.
     const paths = [API, JA_API].map(async (base) => {
-      const body = await getJson(`${base}/initial_vacancy?rst_id=${shop.rstId}`, shop.url);
+      const body = await getJson(`${base}/initial_vacancy?rst_id=${id}`, shop.url);
       const list = body?.date_with_status?.dateList ?? body?.list;
       if (!Array.isArray(list)) throw new Error("unexpected calendar payload");
       return mapCalendar(list);
     });
     const [en, ja] = await Promise.allSettled(paths);
     if (en.status === "rejected" && ja.status === "rejected") throw en.reason;
-    const enDays = en.status === "fulfilled" ? en.value : null;
-    const jaDays = ja.status === "fulfilled" ? ja.value : null;
+    const enDays = en.value ?? null;
+    const jaDays = ja.value ?? null;
     const days = enDays && jaDays ? mergeCalendars(enDays, jaDays) : enDays || jaDays;
     return { days, jaDays };
-  }).then(
-    (result) => {
-      calendars.set(shop.rstId, { at: Date.now(), ...result });
-      return result;
-    },
-    (err) => {
-      calendars.delete(shop.rstId);
-      throw err;
-    },
-  );
+  });
+}
 
-  calendars.set(shop.rstId, { promise });
-  return promise;
+/** Per-cycle state: one calendar request per shop; every target date reads from it, a failed one included. */
+export function createContext() {
+  return { calendar: memoCycle(loadCalendar) };
 }
 
 export function vacancySlots(body, date, partySize, timezone) {
@@ -252,15 +208,11 @@ export function vacancySlots(body, date, partySize, timezone) {
 
   return Object.values(body.selection)
     .filter((slot) => typeof slot?.time === "string" && /^\d{1,2}:\d{2}$/.test(slot.time))
-    .map((slot) => {
-      const time = slot.time.padStart(5, "0");
-      return {
-        epoch: Math.floor(epochAt(date, time, timezone) / 1000),
-        seconds: parseClock(time),
-        meal: null,
-        url: slot.url ? new URL(slot.url, ORIGIN).href : undefined,
-      };
-    })
+    .map((slot) => ({
+      ...slotTime(date, slot.time.padStart(5, "0"), timezone),
+      meal: null,
+      url: slot.url ? new URL(slot.url, ORIGIN).href : undefined,
+    }))
     .sort((a, b) => a.epoch - b.epoch);
 }
 
@@ -269,7 +221,7 @@ async function vacancy(shop, date, partySize, { base = API, dropOnBlock = true }
   const svd = date.replaceAll("-", "");
   const body = await withWarmup(
     shop,
-    () => getJson(`${base}/find_vacancy?rst_id=${shop.rstId}&svd=${svd}&svps=${partySize}`, shop.url),
+    () => getJson(`${base}/find_vacancy?rst_id=${shop.shop}&svd=${svd}&svps=${partySize}`, shop.url),
     { dropOnBlock },
   );
   return vacancySlots(body, date, partySize, shop.timezone);
@@ -280,8 +232,9 @@ async function vacancy(shop, date, partySize, { base = API, dropOnBlock = true }
  * `disabled` means the date is outside Tabelog's calendar or not bookable
  * online — never "sold out".
  */
-export async function availability(shop, target) {
-  const { days, jaDays } = await calendar(shop);
+export async function availability(shop, target, { context = createContext() } = {}) {
+  prepare(shop);
+  const { days, jaDays } = await context.calendar(shop.shop, shop);
   if (!BOOKABLE.has(days.get(target.date))) return { status: "disabled", slots: [] };
 
   const slots = await vacancy(shop, target.date, shop.partySize);
@@ -290,11 +243,13 @@ export async function availability(shop, target) {
   }
 
   // The English path can list no times for a date the Japanese calendar keeps
-  // open. With a session, ask the Japanese path once before calling it empty.
+  // open. With a session, ask the Japanese path once before calling it empty;
+  // a refusal there leaves the English answer standing.
   try {
     const more = await vacancy(shop, target.date, shop.partySize, { base: JA_API, dropOnBlock: false });
     return { status: "ok", slots: more.length ? more : slots };
-  } catch {
+  } catch (err) {
+    if (err.status === undefined) throw err;
     return { status: "ok", slots };
   }
 }

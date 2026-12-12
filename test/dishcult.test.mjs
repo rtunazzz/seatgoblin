@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { availability, availabilitySlots, parseShop, shopUrl, slotUrl } from "../src/dishcult.mjs";
 import { expandTargets } from "../src/targets.mjs";
+import { against, json } from "./helpers/http.mjs";
 
 const API = "https://booking.resdiary.com/api/Restaurant";
 
@@ -111,28 +112,12 @@ test("an empty day stays empty, a slot past midnight belongs to the next date, a
   assert.throws(() => normal({ TimeSlots: [{ TimeSlot: "2026-12-12", HasStandardAvailability: true }] }), /unexpected Dish Cult slot time/);
 });
 
-/** Run `check` against a fake ResDiary; returns its result plus every URL requested. */
-async function against(respond, check) {
-  const seen = [];
-  const real = globalThis.fetch;
-  globalThis.fetch = async (url) => {
-    seen.push(String(url));
-    return respond(String(url));
-  };
-  try {
-    return { result: await check(), seen };
-  } finally {
-    globalThis.fetch = real;
-  }
-}
-
-const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const shop = (name) => ({ ...parseShop({ shop: name }), partySize: 2, timezone: "Europe/Prague" });
 const EMPTY = { TimeSlots: [], Promotions: [], StandardAvailabilityMayRequireCreditCard: false };
 const SEARCH = "?date=2026-12-12&covers=2&channelCode=ONLINE&areaId=0&availabilityType=Reservation";
 
 test("each date costs one availability request after a Setup that is read once per shop", async () => {
-  const { result, seen } = await against(
+  const { result, calls } = await against(
     (url) => (url.includes("/Setup?") ? json({ ...SETUP, Name: "Demo" }) : url.includes("date=2026-12-12&") ? json(BODY) : json(EMPTY)),
     async () => {
       const out = [];
@@ -144,7 +129,7 @@ test("each date costs one availability request after a Setup that is read once p
     },
   );
   assert.deepEqual(
-    seen.map((url) => url.slice(API.length)),
+    calls.map((url) => url.slice(API.length)),
     [
       "/demo/Setup?date=2026-12-12&channelCode=ONLINE",
       `/demo/AvailabilitySearch${SEARCH}`,
@@ -159,12 +144,12 @@ test("each date costs one availability request after a Setup that is read once p
 });
 
 test("a venue with no online service is disabled and costs no availability request", async () => {
-  const { result, seen } = await against(
+  const { result, calls } = await against(
     () => json({ ...SETUP, Services: [] }),
     () => availability(shop("NoService"), { date: "2026-12-12" }),
   );
   assert.deepEqual(result, { status: "disabled", slots: [] });
-  assert.deepEqual(seen, [`${API}/noservice/Setup?date=2026-12-12&channelCode=ONLINE`]);
+  assert.deepEqual(calls, [`${API}/noservice/Setup?date=2026-12-12&channelCode=ONLINE`]);
 });
 
 test("a closed day is an empty answer, not an error", async () => {

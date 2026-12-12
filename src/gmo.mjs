@@ -3,7 +3,7 @@
 // public key, and seals the request with SHA-1. No secret is involved, so the
 // same request can be built with Node's crypto module.
 import crypto from "node:crypto";
-import { USER_AGENT } from "./tablecheck.mjs";
+import { USER_AGENT } from "./http.mjs";
 
 // Public key embedded in https://static.mul-pay.jp/ext/js/token.js (Multipayment.config.Pubkey).
 const GMO_PUBLIC_KEY =
@@ -11,8 +11,8 @@ const GMO_PUBLIC_KEY =
 
 const PEM = `-----BEGIN PUBLIC KEY-----\n${GMO_PUBLIC_KEY.match(/.{1,64}/g).join("\n")}\n-----END PUBLIC KEY-----`;
 
-export const TOKEN_ENDPOINT = "https://token.mul-pay.jp/ext/api/getToken";
-export const DEFAULT_CALLBACK = "SeatGoblin.gmoResponseHandler";
+const TOKEN_ENDPOINT = "https://token.mul-pay.jp/ext/api/getToken";
+const DEFAULT_CALLBACK = "SeatGoblin.gmoResponseHandler";
 
 /** Card shape: { number, month, year, cvc, name }. */
 export function gmoCard(card) {
@@ -43,7 +43,7 @@ export function buildTokenRequest({
     .publicEncrypt({ key: PEM, padding: crypto.constants.RSA_PKCS1_PADDING }, Buffer.from(keySource))
     .toString("base64");
 
-  const seal = crypto.createHash("sha1").update(`${publicKey}|${keyParam}|${encrypted}|${callback}`).digest("hex");
+  const seal = gmoSeal(publicKey, keyParam, encrypted, callback);
   const query = new URLSearchParams({
     key: keyParam,
     callback,

@@ -1,26 +1,14 @@
 // HTTP checkout for the common TableCheck storefront.
 // Creates the hold, reads the review form, tokenizes the card with GMO, and
 // submits payment. The browser is only used when the gateway asks for 3-D Secure.
-import { fetchTimetable, openSlots, shopUrl, USER_AGENT } from "./tablecheck.mjs";
+import { USER_AGENT, XHR_ACCEPT } from "./http.mjs";
+import { fetchTimetable, menuItemsUrl, openSlots, reserveUrl } from "./tablecheck-client.mjs";
+import { createError, csrfToken, formBlock, formEntries, parseMenuItems, parseQuestions, parseReview, stripTags } from "./tablecheck-forms.mjs";
 import { gmoCard, tokenizeCard } from "./gmo.mjs";
 
 const BASE = "https://www.tablecheck.com";
 
 /* ------------------------------------------------------------------ cookies */
-
-function splitSetCookie(header) {
-  if (!header) return [];
-  const out = [];
-  let start = 0;
-  for (let i = 0; i < header.length; i++) {
-    if (header[i] === "," && /^\s*[A-Za-z0-9_!#$%&'*+.^`|~-]+=/.test(header.slice(i + 1))) {
-      out.push(header.slice(start, i));
-      start = i + 1;
-    }
-  }
-  out.push(header.slice(start));
-  return out;
-}
 
 class CookieJar {
   constructor() {
@@ -28,9 +16,8 @@ class CookieJar {
   }
 
   update(res, requestUrl) {
-    const raw = res.headers.getSetCookie?.() ?? splitSetCookie(res.headers.get("set-cookie"));
     const host = new URL(requestUrl).hostname;
-    for (const line of raw) {
+    for (const line of res.headers.getSetCookie()) {
       const parts = line.split(";");
       const pair = parts.shift() || "";
       const eq = pair.indexOf("=");
@@ -111,10 +98,6 @@ class Session {
     };
   }
 
-  get(url, opts) {
-    return this.request(url, opts);
-  }
-
   post(url, form, opts = {}) {
     return this.request(url, { ...opts, method: "POST", form });
   }
@@ -122,159 +105,6 @@ class Session {
   put(url, form, opts = {}) {
     return this.request(url, { ...opts, method: "PUT", form });
   }
-}
-
-/* --------------------------------------------------------------------- html */
-
-function attr(tag, name) {
-  const match = tag.match(new RegExp(`(?:^|\\s)${name}="([^"]*)"`, "i"));
-  return match ? match[1] : undefined;
-}
-
-function hasAttr(tag, name) {
-  return new RegExp(`(?:^|\\s)${name}(?:\\s|=|/|$)`, "i").test(tag);
-}
-
-function decodeEntities(value = "") {
-  return value
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, "&");
-}
-
-function stripTags(html) {
-  return decodeEntities(
-    String(html)
-      .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
-      .replace(/<[^>]+>/g, " "),
-  )
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function formBlock(html, id) {
-  const at = html.indexOf(`id="${id}"`);
-  if (at < 0) return null;
-  const start = html.lastIndexOf("<form", at);
-  const end = html.indexOf("</form>", at);
-  if (start < 0 || end < 0) return null;
-  return html.slice(start, end + 7);
-}
-
-function inputEntries(form) {
-  const entries = [];
-  for (const match of form.matchAll(/<input\b[^>]*>/gi)) {
-    const tag = match[0];
-    const type = (attr(tag, "type") || "text").toLowerCase();
-    if (["submit", "button", "image", "reset", "file"].includes(type)) continue;
-    if (hasAttr(tag, "disabled")) continue;
-    const name = attr(tag, "name");
-    if (!name) continue;
-    if (type === "checkbox" || type === "radio") {
-      if (!hasAttr(tag, "checked")) continue;
-      entries.push([name, attr(tag, "value") ?? "on"]);
-    } else {
-      entries.push([name, attr(tag, "value") ?? ""]);
-    }
-  }
-  return entries;
-}
-
-function selectEntries(form) {
-  const entries = [];
-  for (const match of form.matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select>/gi)) {
-    const tag = `<select ${match[1]}>`;
-    if (hasAttr(tag, "disabled")) continue;
-    const name = attr(tag, "name");
-    if (!name) continue;
-    const options = [...match[2].matchAll(/<option\b([^>]*)>([\s\S]*?)<\/option>/gi)];
-    if (!options.length) continue;
-    const chosen =
-      options.find((o) => hasAttr(`<option ${o[1]}>`, "selected")) ||
-      options.find((o) => !hasAttr(`<option ${o[1]}>`, "disabled")) ||
-      options[0];
-    const value = attr(`<option ${chosen[1]}>`, "value") ?? stripTags(chosen[2]);
-    entries.push([name, value]);
-  }
-  return entries;
-}
-
-function textareaEntries(form) {
-  const entries = [];
-  for (const match of form.matchAll(/<textarea\b([^>]*)>([\s\S]*?)<\/textarea>/gi)) {
-    const tag = `<textarea ${match[1]}>`;
-    if (hasAttr(tag, "disabled")) continue;
-    const name = attr(tag, "name");
-    if (name) entries.push([name, decodeEntities(match[2])]);
-  }
-  return entries;
-}
-
-function formEntries(form) {
-  return [...inputEntries(form), ...selectEntries(form), ...textareaEntries(form)];
-}
-
-function csrfToken(html) {
-  const meta = html.match(/<meta[^>]+name="csrf-token"[^>]+content="([^"]+)"/i);
-  if (meta) return meta[1];
-  const input = html.match(/<input[^>]+name="authenticity_token"[^>]+value="([^"]+)"/i) ||
-    html.match(/<input[^>]+value="([^"]+)"[^>]+name="authenticity_token"/i);
-  return input ? input[1] : null;
-}
-
-export function parseMenuItems(html) {
-  const items = [];
-  for (const match of html.matchAll(/<div class="menu-item-data"([^>]*)>/gi)) {
-    const tag = `<div ${match[1]}>`;
-    const object = html.slice(match.index + match[0].length, match.index + match[0].length + 1200);
-    const hidden = object.match(/name="reservation\[orders_attributes\]\[(\d+)\]\[menu_item_id\]"/);
-    if (!hidden) continue;
-    items.push({
-      index: Number(hidden[1]),
-      id: attr(tag, "data-id"),
-      name: decodeEntities(attr(tag, "data-name") || ""),
-      paymentType: attr(tag, "data-payment-type"),
-      minTimeCutoffAt: Number(attr(tag, "data-min-time-cutoff-at") || 0),
-      maxTimeCutoffAt: Number(attr(tag, "data-max-time-cutoff-at") || 0) || Infinity,
-    });
-  }
-  return items;
-}
-
-export function parseQuestions(html) {
-  const questions = [];
-  for (const block of html.split(/(?=<div class="form-group reserveform-question")/)) {
-    const open = block.match(/^<div class="form-group reserveform-question"([^>]*)>/);
-    if (!open) continue;
-    const tag = `<div ${open[1]}>`;
-    const idInput = block.match(/<input\b[^>]*name="reservation\[enquete_drafts_attributes\]\[(\d+)\]\[question_id\]"[^>]*>/);
-    if (!idInput) continue;
-    const qid = attr(idInput[0], "value");
-    if (!qid) continue;
-    const selected = block.match(/<input\b[^>]*name="reservation\[enquete_drafts_attributes\]\[\d+\]\[is_selected\]"[^>]*>/);
-    const kind = /question-item-checkboxes/.test(block)
-      ? "checkboxes"
-      : /question-item-checkbox/.test(block)
-        ? "checkbox"
-        : /question-item-radio/.test(block)
-          ? "radio"
-          : /question-item-textarea/.test(block)
-            ? "textarea"
-            : selected
-              ? "checkbox"
-              : "other";
-    questions.push({
-      index: Number(idInput[1]),
-      qid,
-      menuId: attr(tag, "data-menu-item-id") || null,
-      required: /question-item-required/.test(block),
-      kind,
-    });
-  }
-  return questions;
 }
 
 /* -------------------------------------------------------------------- flow */
@@ -325,33 +155,14 @@ function questionEntries(questions, menuId) {
   return entries;
 }
 
-function createError(html) {
-  const normalized = html.replace(/\\"/g, '"');
-  const messages = [...normalized.matchAll(/<li class="message">([\s\S]*?)<\/li>/gi)].map((m) => stripTags(m[1]));
-  if (messages.length) return messages.join("; ");
-  const alert = normalized.match(/<div class="alert alert-danger"[\s\S]*?<\/div>/i);
-  if (alert) return stripTags(alert[0]).slice(0, 300);
-  return stripTags(normalized).slice(0, 300);
-}
-
-export function parseReview(html) {
-  const form = formBlock(html, "resreview-form");
-  if (!form) throw new Error("review form not found");
-  const entries = formEntries(form);
-  const data = Object.fromEntries(entries);
-  const csrf = data.authenticity_token || csrfToken(html);
-  if (!csrf) throw new Error("review csrf token not found");
-  return { form, entries, data, csrf };
-}
-
 /**
  * Create a real hold and return the review session.
  * Throws { code: "SLOT_GONE" } when the slot disappeared before the hold.
  */
 export async function createHold({ shop, locale = "en", date, epoch, partySize, customer, courseId, timeoutMs = 30000 }) {
   const session = new Session();
-  const reserveUrl = shopUrl(shop, locale);
-  const reserve = await session.get(reserveUrl, { headers: { Accept: "text/html" }, timeoutMs });
+  const reservePage = reserveUrl(shop, locale);
+  const reserve = await session.request(reservePage, { headers: { Accept: "text/html" }, timeoutMs });
   if (reserve.status !== 200) throw new Error(`reserve page HTTP ${reserve.status}`);
 
   const form = formBlock(reserve.text, "new_reservation");
@@ -367,16 +178,9 @@ export async function createHold({ shop, locale = "en", date, epoch, partySize, 
     throw err;
   }
 
-  const menuUrl = new URL(`/${locale}/shops/${shop}/menu_items`, BASE);
-  menuUrl.search = new URLSearchParams({
-    num_people: String(partySize),
-    date,
-    duration: "",
-    service_category_id: "",
-  }).toString();
-  const menuRes = await session.get(menuUrl, {
+  const menuRes = await session.request(menuItemsUrl(shop, locale, date, partySize), {
     headers: {
-      Accept: "application/json, text/javascript, */*; q=0.01",
+      Accept: XHR_ACCEPT,
       "X-Requested-With": "XMLHttpRequest",
       "X-CSRF-Token": csrf,
     },
@@ -399,10 +203,7 @@ export async function createHold({ shop, locale = "en", date, epoch, partySize, 
 
   const data = Object.fromEntries(formEntries(form));
   for (const key of Object.keys(data)) {
-    if (/^reservation\[orders_attributes\]/.test(key) || /^reservation\[enquete_drafts_attributes\]/.test(key)) {
-      delete data[key];
-    }
-    if (/^reservation\[customer\]/.test(key)) delete data[key];
+    if (/^reservation\[(?:orders_attributes|enquete_drafts_attributes|customer)\]/.test(key)) delete data[key];
   }
 
   data.authenticity_token = csrf;
@@ -427,20 +228,17 @@ export async function createHold({ shop, locale = "en", date, epoch, partySize, 
       Accept: "text/javascript, */*; q=0.01",
       "X-Requested-With": "XMLHttpRequest",
       "X-CSRF-Token": csrf,
-      Referer: reserveUrl,
+      Referer: reservePage,
       Origin: BASE,
     },
     timeoutMs,
   });
 
-  let reviewLocation = created.location;
-  if (!(created.status >= 300 && created.status < 400 && created.location)) {
-    reviewLocation = jsRedirect(created.text);
-    if (!reviewLocation) throw new Error(`reservation create failed: ${createError(created.text)}`);
-  }
+  const reviewLocation = nextLocation(created);
+  if (!reviewLocation) throw new Error(`reservation create failed: ${createError(created.text)}`);
 
   const reviewUrl = new URL(reviewLocation, created.url).href;
-  const review = await session.get(reviewUrl, { headers: { Accept: "text/html" }, timeoutMs });
+  const review = await session.request(reviewUrl, { headers: { Accept: "text/html" }, timeoutMs });
   if (review.status !== 200) throw new Error(`review page HTTP ${review.status}`);
   if (!/id="resreview-form"/.test(review.text)) {
     throw new Error(`unexpected review page: ${stripTags(review.text).slice(0, 200)}`);
@@ -462,7 +260,7 @@ export async function createHold({ shop, locale = "en", date, epoch, partySize, 
 /** Release an unpaid hold. Safe to call after a failed payment. */
 export async function expireHold(hold) {
   try {
-    await hold.session.get(new URL(`/${hold.locale}/shops/${hold.shop}/reserve/expire`, BASE), {
+    await hold.session.request(new URL(`/${hold.locale}/shops/${hold.shop}/reserve/expire`, BASE), {
       headers: { Accept: "text/html" },
       timeoutMs: 10000,
     });
@@ -508,7 +306,15 @@ function jsRedirect(html) {
     html.match(/(?:window(?:\.top)?|document)\.location\.(?:assign|replace)\(\s*["']([^"']+)["']\s*\)/i);
   if (direct) return direct[1];
   const refresh = html.match(/<meta[^>]+http-equiv="refresh"[^>]+content="[^;]+;\s*url=([^"]+)"/i);
-  return refresh ? refresh[1] : null;
+  return refresh?.[1] ?? null;
+}
+
+const isRedirect = (page) => page.status >= 300 && page.status < 400;
+
+// Where a response sends the browser next: its Location, or the script or
+// meta redirect in its page.
+function nextLocation(page) {
+  return isRedirect(page) ? page.location : jsRedirect(page.text);
 }
 
 // Only provider-supported clauses from captures and regression evidence belong
@@ -610,21 +416,14 @@ function classifyPage(page, url) {
 async function classifyPayment(session, response, timeoutMs) {
   let current = response;
   for (let hop = 0; hop < 5; hop++) {
-    if (current.status >= 300 && current.status < 400) {
-      if (!current.location) return { status: "failed", reason: "redirect without a location" };
-      const next = new URL(current.location, current.url).href;
-      if (!isTableCheck(next)) return { status: "3ds", url: next };
-      current = await session.get(next, { headers: { Accept: "text/html" }, timeoutMs });
-      continue;
-    }
+    if (isRedirect(current) && !current.location) return { status: "failed", reason: "redirect without a location" };
+    if (!isRedirect(current) && current.status !== 200) return { status: "failed", reason: `HTTP ${current.status}` };
 
-    if (current.status !== 200) return { status: "failed", reason: `HTTP ${current.status}` };
-
-    const redirect = jsRedirect(current.text);
-    if (redirect) {
-      const next = new URL(redirect, current.url).href;
+    const location = nextLocation(current);
+    if (location) {
+      const next = new URL(location, current.url).href;
       if (!isTableCheck(next)) return { status: "3ds", url: next };
-      current = await session.get(next, { headers: { Accept: "text/html" }, timeoutMs });
+      current = await session.request(next, { headers: { Accept: "text/html" }, timeoutMs });
       continue;
     }
 
@@ -641,15 +440,16 @@ async function classifyPayment(session, response, timeoutMs) {
 /** Pay an existing hold. Returns { status: booked | 3ds | failed, ... }. */
 export async function payHold(hold, { card, country, postalCode, timeoutMs = 60000 }) {
   const brand = cardBrand(card.number);
+  const name = card.name || `${hold.customer.first} ${hold.customer.last}`.toUpperCase();
   const headers = {
-    Accept: "application/json, text/javascript, */*; q=0.01",
+    Accept: XHR_ACCEPT,
     "X-Requested-With": "XMLHttpRequest",
     "X-CSRF-Token": hold.review.csrf,
     Referer: hold.reviewUrl,
   };
   const gatewayUrl = new URL(`/${hold.locale}/shops/${hold.shop}/payment_gateways_v2`, BASE);
   gatewayUrl.search = new URLSearchParams({ brand }).toString();
-  const gatewayRes = await hold.session.get(gatewayUrl, { headers, timeoutMs });
+  const gatewayRes = await hold.session.request(gatewayUrl, { headers, timeoutMs });
   if (gatewayRes.status !== 200) throw new Error(`payment_gateways_v2 HTTP ${gatewayRes.status}`);
   let gateway;
   try {
@@ -661,7 +461,7 @@ export async function payHold(hold, { card, country, postalCode, timeoutMs = 600
   if (gateway.gateway !== "gmo") throw new Error(`unsupported payment gateway: ${gateway.gateway}`);
 
   const token = await tokenizeCard({
-    card: gmoCard({ ...card, name: card.name || `${hold.customer.first} ${hold.customer.last}`.toUpperCase() }),
+    card: gmoCard({ ...card, name }),
     publicKey: gateway.encryption_public_key,
     timeoutMs,
   });
@@ -677,7 +477,7 @@ export async function payHold(hold, { card, country, postalCode, timeoutMs = 600
   const prefix = "reservation_draft[payment_profile_proxy_attributes]";
   data._method = "put";
   data.authenticity_token = hold.review.csrf;
-  data[`${prefix}[name_on_card]`] = card.name || `${hold.customer.first} ${hold.customer.last}`.toUpperCase();
+  data[`${prefix}[name_on_card]`] = name;
   data[`${prefix}[expiry_month]`] = String(card.month).padStart(2, "0");
   data[`${prefix}[expiry_year]`] = String(card.year);
   data[`${prefix}[brand]`] = brand;

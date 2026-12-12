@@ -12,7 +12,7 @@ This is the setup for [SeatGoblin](https://github.com/rtunazzz/seatgoblin), a wa
 
 ## What you need
 
-- **Node.js 18 or newer.** On macOS `brew install node`; on Ubuntu `sudo apt install nodejs npm`; on Windows the installer from nodejs.org. The watcher itself has no dependencies, so there is no `npm install`.
+- **Node.js 20 or newer.** On macOS `brew install node`; on Ubuntu `sudo apt install nodejs npm`; on Windows the installer from nodejs.org. The watcher itself has no dependencies, so there is no `npm install`.
 - **A Discord webhook.** Server settings → Integrations → Webhooks → New Webhook, pick the channel, copy the URL. Treat it like a password: anyone with it can post there.
 
 ## Get the code

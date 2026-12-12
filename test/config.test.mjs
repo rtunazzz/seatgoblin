@@ -15,13 +15,9 @@ function writeConfig(body) {
 
 const target = { date: "2026-12-08" };
 
-test("legacy single-shop config is normalized to shops[]", () => {
+test("a config names its shops in shops[]; a top-level shop is refused", () => {
   const { file, dir } = writeConfig({ shop: "one", partySize: 2, targets: [target] });
-  const cfg = loadConfig(file);
-  assert.equal(cfg.shops.length, 1);
-  assert.equal(cfg.shops[0].shop, "one");
-  assert.equal(cfg.shops[0].partySize, 2);
-  assert.deepEqual(cfg.shops[0].targets, [target]);
+  assert.throws(() => loadConfig(file), /shops must be a non-empty array/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -55,7 +51,7 @@ test("duplicate shop slugs are rejected", () => {
 });
 
 test("invalid timezone is rejected", () => {
-  const { file, dir } = writeConfig({ shop: "one", timezone: "Mars/Olympus", targets: [target] });
+  const { file, dir } = writeConfig({ timezone: "Mars/Olympus", shops: [{ shop: "one", targets: [target] }] });
   assert.throws(() => loadConfig(file), /unknown timezone/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -221,7 +217,7 @@ test("the exact v2 landing URL and mixed-case slugs normalize consistently", () 
   assert.equal(cfg.shops[0].locale, "en");
   fs.rmSync(dir, { recursive: true, force: true });
 
-  const bare = writeConfig({ shop: " Ginza-X ", targets: [target] });
+  const bare = writeConfig({ shops: [{ shop: " Ginza-X ", targets: [target] }] });
   assert.equal(loadConfig(bare.file).shops[0].shop, "ginza-x");
   fs.rmSync(bare.dir, { recursive: true, force: true });
 
@@ -515,6 +511,25 @@ test("Czech platforms keep Europe/Prague over a global timezone, which still set
   }
 });
 
+test("Japan-only platforms keep Asia/Tokyo over a global timezone", () => {
+  const { file, dir } = writeConfig({
+    timezone: "Europe/London",
+    shops: [
+      { provider: "pocketconcierge", shop: "123", targets: [target] },
+      { shop: "https://tabelog.com/en/tokyo/A1301/A130101/13000001/", targets: [target] },
+      { provider: "hotpepper", shop: "J000000003", course: "d04", times: ["18:00"], targets: [target] },
+    ],
+  });
+  const cfg = loadConfig(file);
+  assert.deepEqual(cfg.shops.map((s) => [s.provider, s.timezone]), [
+    ["pocketconcierge", "Asia/Tokyo"],
+    ["tabelog", "Asia/Tokyo"],
+    ["hotpepper", "Asia/Tokyo"],
+  ]);
+  assert.equal(cfg.timezone, "Europe/London");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("a per-shop timezone wins over the platform default and the global one", () => {
   const { file, dir } = writeConfig({
     timezone: "Asia/Tokyo",
@@ -606,10 +621,13 @@ test("a dateless shop changes neither its neighbours' target validation nor its 
   assert.throws(() => loadConfig(file), /dateless providers use targets: \[\]/);
 });
 
-test("Nesnezeno normal and burst polling cannot run faster than once a minute", () => {
-  for (const poll of [{ seconds: 30 }, { seconds: 60, burst: { seconds: 30 } }]) {
-    const { file, dir } = writeConfig({ poll, shops: [{ provider: "nesnezeno", shop: "50.0755,14.4378", targets: [] }] });
-    assert.throws(() => loadConfig(file), /at least 60/);
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+test("Nesnezeno polling cannot run faster than once a minute, and a faster burst is held to that floor", () => {
+  const shops = [{ provider: "nesnezeno", shop: "50.0755,14.4378", targets: [] }];
+  const slow = writeConfig({ poll: { seconds: 30 }, shops });
+  assert.throws(() => loadConfig(slow.file), /at least 60/);
+  fs.rmSync(slow.dir, { recursive: true, force: true });
+
+  const burst = writeConfig({ poll: { seconds: 60, burst: { seconds: 30 } }, shops });
+  assert.equal(loadConfig(burst.file).poll.floor, 60);
+  fs.rmSync(burst.dir, { recursive: true, force: true });
 });

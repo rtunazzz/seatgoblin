@@ -1,12 +1,16 @@
 // Nesnězeno/Munch discounted food offers. Anonymous, read-only inventory; pickup
 // intervals are continuous windows, never restaurant-table availability.
-import { epochAt, parseClock } from "./time.mjs";
+import { httpError, retryAfterMs } from "./http.mjs";
+import { epochAt, isCalendarDate, parseClock } from "./time.mjs";
 
 const API = "https://api.service.munch.eco/v1";
 const SITE = "https://shop.nesnezeno.eco";
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const WINDOW = /^(\d{2}:\d{2}) - (\d{2}:\d{2})$/;
 
+export const label = "Nesnězeno";
+export const hosts = /(^|\.)nesnezeno\.eco$/i;
+export const features = { price: true, minPollSeconds: 60 };
+export const currency = "CZK";
 export const kind = "offer";
 export const dateless = true;
 export const timezone = "Europe/Prague";
@@ -33,8 +37,8 @@ export function parseShop(raw) {
     if (url.hostname !== "shop.nesnezeno.eco") throw new Error("Nesnězeno shop must be a shop.nesnezeno.eco URL");
     const lat = raw.latitude ?? url.searchParams.get("latitude");
     const lon = raw.longitude ?? url.searchParams.get("longitude");
-    latitude = lat === null || lat === "" ? NaN : Number(lat);
-    longitude = lon === null || lon === "" ? NaN : Number(lon);
+    latitude = lat == null || lat === "" ? NaN : Number(lat);
+    longitude = lon == null || lon === "" ? NaN : Number(lon);
   }
   const radius = Number(raw.radius ?? 10);
   if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
@@ -52,18 +56,12 @@ export function offerUrl(slug) {
   return `${SITE}/product/${encodeURIComponent(slug)}`;
 }
 
-function validDate(date) {
-  if (!DATE.test(date)) return false;
-  const parsed = new Date(`${date}T00:00:00Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
-}
-
 /** Null is an inactive/malformed row; malformed fields on a live row are errors. */
 export function offerFromRow(row, { now = Date.now(), timezone: zone = timezone, prefix = "nesnezeno" } = {}) {
   if (row?.__typename && row.__typename !== "Product") return null;
   if (row?.currency !== "CZK") return null;
   const match = WINDOW.exec(row.pickup_intervals || "");
-  if (!validDate(row.pickup_date || "") || !match) return null;
+  if (!isCalendarDate(row.pickup_date) || !match) return null;
   if (parseClock(match[1]) >= 86_400 || parseClock(match[2]) >= 86_400 || match[1] >= match[2]) return null;
   if (epochAt(row.pickup_date, match[2], zone) <= now) return null;
 
@@ -96,14 +94,6 @@ export function offerFromRow(row, { now = Date.now(), timezone: zone = timezone,
   };
 }
 
-function retryAfterMs(res, now) {
-  const value = res.headers.get("retry-after");
-  if (!value) return 0;
-  const seconds = Number(value);
-  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
-  return Math.max(0, Date.parse(value) - now);
-}
-
 async function fetchPages(path, params, { fetchImpl, now }) {
   const rows = [];
   let page = 1;
@@ -115,8 +105,8 @@ async function fetchPages(path, params, { fetchImpl, now }) {
       signal: AbortSignal.timeout(20_000),
     });
     if (!res.ok) {
-      const err = new Error(`Nesnězeno HTTP ${res.status}`);
-      if (res.status === 429 || res.status === 503) err.retryAfterMs = retryAfterMs(res, now);
+      const err = httpError("Nesnězeno", res);
+      if (res.status === 429 || res.status === 503) err.retryAfterMs = retryAfterMs(res, 0, now);
       throw err;
     }
     const body = await res.json().catch(() => null);
@@ -159,8 +149,8 @@ export async function availability(shop, _target, { state, now = Date.now(), fet
   }
 
   const rows = [...discovered];
-  for (const channelId of [...channels].sort()) {
-    rows.push(...await fetchPages("products", { channelId }, { fetchImpl, now }));
+  for (const id of [...channels].sort()) {
+    rows.push(...await fetchPages("products", { channelId: id }, { fetchImpl, now }));
   }
 
   const offers = new Map();

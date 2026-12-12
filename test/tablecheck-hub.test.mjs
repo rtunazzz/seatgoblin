@@ -1,18 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import {
-  createTableCheckContext,
-  fetchHubAvailability,
-  hubShopUrl,
-} from "../src/tablecheck.mjs";
+import { createContext, fetchHubAvailability, hubShopUrl } from "../src/tablecheck-hub.mjs";
 import { PROVIDERS } from "../src/providers.mjs";
 import { epochCandidates, fmtClock, localParts } from "../src/time.mjs";
+import { fixture, json } from "./helpers/http.mjs";
 
 const DATE = "2026-12-20";
-const fixture = (name) => JSON.parse(fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
-const json = (body, status = 200, headers = {}) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 const makeShop = (slug, over = {}) => ({
   provider: "tablecheck",
   shop: slug,
@@ -96,6 +89,7 @@ test("v2 request construction and fixture normalization preserve the slot contra
       seconds: localParts(Date.parse(stamp), "Asia/Tokyo").seconds,
       meal: null,
       bookingSupported: false,
+      epochKey: true,
       url: "https://www.tablecheck.com/en/fixture-hub/reserve/landing",
     }),
   ));
@@ -279,11 +273,11 @@ test("disabled legacy with non-v2 metadata remains disabled and negative metadat
     return json(metadata("legacy-v1", "v1"));
   });
   const shop = makeShop("legacy-v1");
-  const context = createTableCheckContext();
-  assert.deepEqual(await PROVIDERS.tablecheck.availability(shop, { date: DATE }, { hubContext: context }), { status: "disabled", slots: [] });
-  await PROVIDERS.tablecheck.availability(shop, { date: "2026-12-21" }, { hubContext: context });
+  const context = createContext();
+  assert.deepEqual(await PROVIDERS.tablecheck.availability(shop, { date: DATE }, { context }), { status: "disabled", slots: [] });
+  await PROVIDERS.tablecheck.availability(shop, { date: "2026-12-21" }, { context });
   assert.equal(inspections, 1);
-  await PROVIDERS.tablecheck.availability(shop, { date: DATE }, { hubContext: createTableCheckContext() });
+  await PROVIDERS.tablecheck.availability(shop, { date: DATE }, { context: createContext() });
   assert.equal(inspections, 2);
 });
 
@@ -314,12 +308,12 @@ test("positive metadata inspection is shared in flight and cached across cycles"
   });
   const shop = makeShop("shared-inspection");
   const target = { date: DATE, after: "18:00", before: "19:00" };
-  const context = createTableCheckContext();
+  const context = createContext();
   const first = fetchHubAvailability(shop, target, { context });
   const second = fetchHubAvailability(shop, target, { context });
   release();
   await Promise.all([first, second]);
-  await fetchHubAvailability(shop, target, { context: createTableCheckContext() });
+  await fetchHubAvailability(shop, target, { context: createContext() });
   assert.equal(calls.metadata, 1);
   assert.equal(calls.hub, 2);
 });
@@ -376,7 +370,7 @@ test("null, malformed, and unsuccessful hub data never mean empty", async (t) =>
 });
 
 test("a reused omission gets one target-specific request and continued omission is partial, not a failure", async (t) => {
-  const context = createTableCheckContext();
+  const context = createContext();
   const hubs = [];
   t.mock.method(globalThis, "fetch", async (url, options = {}) => {
     if (String(url).includes("/v2/shops/")) return json(metadata("missing-date"));
@@ -399,7 +393,7 @@ test("a reused omission gets one target-specific request and continued omission 
 
 test("five dates by three parties reuse 18 responses with one hub request in flight and no cross-cycle cache", async (t) => {
   const dates = ["2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"];
-  const context = createTableCheckContext();
+  const context = createContext();
   let hubs = 0;
   let active = 0;
   let maxActive = 0;
@@ -415,18 +409,18 @@ test("five dates by three parties reuse 18 responses with one hub request in fli
   });
   const shop = makeShop("reuse-grid");
   const jobs = dates.flatMap((date) => [2, 3, 4].map((partySize) =>
-    PROVIDERS.tablecheck.availability({ ...shop, partySize }, { date }, { hubContext: context })));
+    PROVIDERS.tablecheck.availability({ ...shop, partySize }, { date }, { context })));
   const results = await Promise.all(jobs);
   assert.equal(hubs, 18);
   assert.equal(maxActive, 1);
   assert.ok(results.every((result) => result.coverage === "partial"));
 
-  await PROVIDERS.tablecheck.availability(shop, { date: DATE }, { hubContext: createTableCheckContext() });
+  await PROVIDERS.tablecheck.availability(shop, { date: DATE }, { context: createContext() });
   assert.equal(hubs, 24);
 });
 
 test("a hub 429 stops queued POSTs for the cycle and preserves Retry-After", async (t) => {
-  const context = createTableCheckContext();
+  const context = createContext();
   let hubs = 0;
   t.mock.method(globalThis, "fetch", async (url) => {
     if (String(url).includes("/v2/shops/")) return json(metadata("hub-rate-limit"));
@@ -554,7 +548,7 @@ test("hub timestamps map to the target's local date and time", async (t) => {
 test("unsupported meal, course, timezone, and both mode are diagnostics without hub requests", async (t) => {
   for (const [slug, over, error] of [
     ["meal-filter", { filter: { meal: ["dinner"] } }, /does not expose meal service/],
-    ["course-filter", { course: "course-1" }, /does not support course\/menu selection/],
+    ["course-filter", { booking: { enabled: false, courseId: "course-1" } }, /does not support course\/menu selection/],
     ["timezone-filter", { timezone: "UTC" }, /differs from configured timezone/],
   ]) {
     let hubs = 0;

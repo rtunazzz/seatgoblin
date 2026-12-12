@@ -1,7 +1,5 @@
 import { PROVIDERS } from "./providers.mjs";
-import { checkBudget } from "./config.mjs";
-import { localParts } from "./time.mjs";
-import { expandTargets } from "./targets.mjs";
+import { checkBudget, shopTargets } from "./targets.mjs";
 
 /**
  * The checks of one cycle. A dateless shop is one job whatever its party
@@ -17,10 +15,10 @@ export function availabilityJobs(shops, now) {
       jobs.push({ shop, target: null, size: null, api });
       continue;
     }
-    const targets = expandTargets(shop.targets, localParts(now, shop.timezone).date);
-    checkBudget(`shops[${i}]`, targets, shop.partySizes || [shop.partySize]);
+    const targets = shopTargets(shop, now);
+    checkBudget(`shops[${i}]`, targets, shop.partySizes);
     for (const target of targets) {
-      for (const size of shop.partySizes || [shop.partySize]) {
+      for (const size of shop.partySizes) {
         jobs.push({ shop: { ...shop, partySize: size, targets }, target, size, api });
       }
     }

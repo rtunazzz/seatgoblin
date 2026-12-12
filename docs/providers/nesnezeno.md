@@ -31,7 +31,7 @@ empty or omitted because offers carry their own pickup dates.
 
 A `https://shop.nesnezeno.eco/?latitude=50.0755&longitude=14.4378` URL can
 replace the coordinate string. `maxPrice` is in CZK major units, not haléř.
-Normal and burst polling intervals must both be at least 60 seconds. Pickup
+`poll.seconds` must be at least 60, and a faster burst polls at 60 seconds. Pickup
 times are Czech: a shop without a `timezone` uses `Europe/Prague` whatever
 the global `timezone` says.
 

@@ -226,6 +226,18 @@ test("a missing session exits 3 before any provider request", async (t) => {
   assert.deepEqual(fake.requests, []);
 });
 
+test("an id configured on two providers needs --provider, which picks the shop", async (t) => {
+  const { dir, run } = setup(t, resy, null);
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [pocketconcierge, resy] }));
+  const ambiguous = await run(resyFlags);
+  assert.equal(ambiguous.code, 1, ambiguous.output);
+  assert.match(ambiguous.output, /shop "123" is configured on pocketconcierge and resy; pass --provider/);
+  const picked = await run(["--provider", "resy", ...resyFlags]);
+  assert.equal(picked.code, 3, picked.output);
+  assert.match(picked.output, /Resy has no saved session/);
+  assert.deepEqual(fake.requests, []);
+});
+
 test("a slot gone in a read-only prepare exits 4 and never dispatches the booking", async (t) => {
   const { run } = setup(t, resy, RESY_SESSION);
   fake.replies.find = (respond) => respond(200, venue([]));
