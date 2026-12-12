@@ -35,10 +35,15 @@ function mockLoader({ metadataStatus = 200, hubReplies = [{ body: calendar }], l
     const hubReplies = ${JSON.stringify(hubReplies)};
     const legacy = ${JSON.stringify(legacy)};
     const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers });
-    globalThis.fetch = async (url) => {
+    globalThis.fetch = async (url, init = {}) => {
       url = String(url);
-      const kind = ['/available/timetable', '/v2/shops/', '/v2/hub/'].find((part) => url.includes(part));
-      ${trace ? "console.log(JSON.stringify({ event: 'fake-request', kind, at: Date.now() }));" : ""}
+      // The fake webhook: each delivered embed title as a log line.
+      if (url.startsWith('https://webhook.test/')) {
+        for (const item of JSON.parse(init.body).embeds) console.log(JSON.stringify({ event: 'fake-post', title: item.title, description: item.description }));
+        return new Response(null, { status: 204 });
+      }
+      const kind = ['/available/timetable', '/v2/shops/', '/v2/hub/', '/api/Restaurant/'].find((part) => url.includes(part));
+      ${trace ? "console.log(JSON.stringify({ event: 'fake-request', kind, url, at: Date.now() }));" : ""}
       if (kind === '/available/timetable') {
         return json(url.includes('/shops/fixture-legacy/') ? { data: { slots: legacy } } : { status: 'disabled' });
       }
@@ -46,6 +51,13 @@ function mockLoader({ metadataStatus = 200, hubReplies = [{ body: calendar }], l
       if (kind === '/v2/hub/') {
         const reply = hubReplies.length > 1 ? hubReplies.shift() : hubReplies[0];
         return json(reply.body, reply.status || 200, reply.retryAfter ? { 'retry-after': String(reply.retryAfter) } : {});
+      }
+      // Dish Cult: a dinner service with no free table, or a "-down" shop that always fails.
+      if (kind === '/api/Restaurant/') {
+        if (url.includes('-down/')) return json({}, 500);
+        return json(url.includes('/Setup')
+          ? { CurrencyCode: 'CZK', Services: [{ Name: 'Dinner', TimeFrom: '18:00:00', LastBookingTime: '23:00:00', TimeSlotInterval: 15 }] }
+          : { TimeSlots: [] });
       }
       if (url.includes('/menu_items')) return json({ menu_items: [] });
       if (url.includes('/reserve')) return new Response('<html></html>', { status: 200 });
@@ -181,37 +193,48 @@ const limited = { status: 429, body: { error: "limited" }, retryAfter: 20 };
 
 // Runs the real polling watcher under the fixed clock for `seconds` and returns
 // the traced request times and each slot alert stamped with its cycle's time.
-async function poll(shops, hubReplies, seconds, legacy = null) {
+// With `post`, alerts go to the fake webhook instead of a dry run.
+async function poll(shops, hubReplies, seconds, legacy = null, { post = false } = {}) {
   const cfg = config(shops, {
     poll: { seconds: 15, jitter: 0, burst: null },
     stopAt: new Date(START + seconds * 1000).toISOString(),
   });
   try {
-    const { stdout } = await execute("src/watch.mjs", cfg.file, mockLoader({ legacy, trace: true, hubReplies }), ["--dry-run"]);
+    const { stdout } = await execute(
+      "src/watch.mjs",
+      cfg.file,
+      mockLoader({ legacy, trace: true, hubReplies }),
+      post ? ["--no-test"] : ["--dry-run"],
+      post ? { DISCORD_WEBHOOK_URL: "https://webhook.test/hook" } : {},
+    );
     const lines = parseLines(stdout);
-    const requests = lines.filter((line) => line.event === "fake-request");
+    const requests = lines.filter((line) => line.event === "fake-request" && line.kind !== "/api/Restaurant/");
     // Every request of a cycle precedes that cycle's results, so a line belongs
     // to the latest traced request.
     const cycleOf = (index) => requests.filter((line) => lines.indexOf(line) <= index).at(-1)?.at;
     const slots = lines.flatMap((line, index) => (line.event === "slot" ? [{ ...line, cycle: cycleOf(index) }] : []));
     const hubs = requests.filter((line) => line.kind === "/v2/hub/").map((line) => (line.at - START) / 1000);
-    return { lines, hubs, slots };
+    const cult = lines.filter((line) => line.event === "fake-request" && line.kind === "/api/Restaurant/")
+      .map((line) => (line.at - START) / 1000);
+    return { lines, hubs, slots, cult };
   } finally {
     fs.rmSync(cfg.dir, { recursive: true, force: true });
   }
 }
 
-test("a hub 429 beside a successful shop holds the next cycle and keeps this cycle's alerts", { timeout: 30_000 }, async () => {
+test("a hub 429 defers the provider's shops until Retry-After and keeps this cycle's alerts", { timeout: 30_000 }, async () => {
   const legacy = { "2027-01-10": { [Date.parse(stamp) / 1000]: { available: true, seconds: 65_700 } } };
   const { lines, hubs, slots } = await poll([hubShop([window("2027-01-10")]), legacyShop], [limited, { body: available() }], 50, legacy);
 
-  assert.deepEqual(hubs, [0, 20, 35]);
+  // The 15 s cycle makes no TableCheck request at all: the limit is the provider's.
+  assert.deepEqual(hubs, [0, 30, 45]);
+  const requestedAt = [...new Set(lines.filter((line) => line.event === "fake-request").map((line) => (line.at - START) / 1000))];
+  assert.deepEqual(requestedAt, [0, 30, 45]);
   const shopsAt = (second) => slots.filter((slot) => slot.cycle === START + second * 1000).map((slot) => slot.shop).sort();
   assert.deepEqual(shopsAt(0), ["fixture-legacy"]);
-  assert.deepEqual(shopsAt(20), ["fixture-hub", "fixture-legacy"]);
-  const warns = lines.filter((line) => line.event === "check-partial-failed");
-  assert.equal(warns.length, 1);
-  assert.equal(warns[0].retryAfterMs, 20_000);
+  assert.deepEqual(shopsAt(30), ["fixture-hub", "fixture-legacy"]);
+  const deferred = lines.filter((line) => line.event === "provider-deferred");
+  assert.deepEqual(deferred.map((line) => [line.provider, line.retryAfterMs]), [["tablecheck", 20_000]]);
   assert.equal(lines.filter((line) => line.event === "check-failed").length, 0);
 });
 
@@ -221,10 +244,53 @@ test("a hub failure without a Retry-After hint beside a successful shop keeps th
 
   assert.deepEqual(hubs, [0, 15, 30, 45]);
   assert.deepEqual([...new Set(slots.map((slot) => slot.shop))], ["fixture-legacy"]);
-  assert.equal(lines.filter((line) => line.event === "check-partial-failed" || line.event === "check-failed").length, 0);
+  assert.equal(lines.filter((line) => line.event === "provider-deferred" || line.event === "check-failed").length, 0);
 });
 
-test("a long Retry-After beside a successful shop is held up to the backoff ceiling", { timeout: 30_000 }, async () => {
+test("a shop failing beside a healthy one is posted once at three failed checks and again when it recovers", { timeout: 30_000 }, async () => {
+  const legacy = { "2027-01-10": { [Date.parse(stamp) / 1000]: { available: true, seconds: 65_700 } } };
+  const failing = Array.from({ length: 4 }, () => ({ status: 500 }));
+  const { lines, hubs } = await poll([hubShop([window("2027-01-10")]), legacyShop], [...failing, { body: available() }], 65, legacy, { post: true });
+
+  assert.deepEqual(hubs, [0, 15, 30, 45, 60]);
+  const posts = lines.filter((line) => line.event === "fake-post" && line.title.startsWith("Shop checks"));
+  assert.deepEqual(posts.map((line) => line.title), ["Shop checks failing", "Shop checks recovered"]);
+  assert.match(posts[0].description, /^\*\*fixture-hub\*\* \(TableCheck\): .*500.*\nFailed 3 checks in a row; the other shops keep polling\.$/s);
+  assert.equal(posts[1].description, "**fixture-hub** (TableCheck) answers again.");
+  assert.equal(lines.filter((line) => line.event === "check-failed").length, 0);
+});
+
+test("a deferred provider never turns another provider's failures into a failed cycle", { timeout: 30_000 }, async () => {
+  const cultShop = { provider: "dishcult", shop: "fixture-cult-down", partySize: 2, targets: [{ date: "2027-01-10" }] };
+  const legacy = { "2027-01-10": { [Date.parse(stamp) / 1000]: { available: true, seconds: 65_700 } } };
+  // The hub is rate limited at once while the legacy shop answers, and Dish Cult
+  // always fails: while TableCheck sits out, Dish Cult's failures are its own,
+  // not a reason to back off the loop.
+  const { lines, hubs, cult } = await poll(
+    [hubShop([window("2027-01-10")]), legacyShop, cultShop],
+    [{ ...limited, retryAfter: 40 }, { body: available() }],
+    50,
+    legacy,
+  );
+
+  assert.deepEqual(hubs, [0, 45]);
+  assert.deepEqual(cult, [0, 15, 30, 45]);
+  assert.equal(lines.filter((line) => line.event === "check-failed").length, 0);
+  assert.deepEqual(lines.filter((line) => line.event === "shop-failing").map((line) => line.shop), ["fixture-cult-down"]);
+});
+
+test("a wholly failed cycle posts Check failed and never counts toward a shop report", { timeout: 30_000 }, async () => {
+  // A lone shop: every failed check is a whole failed cycle, which is "Check failed", not a shop report.
+  // Four failed cycles, then an answer: no "recovered" for a failure never reported.
+  const failing = Array.from({ length: 4 }, () => ({ status: 500 }));
+  const { lines, hubs } = await poll([hubShop([window("2027-01-10")])], [...failing, { body: available() }], 905, null, { post: true });
+  assert.deepEqual(hubs, [0, 60, 180, 420, 900]);
+  const titles = lines.filter((line) => line.event === "fake-post").map((line) => line.title);
+  assert.equal(titles.filter((title) => title === "Check failed").length, 4);
+  assert.equal(titles.filter((title) => title.startsWith("Shop checks")).length, 0);
+});
+
+test("a long Retry-After defers the provider up to the backoff ceiling", { timeout: 30_000 }, async () => {
   const legacy = { "2027-01-10": { [Date.parse(stamp) / 1000]: { available: true, seconds: 65_700 } } };
   const { hubs } = await poll([hubShop([window("2027-01-10")]), legacyShop], [{ ...limited, retryAfter: 3600 }, { body: available() }], 915, legacy);
 

@@ -74,6 +74,55 @@ const shopRef = (shop) => `${shop.provider}:${shop.shop}`;
 const plural = (n, word, bold = false) => `${bold ? `**${n}**` : n} ${word}${n === 1 ? "" : "s"}`;
 
 const retryHint = (failures) => Math.max(0, ...failures.map((f) => f.retryAfterMs || 0));
+const MAX_BACKOFF = 900_000;
+// A rate-limited provider sits out its checks until its Retry-After passes;
+// every other provider keeps its own schedule.
+const providerRetryAt = new Map();
+// Consecutive checks in which a shop had a failed request, counted only in
+// cycles where something answered: a wholly failed cycle is "Check failed".
+// A shop is reported failing once, when the streak reaches FAILING_ROUNDS,
+// and recovered when a check of it passes again.
+const FAILING_ROUNDS = 3;
+const failingShops = new Map();
+
+/** `jobs` is the whole cycle, deferred jobs included; `due` are the ones that ran. */
+function trackShops(jobs, due, results) {
+  const rounds = new Map();
+  due.forEach(({ shop }, i) => {
+    const round = rounds.get(shopRef(shop)) ?? { shop, error: null };
+    if (results[i].status === "rejected") round.error ??= results[i].reason;
+    rounds.set(shopRef(shop), round);
+  });
+  // A shop with nothing left to ask has no streak to carry.
+  const asked = new Set(jobs.map(({ shop }) => shopRef(shop)));
+  for (const ref of failingShops.keys()) if (!asked.has(ref)) failingShops.delete(ref);
+  const failing = [];
+  const recovered = [];
+  for (const [ref, { shop, error }] of rounds) {
+    const streak = failingShops.get(ref) ?? 0;
+    if (error) {
+      failingShops.set(ref, streak + 1);
+      if (streak + 1 === FAILING_ROUNDS) failing.push({ shop, error });
+    } else if (streak) {
+      failingShops.delete(ref);
+      if (streak >= FAILING_ROUNDS) recovered.push(shop);
+    }
+  }
+  return { failing, recovered };
+}
+
+async function reportShops({ failing, recovered }) {
+  const name = (shop) => `**${shop.name}** (${PROVIDERS[shop.provider].label})`;
+  for (const { shop, error } of failing) log.warn("shop-failing", { shop: shop.shop, rounds: FAILING_ROUNDS, error: String(error) });
+  for (const shop of recovered) log.info("shop-recovered", { shop: shop.shop });
+  if (failing.length) {
+    const lines = failing.map(({ shop, error }) => `${name(shop)}: ${errorText(error)}`);
+    await sendLifecycle(lifecycle("Shop checks failing", `${lines.join("\n")}\nFailed ${FAILING_ROUNDS} checks in a row; the other shops keep polling.`, COLORS.warn));
+  }
+  if (recovered.length) {
+    await sendLifecycle(lifecycle("Shop checks recovered", `${recovered.map(name).join(", ")} ${recovered.length === 1 ? "answers" : "answer"} again.`, COLORS.info));
+  }
+}
 
 async function check() {
   const now = Date.now();
@@ -81,6 +130,7 @@ async function check() {
   // A rolling shop with nothing today still has dates coming; a shop whose
   // last date passed is done.
   if (!jobs.length) return { empty: true, exhausted: !cfg.shops.some(isRolling), found: [], failures: [] };
+  const due = jobs.filter(({ shop }) => !(providerRetryAt.get(shop.provider) > now));
 
   const found = [];
   const failures = [];
@@ -91,12 +141,16 @@ async function check() {
   // Each provider may share state across one cycle's requests, never across cycles.
   const contexts = Object.fromEntries(Object.entries(PROVIDERS).map(([name, api]) => [name, api.createContext?.()]));
 
-  const results = await mapLimit(jobs, AVAILABILITY_CONCURRENCY, ({ shop, target, api }) =>
+  // The longest Retry-After each provider asked for in this cycle.
+  const retryAfter = new Map();
+  const results = await mapLimit(due, AVAILABILITY_CONCURRENCY, ({ shop, target, api }) =>
     api.availability(shop, target, { context: contexts[shop.provider], state, now }));
 
   results.forEach((result, i) => {
-    const { shop, target, size } = jobs[i];
+    const { shop, target, size } = due[i];
     if (result.status === "rejected") {
+      const retryAfterMs = result.reason?.retryAfterMs;
+      if (retryAfterMs > 0) retryAfter.set(shop.provider, Math.max(retryAfter.get(shop.provider) ?? 0, retryAfterMs));
       failures.push({
         shop: shop.shop,
         date: target?.date,
@@ -167,6 +221,12 @@ async function check() {
     }
   });
 
+  for (const [provider, ms] of retryAfter) {
+    const deferMs = Math.min(ms, MAX_BACKOFF);
+    providerRetryAt.set(provider, Date.now() + deferMs);
+    log.warn("provider-deferred", { provider, retryAfterMs: deferMs });
+  }
+
   const slots = found.filter(isSlot).sort((a, b) => a.epoch - b.epoch);
   const merged = [...mergePartySlots(slots), ...found.filter((item) => !isSlot(item))];
   // Offer and slot observations are durable before any alert goes out, even
@@ -178,7 +238,8 @@ async function check() {
   }
   log.info("check", {
     shops: cfg.shops.length,
-    dates: jobs.length,
+    dates: due.length,
+    deferred: jobs.length - due.length,
     open: merged.length,
     failed: failures.length,
     disabled,
@@ -192,14 +253,19 @@ async function check() {
     log.warn("availability-diagnostic", diagnostic);
   }
 
-  if (disabled === jobs.length) {
-    if (!disabledWarned) log.warn("all-dates-disabled", { dates: jobs.length });
-    disabledWarned = true;
-  } else {
-    disabledWarned = false;
+  // Only a cycle that asked everything can say every date is disabled or that
+  // every request failed; a deferred provider was not asked.
+  const whole = due.length === jobs.length;
+  if (whole) {
+    if (disabled === jobs.length) {
+      if (!disabledWarned) log.warn("all-dates-disabled", { dates: jobs.length });
+      disabledWarned = true;
+    } else {
+      disabledWarned = false;
+    }
   }
 
-  if (failures.length === jobs.length) {
+  if (whole && failures.length === jobs.length) {
     // One line per distinct error: a whole cycle of 404s is one cause.
     const counts = new Map();
     for (const f of failures) counts.set(f.error, (counts.get(f.error) ?? 0) + 1);
@@ -208,6 +274,7 @@ async function check() {
     err.failures = failures;
     throw err;
   }
+  await reportShops(trackShops(jobs, due, results));
 
   return { found: merged, failures, disabled, incomplete, unsupported, empty: false };
 }
@@ -554,9 +621,7 @@ async function main() {
   }
 
   const stopAt = cfg.stopAt ? Date.parse(cfg.stopAt) : null;
-  const maxBackoff = 900_000;
   let backoff = 0;
-  let retryAfter = 0;
   let ending = { reason: "deadline", note: "Reached the configured stop time." };
 
   while (!stopAt || Date.now() < stopAt) {
@@ -574,24 +639,17 @@ async function main() {
         log.debug("no-target-dates", { waiting: true });
       }
       await handleFound(dryRun ? result.found : withPendingSlots(result.found));
-      // The shops that answered were alerted above; a 429 on any other shop still
-      // holds the whole next cycle.
-      retryAfter = Math.min(retryHint(result.failures), maxBackoff);
       backoff = 0;
-      if (retryAfter) {
-        log.warn("check-partial-failed", { errors: result.failures.map((f) => f.error), retryAfterMs: retryAfter });
-      }
     } catch (err) {
       const hint = retryHint(err.failures || []);
-      retryAfter = 0;
-      backoff = Math.min(Math.max(hint || 60_000, backoff ? backoff * 2 : 60_000), maxBackoff);
+      backoff = Math.min(Math.max(hint || 60_000, backoff ? backoff * 2 : 60_000), MAX_BACKOFF);
       log.warn("check-failed", { error: String(err), backoffMs: backoff });
       if (!dryRun) await notifyFound(state.pendingSlots());
       failed = err;
     }
 
     const next = nextPollDelay(cfg, Date.now());
-    let delay = Math.max(next, backoff, retryAfter);
+    let delay = Math.max(next, backoff);
     if (stopAt) delay = Math.min(delay, stopAt - Date.now());
     if (failed) {
       const retry = delay > 0 ? `Next check <t:${Math.floor((Date.now() + delay) / 1000)}:R>.` : "The stop time has come; no retry.";
