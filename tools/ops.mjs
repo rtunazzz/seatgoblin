@@ -1,4 +1,4 @@
-import { execute, hasOperation, optionsFor } from "../src/operations.mjs";
+import { execute, hasOperation, optionsFor, repeats } from "../src/operations.mjs";
 import { EXIT, OperationError, failure, invalid, success } from "../src/operations-contract.mjs";
 import { OPS } from "../src/commands.mjs";
 
@@ -8,6 +8,9 @@ function parse(argv) {
     throw invalid("expected providers list, venues search, venues get, or availability search (see --help)");
   }
   const grammar = optionsFor(candidate);
+  // The provider may be named anywhere on the line; it decides which options repeat.
+  const namedAt = argv.indexOf("--provider");
+  const provider = namedAt < 0 ? argv.find((token) => token.startsWith("--provider="))?.slice(11) : argv[namedAt + 1];
   const options = {};
   for (let i = 2; i < argv.length; i++) {
     const token = argv[i];
@@ -17,10 +20,10 @@ function parse(argv) {
     if (!Object.hasOwn(grammar, name)) throw invalid(`unknown option --${name} for ${candidate}`);
     // A "string[]" option may repeat and reaches the provider as an array; any other option is given once.
     const repeated = Object.hasOwn(options, name);
-    if (repeated && grammar[name] !== "string[]") throw invalid(`--${name} was provided more than once`);
+    if (repeated && !repeats(candidate, provider, name)) throw invalid(`--${name} was provided more than once`);
     const value = inline === undefined ? argv[++i] : inline;
     if (value === undefined || value.startsWith("--") || !value.length) throw invalid(`--${name} requires a value`);
-    options[name] = grammar[name] === "string[]" ? [...(options[name] ?? []), value] : value;
+    options[name] = repeats(candidate, provider, name) ? [...(options[name] ?? []), value] : value;
   }
   return { operation: candidate, options };
 }

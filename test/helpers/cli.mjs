@@ -12,15 +12,16 @@ const transports = {
   resy: ["resy-fetch.mjs", "SEATGOBLIN_TEST_RESY_LOG"],
   pocketconcierge: ["pocketconcierge-fetch.mjs", "SEATGOBLIN_TEST_POCKETCONCIERGE_LOG"],
   tablecheck: ["tablecheck-fetch.mjs", "SEATGOBLIN_TEST_TABLECHECK_LOG"],
+  tabelog: ["tabelog-fetch.mjs", "SEATGOBLIN_TEST_TABELOG_LOG"],
 };
 
 // Runs the real CLI. A transport swaps fetch for that provider's fixtures, so no test reaches the network.
-export function run(args, { mock = null, log = null } = {}) {
+export function run(args, { mock = null, log = null, cwd = root } = {}) {
   const [transport, logVariable] = transports[mock] || [];
   const nodeArgs = [...(transport ? ["--import", path.join(root, "test/helpers", transport)] : []), cli, ...args];
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, nodeArgs, {
-      cwd: root,
+      cwd,
       env: { ...process.env, ...(log ? { [logVariable]: log } : {}) },
       stdio: ["ignore", "pipe", "pipe"],
     });

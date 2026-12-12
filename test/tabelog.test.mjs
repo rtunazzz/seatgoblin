@@ -316,3 +316,21 @@ test("a session lets the Japanese vacancy call fill a date the English path left
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a shop without a config directory keeps no cookie, and a refusal is not re-warmed", async () => {
+  const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/9/", shop: "anonymous", partySize: 1 };
+  // Both date lists are refused, and the refusal carries a cookie.
+  const { result, calls } = await against(
+    () => new Response("access concentrated", { status: 403, headers: { "set-cookie": "__cf_bm=cloudflare; Path=/" } }),
+    () => availability(shop, { date: "2026-12-30" }).catch((err) => err),
+    (url, init) => ({ url: String(url), cookie: init.headers.Cookie ?? null }),
+  );
+  assert.match(result.message, /blocked by Tabelog/);
+  assert.deepEqual(
+    calls.map((call) => [new URL(call.url).pathname, call.cookie]),
+    [
+      ["/en/booking/calendar/initial_vacancy", null],
+      ["/booking/calendar/initial_vacancy", null],
+    ],
+  );
+});
