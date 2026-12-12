@@ -150,6 +150,8 @@ const grid = memoAsync(
 );
 const slotGrid = (fer, date) => grid(`${fer}|${date}`, fer, date);
 
+const UNPUBLISHED = "not in the current RestaurantWeek edition";
+
 /** Per-cycle state: one catalog lookup per slug, shared by its dates and parties whether it finds a row, none, or fails. */
 export function createContext() {
   return { catalogRow: memoCycle(catalogRow) };
@@ -157,7 +159,9 @@ export function createContext() {
 
 export async function availability(shop, target, { context = createContext() } = {}) {
   const row = await context.catalogRow(shop.shop);
-  if (!row) return { status: "ok", slots: [] };
+  // An unpublished restaurant says nothing about its seatings, so it cannot
+  // mark a seen slot gone.
+  if (!row) return { status: "ok", slots: [], coverage: "partial", coverageDetail: UNPUBLISHED };
 
   const rows = await slotGrid(row.id, target.date);
   return {
