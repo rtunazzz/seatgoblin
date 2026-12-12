@@ -68,3 +68,15 @@ export function memoAsync(load, { ttlMs = Infinity, keep = () => true } = {}) {
     return entry.promise;
   };
 }
+
+/**
+ * One promise per key for the life of the returned function — a failure too, so
+ * a per-cycle context asks a failing site once and the next cycle retries.
+ */
+export function memoCycle(load) {
+  const cache = new Map();
+  return (key, ...args) => {
+    if (!cache.has(key)) cache.set(key, load(key, ...args));
+    return cache.get(key);
+  };
+}

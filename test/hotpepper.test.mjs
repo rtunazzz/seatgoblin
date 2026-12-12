@@ -125,6 +125,20 @@ test("a closed or phone-only day is disabled without a per-time request", async 
   assert.deepEqual(counts(next.calls), { calendar: 1, stock: 0 });
 });
 
+test("a failed calendar is shared by the rest of its cycle", async () => {
+  const shop = { ...parseShop({ shop: "J000000003", course: "d04", times: ["18:00"] }), partySize: 2, timezone: "Asia/Tokyo" };
+  const context = createContext();
+  const { calls } = await against(
+    () => new Response("throttled", { status: 429 }),
+    async () => {
+      for (const date of ["2026-12-10", "2026-12-11", "2026-12-20"]) {
+        await assert.rejects(availability(shop, { date }, { context }), /429/);
+      }
+    },
+  );
+  assert.deepEqual(counts(calls), { calendar: 1, stock: 0 });
+});
+
 test("a day that may hold seats keeps its per-time requests, from one calendar read per month", async () => {
   const shop = parseShop({ shop: "J000000002", course: "d04", times: ["18:00", "19:00"] });
   const dates = ["2026-12-20", "2027-01-20", "2027-03-05"];

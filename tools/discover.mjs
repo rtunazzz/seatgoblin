@@ -18,7 +18,7 @@ Probes a configured TableCheck shop over HTTP: open times with their epochs,
 courses, and required checkout questions. Saves the raw report to data/.
 
   --config <file>  config JSON (default: config.json)
-  --shop <slug>    configured shop id (default: the first shop)
+  --shop <slug>    configured TableCheck shop id (default: the first one)
   --date <date>    date to probe (default: the shop's first watched date)
   --party <n>      party size (default: the shop's first)
   -h, --help       show this help`;
@@ -30,11 +30,7 @@ const args = cliArgs({
   party: { type: "string" },
 }, USAGE);
 const cfg = loadConfigOrExit(args.config);
-const shop = pickShop(cfg, args.shop);
-if (shop.provider !== "tablecheck") {
-  console.error(`Error: discover probes TableCheck shops; ${shop.shop} is ${shop.provider}. For other providers see node tools/ops.mjs --help`);
-  process.exit(1);
-}
+const shop = pickShop(cfg, args.shop, "tablecheck");
 
 const today = localParts(Date.now(), shop.timezone).date;
 // The first date the shop is watching today, for a config of ranges or rolling

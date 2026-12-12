@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseImage } from "../src/shopimage.mjs";
+import { parseImage, shopImage } from "../src/shopimage.mjs";
+import { against, rawResponse } from "./helpers/http.mjs";
 
 test("reads og:image in either attribute order and decodes entities", () => {
   assert.equal(
@@ -32,4 +33,13 @@ test("tablecheck reads the shop header image from its CDN path", () => {
 
 test("a page with no photo yields null", () => {
   assert.equal(parseImage("tablecheck", "<html><body>nothing</body></html>"), null);
+});
+test("a shop without a page URL caches nothing for the shop", async () => {
+  const page = () => rawResponse(`<meta property="og:image" content="https://img/pc.jpg">`, 200, "text/html");
+  const bare = await against(page, () => shopImage({ provider: "pocketconcierge", shop: "photo-test" }));
+  assert.equal(bare.result, null);
+  assert.deepEqual(bare.calls, []);
+  const full = await against(page, () =>
+    shopImage({ provider: "pocketconcierge", shop: "photo-test", url: "https://pocket-concierge.jp/restaurants/1" }));
+  assert.equal(full.result, "https://img/pc.jpg");
 });

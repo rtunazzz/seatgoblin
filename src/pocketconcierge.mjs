@@ -2,6 +2,7 @@
 // date. Catalogue reads live in pocketconcierge-catalogue.mjs and the signed-in
 // booking flow in pocketconcierge-booking.mjs. No browser.
 import { dateSeats, graphql, projectSeats, RESTAURANT, SLOTS_QUERY } from "./pocketconcierge-client.mjs";
+import { memoCycle } from "./http.mjs";
 
 export { booking } from "./pocketconcierge-booking.mjs";
 export { operations } from "./pocketconcierge-catalogue.mjs";
@@ -38,7 +39,7 @@ export function availabilitySlots(sessions, { partySize, course, url, date }) {
 
 /** Per-cycle state: one sessions request per venue and date, shared by every party size. */
 export function createContext() {
-  return new Map();
+  return memoCycle((key, shop, date) => sessionsFor(shop, date));
 }
 
 async function sessionsFor(shop, date) {
@@ -48,9 +49,7 @@ async function sessionsFor(shop, date) {
 }
 
 export async function availability(shop, target, { context = createContext() } = {}) {
-  const key = `${shop.shop}|${target.date}`;
-  if (!context.has(key)) context.set(key, sessionsFor(shop, target.date));
-  const sessions = await context.get(key);
+  const sessions = await context(`${shop.shop}|${target.date}`, shop, target.date);
   return {
     status: "ok",
     slots: availabilitySlots(sessions, {

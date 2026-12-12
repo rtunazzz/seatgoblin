@@ -1,6 +1,6 @@
 // TableCheck v2 hub client: shop metadata and the hub availability calendar,
 // read only for a shop whose legacy timetable is disabled. Read-only.
-import { httpError, memoAsync, rateLimitError, USER_AGENT } from "./http.mjs";
+import { httpError, memoAsync, memoCycle, rateLimitError, USER_AGENT } from "./http.mjs";
 import { epochCandidates, fmtClock, inWindow, isCalendarDate, localParts, parseClock, validTimezone } from "./time.mjs";
 import { record } from "./operations-contract.mjs";
 
@@ -13,7 +13,7 @@ const evidenceText = (value) => String(value ?? "").slice(0, 4000);
 
 /** Per-cycle hub state: one metadata read per shop, shared calendar responses, and each window's request plan. */
 export function createContext() {
-  return { metadata: new Map(), requests: new Map(), responses: new Map(), groups: new Map(), plans: new Map(), tail: Promise.resolve(), blocked: null };
+  return { metadata: memoCycle(hubInspection), requests: new Map(), responses: new Map(), groups: new Map(), plans: new Map(), tail: Promise.resolve(), blocked: null };
 }
 
 export async function hubJson(res, label, request) {
@@ -65,9 +65,7 @@ const hubInspection = memoAsync((key, shop, timeoutMs) => loadHubInspection(shop
 });
 
 function inspectHub(shop, timeoutMs, context) {
-  const key = `${shop.locale || "en"}:${shop.shop.toLowerCase()}`;
-  if (!context.metadata.has(key)) context.metadata.set(key, hubInspection(key, shop, timeoutMs));
-  return context.metadata.get(key);
+  return context.metadata(`${shop.locale || "en"}:${shop.shop.toLowerCase()}`, shop, timeoutMs);
 }
 
 function hubEpoch(stamp, date, timeZone) {

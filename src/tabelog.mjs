@@ -1,7 +1,7 @@
 // Tabelog calendar client. Anonymous and read-only: never signs in, never books.
 // The booking flow needs a signed-in account, so this only watches availability.
 import { absorbCookies, cookieHeader, loadSession } from "./auth.mjs";
-import { createPacer, httpError, memoAsync, readJson, USER_AGENT, XHR_ACCEPT } from "./http.mjs";
+import { createPacer, httpError, memoCycle, readJson, USER_AGENT, XHR_ACCEPT } from "./http.mjs";
 import { slotTime } from "./time.mjs";
 
 export const label = "Tabelog";
@@ -195,9 +195,9 @@ function loadCalendar(id, shop) {
   });
 }
 
-/** Per-cycle state: one calendar request per shop; every target date reads from it. A failed one is asked again. */
+/** Per-cycle state: one calendar request per shop; every target date reads from it, a failed one included. */
 export function createContext() {
-  return { calendar: memoAsync(loadCalendar) };
+  return { calendar: memoCycle(loadCalendar) };
 }
 
 export function vacancySlots(body, date, partySize, timezone) {

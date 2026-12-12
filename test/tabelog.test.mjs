@@ -163,6 +163,23 @@ test("one cycle reads the calendar once for every target date; the next cycle re
   assert.equal(calendars(next.calls), 2);
 });
 
+test("a failed calendar is shared by the rest of its cycle", async () => {
+  const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/5/", shop: "cycle-fail-test", partySize: 1 };
+  const respond = () => new Response("throttled", { status: 429 });
+  const calendars = (calls) => calls.filter((url) => url.includes("initial_vacancy")).length;
+
+  const one = await against(respond, () => availability(shop, { date: "2026-12-20" }).catch(() => {}));
+  const context = createContext();
+  const cycle = await against(respond, async () => {
+    // One shop's jobs run back to back, so the later ones see a settled failure.
+    for (const date of ["2026-12-20", "2026-12-21", "2026-12-22"]) {
+      await assert.rejects(availability(shop, { date }, { context }));
+    }
+  });
+  assert.equal(calendars(one.calls), 2);
+  assert.equal(calendars(cycle.calls), 2);
+});
+
 test("mergeCalendars takes a date as bookable when either path says so", () => {
   const en = new Map([["a", 2], ["b", 0], ["c", 3], ["d", 0]]);
   const ja = new Map([["a", 1], ["b", 2], ["c", 2], ["e", 0]]);

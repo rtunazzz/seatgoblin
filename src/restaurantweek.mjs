@@ -3,7 +3,7 @@
 // row is per edition, so the current edition's catalog is what names it: no row
 // means "not published yet", never "sold out". A slot counts only when the answer
 // lists the watched party size. No voucher, no reservation.
-import { memoAsync, readJson } from "./http.mjs";
+import { memoAsync, memoCycle, readJson } from "./http.mjs";
 import { fmtClock, slotTime } from "./time.mjs";
 
 export const label = "RestaurantWeek";
@@ -141,18 +141,14 @@ const grid = memoAsync(
 );
 const slotGrid = (fer, date) => grid(`${fer}|${date}`, fer, date);
 
-/** Per-cycle state: the slugs the catalog has no row for, asked about once per cycle. */
+/** Per-cycle state: one catalog lookup per slug, shared by its dates and parties whether it finds a row, none, or fails. */
 export function createContext() {
-  return { unpublished: new Set() };
+  return { catalogRow: memoCycle(catalogRow) };
 }
 
 export async function availability(shop, target, { context = createContext() } = {}) {
-  if (context.unpublished.has(shop.shop)) return { status: "ok", slots: [] };
-  const row = await catalogRow(shop.shop);
-  if (!row) {
-    context.unpublished.add(shop.shop);
-    return { status: "ok", slots: [] };
-  }
+  const row = await context.catalogRow(shop.shop);
+  if (!row) return { status: "ok", slots: [] };
 
   const rows = await slotGrid(row.id, target.date);
   return {

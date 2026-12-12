@@ -142,9 +142,8 @@ function monthDays(shop, month, calendars) {
     }
     return months.get(month) ?? new Map();
   });
+  // A failed read stays too: the rest of the cycle shares it, the next cycle asks again.
   calendars.set(key(month), promise);
-  // A failed read is asked again by the next date that needs it.
-  promise.catch(() => calendars.get(key(month)) === promise && calendars.delete(key(month)));
   return promise;
 }
 

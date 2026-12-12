@@ -211,6 +211,20 @@ test("one cycle reads the catalog once for an unpublished restaurant, whatever i
   assert.deepEqual(ops(calls), ["edition", "catalog"]);
 });
 
+test("a failed catalog lookup is shared by the rest of its cycle; the next cycle asks again", async () => {
+  const context = createContext();
+  const respond = () => new Response("", { status: 503 });
+  const { calls } = await against(respond, async () => {
+    for (const [partySize, date] of [[2, target.date], [4, target.date], [2, "2027-03-13"]]) {
+      await assert.rejects(availability(shop("failing", partySize), { date }, { context }), /HTTP 503/);
+    }
+  });
+  assert.deepEqual(ops(calls), ["edition"]);
+  const next = await against(respond, () =>
+    assert.rejects(availability(shop("failing"), target, { context: createContext() }), /HTTP 503/));
+  assert.deepEqual(ops(next.calls), ["edition"]);
+});
+
 test("a day with no grid is empty; a party size nobody listed is empty too", async () => {
   const empty = await against(
     serving({ edition: EDITION, catalog: catalogPage([row("empty")]), slots: { slots: [] } }),

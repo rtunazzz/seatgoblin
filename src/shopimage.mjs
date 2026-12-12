@@ -27,28 +27,33 @@ export function parseImage(provider, html) {
 
 const cache = new Map();
 
-async function fetchImage(shop) {
-  let url;
+function pageUrl(shop) {
   try {
-    url = PROVIDERS[shop.provider].shopUrl(shop);
+    return PROVIDERS[shop.provider].shopUrl(shop);
   } catch {
     return null;
   }
-  if (!url) return null;
+}
+
+async function fetchImage(provider, url) {
   try {
     const res = await fetch(url, {
       headers: { "user-agent": USER_AGENT, accept: "text/html,application/xhtml+xml" },
       signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) return null;
-    return parseImage(shop.provider, await res.text());
+    return parseImage(provider, await res.text());
   } catch {
     return null;
   }
 }
 
 export async function shopImage(shop) {
+  const url = pageUrl(shop);
+  // A shop rebuilt without its page (a pending alert) caches nothing, so the
+  // full shop's later alerts still get the photo.
+  if (!url) return null;
   const key = `${shop.provider}:${shop.shop}`;
-  if (!cache.has(key)) cache.set(key, fetchImage(shop));
+  if (!cache.has(key)) cache.set(key, fetchImage(shop.provider, url));
   return cache.get(key);
 }
