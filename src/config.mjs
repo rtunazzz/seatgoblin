@@ -198,7 +198,8 @@ function normalizeShop(raw, global, index) {
   // A shop never asks for more than on the day it is loaded: dates only pass.
   checkBudget(where, expandTargets(targets, localParts(Date.now(), timezone).date), partySizes);
   // A shop's course filter is also the course its checkout books, unless booking names one.
-  const booking = { ...(identity.course && { courseId: identity.course }), ...global.booking, ...raw.booking };
+  const booking = { ...global.booking, ...raw.booking };
+  if (identity.course) booking.courseId ??= identity.course;
   if (booking.enabled && !api.booking) {
     fail(`${where}.booking.enabled is not available for ${provider} yet (monitor-only)`);
   }

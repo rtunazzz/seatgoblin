@@ -55,11 +55,12 @@ globalThis.fetch = async (url, options) => {
 
 if (process.argv[1]?.endsWith("/book.mjs")) {
   fs.appendFileSync(process.env.FAKE_CHECKOUT_LOG, "checkout " + process.argv.slice(2).join(" ") + "\n");
-  fs.writeFileSync(process.env.FAKE_CHECKOUT_PID, String(process.pid));
   const exit = process.env.FAKE_CHECKOUT_EXIT;
+  // Ignore SIGTERM before the pid file tells the test the child is up.
+  if (exit === "ignore") process.on("SIGTERM", () => {});
+  fs.writeFileSync(process.env.FAKE_CHECKOUT_PID, String(process.pid));
   if (exit === "hang" || exit === "ignore") {
     // A hanging checkout blocks here, so the real book.mjs never starts.
-    if (exit === "ignore") process.on("SIGTERM", () => {});
     await new Promise((resolve) => setInterval(resolve, 2 ** 31 - 1));
   }
   process.exit(Number(exit));
