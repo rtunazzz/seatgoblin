@@ -994,6 +994,39 @@ test("a dateless source keeps the watch alive once every dated shop has passed",
   assert.deepEqual(hub.titles(), ["Watcher started", offerTitle]);
 });
 
+test("a single offer area is named in the startup post", async (t) => {
+  const hub = await startHub([], { offers: [] });
+  t.after(() => hub.close());
+  const { dir } = setup(t, {
+    shops: [{ provider: "nesnezeno", shop: "50.1861,15.0417", name: "Nymburk", radius: 5, targets: [] }],
+  });
+
+  const run = startWatcher(dir, hub, { once: false, now: OFFER_NOW });
+  await waitFor(() => hub.posts.length >= 1, "the startup post");
+  assert.equal(hub.posts[0].embeds[0].description, "Watching **1** offer area (Nymburk).");
+
+  run.child.kill("SIGINT");
+  await run.exited;
+});
+
+test("the startup post counts offer areas instead of absent date targets and names every shop", async (t) => {
+  const hub = await startHub([], { offers: [] });
+  t.after(() => hub.close());
+  const { dir } = setup(t, {
+    shops: [
+      { provider: "nesnezeno", shop: "50.1861,15.0417", name: "Nymburk", radius: 5, targets: [] },
+      { provider: "nesnezeno", shop: "50.0755,14.4378", name: "Prague centre", radius: 10, targets: [] },
+    ],
+  });
+
+  const run = startWatcher(dir, hub, { once: false, now: OFFER_NOW });
+  await waitFor(() => hub.posts.length >= 1, "the startup post");
+  assert.equal(hub.posts[0].embeds[0].description, "Watching **2** offer areas: Nymburk, Prague centre.");
+
+  run.child.kill("SIGINT");
+  await run.exited;
+});
+
 test("a disappeared shop's pending alert is delivered before another shop's paid success", async (t) => {
   let firstRun = true;
   const other = "other-shop";

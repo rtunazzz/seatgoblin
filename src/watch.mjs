@@ -468,12 +468,17 @@ async function main() {
   await warnUnknownPaidAttempts();
 
   if (!once && !skipStartupTest) {
+    // Offer shops carry their own pickup dates, so they have no date targets to count.
+    const offers = cfg.shops.filter((shop) => PROVIDERS[shop.provider].dateless).length;
     const dates = watched.reduce((n, count) => n + count, 0);
-    await sendLifecycle(
-      "Watcher started",
-      `Watching **${cfg.shops.length}** shop(s) across **${dates}** date target(s).`,
-      COLORS.info,
-    );
+    const areas = offers ? `**${offers}** offer area${offers === 1 ? "" : "s"}` : null;
+    const targets = offers < cfg.shops.length
+      ? `**${cfg.shops.length - offers}** shop${cfg.shops.length - offers === 1 ? "" : "s"} across **${dates}** date target${dates === 1 ? "" : "s"}`
+      : null;
+    const label = cfg.shops.length === 1
+      ? ` (${cfg.shops[0].name})`
+      : `: ${cfg.shops.map((shop) => shop.name).join(", ")}`;
+    await sendLifecycle("Watcher started", `Watching ${[areas, targets].filter(Boolean).join(" and ")}${label}.`, COLORS.info);
   }
 
   if (once) {
