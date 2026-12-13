@@ -1,0 +1,12 @@
+{
+  "queried_date": "2027-01-15",
+  "data": {
+    "slots": {
+      "2027-01-15": {
+        "1799978400": { "available": true, "seconds": 39600, "meal": "lunch" },
+        "1800005400": { "available": true, "seconds": 66600, "meal": "dinner" },
+        "1800010800": { "available": false, "seconds": 72000, "meal": "dinner" }
+      }
+    }
+  }
+}

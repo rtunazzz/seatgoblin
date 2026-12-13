@@ -35,7 +35,7 @@ The commands start with `#!/usr/bin/env -S bun --no-env-file`, which needs GNU c
 
 ## Files next to the config
 
-Everything lives in the directory that holds `config.json`, never inside the install:
+Watcher files live in the directory that holds `config.json`, never inside the install. A config-free `discover --url --save` report instead goes to `./data/`:
 
 | File | What it is |
 |---|---|
@@ -43,7 +43,7 @@ Everything lives in the directory that holds `config.json`, never inside the ins
 | `watcher.log` | JSON lines, one per event. `--log` renames it. `booking.log` is the checkout's. |
 | `claims/` | `checkout.json`, the [checkout claim]({{ '/auto-checkout/#one-checkout-per-config' | relative_url }}) while a checkout runs or needs you. |
 | `<provider>.session.json` | A saved sign-in, written by `seatgoblin-cli login`. Mode `0600`, never a password. |
-| `data/` | Reports saved by `discover`. |
+| `data/` | Reports saved by configured `discover`, or by URL discovery with `--save`. |
 
 ## Two watchers on one state file
 

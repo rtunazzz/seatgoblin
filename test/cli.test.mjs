@@ -30,6 +30,7 @@ test("help wins over other flag errors without loading a config", async (t) => {
     [path.join(root, "src/watch.mjs"), "--bogus", "--help"],
     [path.join(root, "src/watch.mjs"), "--bogus", "-h"],
     [path.join(root, "tools/cli.mjs"), "book", "--bogus", "--help"],
+    [path.join(root, "tools/cli.mjs"), "discover", "--bogus", "--help"],
   ]) {
     const result = await run(args, cwd);
     assert.equal(result.code, 0, result.stderr);

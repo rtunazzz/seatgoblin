@@ -47,6 +47,15 @@ bun tools/setup.mjs "https://www.tablecheck.com/en/shops/your-shop-slug/reserve"
 
 Copy `data.draft` from the JSON result into `shops`. Setup validates the entry but does not write a config, sign in, or book. Its [`needs` and `limitations`]({{ '/cli/#setup' | relative_url }}) say what still needs attention.
 
+For a TableCheck shop, discovery can inspect one exact date directly from the same URL before you run the watcher:
+
+```bash
+bun tools/discover.mjs --url "https://www.tablecheck.com/en/shops/your-shop-slug/reserve" \
+  --date 2027-01-15 --party 2 --json
+```
+
+The result includes available epochs, courses and required checkout questions. URL discovery writes nothing unless you pass `--save`; see [discover]({{ '/cli/#discover' | relative_url }}) for configured shops and output options.
+
 ## Try it
 
 ```bash
