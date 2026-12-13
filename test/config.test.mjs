@@ -84,7 +84,7 @@ test("providers mix in one config", () => {
 
 test("unknown providers are rejected", () => {
   const { file, dir } = writeConfig({ shops: [{ provider: "opentable", shop: "x", targets: [target] }] });
-  assert.throws(() => loadConfig(file), /unknown \(tablecheck, tabelog, pocketconcierge, hotpepper, resy, dishcult, restaurantweek, nesnezeno\)/);
+  assert.throws(() => loadConfig(file), /unknown \(tablecheck, tabelog, pocketconcierge, hotpepper, resy, dishcult, restaurantweek, zenchef, guestplan, nesnezeno\)/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -470,6 +470,95 @@ test("overlapping entries count once, and passed dates not at all", () => {
     { from: "2021-01-01", to: "2021-12-31" },
   ];
   assert.doesNotThrow(shop([...passed, ...coming(366)], 1));
+});
+
+test("Dutch platforms default to Europe/Amsterdam for the shop and the poll window", () => {
+  const { file, dir } = writeConfig({
+    shops: [
+      { provider: "zenchef", shop: "366142", partySize: 2, targets: [target] },
+      { provider: "guestplan", shop: "50315", accessKey: "1258f20c257ee97052075e628dc46b843c272410", partySize: 2, targets: [target] },
+    ],
+  });
+  const cfg = loadConfig(file);
+  assert.deepEqual(cfg.shops.map((s) => [s.provider, s.shop, s.timezone]), [
+    ["zenchef", "366142", "Europe/Amsterdam"],
+    ["guestplan", "50315", "Europe/Amsterdam"],
+  ]);
+  assert.equal(cfg.timezone, "Europe/Amsterdam");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("Dutch platforms keep Europe/Amsterdam over a global timezone, which still sets the poll clock", () => {
+  const { file, dir } = writeConfig({
+    timezone: "Asia/Tokyo",
+    shops: [
+      { provider: "zenchef", shop: "366142", targets: [target] },
+      { provider: "guestplan", shop: "50315", accessKey: "1258f20c257ee97052075e628dc46b843c272410", targets: [target] },
+      { shop: "https://dishcult.com/restaurant/Stangl", targets: [target] },
+    ],
+  });
+  const cfg = loadConfig(file);
+  assert.equal(cfg.timezone, "Asia/Tokyo");
+  assert.deepEqual(cfg.shops.map((s) => [s.provider, s.timezone]), [
+    ["zenchef", "Europe/Amsterdam"],
+    ["guestplan", "Europe/Amsterdam"],
+    ["dishcult", "Europe/Prague"],
+  ]);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a Guestplan shop needs its access key, and a Zenchef shop a numeric venue id", () => {
+  const noKey = writeConfig({ shops: [{ provider: "guestplan", shop: "50315", targets: [target] }] });
+  assert.throws(() => loadConfig(noKey.file), /accessKey is required/);
+  fs.rmSync(noKey.dir, { recursive: true, force: true });
+
+  const badShop = writeConfig({ shops: [{ provider: "guestplan", shop: "restaurant-goud", accessKey: "abc123", targets: [target] }] });
+  assert.throws(() => loadConfig(badShop.file), /not a numeric Guestplan venue id/);
+  fs.rmSync(badShop.dir, { recursive: true, force: true });
+
+  const badRid = writeConfig({ shops: [{ provider: "zenchef", shop: "gastrobar", targets: [target] }] });
+  assert.throws(() => loadConfig(badRid.file), /not a numeric Zenchef venue id/);
+  fs.rmSync(badRid.dir, { recursive: true, force: true });
+});
+
+test("a Zenchef venue id is inferred from its booking-page URL", () => {
+  const { file, dir } = writeConfig({
+    shops: [{ shop: "https://bookings.zenchef.com/results?rid=366142&day=2026-12-20", partySize: 2, targets: [target] }],
+  });
+  const cfg = loadConfig(file);
+  assert.equal(cfg.shops[0].provider, "zenchef");
+  assert.equal(cfg.shops[0].shop, "366142");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("Zenchef reads a meal filter from the shift name; neither Dutch platform exposes a price", () => {
+  const ok = writeConfig({
+    shops: [{ provider: "zenchef", shop: "366142", filter: { meal: "diner" }, targets: [target] }],
+  });
+  assert.deepEqual(loadConfig(ok.file).shops[0].filter.meal, ["diner"]);
+  fs.rmSync(ok.dir, { recursive: true, force: true });
+
+  const guestplan = { provider: "guestplan", shop: "50315", accessKey: "abc123" };
+  const meal = writeConfig({ shops: [{ ...guestplan, filter: { meal: "dinner" }, targets: [target] }] });
+  assert.throws(() => loadConfig(meal.file), /does not expose a meal service/);
+  fs.rmSync(meal.dir, { recursive: true, force: true });
+
+  for (const shop of [{ provider: "zenchef", shop: "366142" }, guestplan]) {
+    const price = writeConfig({ shops: [{ ...shop, filter: { maxPrice: 50 }, targets: [target] }] });
+    assert.throws(() => loadConfig(price.file), /does not expose a price/, shop.provider);
+    fs.rmSync(price.dir, { recursive: true, force: true });
+  }
+});
+
+test("neither Dutch platform can enable checkout", () => {
+  for (const shop of [
+    { provider: "zenchef", shop: "366142" },
+    { provider: "guestplan", shop: "50315", accessKey: "abc123" },
+  ]) {
+    const { file, dir } = writeConfig({ shops: [{ ...shop, booking: { enabled: true }, targets: [target] }] });
+    assert.throws(() => loadConfig(file), /not available for .* yet \(monitor-only\)/, shop.provider);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("Czech platforms default to Europe/Prague for the shop and the poll window", () => {
