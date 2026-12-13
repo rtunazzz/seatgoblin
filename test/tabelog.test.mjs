@@ -158,12 +158,12 @@ test("a rejected session is dropped instead of blocking the watch", async (t) =>
 
 // A Tabelog API whose English calendar, Japanese calendar, or Japanese
 // vacancy call may fail; the English vacancy answers `english`, the Japanese `japanese`.
-function partialTabelog({ failEnglishCalendar = false, failJapaneseVacancy = false, japanese = {} } = {}) {
+function partialTabelog({ failEnglishCalendar = false, failJapaneseVacancy = false, japanese = {}, japaneseStatus = 1 } = {}) {
   return (url) => {
     const english = url.includes("/en/booking/");
     if (url.includes("initial_vacancy")) {
       if (english && failEnglishCalendar) return json("unavailable", 500);
-      return json({ date_with_status: { dateList: [{ year: 2026, month: 12, day: 30, available: 1 }] } });
+      return json({ date_with_status: { dateList: [{ year: 2026, month: 12, day: 30, available: english ? 1 : japaneseStatus }] } });
     }
     if (!english && failJapaneseVacancy) return json("unavailable", 500);
     return json({ members: 1, selection: english ? {} : japanese });
@@ -237,6 +237,13 @@ test("an empty English vacancy the Japanese calendar contradicts is incomplete w
   assert.deepEqual(result.slots, []);
   assert.equal(result.coverage, "partial");
   assert.match(result.coverageDetail, /no session/);
+});
+
+test("an empty English vacancy is incomplete when the Japanese status cannot be read", async () => {
+  const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/10/", shop: "ja-unreadable", partySize: 1 };
+  const { result } = await against(partialTabelog({ japaneseStatus: null }), () => availability(shop, { date: "2026-12-30" }));
+  assert.deepEqual(result.slots, []);
+  assert.equal(result.coverage, "partial");
 });
 
 test("one cycle reads the calendar once for every target date; the next cycle reads it again", async () => {

@@ -253,11 +253,13 @@ export async function availability(shop, target, { context = createContext() } =
   if (!BOOKABLE.has(days.get(target.date))) return answer([]);
 
   const slots = await vacancy(shop, target.date, shop.partySize);
-  if (slots.length || !BOOKABLE.has(jaDays?.get(target.date))) return answer(slots);
+  // An unreadable Japanese status may hide seats, as an open one can.
+  const ja = jaDays?.get(target.date);
+  if (slots.length || !(BOOKABLE.has(ja) || ja === null)) return answer(slots);
   // An empty English answer for a date the Japanese calendar keeps open can be
   // wrong; without a session the Japanese times cannot be asked.
   if (!savedCookies(shop.dir)) {
-    return answer(slots, [gap, "the Japanese calendar lists this date but no session can read its times"].filter(Boolean).join("; "));
+    return answer(slots, [gap, "the Japanese calendar may list this date but no session can read its times"].filter(Boolean).join("; "));
   }
 
   // The English path can list no times for a date the Japanese calendar keeps
