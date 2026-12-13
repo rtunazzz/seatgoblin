@@ -35,7 +35,7 @@ export function mergePartySlots(found) {
     ]);
     const same = merged.get(id);
     if (!same) {
-      merged.set(id, slot);
+      merged.set(id, { ...slot, keys: [...slot.keys], parties: [...slot.parties] });
       continue;
     }
     same.keys.push(slot.key);
