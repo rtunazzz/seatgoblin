@@ -14,9 +14,6 @@
     "src/*.mjs",
     "tools/*.mjs",
     "deploy/seatgoblin.service",
-    "docs/cli.md",
-    "docs/auto-checkout.md",
-    "docs/providers/*.md",
     "config.example.json",
     "SECURITY.md"
   ],
@@ -79,14 +76,13 @@
     "food-offers",
     "prague",
     "czech",
-    "nodejs",
     "japan"
   ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/rtunazzz/seatgoblin.git"
   },
-  "homepage": "https://github.com/rtunazzz/seatgoblin#readme",
+  "homepage": "https://rtunazzz.github.io/seatgoblin/",
   "bugs": {
     "url": "https://github.com/rtunazzz/seatgoblin/issues"
   }

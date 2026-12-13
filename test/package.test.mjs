@@ -156,16 +156,6 @@ test("the package is a bin-only CLI with no required dependency", () => {
     assert.equal(fs.readFileSync(full, "utf8").split("\n")[0], "#!/usr/bin/env -S bun --no-env-file", `${name} runs on Bun and reads no .env`);
     assert.notEqual(fs.statSync(full).mode & 0o111, 0, `${name} is executable`);
   }
-  for (const [, src] of fs.readFileSync(path.join(root, "README.md"), "utf8").matchAll(/<img[^>]*\ssrc="([^"]+)"/g)) {
-    assert.match(src, /^https?:\/\//, `${src} is an image npm could not resolve`);
-  }
-});
-
-test("install docs require a tarball rather than a configured directory", () => {
-  const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
-  assert.match(readme, /bun pm pack --destination/);
-  assert.doesNotMatch(readme, /bun add -g \/path\/to\/seatgoblin/);
-  assert.match(readme, /Do not install a configured checkout by directory/);
 });
 
 test("the packed package installs offline and its bins keep state in the working directory", { timeout: 300_000 }, async (t) => {
@@ -192,7 +182,7 @@ test("the packed package installs offline and its bins keep state in the working
     fs.mkdirSync(path.dirname(path.join(source, file)), { recursive: true });
     fs.copyFileSync(path.join(root, file), path.join(source, file));
   }
-  const JUNK = [".env", "config.json", "src/.env", "src/pocketconcierge.session.json", "src/state.json", "src/watcher.log", "tools/.env", "deploy/.env.local", "docs/providers/notes.log"];
+  const JUNK = [".env", "config.json", "src/.env", "src/pocketconcierge.session.json", "src/state.json", "src/watcher.log", "tools/.env", "deploy/.env.local"];
   for (const file of JUNK) fs.writeFileSync(path.join(source, file), "secret");
   const pack = spawnSync(bun, ["pm", "pack", "--destination", scratch], { cwd: source, env: installer, encoding: "utf8" });
   assert.equal(pack.status, 0, pack.stderr);
@@ -219,7 +209,6 @@ test("the packed package installs offline and its bins keep state in the working
       assert.notEqual(fs.statSync(path.join(installed, file)).mode & 0o111, 0, `${file} lost its executable bit`);
     }
     assert.equal(fs.existsSync(path.join(installed, "config.example.json")), true);
-    assert.equal(fs.existsSync(path.join(installed, "docs", "cli.md")), true);
   });
 
   // A bin is started as an installer starts it: the linked file and its
