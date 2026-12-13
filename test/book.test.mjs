@@ -21,9 +21,26 @@ let reads = 0;
 const page = {
   goto: async () => {},
   setContent: async () => {},
-  url: () => "https://www.tablecheck.com/en/shops/fake-shop/reserve/review",
+  url: () => "https://www.tablecheck.com/en/shops/fake-shop/reserve/complete?reservation_id=tc-secret-reservation-id&token=tc-secret-3ds-complete-token",
   isClosed: () => reads > 1,
   evaluate: async () => { reads++; return process.env.FAKE_3DS_TEXT; },
+};
+export const chromium = { launch: async () => ({
+  newContext: async () => ({ addCookies: async () => {}, newPage: async () => page }),
+  close: async () => {},
+}) };
+`);
+// A navigation that fails the way Playwright's does: its message quotes the
+// page it was sent to, which here is the issuer's challenge URL, with the
+// secrets of that page on it.
+const FAILING_BROWSER = preloadFile(`
+const fail = async (target) => {
+  throw new Error("page.goto: Timeout 60000ms exceeded.\\nCall log:\\n  - navigating to \\"" + target
+    + "&session=tc-secret-acs-session\\", waiting until \\"domcontentloaded\\"");
+};
+const page = {
+  goto: (target) => fail(target),
+  setContent: async () => { throw new Error("page.setContent: Target page, context or browser has been closed"); },
 };
 export const chromium = { launch: async () => ({
   newContext: async () => ({ addCookies: async () => {}, newPage: async () => page }),
@@ -36,9 +53,11 @@ const origin = process.env.FAKE_ORIGIN;
 if (!origin) throw new Error("FAKE_ORIGIN is not set; refusing to reach a live provider");
 globalThis.fetch = (url, options) => realFetch(String(url).replace(/^https?:\/\/[^/]+/, origin), options);
 
-if (process.env.FAKE_3DS_TEXT) {
+if (process.env.FAKE_3DS_TEXT || process.env.FAKE_3DS_FAIL) {
   const { chromium } = await import(${JSON.stringify(BROWSER)});
-  Bun.plugin({ name: "fake-playwright", setup: (build) => build.module("playwright", () => ({ exports: { chromium }, loader: "object" })) });
+  const { chromium: failing } = await import(${JSON.stringify(FAILING_BROWSER)});
+  const browser = process.env.FAKE_3DS_FAIL ? failing : chromium;
+  Bun.plugin({ name: "fake-playwright", setup: (build) => build.module("playwright", () => ({ exports: { chromium: browser }, loader: "object" })) });
   const realSetTimeout = globalThis.setTimeout;
   globalThis.setTimeout = (callback, delay = 0, ...args) => realSetTimeout(callback, Math.min(Number(delay) || 0, 5), ...args);
 }
@@ -68,12 +87,38 @@ const RESERVE_PAGE = `<html><head><meta name="csrf-token" content="tok"></head><
 </body></html>`;
 const REVIEW_PAGE = `<form id="resreview-form"><input type="hidden" name="authenticity_token" value="tok"><input type="hidden" name="reservation_draft[orders_attributes][0][id]" value="order-1"></form>`;
 
+// Session-bound page canaries: the review and complete URLs the checkout holds,
+// and the issuer's challenge page. None may reach a sink or the log. TableCheck
+// puts the reservation id and a token on them, and so does the fake.
+const RESERVATION_ID = "tc-secret-reservation-id";
+const REVIEW_URL = `/en/shops/fake-shop/reserve/review?reservation_id=${RESERVATION_ID}&token=tc-secret-review-token`;
+const COMPLETE_URL = `/en/shops/fake-shop/reserve/complete?reservation_id=${RESERVATION_ID}&token=tc-secret-complete-token`;
+const ACS_URL = "https://acs.example.com/challenge?acs=tc-secret-acs-token&jwt=tc-secret-acs-jwt";
+const SESSION_SECRETS = /tc-secret-|acs\.example\.com/;
+
 async function startFake() {
   const requests = [];
+  const notifications = [];
   // `reply(path)` is switched by a test to choose each route's answer.
-  const fake = { replies: {}, slotsDates: [], paymentText: "Your reservation is not yet booked.", paymentReview: false, paymentForm: false, payment3ds: false };
+  const fake = { replies: {}, notificationReplies: {}, slotsDates: [], paymentText: "Your reservation is not yet booked.", paymentReview: false, paymentForm: false, payment3ds: false };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://fake");
+    const target = url.pathname === "/webhook" ? "discord" : url.pathname.includes("/sendMessage") ? "telegram" : url.pathname === "/secret-topic" ? "ntfy" : null;
+    if (target) {
+      const chunks = [];
+      req.on("data", (chunk) => chunks.push(chunk));
+      req.on("end", () => {
+        const status = fake.notificationReplies[target] ?? 204;
+        notifications.push({ target, url: req.url, headers: req.headers, body: Buffer.concat(chunks).toString("utf8"), status });
+        if (target === "telegram" && status >= 200 && status < 300) {
+          res.writeHead(status === 204 ? 200 : status, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, result: {} }));
+          return;
+        }
+        res.writeHead(status).end(target === "ntfy" ? "{}" : "");
+      });
+      return;
+    }
     const respond = (status, body) => {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
@@ -106,25 +151,26 @@ async function startFake() {
     }
     if (url.pathname.endsWith("/reserve/create") && req.method === "POST") {
       requests.push("create-hold");
-      res.writeHead(302, { location: "/en/shops/fake-shop/reserve/review" });
+      res.writeHead(302, { location: REVIEW_URL });
       return res.end();
     }
     if (url.pathname.endsWith("/reserve/review") && req.method === "GET") {
       requests.push("review");
       res.writeHead(200, { "content-type": "text/html" });
-      return res.end(REVIEW_PAGE);
+      // A review page without its form: the storefront echoing a link in text.
+      return res.end(fake.badReviewPage ?? REVIEW_PAGE);
     }
     if (url.pathname.endsWith("/reserve/review") && req.method === "PUT") {
       requests.push("pay");
       if (fake.payment3ds) {
-        res.writeHead(302, { location: "https://acs.example.com/challenge" });
+        res.writeHead(302, { location: ACS_URL });
         return res.end();
       }
       if (fake.paymentReview) {
         res.writeHead(200, { "content-type": "text/html" });
         return res.end(`<html><body>${fake.paymentForm ? REVIEW_PAGE : ""}${fake.paymentText}</body></html>`);
       }
-      res.writeHead(302, { location: "/en/shops/fake-shop/reserve/complete" });
+      res.writeHead(302, { location: COMPLETE_URL });
       return res.end();
     }
     if (url.pathname.endsWith("/reserve/complete")) {
@@ -165,6 +211,7 @@ async function startFake() {
   return Object.assign(fake, {
     origin: `http://127.0.0.1:${server.address().port}`,
     requests,
+    notifications,
     close: () => new Promise((resolve) => server.close(resolve)),
   });
 }
@@ -204,12 +251,15 @@ test.before(async () => (fake = await startFake()));
 test.after(() => fake.close());
 test.beforeEach(() => {
   fake.requests.length = 0;
+  fake.notifications.length = 0;
   fake.slotsDates.length = 0;
   fake.replies = {};
+  fake.notificationReplies = {};
   fake.paymentText = "Your reservation is not yet booked.";
   fake.paymentReview = false;
   fake.paymentForm = false;
   fake.payment3ds = false;
+  fake.badReviewPage = null;
 });
 
 const resy = { provider: "resy", shop: "123", targets: [{ date: DATE }] };
@@ -569,6 +619,256 @@ test("a confirmed reservation exits 0 without logging provider tokens", async (t
   assert.deepEqual(fake.slotsDates, [DATE], "prepare asks availability for the requested date");
   assert.doesNotMatch(pcResult.output, /pc-secret-/);
   assert.doesNotMatch(fs.readFileSync(path.join(pc.dir, "booking.log"), "utf8"), /pc-secret-/);
+});
+
+const notificationEnv = (targets) => ({
+  ...(targets.includes("discord") ? { DISCORD_WEBHOOK_URL: `${fake.origin}/webhook` } : {}),
+  ...(targets.includes("telegram") ? { TELEGRAM_BOT_TOKEN: "123456:fake-telegram-token", TELEGRAM_CHAT_ID: "-10042" } : {}),
+  ...(targets.includes("ntfy") ? { NTFY_URL: `${fake.origin}/secret-topic` } : {}),
+});
+
+test("the real book CLI notifies every single-target and multi-target subset", async (t) => {
+  const subsets = [
+    ["discord"], ["telegram"], ["ntfy"],
+    ["discord", "telegram"], ["discord", "ntfy"], ["telegram", "ntfy"],
+    ["discord", "telegram", "ntfy"],
+  ];
+  for (const targets of subsets) {
+    fake.notifications.length = 0;
+    const { run } = setup(t, resy, RESY_SESSION);
+    const result = await run(resyFlags, notificationEnv(targets));
+    assert.equal(result.code, 0, `${targets}: ${result.output}`);
+    assert.deepEqual([...new Set(fake.notifications.map((item) => item.target))].sort(), [...targets].sort());
+    assert.equal(fake.notifications.length, targets.length);
+    for (const item of fake.notifications) {
+      assert.equal(item.status, 204);
+      if (item.target === "telegram") assert.match(JSON.parse(item.body).text, /Booked/);
+      if (item.target === "ntfy") assert.match(item.body, /Reservation confirmed/);
+    }
+  }
+});
+
+test("a secondary sink failure cannot change a confirmed booking's exit or log secrets", async (t) => {
+  const { dir, run } = setup(t, resy, RESY_SESSION);
+  fake.notificationReplies.ntfy = 400;
+  const result = await run(resyFlags, notificationEnv(["discord", "telegram", "ntfy"]));
+  assert.equal(result.code, 0, result.output);
+  assert.match(result.output, /"event":"booked"/);
+  assert.match(result.output, /"event":"booked-notify-failed"/);
+  assert.ok(fake.requests.includes("book"));
+  assert.deepEqual([...new Set(fake.notifications.map((item) => item.target))].sort(), ["discord", "ntfy", "telegram"]);
+  assert.doesNotMatch(result.output, /fake-telegram-token|10042|secret-topic|webhook/);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, "booking.log"), "utf8"), /fake-telegram-token|10042|secret-topic|webhook/);
+});
+
+test("--no-notify and NO_NOTIFY suppress every sink without changing checkout success", async (t) => {
+  const targets = ["discord", "telegram", "ntfy"];
+  for (const [flags, extra] of [[["--no-notify"], {}], [[], { NO_NOTIFY: "1" }]]) {
+    fake.notifications.length = 0;
+    const { run } = setup(t, resy, RESY_SESSION);
+    const result = await run([...resyFlags, ...flags], { ...notificationEnv(targets), ...extra });
+    assert.equal(result.code, 0, result.output);
+    assert.ok(fake.requests.includes("book"));
+    assert.deepEqual(fake.notifications, []);
+  }
+});
+
+// ntfy title headers are RFC 2047 encoded words when they hold non-ASCII text.
+const rfc2047 = (value) => {
+  const word = /^=\?UTF-8\?B\?([^?]+)\?=$/.exec(value ?? "");
+  return word ? Buffer.from(word[1], "base64").toString("utf8") : value;
+};
+
+test("a payment failure never posts or logs its session-bound review/complete URL, on any sink", async (t) => {
+  const targets = ["discord", "telegram", "ntfy"];
+  // Both places the outcome URL can point: the review page the hold lands on,
+  // and the complete page the pay redirect goes to.
+  for (const paymentReview of [false, true]) {
+    fake.requests.length = 0;
+    fake.notifications.length = 0;
+    fake.paymentReview = paymentReview;
+    fake.paymentText = "Your reservation is not yet booked.";
+    const { dir, run } = setup(t, tablecheck, null);
+    openTableCheckSlot();
+    const result = await run([...tcFlags, "--pay", "--mock"], notificationEnv(targets));
+    assert.equal(result.code, 1, result.output);
+    assert.match(result.output, /"event":"payment-failed"/);
+
+    assert.deepEqual([...new Set(fake.notifications.map((item) => item.target))].sort(), [...targets].sort());
+    // The canary: the checkout did go through a session-bound page, so its URL
+    // was known to the process that built the notification and the log line.
+    // `/reserve` alone is the public booking page, which every notice may link.
+    assert.ok(fake.requests.includes(paymentReview ? "review" : "complete"), "the checkout reached the session-bound page");
+    for (const item of fake.notifications) {
+      // ntfy carries the title in a header; the body is the description.
+      const sent = item.target === "telegram" ? JSON.parse(item.body).text
+        : item.target === "discord" ? JSON.stringify(JSON.parse(item.body).embeds)
+          : `${rfc2047(item.headers.title)}\n${item.body}`;
+      assert.match(sent, /Payment failed/, `${item.target} still reports the failure`);
+      assert.match(sent, /The gateway did not confirm the booking\./, `${item.target} still says why`);
+      assert.doesNotMatch(sent, /reserve\/(review|complete)/, `${item.target} carries the outcome URL`);
+    }
+    // The Telegram text and ntfy body stay valid and keep their public shop link.
+    const telegram = JSON.parse(fake.notifications.find((item) => item.target === "telegram").body);
+    assert.match(telegram.text, /<b><a href="https:\/\/www\.tablecheck\.com\/en\/shops\/fake-shop\/reserve">Payment failed/);
+    const ntfy = fake.notifications.find((item) => item.target === "ntfy");
+    assert.equal(ntfy.headers.click, "https://www.tablecheck.com/en/shops/fake-shop/reserve");
+    assert.doesNotMatch(ntfy.body, /reserve\//);
+    assert.match(ntfy.body, /The gateway did not confirm the booking\./);
+    // The failure's own log event no longer records the outcome URL either.
+    for (const line of [result.output, fs.readFileSync(path.join(dir, "booking.log"), "utf8")].join("\n").split("\n")) {
+      if (line.includes('"event":"payment-failed"')) assert.doesNotMatch(line, /reserve\/|"url"/);
+    }
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, "booking.log"), "utf8"), /reserve\/(review|complete)/, "hold creation never logs its session URL");
+  }
+});
+
+// The public TableCheck booking page every notice may link: the shop's own.
+const SHOP_LINK = "https://www.tablecheck.com/en/shops/fake-shop/reserve";
+
+// Everything a run put on every sink, with each sink's title carrier included.
+// Telegram's complete payload includes its text, link preview and inline keyboard.
+// A 3-D Secure checkout posts twice: the challenge notice, then the outcome.
+function sentTexts() {
+  return fake.notifications.map((item) => {
+    if (item.target === "telegram") return { target: item.target, text: item.body };
+    if (item.target === "discord") return { target: item.target, text: JSON.stringify(JSON.parse(item.body).embeds) + JSON.stringify(JSON.parse(item.body).components ?? []) };
+    return { target: item.target, text: `${rfc2047(item.headers.title)}\n${item.headers.actions ?? ""}\n${item.headers.click ?? ""}\n${item.body}` };
+  });
+}
+
+// Every sink got the notice, and every notice on every sink is secret-free and
+// keeps the public booking link as its own link.
+function assertCleanNotices(targets, title) {
+  const sent = sentTexts();
+  for (const target of targets) {
+    const mine = sent.filter((item) => item.target === target);
+    assert.ok(mine.length, `${target} was notified`);
+    assert.ok(mine.some((item) => item.text.includes(title)), `${target} reports "${title}"`);
+  }
+  for (const { target, text } of sent) {
+    assert.doesNotMatch(text, SESSION_SECRETS, `${target} carries a session-bound URL`);
+    // Quoted inside Telegram and Discord payloads; a bare header or text on ntfy.
+    assert.match(text, /www\.tablecheck\.com\/en\/shops\/fake-shop\/reserve(?:"|\s|$)/, `${target} keeps the public shop link`);
+  }
+  return sent;
+}
+
+test("a booked TableCheck checkout never posts or logs its session-bound completion URL, on any sink", async (t) => {
+  const targets = ["discord", "telegram", "ntfy"];
+  // Both ways a booking completes: straight from the pay redirect, and after
+  // the browser finishes 3-D Secure.
+  for (const after3ds of [false, true]) {
+    fake.requests.length = 0;
+    fake.notifications.length = 0;
+    fake.payment3ds = after3ds;
+    fake.paymentText = "Your reservation is confirmed.";
+    const { dir, run } = setup(t, tablecheck, null);
+    openTableCheckSlot();
+    const result = await run([...tcFlags, "--pay", "--mock"], after3ds ? { ...notificationEnv(targets), FAKE_3DS_TEXT: "Your reservation is confirmed." } : notificationEnv(targets));
+    assert.equal(result.code, 0, result.output);
+    assert.match(result.output, /"event":"booked"/);
+    assert.deepEqual([...new Set(fake.notifications.map((item) => item.target))].sort(), [...targets].sort());
+
+    // The canary holds: this run did hold a secret-bearing outcome URL.
+    assert.ok(fake.requests.includes(after3ds ? "pay" : "complete"), "the checkout reached its completion page");
+    const sent = assertCleanNotices(targets, "Booked");
+    const telegram = fake.notifications
+      .filter((item) => item.target === "telegram")
+      .map((item) => JSON.parse(item.body))
+      .find((payload) => payload.text.includes("Booked"));
+    assert.equal(telegram.link_preview_options.url, SHOP_LINK);
+    assert.equal(telegram.reply_markup.inline_keyboard[0][0].url, SHOP_LINK);
+    for (const { target, text } of sent.filter((item) => item.text.includes("Booked"))) {
+      assert.match(text, /Reservation confirmed/, `${target} confirms the booking`);
+    }
+    // The whole log, every line, not only the booked event.
+    const log = fs.readFileSync(path.join(dir, "booking.log"), "utf8");
+    assert.match(log, /"event":"booked"/);
+    assert.doesNotMatch(log, SESSION_SECRETS);
+    assert.doesNotMatch(result.output, SESSION_SECRETS);
+    assert.equal(JSON.parse(log.split("\n").find((line) => line.includes('"event":"booked"'))).url, undefined, "the booked event has no url field");
+  }
+});
+
+test("a 3-D Secure challenge never posts or logs the issuer's challenge URL, on any sink", async (t) => {
+  const targets = ["discord", "telegram", "ntfy"];
+  fake.payment3ds = true;
+  // The challenge is started and then not completed, so the hold is released.
+  const { dir, run } = setup(t, tablecheck, null);
+  openTableCheckSlot();
+  const result = await run([...tcFlags, "--pay", "--mock"], { ...notificationEnv(targets), FAKE_3DS_TEXT: "Your reservation is not yet booked." });
+  assert.equal(result.code, 2, result.output);
+  assert.match(result.output, /"event":"3ds-required"/);
+  assert.match(result.output, /"event":"3ds-incomplete"/);
+  assert.ok(fake.requests.includes("pay"), "the pay redirect went to the issuer");
+
+  // Both notices: the challenge, and its non-completion.
+  assertCleanNotices(targets, "3-D Secure needed");
+  assertCleanNotices(targets, "3-D Secure not completed");
+  const log = fs.readFileSync(path.join(dir, "booking.log"), "utf8");
+  assert.doesNotMatch(log, SESSION_SECRETS);
+  assert.doesNotMatch(result.output, SESSION_SECRETS);
+  const required = JSON.parse(log.split("\n").find((line) => line.includes('"event":"3ds-required"')));
+  assert.equal(required.url, undefined, "the 3ds-required event has no url field");
+});
+
+test("a browser navigation failure never posts or logs the Playwright error, on any sink", async (t) => {
+  const targets = ["discord", "telegram", "ntfy"];
+  fake.payment3ds = true;
+  const { dir, run } = setup(t, tablecheck, null);
+  openTableCheckSlot();
+  const result = await run([...tcFlags, "--pay", "--mock"], { ...notificationEnv(targets), FAKE_3DS_FAIL: "1" });
+
+  // The 3-D Secure outcome and exit are the ones a challenge that could not
+  // be opened always had: known-unpaid, so the hold is released.
+  assert.equal(result.code, 2, result.output);
+  assert.match(result.output, /"event":"3ds-required"/);
+  const incomplete = JSON.parse(result.output.split("\n").find((line) => line.includes('"event":"3ds-incomplete"')));
+  assert.equal(incomplete.status, "3ds");
+  assert.equal(incomplete.reason, "the browser could not open or read the challenge page");
+  assert.ok(fake.requests.includes("pay"), "the pay redirect did go to the issuer's challenge");
+  assert.ok(fake.requests.includes("expire"), "the hold was released");
+
+  // The canary is real: the fake browser was handed the challenge URL, and
+  // its error message quotes it back with a session secret of its own.
+  assert.ok(ACS_URL.includes("acs=tc-secret-acs-token"), "the challenge URL carries its own secrets");
+  const sent = assertCleanNotices(targets, "3-D Secure not completed");
+  assert.match(sent[0].text, /the browser could not open or read the challenge page/, "the notice says why, without the error");
+  for (const { text } of sent) {
+    assert.doesNotMatch(text, /page\.goto|Call log|navigating to|Timeout 60000ms|tc-secret-acs-session/);
+  }
+  // Nothing else the run wrote: the whole log and stdout/stderr.
+  for (const text of [fs.readFileSync(path.join(dir, "booking.log"), "utf8"), result.output]) {
+    assert.doesNotMatch(text, /tc-secret-|acs\.example\.com|page\.goto|Call log|navigating to/);
+  }
+});
+
+test("a checkout error quoting a storefront page never carries a link from it, on any sink", async (t) => {
+  const targets = ["discord", "telegram", "ntfy"];
+  const { dir, run } = setup(t, tablecheck, null);
+  openTableCheckSlot();
+  // The review page the hold landed on, echoing its own session URL in text.
+  const echoed = `https://www.tablecheck.com${REVIEW_URL}`;
+  fake.badReviewPage = `<html><body>Session glued${echoed} expired; see https://example.test/help too. ${"x".repeat(300)}</body></html>`;
+  const result = await run([...tcFlags, "--pay", "--mock"], notificationEnv(targets));
+
+  assert.equal(result.code, 1, result.output);
+  assert.match(result.output, /"event":"create-failed"/);
+  assert.ok(fake.requests.includes("create-hold"), "the hold request was made");
+  assert.deepEqual([...new Set(fake.notifications.map((item) => item.target))].sort(), [...targets].sort());
+
+  // What the page said is kept, as far as it went into the message; no link is.
+  for (const item of fake.notifications) {
+    const sent = sentTexts().find((text) => text.target === item.target).text;
+    assert.match(sent, /Checkout failed/, `${item.target} still reports the failure`);
+    assert.match(sent, /Session glued\[link\] expired; see \[link\] too\./, `${item.target} keeps the page's words`);
+    assert.doesNotMatch(sent, /tc-secret-review-token|example\.test\/help/, `${item.target} quotes a link from the page`);
+  }
+  for (const text of [fs.readFileSync(path.join(dir, "booking.log"), "utf8"), result.output]) {
+    assert.match(text, /Session glued\[link\] expired; see \[link\] too\./);
+    assert.doesNotMatch(text, /tc-secret-review-token|example\.test\/help/);
+  }
 });
 
 // A manual run, not the watcher's child: no claim is passed down.

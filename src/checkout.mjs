@@ -4,7 +4,7 @@
 import { USER_AGENT, XHR_ACCEPT } from "./http.mjs";
 import { fetchTimetable, menuItemsUrl, openSlots, reserveUrl } from "./tablecheck-client.mjs";
 import { stripTags } from "./html.mjs";
-import { createError, csrfToken, formBlock, formEntries, parseMenuItems, parseQuestions, parseReview } from "./tablecheck-forms.mjs";
+import { NO_LINK, createError, csrfToken, formBlock, formEntries, parseMenuItems, parseQuestions, parseReview } from "./tablecheck-forms.mjs";
 import { gmoCard, tokenizeCard } from "./gmo.mjs";
 
 const BASE = "https://www.tablecheck.com";
@@ -242,7 +242,8 @@ export async function createHold({ shop, locale = "en", date, epoch, partySize, 
   const review = await session.request(reviewUrl, { headers: { Accept: "text/html" }, timeoutMs });
   if (review.status !== 200) throw new Error(`review page HTTP ${review.status}`);
   if (!/id="resreview-form"/.test(review.text)) {
-    throw new Error(`unexpected review page: ${stripTags(review.text).slice(0, 200)}`);
+    // Quoted into a diagnostic that is logged and posted, so it names no URL.
+    throw new Error(`unexpected review page: ${stripTags(review.text).replace(NO_LINK, "[link]").slice(0, 200)}`);
   }
 
   return {

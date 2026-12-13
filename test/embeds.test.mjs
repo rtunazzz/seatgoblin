@@ -234,11 +234,24 @@ test("a booking falls back to the provider's reservation list", () => {
   assert.equal(bookingButton(e.url).label, "Your reservations");
 });
 
-test("a booking without a url has no button", () => {
-  const e = bookingEmbed({ shop: shop(), slot: slot(), summary: {}, result: {} });
-  assert.equal(e.url, undefined);
-  assert.equal(bookingButton(e.url), null);
+test("a booking links the provider's public page, never the result URL", () => {
+  // TableCheck's result URL is the session-bound completion page. It is never
+  // the link or the button: the public booking page is used instead.
+  const session = "https://www.tablecheck.com/en/shops/ginza-x/reserve/complete?reservation_id=1&token=tc-secret-token";
+  const e = bookingEmbed({ shop: shop(), slot: slot(), summary: {}, result: { url: session } });
+  assert.equal(e.url, "https://www.tablecheck.com/en/shops/ginza-x/reserve");
+  assert.doesNotMatch(JSON.stringify(e), /tc-secret-token|reserve\/complete/);
+  assert.equal(bookingButton(e.url).label, "View reservation");
+
+  // A provider with a reservations page keeps it, whatever the result says.
+  const resy = bookingEmbed({ shop: shop({ provider: "resy", shop: "87134", name: "Chop House" }), slot: slot(), summary: {}, result: { url: session } });
+  assert.equal(resy.url, "https://resy.com/account/reservations");
+  assert.equal(bookingButton(resy.url).label, "Your reservations");
+});
+
+test("a booking button names a reservations page and refuses no URL", () => {
   assert.equal(bookingButton("https://example.test/x").label, "View reservation");
+  assert.equal(bookingButton(null), null);
 });
 
 test("a checkout notice leads with the event and the shop, then the seating", () => {

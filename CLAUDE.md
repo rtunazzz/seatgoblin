@@ -1,6 +1,6 @@
 # SeatGoblin — project notes
 
-SeatGoblin watches restaurant booking platforms and posts new tables (and Nesnězeno offers) to Discord, with optional checkout on some providers. User documentation is the Pages site in `docs/`.
+SeatGoblin watches restaurant booking platforms and posts new tables (and Nesnězeno offers) to Discord, Telegram, or ntfy, with optional checkout on some providers. User documentation is the Pages site in `docs/`.
 
 ## Commands
 
@@ -44,7 +44,7 @@ Use a scratch config under `~/.cache/` for live probes.
 - Session files hold cookies/tokens only, never passwords, and are written 0600. They stay out of git.
 - Keep Tabelog's pacing floor and request budget as `docs/providers/tabelog.md` describes them.
 - Keep the per-shop check cap and the global concurrency limit (`docs/configuration.md`, Date targets), enforced at load and at each check; per-shop pacing and backoff beyond that belong to #6.
-- Never log or commit full card numbers, webhook URLs, session cookies, or `.env` files. The booking log only records the last four digits.
+- Never log or commit full card numbers, notification tokens or publish/webhook URLs, session cookies, or `.env` files. The booking log only records the last four digits.
 - Pocket Concierge booking uses the default card on file; never call addCard, setDefaultCard, or setup-intent. Refuse waitlist seats.
 - Resy booking needs `x-resy-auth-token`; the client key is a public app identifier, not a credential.
 - Never reintroduce a process lock: it is released on death, exactly when "we may have paid" must survive. Checkout exclusivity is the one checkout claim per config; only a definitely-unpaid exit deletes it, never a prune.

@@ -1,5 +1,5 @@
 title: SeatGoblin
-description: "A restaurant availability monitor that posts open tables to Discord, with optional checkout."
+description: "A restaurant availability monitor that posts open tables to Discord, Telegram, or ntfy, with optional checkout."
 url: "https://rtunazzz.github.io"
 baseurl: "/seatgoblin"
 lang: en

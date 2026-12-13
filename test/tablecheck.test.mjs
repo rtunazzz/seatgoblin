@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fetchTimetable, openSlots } from "../src/tablecheck-client.mjs";
 import { availability } from "../src/tablecheck.mjs";
+import { createError } from "../src/tablecheck-forms.mjs";
 import { answerCoverage } from "../src/operations-contract.mjs";
 import { against, json } from "./helpers/http.mjs";
 
@@ -75,4 +76,16 @@ test("fetchTimetable requires a plain slots object and keeps a legitimate empty 
   }
   const { result } = await against(() => json({ data: { slots: {} } }), request);
   assert.deepEqual(result, { status: "ok", slots: {} });
+});
+
+test("a create-failure message quotes no link from the page, from any of its three sources", () => {
+  const session = "https://www.tablecheck.com/en/shops/x/reserve/complete?reservation_id=9&token=page-secret-token";
+  // Each message, each alert, and the page as a whole.
+  assert.equal(createError(`<li class="message">Session ${session} is closed</li><li class="message">Pick HTTPS://Example.test/Menu</li>`), "Session [link] is closed; Pick [link]");
+  assert.equal(createError(`<div class="alert alert-danger">Retry ${session} later</div>`), "Retry [link] later");
+  assert.equal(createError(`<p>See ${session} or https://example.test/help for details.</p>`), "See [link] or [link] for details.");
+  assert.equal(createError(`<p>GluedHTTPS://Example.test/Menu?token=glued-secret after</p>`), "Glued[link] after");
+  // The words themselves, and the limit, are unchanged.
+  assert.equal(createError("<p>That time is no longer available.</p>"), "That time is no longer available.");
+  assert.equal(createError(`<p>${"word ".repeat(100)}</p>`).length, 300);
 });

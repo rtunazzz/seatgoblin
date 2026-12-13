@@ -5,7 +5,7 @@ import path from "node:path";
 import { cliArgs, loadConfigOrExit, pickShop } from "./cli.mjs";
 import { openCheckoutClaim } from "./claims.mjs";
 import { createLogger } from "./log.mjs";
-import { sendEmbeds, COLORS } from "./notify.mjs";
+import { sendEmbeds, notificationsConfigured, COLORS } from "./notify.mjs";
 import { USER_AGENT } from "./http.mjs";
 import { createHold, expireHold, payHold, paymentOutcome } from "./checkout.mjs";
 import { PROVIDERS } from "./providers.mjs";
@@ -30,7 +30,7 @@ is enabled; run it by hand to rehearse a checkout.
   --course <id>     TableCheck menu item id (default: booking.courseId)
   --pay             pay / confirm; otherwise hold only
   --mock            TableCheck only: test card and customer, payment fails, nothing charged
-  --no-notify       do not post to Discord
+  --no-notify       do not post to any notification target
   -h, --help        show this help
 
 Exit codes: 0 booked or hold made, 2 not confirmed, 3 sign-in needed,
@@ -66,6 +66,7 @@ const courseId = args.course || shop.booking.courseId || process.env.COURSE_ID |
 const pay = args.pay;
 const mock = args.mock || process.env.MOCK_CARD === "1";
 const noNotify = args["no-notify"] || process.env.NO_NOTIFY === "1";
+const configured = !noNotify && notificationsConfigured(webhook);
 
 const slot = {
   date,
@@ -95,7 +96,7 @@ const card = mock
     };
 
 async function notifyBooked({ summary = {}, result = {} } = {}) {
-  if (noNotify || !webhook) return;
+  if (!configured) return;
   try {
     const image = await shopImage(shop);
     const payload = bookingEmbed({ shop, slot, summary, result, image });
@@ -107,12 +108,16 @@ async function notifyBooked({ summary = {}, result = {} } = {}) {
 
 // Every checkout notice names the shop and seating it is about.
 async function notify(title, description, color) {
-  if (noNotify || !webhook) return;
+  if (!configured) return;
   const payload = noticeEmbed({ shop, date, time: slot.time, party: shop.partySize, epoch, title, description, color });
   await sendEmbeds(webhook, [payload]).catch((err) => log.error("notify-failed", { error: String(err) }));
 }
 
 const loginCommand = () => `\`${LOGIN} --provider ${shop.provider} --config ${path.resolve(args.config)}\``;
+
+// What every browser failure says, whether it is a launch, a navigation or a
+// read that failed.
+const BROWSER_FAILED = "the browser could not open or read the challenge page";
 
 async function complete3ds(hold, target, { timeoutMs = 10 * 60 * 1000 } = {}) {
   let chromium;
@@ -151,7 +156,9 @@ async function complete3ds(hold, target, { timeoutMs = 10 * 60 * 1000 } = {}) {
       const current = page.url();
       if (!current.includes("tablecheck.com")) continue;
       const text = await page.evaluate(() => document.body.innerText).catch(() => "");
-      const outcome = paymentOutcome({ url: current, text });
+      // The outcome's own URL is the session page the browser sits on: the
+      // caller logs and posts the status and reason only, so it is left here.
+      const { url: _page, ...outcome } = paymentOutcome({ url: current, text });
       if (outcome.status === "failed" && outcome.definite) {
         return { ...outcome, reason: "payment failed after 3-D Secure" };
       }
@@ -159,9 +166,11 @@ async function complete3ds(hold, target, { timeoutMs = 10 * 60 * 1000 } = {}) {
       // Negative or contradictory text can be an intermediate page. Keep
       // polling unless the gateway gives explicit, known-unpaid evidence.
     }
-    return { status: "3ds-timeout", url: page.url() };
-  } catch (err) {
-    return { status: "3ds", reason: `could not open a browser: ${String(err)}` };
+    return { status: "3ds-timeout" };
+  } catch {
+    // A Playwright error names the page it could not open or read: here that
+    // is the issuer's challenge URL, which is bound to this payment.
+    return { status: "3ds", reason: BROWSER_FAILED };
   } finally {
     await browser?.close().catch(() => {});
   }
@@ -215,7 +224,7 @@ async function runTableCheck() {
     process.exit(1);
   }
 
-  log.info("hold-created", { url: hold.reviewUrl });
+  log.info("hold-created", {});
 
   if (!pay) {
     await notify(
@@ -244,13 +253,17 @@ async function runTableCheck() {
 
   let via;
   if (result.status === "3ds") {
-    log.info("3ds-required", { url: result.url || null, reason: result.reason || null });
+    // The URL is the issuer's challenge page, bound to this payment: say why,
+    // never where.
+    log.info("3ds-required", { reason: result.reason || null });
     via = "3ds-browser";
     result = await complete3ds(hold, result);
   }
 
   if (result.status === "booked") {
-    log.info("booked", { ...(via && { via }), url: result.url });
+    // The outcome URL is the session-bound completion page: it is neither
+    // logged nor posted.
+    log.info("booked", { ...(via && { via }) });
     await notifyBooked({
       summary: { date, time: slot.time, party: shop.partySize, course: courseId || null },
       result,
@@ -269,11 +282,13 @@ async function runTableCheck() {
     process.exit(result.definite ? 4 : 2);
   }
 
-  log.info("payment-failed", { status: result.status, reason: result.reason || null, url: result.url || null });
+  // The outcome URL is the session-bound review or complete page, so it is
+  // neither logged nor posted: it is spent once the hold is released.
+  log.info("payment-failed", { status: result.status, reason: result.reason || null });
   await expireHold(hold);
   await notify(
     "Payment failed",
-    `${result.reason || "The gateway did not confirm the booking."}\n${result.url || ""}`.trim(),
+    `${result.reason || "The gateway did not confirm the booking."}`,
     COLORS.error,
   );
   process.exit(result.definite ? 4 : 1);
@@ -349,7 +364,8 @@ async function runProvider() {
   }
 
   if (result.status === "booked") {
-    log.info("booked", { url: result.url, reservation: result.reservation || null });
+    // A provider's result URL is not a thing to log by default.
+    log.info("booked", { reservation: result.reservation || null });
     await notifyBooked({ summary, result });
     process.exit(0);
   }

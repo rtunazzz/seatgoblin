@@ -1,7 +1,7 @@
-// Discord payloads. One place for every alert, confirmation and checkout notice
+// Domain alert payloads. One place for every alert, confirmation and checkout notice
 // so they cannot drift apart: the title says where and when, the description
 // leads with what happened, and the colour (COLORS) says what it means.
-import { embed, COLORS } from "./notify.mjs";
+import { clip, embed, COLORS } from "./notify.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import { epochAt, fmtClock, humanDate, isCalendarDate, validClock } from "./time.mjs";
 
@@ -22,10 +22,7 @@ export function partyText(slot, shop) {
   return `${list[0]}–${list.at(-1)}`;
 }
 
-const trim = (value, max) => {
-  const text = String(value).replace(/\s+/g, " ").trim();
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-};
+const trim = (value, max) => clip(String(value).replace(/\s+/g, " ").trim(), max);
 
 /** The message text of an error, without the "Error: " a String() adds. */
 export const errorText = (err) => trim(err?.message ?? err, 1000);
@@ -260,7 +257,13 @@ export function noticeEmbed({ shop, date, time, party, epoch, title, description
   });
 }
 
+/**
+ * A confirmed booking links the provider's reservations page when it has one,
+ * and its public shop page otherwise. A provider's result URL is never used:
+ * TableCheck's is the session-bound completion page, spent once checkout ends.
+ */
 export function bookingEmbed({ shop, slot, summary = {}, result = {}, image }) {
+  const api = PROVIDERS[shop.provider];
   const date = summary.date || slot.date;
   const time = summary.time || slot.time;
   const fields = [];
@@ -280,7 +283,7 @@ export function bookingEmbed({ shop, slot, summary = {}, result = {}, image }) {
     title: "Booked",
     description: "**Reservation confirmed.**",
     color: COLORS.booked,
-    url: result.url || PROVIDERS[shop.provider].reservationsUrl || null,
+    url: api.reservationsUrl || api.shopUrl(shop),
     fields,
     image,
   });

@@ -29,7 +29,7 @@ A signal during a checkout stops the checkout first. It is killed if it has not 
 
 ## The .env file
 
-systemd's `EnvironmentFile` is the only thing that reads `.env`. Copy `.env.example` and fill in the webhook. Bun's own `.env` loading is off for the installed commands and for `bun` runs from the clone root (`bunfig.toml`). For a manual run, export the variables yourself. A `bun <path>/src/...` run from another directory needs `--no-env-file`, or Bun reads that directory's `.env`.
+systemd's `EnvironmentFile` is the only thing that reads `.env`. Copy `.env.example` and fill in a notification target. Bun's own `.env` loading is off for the installed commands and for `bun` runs from the clone root (`bunfig.toml`). For a manual run, export the variables yourself. A `bun <path>/src/...` run from another directory needs `--no-env-file`, or Bun reads that directory's `.env`.
 
 The commands start with `#!/usr/bin/env -S bun --no-env-file`, which needs GNU coreutils 8.30+ or BSD `env` (not BusyBox).
 

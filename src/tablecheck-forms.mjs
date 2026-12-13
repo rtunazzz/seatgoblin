@@ -115,13 +115,18 @@ export function parseQuestions(html) {
   return questions;
 }
 
+// A page excerpt quoted into a diagnostic reaches the log and every sink, and
+// a storefront page can echo a session-bound link in its visible text, so no
+// URL is quoted: what the page says about the failure is kept, not where it is.
+export const NO_LINK = /https?:\/\/\S+/gi;
+
 export function createError(html) {
   const normalized = html.replace(/\\"/g, '"');
   const messages = [...normalized.matchAll(/<li class="message">([\s\S]*?)<\/li>/gi)].map((m) => stripTags(m[1]));
-  if (messages.length) return messages.join("; ");
+  if (messages.length) return messages.join("; ").replace(NO_LINK, "[link]");
   const alert = normalized.match(/<div class="alert alert-danger"[\s\S]*?<\/div>/i);
-  if (alert) return stripTags(alert[0]).slice(0, 300);
-  return stripTags(normalized).slice(0, 300);
+  if (alert) return stripTags(alert[0]).replace(NO_LINK, "[link]").slice(0, 300);
+  return stripTags(normalized).replace(NO_LINK, "[link]").slice(0, 300);
 }
 
 export function parseReview(html) {

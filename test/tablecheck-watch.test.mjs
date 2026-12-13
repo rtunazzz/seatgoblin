@@ -39,8 +39,19 @@ function mockLoader({ metadataStatus = 200, hubReplies = [{ body: calendar }], l
       url = String(url);
       // The fake webhook: each delivered embed title as a log line.
       if (url.startsWith('https://webhook.test/')) {
-        for (const item of JSON.parse(init.body).embeds) console.log(JSON.stringify({ event: 'fake-post', title: item.title, description: item.description }));
+        for (const item of JSON.parse(init.body).embeds) console.log(JSON.stringify({ event: 'fake-post', target: 'discord', title: item.title, description: item.description }));
         return new Response(null, { status: 204 });
+      }
+      // Telegram and ntfy the same way: the text each was sent.
+      if (url.startsWith('https://api.telegram.org/')) {
+        const body = JSON.parse(init.body);
+        console.log(JSON.stringify({ event: 'fake-post', target: 'telegram', title: '', description: body.text }));
+        return json({ ok: true, result: {} });
+      }
+      if (url.startsWith('https://ntfy.test/')) {
+        const text = [init.headers.Title, init.headers.Actions, init.headers.Click, init.body].filter(Boolean).join('\\n');
+        console.log(JSON.stringify({ event: 'fake-post', target: 'ntfy', title: '', description: text }));
+        return json({});
       }
       const kind = ['/available/timetable', '/v2/shops/', '/v2/hub/', '/api/Restaurant/'].find((part) => url.includes(part));
       ${trace ? "console.log(JSON.stringify({ event: 'fake-request', kind, url, at: Date.now() }));" : ""}
@@ -194,18 +205,26 @@ const limited = { status: 429, body: { error: "limited" }, retryAfter: 20 };
 // Runs the real polling watcher under the fixed clock for `seconds` and returns
 // the traced request times and each slot alert stamped with its cycle's time.
 // With `post`, alerts go to the fake webhook instead of a dry run.
-async function poll(shops, hubReplies, seconds, legacy = null, { post = false } = {}) {
+async function poll(shops, hubReplies, seconds, legacy = null, { post = false, targets = ["discord"] } = {}) {
   const cfg = config(shops, {
     poll: { seconds: 15, jitter: 0, burst: null },
     stopAt: new Date(START + seconds * 1000).toISOString(),
   });
+  // Every configured target, or none: the fake answers each.
+  const sinks = post
+    ? {
+        ...(targets.includes("discord") ? { DISCORD_WEBHOOK_URL: "https://webhook.test/hook" } : {}),
+        ...(targets.includes("telegram") ? { TELEGRAM_BOT_TOKEN: "123456:fake-telegram-token", TELEGRAM_CHAT_ID: "-10042" } : {}),
+        ...(targets.includes("ntfy") ? { NTFY_URL: "https://ntfy.test/secret-topic" } : {}),
+      }
+    : {};
   try {
     const { stdout } = await execute(
       "src/watch.mjs",
       cfg.file,
       mockLoader({ legacy, trace: true, hubReplies }),
       post ? ["--no-test"] : ["--dry-run"],
-      post ? { DISCORD_WEBHOOK_URL: "https://webhook.test/hook" } : {},
+      { DISCORD_WEBHOOK_URL: "", ...sinks },
     );
     const lines = parseLines(stdout);
     const requests = lines.filter((line) => line.event === "fake-request" && line.kind !== "/api/Restaurant/");
@@ -258,6 +277,38 @@ test("a shop failing beside a healthy one is posted once at three failed checks 
   assert.match(posts[0].description, /^\*\*fixture-hub\*\* \(TableCheck\): .*500.*\nFailed 3 checks in a row; the other shops keep polling\.$/s);
   assert.equal(posts[1].description, "**fixture-hub** (TableCheck) answers again.");
   assert.equal(lines.filter((line) => line.event === "check-failed").length, 0);
+});
+
+test("a shop name holding a session-bound link is posted without it on every target", { timeout: 30_000 }, async () => {
+  // The shop report is the one alert that shows a name inside bold markup.
+  const name = "Sushi https://www.tablecheck.com/en/shops/sick/reserve/complete?reservation_id=1&token=name-secret-token";
+  const named = { ...hubShop([window("2027-01-10")]), name };
+  const legacy = { "2027-01-10": { [Date.parse(stamp) / 1000]: { available: true, seconds: 65_700 } } };
+  const failing = Array.from({ length: 4 }, () => ({ status: 500 }));
+  const targets = ["discord", "telegram", "ntfy"];
+  const { lines } = await poll([named, legacyShop], [...failing, { body: available() }], 65, legacy, { post: true, targets });
+
+  const posts = lines.filter((line) => line.event === "fake-post" && /Shop checks (failing|recovered)/.test(line.title + line.description));
+  // Both notices, on each of the three targets. Telegram and ntfy carry the
+  // title in their text, Discord in its own field.
+  const title = (line) => line.title || line.description.match(/Shop checks (failing|recovered)/)[0];
+  const delivered = posts.map((line) => [line.target, title(line)]).sort();
+  assert.deepEqual(delivered, targets.flatMap((target) => [[target, "Shop checks failing"], [target, "Shop checks recovered"]]).sort());
+  for (const { target, description } of posts.filter((line) => line.target !== "discord")) {
+    assert.ok(description.includes("Sushi [link removed]"), `${target} keeps the name, minus the link`);
+    assert.doesNotMatch(description, /name-secret-token|reserve\/complete/, `${target} carries the name's session URL`);
+  }
+  // The name is the operator's own text: on Telegram it stays inside the one
+  // bold span, and none of it becomes markup or a link of its own.
+  const telegram = posts.filter((line) => line.target === "telegram").map((line) => line.description);
+  assert.match(telegram[0], /<b>Sushi \[link removed\]<\/b> \(TableCheck\): /);
+  assert.match(telegram[1], /<b>Sushi \[link removed\]<\/b> \(TableCheck\) answers again\./);
+  for (const text of telegram) assert.equal(text.includes("<a "), false);
+  // Discord's payload is this PR's byte-compatible surface: it still carries
+  // the name as written, so the operator's own text reaches it unredacted.
+  assert.ok(posts.find((line) => line.target === "discord" && title(line) === "Shop checks failing").description.startsWith(`**${name}** (TableCheck): `));
+  // Nothing the watcher itself logged holds the name's secret.
+  assert.doesNotMatch(lines.filter((line) => line.event !== "fake-post").map((line) => JSON.stringify(line)).join("\n"), /name-secret-token/);
 });
 
 test("a deferred provider never turns another provider's failures into a failed cycle", { timeout: 30_000 }, async () => {

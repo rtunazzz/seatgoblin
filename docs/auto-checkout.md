@@ -26,7 +26,7 @@ Put it on a shop, or at the top level for every shop that can book. `AUTO_BOOK=1
 | `courseId` | The course to book. Default: the shop's `course`. |
 | `country`, `postalCode` | TableCheck billing fields, when the form asks. `CARD_COUNTRY` and `CARD_POSTAL_CODE` win. |
 
-Checkout posts to the same webhook as alerts; without it set, a checkout posts nothing. The "Watcher started" post names every shop with checkout on, and whether it pays.
+Checkout posts to the same notification targets as alerts; without one set, a checkout posts nothing. The "Watcher started" post names every shop with checkout on, and whether it pays.
 
 ## What the watcher does
 
@@ -56,7 +56,7 @@ The file is never removed on its own, and a process dying does not release it.
 
 ## Alerts that must not be lost
 
-The watcher records each checkout attempt and its alert before the checkout runs. If Discord is down or the process dies, the alert is sent on the next run without a second checkout. A watcher with such an alert waiting and no webhook set refuses to check out again.
+The watcher records each checkout attempt and its alert before the checkout runs. If a notification target is down or the process dies, the alert is sent on the next run without a second checkout. A watcher with such an alert waiting and no notification target set refuses to check out again.
 
 These records hold only what the alert shows and the public booking page. Never tokens, cookies, review URLs or card data.
 

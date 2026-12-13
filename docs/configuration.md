@@ -107,9 +107,15 @@ When every check in a cycle fails, the watcher posts "Check failed" and backs of
 
 ## Notifications
 
-`notify.discordWebhookEnv` names the environment variable that holds the webhook URL. It defaults to `DISCORD_WEBHOOK_URL`. The URL itself never goes in the config.
+`notify.discordWebhookEnv` names the environment variable that holds the Discord webhook URL. It defaults to `DISCORD_WEBHOOK_URL`. Telegram instead takes `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` together; ntfy takes its full publish URL, including the topic, in `NTFY_URL`. Secrets and URLs never go in the config.
+
+Set any one target, any two, or all three. Every alert goes to every configured target. Delivery succeeds only when they all accept it; if one fails, a later retry can duplicate the alert on targets that already accepted it. A target that answers "too many requests" is retried after the wait it asks for, never longer than 30 seconds.
 
 New tables at one restaurant in one check become one alert, listing the times per date. Each alert has a link to book. Times are the restaurant's local time.
+
+Telegram and ntfy remove every inline HTTP(S) link from unstructured text: titles, descriptions, fields, footers, and button labels. This includes public links and Markdown link targets; a Markdown link shows only its label, with any inline links in that label removed too. Only the alert's validated structured links stay clickable: the title and button on Telegram, and `Click` and `Actions` on ntfy. Structured links with embedded URLs, login/session/reservation pages, or sensitive parameters are omitted.
+
+Discord's existing operator-provided text is unchanged. Provider outcome, review, completion, and 3-D Secure challenge links are removed from every target and from logs.
 
 Colours: green for a new table or offer, bright green for a confirmed booking, yellow for something uncertain (a waitlist seat, a failed check), orange for something that needs you now (3-D Secure, a sign-in, an unknown payment), red for a failure, blue for watcher status.
 

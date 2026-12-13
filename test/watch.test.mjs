@@ -91,21 +91,35 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
   // Every timetable request, as the shop and date it asked about.
   const queries = [];
   const posts = [];
+  const deliveries = [];
   // `reply` is switched by a test: an error status, or `null` to leave the
-  // request hanging so the watcher is stuck inside a delivery. `rewind` puts the
+  // request hanging so the watcher is stuck inside a delivery. `targetReplies`
+  // can fail one notification sink while the others accept. `rewind` puts the
   // clock header on every reply. `delayMs` holds each timetable reply, and
   // `fail`, `disabled` and `malformed` name the (date, party) checks to answer
   // with an error, a disabled shop, or an unreadable timetable.
-  const hub = { reply: 204, rewind: null, delayMs: 0, fail: null, disabled: null, malformed: null, inFlight: 0, maxInFlight: 0 };
+  const hub = { reply: 204, targetReplies: {}, rewind: null, delayMs: 0, fail: null, disabled: null, malformed: null, inFlight: 0, maxInFlight: 0 };
   const server = http.createServer((req, res) => {
     if (req.method === "POST") {
       let body = "";
       req.on("data", (chunk) => (body += chunk));
       req.on("end", () => {
-        posts.push(JSON.parse(body));
-        if (hub.reply === null) return;
+        const kind = new URL(req.url, "http://x").pathname === "/webhook" ? "discord" : req.url.includes("/sendMessage") ? "telegram" : "ntfy";
+        const delivery = { kind, url: req.url, headers: req.headers, body, status: 0 };
+        deliveries.push(delivery);
+        if (kind === "discord") posts.push(JSON.parse(body));
+        const reply = hub.targetReplies[kind] ?? hub.reply;
+        if (reply === null) return;
+        delivery.status = reply;
         if (hub.rewind) res.setHeader("x-fake-rewind", hub.rewind);
-        res.writeHead(hub.reply).end();
+        if (kind === "telegram" && reply >= 200 && reply < 300) {
+          // 204 cannot carry Telegram's JSON acknowledgement; the fake uses 200
+          // when the shared Discord-style fixture default is 204.
+          res.writeHead(reply === 204 ? 200 : reply, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, result: {} }));
+          return;
+        }
+        res.writeHead(reply).end(kind === "ntfy" ? "{}" : "");
       });
       return;
     }
@@ -173,6 +187,7 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
   return Object.assign(hub, {
     origin: `http://127.0.0.1:${server.address().port}`,
     posts,
+    deliveries,
     titles: () => posts.map((post) => post.embeds[0].title),
     // Every embed of every post, since one delivery carries several alerts.
     alerts: () => posts.flatMap((post) => post.embeds.map((item) => item.title)),
@@ -218,7 +233,13 @@ function setup(t, { partySize = 2, booking, targets = [{ date }], shops } = {}) 
 
 // The stub checkout fails without paying unless a test says otherwise, so the
 // checkout claim is released and only the seatings gate the next run.
-function startWatcher(dir, hub, { checkout = "4", once = true, webhook = true, dry = false, now = null, config = "config.json" } = {}) {
+function startWatcher(dir, hub, { checkout = "4", once = true, webhook = true, targets = null, dry = false, now = null, config = "config.json" } = {}) {
+  const sinks = targets ?? (webhook ? ["discord"] : []);
+  const targetEnv = {
+    ...(sinks.includes("discord") ? { DISCORD_WEBHOOK_URL: `${hub.origin}/webhook` } : {}),
+    ...(sinks.includes("telegram") ? { TELEGRAM_BOT_TOKEN: "123456:fake-telegram-token", TELEGRAM_CHAT_ID: "-10042" } : {}),
+    ...(sinks.includes("ntfy") ? { NTFY_URL: `${hub.origin}/secret-topic` } : {}),
+  };
   const child = spawn(
     process.execPath,
     ["--import", PRELOAD, WATCH, "--config", path.isAbsolute(config) ? config : path.join(dir, config), ...(once ? ["--once"] : []), ...(dry ? ["--dry-run"] : [])],
@@ -232,7 +253,7 @@ function startWatcher(dir, hub, { checkout = "4", once = true, webhook = true, d
         FAKE_CHECKOUT_LOG: path.join(dir, "checkouts"),
         FAKE_CHECKOUT_EXIT: checkout,
         ...(now ? { FAKE_NOW: now } : {}),
-        ...(webhook ? { DISCORD_WEBHOOK_URL: `${hub.origin}/webhook` } : {}),
+        ...targetEnv,
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -925,6 +946,180 @@ const pendingAlert = {
   url: LINK,
   unknown: false,
 };
+
+test("the real watcher delivers to every single-target and multi-target subset", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const subsets = [
+    ["discord"], ["telegram"], ["ntfy"],
+    ["discord", "telegram"], ["discord", "ntfy"], ["telegram", "ntfy"],
+    ["discord", "telegram", "ntfy"],
+  ];
+  for (const targets of subsets) {
+    const { dir } = setup(t);
+    const at = hub.deliveries.length;
+    const run = await startWatcher(dir, hub, { targets }).exited;
+    assert.equal(run.code, 0, `${targets}: ${run.output}`);
+    const delivered = hub.deliveries.slice(at);
+    assert.deepEqual([...new Set(delivered.map((item) => item.kind))].sort(), [...targets].sort());
+    assert.equal(delivered.length, targets.length);
+    for (const item of delivered) {
+      assert.equal(item.status, 204);
+      if (item.kind === "telegram") {
+        const payload = JSON.parse(item.body);
+        assert.match(payload.text, /Fake Shop/);
+        assert.doesNotMatch(payload.text, /<t:\d+:R>/);
+        assert.ok(payload.reply_markup.inline_keyboard[0][0].url.startsWith("https://www.tablecheck.com/"));
+      }
+      if (item.kind === "ntfy") {
+        assert.match(item.body, /New table/);
+        assert.doesNotMatch(item.body, /<t:\d+:R>/);
+        assert.match(Buffer.from(/^=\?UTF-8\?B\?([^?]+)\?=$/.exec(item.headers.title)[1], "base64").toString("utf8"), /Fake Shop/);
+      }
+    }
+  }
+});
+
+test("a configured name that looks like markup reaches every target as literal text, once, with no pending duplicates", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  // The operator's shop name is text: none of it may become markup or a link.
+  const name = `[Foo](https://example.com) <b>&"co"</b>`;
+  const { dir, pending, seen } = setup(t, { shops: [{ shop: SHOP, name, targets: [{ date }] }] });
+  const targets = ["discord", "telegram", "ntfy"];
+  const title = `${name} — ${day} · 19:00 · party of 2`;
+  const escapedName = "[Foo]([link removed]) &lt;b&gt;&amp;&quot;co&quot;&lt;/b&gt;";
+
+  // A failed delivery leaves nothing pending: the seating is simply found again.
+  hub.targetReplies.telegram = 400;
+  const first = await startWatcher(dir, hub, { targets }).exited;
+  assert.equal(first.code, 1, first.output);
+  assert.deepEqual(pending(), [], "a plain alert never enters the checkout pending list");
+
+  delete hub.targetReplies.telegram;
+  const retry = await startWatcher(dir, hub, { targets }).exited;
+  assert.equal(retry.code, 0, retry.output);
+  assert.deepEqual(pending(), []);
+  assert.equal(seen().length, 1, "the seating is recorded exactly once across the retry");
+
+  // Only the slot alert, not the "Watcher crashed" notice a failed --once
+  // delivery also posts. Each sink carries the title its own way: Discord as
+  // text, Telegram as escaped HTML, ntfy as a header (so its body is matched).
+  const ok = (item) => item.status >= 200 && item.status < 300;
+  const alert = {
+    discord: (item) => item.body.includes(JSON.stringify(title).slice(1, -1)),
+    telegram: (item) => JSON.parse(item.body).text.includes(`>${escapedName} — ${day} · 19:00 · party of 2</a></b>`),
+    ntfy: (item) => item.body.includes("New table"),
+  };
+  const count = (kind) => hub.deliveries.filter((item) => item.kind === kind && ok(item) && alert[kind](item)).length;
+  assert.deepEqual(targets.filter((kind) => count(kind) > 0), targets);
+  // At-least-once delivery repeats the sinks that accepted attempt one.
+  assert.equal(count("discord"), 2);
+  assert.equal(count("ntfy"), 2);
+  // Telegram refused the alert the first time, so its one acceptance is the retry's.
+  assert.equal(count("telegram"), 1, "Telegram accepted the alert exactly once");
+  const telegram = hub.deliveries.filter((item) => item.kind === "telegram" && ok(item)).map((item) => JSON.parse(item.body).text);
+  assert.equal(telegram.length, 1);
+  for (const text of telegram) {
+    const [line] = text.split("\n");
+    assert.equal(
+      line,
+      `<b><a href="${LINK}">[Foo]([link removed]) &lt;b&gt;&amp;&quot;co&quot;&lt;/b&gt; — ${day} · 19:00 · party of 2</a></b>`,
+    );
+    // Exactly one anchor: the alert's own public booking link, never the name's.
+    assert.equal(text.match(/<a /g)?.length, 1);
+    assert.equal(text.match(/<\/a>/g)?.length, 1);
+    assert.doesNotMatch(text, /<b><\/b>|<s>|<code>|example\.com"/);
+  }
+  // Discord keeps the name verbatim: its payload is untouched by this change.
+  const discordAlerts = hub.posts.filter((post) => post.embeds.some((item) => item.title === title));
+  assert.equal(discordAlerts.length, 2);
+  for (const post of discordAlerts) assert.equal(post.embeds[0].title, title);
+  // --once fails the run on a rejected post, so the outage is the fatal event,
+  // and it names the target without ever naming the token or the topic.
+  const log = fs.readFileSync(path.join(dir, "watcher.log"), "utf8");
+  assert.match(log, /"event":"fatal".*telegram post failed: HTTP 400/);
+  assert.doesNotMatch(log, /fake-telegram-token|secret-topic|10042/);
+});
+
+test("a partial multi-target failure keeps a pending alert and duplicates only the accepted sink on retry", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, pending, checkouts } = setup(t);
+  writeState(dir, { seen: [], pending: [pendingAlert] });
+  const targets = ["discord", "telegram"];
+  const title = `Fake Shop — ${day} · 19:00 · party of 2`;
+  const discordAlerts = () => hub.deliveries.filter((item) => item.kind === "discord" && item.status === 204 && JSON.parse(item.body).embeds[0].title === title);
+  const telegramAlerts = () => hub.deliveries.filter((item) => item.kind === "telegram" && item.status === 204 && JSON.parse(item.body).text.includes(title));
+
+  hub.targetReplies.telegram = 400;
+  const first = await startWatcher(dir, hub, { targets }).exited;
+  assert.equal(first.code, 1, first.output);
+  assert.equal(pending().length, 1);
+  assert.equal(discordAlerts().length, 1);
+  assert.equal(telegramAlerts().length, 0);
+  assert.doesNotMatch(first.output, /fake-telegram-token|secret-topic/);
+
+  hub.targetReplies.telegram = 204;
+  const retry = await startWatcher(dir, hub, { targets }).exited;
+  assert.equal(retry.code, 0, retry.output);
+  assert.deepEqual(pending(), []);
+  assert.equal(discordAlerts().length, 2, "at-least-once delivery duplicates the accepted sink");
+  assert.equal(telegramAlerts().length, 1);
+  assert.equal(checkouts(), 0);
+});
+
+test("Telegram-only --once reports no match and ntfy-only crash delivery works", async (t) => {
+  const empty = await startHub([]);
+  t.after(() => empty.close());
+  const onceDir = setup(t).dir;
+  const once = await startWatcher(onceDir, empty, { targets: ["telegram"] }).exited;
+  assert.equal(once.code, 0, once.output);
+  assert.equal(empty.deliveries.length, 1);
+  assert.match(JSON.parse(empty.deliveries[0].body).text, /No matching slots right now/);
+
+  const broken = await startHub();
+  t.after(() => broken.close());
+  broken.fail = () => true;
+  const crashDir = setup(t).dir;
+  const crash = await startWatcher(crashDir, broken, { targets: ["ntfy"] }).exited;
+  assert.equal(crash.code, 1, crash.output);
+  assert.equal(broken.deliveries.length, 1);
+  assert.match(broken.deliveries[0].headers.title, /Watcher crashed/);
+});
+
+test("dry-run suppresses every configured notification target", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir } = setup(t);
+  const run = await startWatcher(dir, hub, { targets: ["discord", "telegram", "ntfy"], dry: true }).exited;
+  assert.equal(run.code, 0, run.output);
+  assert.deepEqual(hub.deliveries, []);
+  assert.equal(fs.existsSync(path.join(dir, "state.json")), false);
+});
+
+test("Telegram-only and ntfy-only watchers deliver offer alerts", async (t) => {
+  for (const target of ["telegram", "ntfy"]) {
+    const hub = await startHub([], { offers: [PRODUCT] });
+    t.after(() => hub.close());
+    const { dir } = setupMixed(t);
+    const run = await startWatcher(dir, hub, { targets: [target], now: OFFER_NOW }).exited;
+    assert.equal(run.code, 0, run.output);
+    assert.equal(hub.deliveries.length, 1);
+    const [item] = hub.deliveries;
+    assert.equal(item.kind, target);
+    if (target === "telegram") {
+      const payload = JSON.parse(item.body);
+      assert.match(payload.text, /Restocked/);
+      assert.match(payload.text, /Pickup/);
+      assert.doesNotMatch(payload.text, /<t:\d+:R>/);
+    } else {
+      assert.match(item.body, /Restocked/);
+      assert.match(item.body, /Pickup/);
+      assert.doesNotMatch(item.body, /<t:\d+:R>/);
+    }
+  }
+});
 
 test("a mixed batch delivers a pending checkout alert, a fresh failed checkout, and the offer", async (t) => {
   const hub = await startHub(["19:00", "20:00"], { offers: [PRODUCT] });

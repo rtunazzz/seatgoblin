@@ -23,7 +23,7 @@ import { errorText, groupSlots, noticeEmbed, offerButton, offerEmbed, slotButton
 import { availabilityJobs } from "./jobs.mjs";
 import { observeScan, commitObservations } from "./observations.mjs";
 import { shopImage } from "./shopimage.mjs";
-import { sendEmbeds, embed, COLORS } from "./notify.mjs";
+import { sendEmbeds, embed, notificationsConfigured, COLORS } from "./notify.mjs";
 import { nextPollDelay } from "./schedule.mjs";
 import { epochAt, localParts, fmtClock, humanDate } from "./time.mjs";
 import { isRolling, shopTargets } from "./targets.mjs";
@@ -34,7 +34,8 @@ const DIR = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `
 usage: ${WATCH} [--config config.json] [--once] [--dry-run] [--no-test] [--log watcher.log]
 
-Watches every shop in the config and posts new slots and offers to Discord.
+Watches every shop in the config and posts new slots and offers to the configured
+notification targets: Discord, Telegram, and/or ntfy.
 
   --config <file>  config JSON (default: config.json in the current directory)
   --once           one check, then exit; posts "No matching slots" when nothing is new
@@ -44,8 +45,9 @@ Watches every shop in the config and posts new slots and offers to Discord.
   --log <file>     log file name inside the config directory (default: watcher.log)
   -h, --help       show this help
 
-The webhook URL is read from the env var named by notify.discordWebhookEnv
-(default DISCORD_WEBHOOK_URL). Try a config with: --once --dry-run`;
+Discord uses the env var named by notify.discordWebhookEnv (default
+DISCORD_WEBHOOK_URL). Telegram uses TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID;
+ntfy uses NTFY_URL. Try a config with: --once --dry-run`;
 
 const args = cliArgs({
   config: { type: "string", default: "config.json" },
@@ -63,6 +65,8 @@ let state;
 // The config's checkout claim, opened once at startup.
 let claim;
 const webhook = process.env[cfg.notify.discordWebhookEnv] || "";
+const configured = !dryRun && notificationsConfigured(webhook);
+const missingTargets = `${cfg.notify.discordWebhookEnv}, TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID, or NTFY_URL`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // How many availability requests may be in flight at once, across every shop.
 // A large config is worked through over a longer cycle instead of arriving at
@@ -296,8 +300,8 @@ async function notifyFound(found) {
     commitObservations(state, found);
     return 0;
   }
-  if (!webhook) {
-    log.error("notify-skipped", { reason: `${cfg.notify.discordWebhookEnv} is not set` });
+  if (!configured) {
+    log.error("notify-skipped", { reason: `no notification target is set (${missingTargets})` });
     return 0;
   }
 
@@ -465,8 +469,8 @@ async function handleFound(found) {
   if (!found.length) return;
 
   const pending = state.pendingSlots();
-  if (!dryRun && pending.length && !webhook) {
-    throw new Error(`cannot deliver pending checkout alerts: ${cfg.notify.discordWebhookEnv} is not set`);
+  if (!dryRun && pending.length && !configured) {
+    throw new Error(`cannot deliver pending checkout alerts: no notification target is set (${missingTargets})`);
   }
 
   const slot = pickBookingSlot(found);
@@ -554,7 +558,7 @@ function seatingNotice(slot, notice) {
 }
 
 async function postLifecycle(payload) {
-  if (dryRun || !webhook) return;
+  if (!configured) return;
   await sendEmbeds(webhook, [payload]);
 }
 
@@ -628,8 +632,8 @@ async function main() {
     process.exit(1);
   }
 
-  if (!dryRun && !webhook && !once) {
-    log.error("fatal", { reason: `${cfg.notify.discordWebhookEnv} is not set; export it, or use --dry-run` });
+  if (!dryRun && !configured && !once) {
+    log.error("fatal", { reason: `no notification target is set (${missingTargets}); export one, or use --dry-run` });
     process.exit(1);
   }
 
@@ -677,7 +681,7 @@ async function main() {
     // A failed alert survives even when checkout consumed the visible slot.
     const found = dryRun ? result.found : withPendingSlots(result.found);
     await handleFound(found);
-    // --once is the webhook smoke test, so a failed post fails the run.
+    // --once is the notification smoke test, so a failed post fails the run.
     if (!found.length) await postLifecycle(lifecycle(...nothingFound(result), COLORS.info));
     log.info("stop", { reason: "once" });
     return;
@@ -734,7 +738,7 @@ async function fatal(err, event) {
   process.exit(1);
 }
 
-// A throw outside the polling loop must still reach the webhook: a watcher
+// A throw outside the polling loop must still reach the configured targets: a watcher
 // that dies silently at 08:50 looks exactly like "no seats today".
 process.on("uncaughtException", (err) => void fatal(err, "uncaught-exception"));
 process.on("unhandledRejection", (reason) => void fatal(reason, "unhandled-rejection"));
