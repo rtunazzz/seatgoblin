@@ -31,6 +31,8 @@ permalink: /providers/hotpepper/
 
 Hot Pepper sells seats per course and arrival time, not per restaurant. A full 19:00 can be open at 19:30, and a full course says nothing about the others. That is why its answers never mark a seen seat gone. A date the day calendar has no mark for (past, beyond the booking window, or a month it did not title) is still checked, but counts as incomplete.
 
+Just after local midnight, the previous business date stays watched while one of its selected late arrivals is still ahead. With pinned `times`, the latest late arrival in the target window sets that cutoff; with dynamic times, the watcher conservatively keeps the date through 29:59. Once those arrivals have passed, only the ordinary current targets remain.
+
 Times are `Asia/Tokyo` unless the shop sets `timezone`. `filter.meal` and `filter.maxPrice` are not supported. The alert names the seat type (counter, table, private room).
 
 The alert links to the reservation page. Booking needs a Recruit ID; create it in a browser, not a script, because new accounts made from a server get blocked from booking.
@@ -56,6 +58,6 @@ The seat check answers an HTML fragment with one card per seat type and its rese
 
 The [operations CLI]({{ '/cli/#ops' | relative_url }}) exposes `venues get` and `availability search` over the same anonymous reads. `venues get` accepts the `J` plus nine-digit id or canonical shop URL and returns only that id, canonical URL, timezone and arrival times; name, address, cuisine, courses and prices are not inferred from unverified markup. Venue search is unsupported because the official search API needs a developer key that is not implemented.
 
-`availability search` requires `--course`, the opaque id from the course URL, in addition to the date, party and optional time window. Courses cannot be enumerated. The CLI uses the calendar prefilter, request cost, ordering and 1.5-second pacing above. Slots carry the opaque `courseId`, seat names and public reserve links. A link with credentials, a query, a fragment or another host is `null`, never leaked; the watcher's alert then links to the shop page instead.
+`availability search` requires `--course`, the opaque id from the course URL, in addition to the date, party and optional time window. Courses cannot be enumerated. The CLI uses the calendar prefilter, request cost, ordering and 1.5-second pacing above. Slots carry the opaque `courseId`, seat names and public reserve links. Only the captured initial-page shape `/yoyaku/reserve/YYYYMMDD_HHMM_rpnN_cnoCOURSE_rsiN/` is emitted. Action paths, path tokens, credentials, queries, fragments and other hosts become `null`, never leaked; the watcher's alert then links to the shop page instead.
 
 A 休 or TEL date is `AVAILABILITY_DISABLED` without an arrival-time or seat request. A date with any other mark has `filtered` coverage, and succeeds with `slots: []` when every per-time answer reports no seats. A date the calendar has no mark for has `partial` coverage: its seats are real, but an empty result is `AVAILABILITY_INCOMPLETE`. Malformed, failed and rate-limited answers stay errors; HTTP 404 is `PROVIDER_REQUEST_FAILED`, not an unverified unknown-shop claim.

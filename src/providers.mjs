@@ -1,7 +1,8 @@
 // Provider registry. Each platform is one module exporting plain data and
 // functions: `label`, `hosts`, `features`, `parseShop`, `shopUrl`,
 // `availability`, and optionally `timezone`, `currency`, `reservationsUrl`,
-// `signIn`, `alertHint`, `imageFrom`, `createContext`, `booking`, `operations`.
+// `signIn`, `alertHint`, `imageFrom`, `createContext`, `booking`, `operations`,
+// and provider-owned date expansion through `targets`.
 import * as tablecheck from "./tablecheck.mjs";
 import * as tabelog from "./tabelog.mjs";
 import * as pocketconcierge from "./pocketconcierge.mjs";

@@ -213,7 +213,14 @@ function migrateLedger(raw, claim, log) {
 export function earliestShopDate(shops, now = Date.now()) {
   let earliest = null;
   for (const shop of shops) {
-    const today = localParts(now, shop.timezone).date;
+    let today = localParts(now, shop.timezone).date;
+    const expand = PROVIDERS[shop.provider]?.targets;
+    if (expand) {
+      const targets = expand(shop, now);
+      // Hot Pepper may still be watching yesterday's late arrivals. A future-only
+      // selector never moves the cutoff forward: old records still expire today.
+      if (targets[0]?.date < today) today = targets[0].date;
+    }
     if (!earliest || today < earliest) earliest = today;
   }
   return earliest;

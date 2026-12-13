@@ -3,9 +3,9 @@
 // remaining dates cost one GET per arrival time from the course calendar widget.
 // Arrival times come from the shop page's RTM select unless the config pins
 // them. No account, no booking: the reserve link needs a login.
-import { decodeEntities } from "./html.mjs";
+import { attr, decodeEntities } from "./html.mjs";
 import { checkStatus, createPacer, memoAsync, rateLimitError, USER_AGENT } from "./http.mjs";
-import { inWindow, parseClock, slotTime } from "./time.mjs";
+import { inWindow, isCalendarDate, parseClock, slotTime } from "./time.mjs";
 
 export const timezone = "Asia/Tokyo";
 
@@ -67,9 +67,16 @@ function arrivalClock(value) {
 
 export function parseTimes(html) {
   const select = /id="RTM"[\s\S]*?<\/select>/.exec(html)?.[0] || "";
-  const times = [...select.matchAll(/<option value="(\d{2})(\d{2})"/g)].map(([, h, m]) => `${h}:${m}`);
-  const bad = times.find((time) => !arrivalClock(time));
-  if (bad) throw new Error(`unreadable arrival time "${bad}" on the shop page; set times explicitly`);
+  const times = [];
+  for (const [tag] of select.matchAll(/<option\b[^>]*>/gi)) {
+    const value = attr(tag, "value");
+    if (value === "") continue;
+    const time = /^\d{4}$/.test(value) ? `${value.slice(0, 2)}:${value.slice(2)}` : null;
+    if (!time || !arrivalClock(time)) {
+      throw new Error(`unreadable arrival time "${time ?? value ?? "(missing)"}" on the shop page; set times explicitly`);
+    }
+    times.push(time);
+  }
   return [...new Set(times)].sort();
 }
 
@@ -187,14 +194,15 @@ export function parseSeats(html, shop) {
 }
 
 /**
- * The public reserve page of a seat card's URL, which asks the reader to sign
- * in themselves; null unless it is a plain path on this shop's own reserve
- * page. A link with a query string or on another host is never passed on.
+ * The anonymous initial reserve page captured for a seat card. Action paths,
+ * session/path tokens, credentials, queries, fragments and other hosts are
+ * never passed on.
  */
 function reservePage(url, shop) {
-  return url.origin === BASE && !url.username && !url.password && !url.search && !url.hash && url.pathname.startsWith(`/str${shop}/yoyaku/reserve/`)
-    ? url.href
-    : null;
+  if (url.origin !== BASE || url.username || url.password || url.search || url.hash) return null;
+  const match = /^\/str(J\d{9})\/yoyaku\/reserve\/(\d{4})(\d{2})(\d{2})_((?:[01]\d|2\d)[0-5]\d)_rpn(?:[1-9]|1\d|20)_cno[A-Za-z0-9_-]{1,64}_rsi[1-9]\d*\/$/.exec(url.pathname);
+  if (!match || match[1] !== shop || !isCalendarDate(`${match[2]}-${match[3]}-${match[4]}`) || !arrivalClock(`${match[5].slice(0, 2)}:${match[5].slice(2)}`)) return null;
+  return url.href;
 }
 
 /**
