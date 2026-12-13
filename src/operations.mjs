@@ -1,5 +1,5 @@
 import { PROVIDERS, detectProvider } from "./providers.mjs";
-import { OperationError, invalid, missing, providerFailure, unsupported, unsupportedOption } from "./operations-contract.mjs";
+import { invalid, missing, providerError, unsupported, unsupportedOption } from "./operations-contract.mjs";
 
 const READ_OPERATIONS = ["venues.search", "venues.get", "availability.search"];
 
@@ -77,7 +77,6 @@ export async function execute(operation, args) {
   try {
     return { provider, ...(await capability.run(args)) };
   } catch (err) {
-    if (err instanceof OperationError) throw err;
-    throw providerFailure();
+    throw providerError(err);
   }
 }

@@ -191,7 +191,7 @@ async function check() {
     }
 
     const present = new Set();
-    for (const slot of result.value.slots || []) {
+    for (const slot of result.value.slots) {
       const seconds = Number.isFinite(slot.seconds)
         ? slot.seconds
         : localParts(slot.epoch * 1000, shop.timezone).seconds;
@@ -409,19 +409,24 @@ function withPendingSlots(found) {
   // Only slots have seatings and epochs; offers pass through untouched.
   const slots = found.filter(isSlot);
   for (const pending of state.pendingSlots()) {
-    const visible = slots.find((slot) => sameSeating(slot, pending));
-    if (!visible) {
+    const index = slots.findIndex((slot) => sameSeating(slot, pending));
+    if (index === -1) {
       slots.push(pending);
       continue;
     }
     // A pending party variant is the same alert, not another slot. Carry its
     // keys into the visible merge so delivery records every represented party.
-    visible.keys = [...new Set([...visible.keys, ...pending.keys])];
-    visible.parties = [...new Set([...visible.parties, ...pending.parties])].sort((a, b) => a - b);
-    visible.party = Math.min(...visible.parties);
-    visible.attempted ||= pending.attempted;
-    visible.bookingBlocked ||= pending.bookingBlocked;
-    visible.unknown ||= pending.unknown;
+    const visible = slots[index];
+    const parties = [...new Set([...visible.parties, ...pending.parties])].sort((a, b) => a - b);
+    slots[index] = {
+      ...visible,
+      keys: [...new Set([...visible.keys, ...pending.keys])],
+      parties,
+      party: Math.min(...parties),
+      attempted: visible.attempted || pending.attempted,
+      bookingBlocked: visible.bookingBlocked || pending.bookingBlocked,
+      unknown: visible.unknown || pending.unknown,
+    };
   }
   return [...slots.sort((a, b) => a.epoch - b.epoch), ...found.filter((item) => !isSlot(item))];
 }

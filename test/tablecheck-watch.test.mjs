@@ -308,6 +308,19 @@ test("a total failure keeps the exponential backoff floor above a shorter Retry-
   );
 });
 
+test("an ok answer without a slot list fails the check instead of proving every seat gone", async () => {
+  const loader = preloadFile(`
+    import { PROVIDERS } from ${JSON.stringify(path.join(root, "src/providers.mjs"))};
+    PROVIDERS.tablecheck = { ...PROVIDERS.tablecheck, availability: async () => ({ status: "ok" }) };
+  `);
+  const cfg = config([legacyShop]);
+  try {
+    await assert.rejects(execute("src/watch.mjs", cfg.file, loader), (err) => err.code === 1 && /"event":"fatal"/.test(err.stdout));
+  } finally {
+    fs.rmSync(cfg.dir, { recursive: true, force: true });
+  }
+});
+
 test("discover saves partial off-grid results from the real command surface", async () => {
   const body = JSON.parse(fs.readFileSync(path.join(root, "test/fixtures/tablecheck-v2-capture-alternates.json"), "utf8"));
   const cfg = config([hubShop([{ date: "2026-12-12", after: "15:15", before: "15:50" }])]);
@@ -318,6 +331,19 @@ test("discover saves partial off-grid results from the real command surface", as
     assert.equal(report.hub.status, "ok");
     assert.equal(report.hub.coverage, "partial");
     assert.deepEqual(report.hub.slots.map((slot) => slot.seconds), [54_900, 55_800, 56_700]);
+  } finally {
+    fs.rmSync(cfg.dir, { recursive: true, force: true });
+  }
+});
+
+test("discover says a timetable it cannot read is unreadable, never zero slots", async () => {
+  const legacy = { "2027-01-10": { [Date.parse("2027-01-10T09:15:00Z") / 1000]: { available: "yes", seconds: 65_700 } } };
+  const cfg = config([legacyShop]);
+  try {
+    const { stdout } = await execute("tools/discover.mjs", cfg.file, mockLoader({ legacy }), []);
+    assert.match(stdout, /slots: unreadable \(unexpected timetable payload\)/);
+    const report = JSON.parse(fs.readFileSync(path.join(cfg.dir, "data/discover-fixture-legacy-2027-01-10.json"), "utf8"));
+    assert.equal(report.timetable.error, "unexpected timetable payload");
   } finally {
     fs.rmSync(cfg.dir, { recursive: true, force: true });
   }

@@ -3,6 +3,7 @@
 import { httpError, memoAsync, memoCycle, rateLimitError, USER_AGENT } from "./http.mjs";
 import { epochCandidates, fmtClock, inWindow, isCalendarDate, localParts, parseClock, validTimezone } from "./time.mjs";
 import { record } from "./operations-contract.mjs";
+import { fetchTimetable, openSlots } from "./tablecheck-client.mjs";
 
 export function hubShopUrl(shop, locale = "en") {
   return `https://www.tablecheck.com/${locale}/${shop}/reserve/landing`;
@@ -296,4 +297,15 @@ export async function fetchHubAvailability(shop, target, { timeoutMs = 20000, co
   const missing = expected.filter((epoch) => !evidence.normal.has(epoch)).length;
   if (missing && !notes.some((note) => note.startsWith("target date"))) notes.push(`${missing} requested normal time(s) had no response`);
   return { status: "ok", source: "v2", url, bookingSupported: false, timeZone: metadata.timeZone, slots, coverage: "partial", coverageDetail: notes.join("; ") };
+}
+
+/** The legacy timetable's answer, or the hub's when legacy booking is disabled. */
+export async function availability(shop, target, { context = createContext() } = {}) {
+  const result = await fetchTimetable({ shop: shop.shop, locale: shop.locale, date: target.date, partySize: shop.partySize });
+  if (result.status === "disabled") return fetchHubAvailability(shop, target, { context });
+  // A rolling window can hide the date: the timetable has not answered for it.
+  if (!Object.hasOwn(result.slots, target.date)) {
+    return { status: "ok", slots: [], coverage: "partial", coverageDetail: "the timetable does not list this date" };
+  }
+  return { status: "ok", slots: openSlots(result.slots, target.date) };
 }

@@ -11,7 +11,7 @@ test("captured GMO seal is reproduced exactly", () => {
   assert.equal(seal, "30f6b8beba6255f238b15a8c6150c8a04d06f983");
 });
 
-test("RSA and AES round-trip the card string", () => {
+test("the token request carries the AES-encrypted card string under a seal of its parts", () => {
   const iv = Buffer.alloc(16, 1);
   const salt = Buffer.alloc(16, 2);
   const card = { cardno: "4111111111111111", expire: "203012", securitycode: "123", holdername: "MOCK CARD", tokennumber: "" };

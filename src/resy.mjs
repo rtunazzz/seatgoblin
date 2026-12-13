@@ -1,8 +1,8 @@
 // Resy client. Availability and booking are plain HTTP: /4/find, /3/details,
 // /3/book. The public client key is only an app identifier, so it can be
 // overridden when Resy rotates it.
-import { loadSession as readSession, saveSession } from "./auth.mjs";
-import { rateLimitError, USER_AGENT } from "./http.mjs";
+import { loadSession as readSession } from "./auth.mjs";
+import { memoAsync, rateLimitError, USER_AGENT } from "./http.mjs";
 import {
   ambiguous,
   availabilityDisabled,
@@ -99,7 +99,6 @@ async function call(path, { method = "GET", query, form, json, session } = {}) {
   return body;
 }
 
-const slugCache = new Map();
 const SEARCH_LIMIT = 20;
 const SEARCH_LIMITATION = "Only the first 20 Resy search hits are available; this endpoint has no verified cursor.";
 const SLUG_LOOKUP_LIMITATION =
@@ -166,14 +165,15 @@ async function exactSlugHit(slug) {
   return null;
 }
 
-async function venueId(shop) {
-  if (/^\d+$/.test(shop.shop)) return shop.shop;
-  if (slugCache.has(shop.shop)) return slugCache.get(shop.shop);
-  const hit = await exactSlugHit(shop.slug || shop.shop);
+// A slug's venue id, resolved once per process by concurrent jobs alike; a failed lookup is asked again.
+const slugId = memoAsync(async (slug) => {
+  const hit = await exactSlugHit(slug);
   if (!hit) throw notFound();
-  const id = resyId(hit);
-  slugCache.set(shop.shop, id);
-  return id;
+  return resyId(hit);
+});
+
+function venueId(shop) {
+  return /^\d+$/.test(shop.shop) ? shop.shop : slugId(shop.slug || shop.shop);
 }
 
 async function searchVenues(query) {
@@ -389,17 +389,13 @@ export async function login({ email, password }) {
   return { token: body.token, user: body };
 }
 
-export function saveLogin(dir, session) {
-  return saveSession(dir, NAME, session);
-}
-
 export async function prepare(shop, slot, { session }) {
   if (!session?.token) throw Object.assign(new Error("Resy session is missing"), { auth: true });
 
   let configToken = slot.configToken;
   if (!configToken) {
     const body = await find(shop, await venueId(shop), slot.date);
-    const match = availabilitySlots(body?.results?.venues || [], {
+    const match = availabilitySlots(body?.results?.venues, {
       partySize: shop.partySize,
       timezone: shop.timezone,
       url: shop,
@@ -451,4 +447,4 @@ export async function confirm(shop, prepared, { session }) {
 }
 
 // Resy book tokens expire on their own; there is no hold to release.
-export const booking = { prepare, confirm, loadSession, login, saveLogin, needsSession: true };
+export const booking = { prepare, confirm, loadSession, login, needsSession: true };

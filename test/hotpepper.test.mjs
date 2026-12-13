@@ -37,6 +37,13 @@ test("parseSeats returns every seat card with an absolute reserve link", () => {
   ]);
 });
 
+test("parseSeats decodes the seat name and the reserve link", () => {
+  const html = card("カウンター&amp;テーブル", "/strJ001266228/yoyaku/reserve/20261226_1900_rpn2_cnod04_rsi1/?a=1&amp;b=2");
+  assert.deepEqual(parseSeats(html), [
+    { seat: "カウンター&テーブル", url: "https://www.hotpepper.jp/strJ001266228/yoyaku/reserve/20261226_1900_rpn2_cnod04_rsi1/?a=1&b=2" },
+  ]);
+});
+
 test("parseSeats reads the explicit no-seats marker", () => {
   const html = `<div class="reserveSearchResultNone"><p class="seatListNotFoundTitle icnAlert">ご指定の条件でご予約できるお席が見つかりませんでした。</p></div>`;
   assert.deepEqual(parseSeats(html), []);
@@ -123,6 +130,16 @@ test("a closed or phone-only day is disabled without a per-time request", async 
   const next = await against(calendar, () =>
     availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date: "2026-12-10" }, { context: createContext() }));
   assert.deepEqual(counts(next.calls), { calendar: 1, stock: 0 });
+});
+
+test("a rate-limited arrival-times page defers Hot Pepper", async () => {
+  const shop = { ...parseShop({ shop: "J000000004", course: "d04" }), partySize: 2, timezone: "Asia/Tokyo" };
+  const { result, calls } = await against(
+    (url) => (url.includes(CALENDAR_PATH) ? calendar() : new Response("slow down", { status: 429 })),
+    () => availability(shop, { date: "2026-12-20" }, { context: createContext() }).catch((err) => err),
+  );
+  assert.ok(calls.some((url) => url.endsWith("/strJ000000004/yoyaku/")));
+  assert.equal(result.retryAfterMs, 600_000);
 });
 
 test("a failed calendar is shared by the rest of its cycle", async () => {

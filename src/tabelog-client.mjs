@@ -2,7 +2,7 @@
 // paced calendar and vacancy reads. Anonymous and read-only: never signs in,
 // never books. Shared by the provider and the catalogue.
 import { absorbCookies, cookieHeader, loadSession } from "./auth.mjs";
-import { createPacer, httpError, memoCycle, readJson, USER_AGENT, XHR_ACCEPT } from "./http.mjs";
+import { checkStatus, createPacer, memoCycle, readJson, USER_AGENT, XHR_ACCEPT } from "./http.mjs";
 import { slotTime } from "./time.mjs";
 
 // Every listed restaurant is in Japan.
@@ -132,7 +132,7 @@ async function warm(shop) {
   resetJar(shop);
   const res = await request(shop, shop.url, { accept: HTML_ACCEPT });
   await res.text();
-  if (!res.ok) throw httpError("Tabelog restaurant page", res);
+  checkStatus(res, "Tabelog restaurant page", RATE_LIMITED_MS);
 }
 
 async function withWarmup(shop, run, { dropOnBlock = true } = {}) {
@@ -153,12 +153,15 @@ async function withWarmup(shop, run, { dropOnBlock = true } = {}) {
   }
 }
 
-/** The union of two date maps; a date is bookable when either path says so. */
+/**
+ * The union of two date maps; a date is bookable when either path says so, and
+ * unreadable (null) when neither does and one path could not be read.
+ */
 export function mergeCalendars(primary, secondary) {
   const days = new Map(primary);
   for (const [date, status] of secondary) {
     const current = days.get(date);
-    if (current === undefined || (!BOOKABLE.has(current) && BOOKABLE.has(status))) days.set(date, status);
+    if (current === undefined || (!BOOKABLE.has(current) && (BOOKABLE.has(status) || status === null))) days.set(date, status);
   }
   return days;
 }
@@ -168,7 +171,8 @@ export function mapCalendar(list) {
   for (const day of list) {
     if (!Number.isInteger(day?.year) || !Number.isInteger(day?.month) || !Number.isInteger(day?.day)) continue;
     const date = `${day.year}-${String(day.month).padStart(2, "0")}-${String(day.day).padStart(2, "0")}`;
-    days.set(date, day.available);
+    // Unreadable is null, not "not bookable": only a check of that date fails on it.
+    days.set(date, Number.isInteger(day.available) ? day.available : null);
   }
   return days;
 }
@@ -245,14 +249,17 @@ export async function availability(shop, target, { context = createContext() } =
   // Beyond the calendar's window nothing is known. A date it lists as not
   // bookable is an empty answer: a seat seen there before has gone.
   if (!days.has(target.date)) return { status: "disabled", slots: [] };
+  if (days.get(target.date) === null) throw new Error("unexpected calendar payload");
   if (!BOOKABLE.has(days.get(target.date))) return answer([]);
 
   const slots = await vacancy(shop, target.date, shop.partySize);
-  if (slots.length || !BOOKABLE.has(jaDays?.get(target.date))) return answer(slots);
+  // An unreadable Japanese status may hide seats, as an open one can.
+  const ja = jaDays?.get(target.date);
+  if (slots.length || !(BOOKABLE.has(ja) || ja === null)) return answer(slots);
   // An empty English answer for a date the Japanese calendar keeps open can be
   // wrong; without a session the Japanese times cannot be asked.
   if (!savedCookies(shop.dir)) {
-    return answer(slots, [gap, "the Japanese calendar lists this date but no session can read its times"].filter(Boolean).join("; "));
+    return answer(slots, [gap, "the Japanese calendar may list this date but no session can read its times"].filter(Boolean).join("; "));
   }
 
   // The English path can list no times for a date the Japanese calendar keeps

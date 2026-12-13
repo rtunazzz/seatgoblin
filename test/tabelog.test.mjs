@@ -1,4 +1,7 @@
 import test from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import assert from "node:assert/strict";
 import "./helpers/clock.mjs";
 import { against, json } from "./helpers/http.mjs";
@@ -37,6 +40,19 @@ test("mapCalendar keys dates and keeps Tabelog's status code", () => {
   assert.equal(days.get("2026-12-09"), 2);
   assert.equal(days.get("2026-12-10"), 0);
   assert.equal(days.get("2027-01-01"), 4);
+});
+
+test("an unreadable date status stays unknown through the merge, and only that date is affected", () => {
+  // An unreadable status must not read as "not bookable": an empty answer that marks seen seats gone.
+  const en = mapCalendar([{ year: 2026, month: 12, day: 9, available: "2" }, { year: 2026, month: 12, day: 10 }, { year: 2026, month: 12, day: 11, available: 0 }]);
+  assert.equal(en.get("2026-12-09"), null);
+  assert.equal(en.get("2026-12-10"), null);
+  assert.equal(en.get("2026-12-11"), 0);
+  const ja = mapCalendar([{ year: 2026, month: 12, day: 9, available: 0 }, { year: 2026, month: 12, day: 10, available: 2 }, { year: 2026, month: 12, day: 11, available: "x" }]);
+  const days = mergeCalendars(en, ja);
+  assert.equal(days.get("2026-12-09"), null, "a readable 'closed' cannot outvote an unreadable side");
+  assert.equal(days.get("2026-12-10"), 2, "either side's seats still count");
+  assert.equal(days.get("2026-12-11"), null);
 });
 
 test("vacancySlots maps a slot time to local seconds, an epoch, and an absolute URL", () => {
@@ -97,25 +113,15 @@ test("vacancySlots refuses a response that does not echo the request", () => {
 });
 
 test("a saved session rides along on the availability requests", async (t) => {
-  const fs = await import("node:fs");
-  const os = await import("node:os");
-  const path = await import("node:path");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sg-tabelog-"));
-  fs.writeFileSync(
-    path.join(dir, "tabelog.session.json"),
-    JSON.stringify({ cookies: { SID: "abc123" } }),
-  );
-
   const seen = [];
   t.mock.method(globalThis, "fetch", async (url, opts = {}) => {
     seen.push({ url, cookie: opts.headers?.Cookie });
-    const body = String(url).includes("initial_vacancy")
+    return json(String(url).includes("initial_vacancy")
       ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 20, available: 2 }] } }
-      : { members: 1, selection: { 0: { time: "18:00", url: "/en/booking/form_course/new?member=1" } } };
-    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      : { members: 1, selection: { 0: { time: "18:00", url: "/en/booking/form_course/new?member=1" } } });
   });
 
-  try {
+  await withSession(async (dir) => {
     const slots = await availability(
       { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/1/", shop: "session-test", partySize: 1 },
       { date: "2026-12-20" },
@@ -124,31 +130,22 @@ test("a saved session rides along on the availability requests", async (t) => {
     assert.equal(slots.slots.length, 1);
     assert.equal(seen.length, 3);
     for (const request of seen) assert.match(request.cookie, /SID=abc123/);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  }, { SID: "abc123" });
 });
 
 test("a rejected session is dropped instead of blocking the watch", async (t) => {
-  const fs = await import("node:fs");
-  const os = await import("node:os");
-  const path = await import("node:path");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sg-tabelog-"));
-  fs.writeFileSync(path.join(dir, "tabelog.session.json"), JSON.stringify({ cookies: { SID: "stale" } }));
-
   const seen = [];
   t.mock.method(globalThis, "fetch", async (url, opts = {}) => {
     const cookie = opts.headers?.Cookie || "";
     seen.push({ url: String(url), cookie });
     if (String(url).includes("/en/tokyo/")) return new Response("<html></html>", { status: 200 });
     if (/SID=stale/.test(cookie)) return new Response("throttled", { status: 403 });
-    const body = String(url).includes("initial_vacancy")
+    return json(String(url).includes("initial_vacancy")
       ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 20, available: 2 }] } }
-      : { members: 1, selection: { 0: { time: "18:00", url: "/en/booking/form_course/new?member=1" } } };
-    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      : { members: 1, selection: { 0: { time: "18:00", url: "/en/booking/form_course/new?member=1" } } });
   });
 
-  try {
+  await withSession(async (dir) => {
     const slots = await availability(
       { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/2/", shop: "stale-session-test", partySize: 1 },
       { date: "2026-12-20" },
@@ -156,31 +153,27 @@ test("a rejected session is dropped instead of blocking the watch", async (t) =>
     assert.equal(slots.status, "ok");
     assert.equal(slots.slots.length, 1);
     assert.ok(seen.some((r) => !r.cookie), "should retry without the rejected cookies");
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  }, { SID: "stale" });
 });
 
 // A Tabelog API whose English calendar, Japanese calendar, or Japanese
 // vacancy call may fail; the English vacancy answers `english`, the Japanese `japanese`.
-function partialTabelog({ failEnglishCalendar = false, failJapaneseVacancy = false, japanese = {} } = {}) {
+function partialTabelog({ failEnglishCalendar = false, failJapaneseVacancy = false, japanese = {}, japaneseStatus = 1 } = {}) {
   return (url) => {
     const english = url.includes("/en/booking/");
     if (url.includes("initial_vacancy")) {
       if (english && failEnglishCalendar) return json("unavailable", 500);
-      return json({ date_with_status: { dateList: [{ year: 2026, month: 12, day: 30, available: 1 }] } });
+      return json({ date_with_status: { dateList: [{ year: 2026, month: 12, day: 30, available: english ? 1 : japaneseStatus }] } });
     }
     if (!english && failJapaneseVacancy) return json("unavailable", 500);
     return json({ members: 1, selection: english ? {} : japanese });
   };
 }
 
-async function withSession(run) {
-  const fs = await import("node:fs");
-  const os = await import("node:os");
-  const path = await import("node:path");
+// A config directory for one test, with a saved session unless `cookies` is null.
+async function withSession(run, cookies = { SID: "test" }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sg-tabelog-"));
-  fs.writeFileSync(path.join(dir, "tabelog.session.json"), JSON.stringify({ cookies: { SID: "test" } }));
+  if (cookies) fs.writeFileSync(path.join(dir, "tabelog.session.json"), JSON.stringify({ cookies }));
   try {
     return await run(dir);
   } finally {
@@ -227,12 +220,30 @@ test("the calendar decides a date: listed and not bookable is empty, unlisted is
   assert.deepEqual(beyond, { status: "disabled", slots: [] });
 });
 
+test("an unreadable far-off date fails only a check of that date", async () => {
+  const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/9/", shop: "odd-date", partySize: 1 };
+  const respond = (url) => json(url.includes("initial_vacancy")
+    ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 30, available: 0 }, { year: 2027, month: 2, day: 1, available: null }] } }
+    : { members: 1, selection: {} });
+  const { result: watched } = await against(respond, () => availability(shop, { date: "2026-12-30" }));
+  assert.deepEqual(watched, { status: "ok", slots: [] });
+  const { result: odd } = await against(respond, () => availability(shop, { date: "2027-02-01" }).then(() => "no error", (err) => err.message));
+  assert.match(odd, /unexpected calendar payload/);
+});
+
 test("an empty English vacancy the Japanese calendar contradicts is incomplete without a session", async () => {
   const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/8/", shop: "no-session", partySize: 1 };
   const { result } = await against(partialTabelog(), () => availability(shop, { date: "2026-12-30" }));
   assert.deepEqual(result.slots, []);
   assert.equal(result.coverage, "partial");
   assert.match(result.coverageDetail, /no session/);
+});
+
+test("an empty English vacancy is incomplete when the Japanese status cannot be read", async () => {
+  const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/10/", shop: "ja-unreadable", partySize: 1 };
+  const { result } = await against(partialTabelog({ japaneseStatus: null }), () => availability(shop, { date: "2026-12-30" }));
+  assert.deepEqual(result.slots, []);
+  assert.equal(result.coverage, "partial");
 });
 
 test("one cycle reads the calendar once for every target date; the next cycle reads it again", async () => {
@@ -277,33 +288,21 @@ test("mergeCalendars takes a date as bookable when either path says so", () => {
 });
 
 test("a session lets the Japanese vacancy call fill a date the English path left empty", async (t) => {
-  const fs = await import("node:fs");
-  const os = await import("node:os");
-  const path = await import("node:path");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sg-tabelog-"));
-  fs.writeFileSync(path.join(dir, "tabelog.session.json"), JSON.stringify({ cookies: { SID: "live" } }));
-
   const seen = [];
-  t.mock.method(globalThis, "fetch", async (url, opts = {}) => {
+  t.mock.method(globalThis, "fetch", async (url) => {
     const u = String(url);
     seen.push(u);
     const ja = !u.includes("/en/booking/");
     if (u.includes("initial_vacancy")) {
-      return new Response(
-        JSON.stringify({ date_with_status: { dateList: [{ year: 2026, month: 12, day: 30, available: 1 }] } }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
+      return json({ date_with_status: { dateList: [{ year: 2026, month: 12, day: 30, available: 1 }] } });
     }
     const selection = ja
       ? { 0: { time: "18:00", url: "/booking/form_course/new?member=1&rcd=1&visit_date=20261230&visit_time=1800" } }
       : {};
-    return new Response(JSON.stringify({ members: 1, selection }), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
+    return json({ members: 1, selection });
   });
 
-  try {
+  await withSession(async (dir) => {
     const result = await availability(
       { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/3/", shop: "ja-fallback-test", partySize: 1 },
       { date: "2026-12-30" },
@@ -312,9 +311,19 @@ test("a session lets the Japanese vacancy call fill a date the English path left
     assert.equal(result.slots.length, 1);
     assert.equal(result.slots[0].seconds, 18 * 3600);
     assert.ok(seen.some((u) => !u.includes("/en/") && u.includes("find_vacancy")));
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  }, { SID: "live" });
+});
+
+test("a rate-limited warm-up defers Tabelog like a rate-limited calendar", async () => {
+  await withSession(async (dir) => {
+    const shop = { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/10/", shop: "warm-limited", partySize: 1 };
+    // The calendar is blocked, so the read warms the restaurant page, which is rate limited.
+    const { result } = await against(
+      (url) => new Response("no", { status: url.includes("initial_vacancy") ? 403 : 429 }),
+      () => availability(shop, { date: "2026-12-30" }).catch((err) => err),
+    );
+    assert.equal(result.retryAfterMs, 600_000);
+  }, null);
 });
 
 test("a shop without a config directory keeps no cookie, and a refusal is not re-warmed", async () => {

@@ -118,3 +118,19 @@ test("null slots stay disabled for the watcher but strict for the CLI", async (t
     (err) => err.code === "AVAILABILITY_DISABLED" && err.message === "availability is disabled for this venue",
   );
 });
+
+test("concurrent jobs for one slug shop resolve its venue id with one search", async (t) => {
+  const paths = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const { pathname } = new URL(String(url));
+    paths.push(pathname);
+    const body = pathname.endsWith("/venuesearch/search")
+      ? { search: { hits: [{ id: { resy: 777 }, url_slug: "single-flight" }] } }
+      : { results: { venues: [] } };
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  const shop = { shop: "single-flight", slug: "single-flight", partySize: 2 };
+  await Promise.all(["2026-12-20", "2026-12-21", "2026-12-22"].map((date) => availability(shop, { date })));
+  assert.equal(paths.filter((path) => path.endsWith("/venuesearch/search")).length, 1);
+  assert.equal(paths.filter((path) => path.endsWith("/find")).length, 3);
+});

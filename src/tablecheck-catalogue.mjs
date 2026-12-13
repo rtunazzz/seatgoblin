@@ -4,21 +4,20 @@
 import { USER_AGENT } from "./http.mjs";
 import { fmtClock, inWindow } from "./time.mjs";
 import {
+  answerCoverage,
   availabilityDisabled,
-  availabilityIncomplete,
   availabilityTarget,
   decodeCursor,
   encodeCursor,
   invalid,
   notFound,
   nullableText,
-  providerFailure,
   providerSchema,
   record,
   unsupported,
 } from "./operations-contract.mjs";
-import { fetchTimetable, openSlots, parseShop, reserveUrl } from "./tablecheck-client.mjs";
-import { fetchHubAvailability, hubJson, hubShopUrl } from "./tablecheck-hub.mjs";
+import { parseShop, reserveUrl } from "./tablecheck-client.mjs";
+import { availability, hubJson, hubShopUrl } from "./tablecheck-hub.mjs";
 
 const CATALOGUE = "https://production.tablecheck.com/v2";
 // The storefront searches one public universe. A venue outside it is absent
@@ -37,27 +36,12 @@ const AVAILABILITY_LIMITATION =
 // One list for `providers list` and for every search answer, empty or not.
 const SEARCH_LIMITATIONS = [SEARCH_LIMITATION, CATALOGUE_LIMITATION, FILTER_LIMITATION];
 
-// A client error is a failed request when the transport, the HTTP status or a
-// rate limit caused it, and an invalid response when the client rejected what
-// it read.
-function catalogueError(err) {
-  const transport = err instanceof TypeError || err.name === "TimeoutError" || err.name === "AbortError";
-  return err.status !== undefined || transport ? providerFailure() : providerSchema();
-}
-
 async function catalogue(path) {
-  try {
-    return await hubJson(
-      await fetch(`${CATALOGUE}/${path}`, {
-        headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
-        signal: AbortSignal.timeout(20000),
-      }),
-      "catalogue",
-      { url: path },
-    );
-  } catch (err) {
-    throw catalogueError(err);
-  }
+  const res = await fetch(`${CATALOGUE}/${path}`, {
+    headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+    signal: AbortSignal.timeout(20000),
+  });
+  return hubJson(res, "catalogue", { url: path });
 }
 
 // A list: absent or null reads as empty, and another type is an invalid response.
@@ -270,71 +254,37 @@ async function getVenue(args) {
   return { venue: projectVenue(matches[0], { locale: selector.locale, detail: true }) };
 }
 
-// The requested date's bookable timetable slots; openSlots refuses a slot that
-// cannot be read, since it may be a real seat.
-function timetableSlots(slots, date) {
-  if (!record(slots[date])) throw providerSchema();
-  try {
-    return openSlots(slots, date);
-  } catch {
-    throw providerSchema();
-  }
-}
-
 async function searchAvailability(args) {
   const shop = { ...venueSelector(args), partySize: Number(args.party) };
   const target = availabilityTarget(args);
-  const url = reserveUrl(shop.shop, shop.locale);
-
-  let legacy;
-  let hub;
+  let answer;
   try {
-    legacy = await fetchTimetable({ shop: shop.shop, locale: shop.locale, date: target.date, partySize: shop.partySize });
-    // The same order the watcher reads in: only a disabled legacy shop goes to the v2 hub.
-    hub = legacy.status === "disabled" ? await fetchHubAvailability(shop, target) : null;
+    answer = await availability(shop, target);
   } catch (err) {
-    if (err.code === "SHOP_MISSING") throw notFound();
-    throw catalogueError(err);
+    throw err.code === "SHOP_MISSING" ? notFound() : err;
   }
-
-  let source;
-  let slots;
-  if (hub) {
-    if (hub.status === "disabled") throw availabilityDisabled();
-    if (hub.status === "unsupported") throw unsupported("tablecheck", "availability.search");
-    if (hub.status !== "ok" || hub.coverage !== "partial") throw providerSchema();
-    // The hub does not establish exhaustive coverage, so its empty answer is not an empty day.
-    if (!hub.slots.length) throw availabilityIncomplete();
-    source = "hub";
-    slots = hub.slots;
-  } else {
-    if (legacy.status !== "ok") throw providerSchema();
-    // A timetable that does not list the date has not answered for it: a
-    // rolling window can hide the date.
-    if (!Object.hasOwn(legacy.slots, target.date)) throw availabilityIncomplete();
-    source = "timetable";
-    slots = timetableSlots(legacy.slots, target.date);
-  }
-
+  if (answer.status === "disabled") throw availabilityDisabled();
+  if (answer.status === "unsupported") throw unsupported("tablecheck", "availability.search");
   return {
     date: target.date,
     party: shop.partySize,
-    source,
-    coverage: source === "hub" ? "partial" : "full",
-    slots: slots
+    source: answer.source === "v2" ? "hub" : "timetable",
+    // A hub answer is always partial, and a timetable that hides the date has not answered.
+    coverage: answerCoverage(answer),
+    slots: answer.slots
       .filter((slot) => inWindow(target, slot.seconds))
       .map((slot) => ({
         date: target.date,
         time: fmtClock(slot.seconds),
         // The timetable does not name the shop's timezone; the hub reports the one it validated.
-        timezone: hub?.timeZone ?? null,
+        timezone: answer.timeZone ?? null,
         epoch: slot.epoch,
         course: null,
         mode: "instant",
         price: null,
         cancellationFee: null,
-        meal: hub ? null : slot.meal,
-        url: hub ? hub.url : url,
+        meal: slot.meal,
+        url: answer.url ?? reserveUrl(shop.shop, shop.locale),
       })),
   };
 }

@@ -3,7 +3,8 @@
 // remaining dates cost one GET per arrival time from the course calendar widget.
 // Arrival times come from the shop page's RTM select unless the config pins
 // them. No account, no booking: the reserve link needs a login.
-import { createPacer, httpError, memoAsync, rateLimitError, USER_AGENT } from "./http.mjs";
+import { decodeEntities } from "./html.mjs";
+import { checkStatus, createPacer, memoAsync, rateLimitError, USER_AGENT } from "./http.mjs";
 import { inWindow, parseClock, slotTime, validClock } from "./time.mjs";
 
 export const label = "Hot Pepper";
@@ -19,6 +20,8 @@ const SHOP_URL = /^https:\/\/www\.hotpepper\.jp\/str(J\d{9})\/?$/;
 const SHOP_ID = /^J\d{9}$/;
 
 const pace = createPacer(1500);
+// The floor under a 429's Retry-After.
+const RATE_LIMITED_MS = 600_000;
 
 export function parseShop(raw) {
   if (!raw.shop) throw new Error("shop is required (the Hot Pepper shop id or URL)");
@@ -65,6 +68,7 @@ const pageTimes = memoAsync(async (id) => {
     },
     signal: AbortSignal.timeout(20000),
   });
+  if (res.status === 429) throw rateLimitError("Hot Pepper", res, RATE_LIMITED_MS);
   if (!res.ok) throw new Error(`could not read arrival times (HTTP ${res.status}); set times explicitly`);
   const times = parseTimes(await res.text());
   if (!times.length) throw new Error("no arrival times on the shop page; set times explicitly");
@@ -88,8 +92,7 @@ async function get(path, params, referer) {
     signal: AbortSignal.timeout(20000),
   });
 
-  if (res.status === 429) throw rateLimitError("Hot Pepper", res, 600_000);
-  if (!res.ok) throw httpError("Hot Pepper", res);
+  checkStatus(res, "Hot Pepper", RATE_LIMITED_MS);
   return res.text();
 }
 
@@ -155,7 +158,7 @@ export function parseSeats(html) {
   const cards = [...html.matchAll(/<li>[\s\S]*?<\/li>/g)].map((m) => m[0]).flatMap((card) => {
     const href = /href="([^"]*\/yoyaku\/reserve\/[^"]+)"/.exec(card)?.[1];
     const seat = /class="seatTypeName">\s*([^<]+?)\s*</.exec(card)?.[1];
-    return href && seat ? [{ seat, url: new URL(href, BASE).href }] : [];
+    return href && seat ? [{ seat: decodeEntities(seat), url: new URL(decodeEntities(href), BASE).href }] : [];
   });
 
   if (cards.length) return cards;

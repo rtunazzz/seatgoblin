@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fetchTimetable, openSlots } from "../src/tablecheck-client.mjs";
+import { availability } from "../src/tablecheck.mjs";
+import { answerCoverage } from "../src/operations-contract.mjs";
 import { against, json } from "./helpers/http.mjs";
 
 const slots = {
@@ -21,6 +23,19 @@ test("openSlots returns only bookable slots, sorted by epoch", () => {
 
 test("openSlots returns [] for a missing date", () => {
   assert.deepEqual(openSlots(slots, "2026-12-09"), []);
+});
+
+test("a date the timetable does not list is a partial answer, which cannot mark a seat gone", async () => {
+  const shop = { shop: "fake", locale: "en", partySize: 2 };
+  const read = (date) => against(() => json({ data: { slots } }), () => availability(shop, { date })).then(({ result }) => result);
+  assert.deepEqual(await read("2026-12-09"), { status: "ok", slots: [], coverage: "partial", coverageDetail: "the timetable does not list this date" });
+  assert.equal((await read("2026-12-08")).coverage, undefined);
+});
+
+test("an answer's coverage is full or partial, and a partial one without a slot has not answered", () => {
+  assert.equal(answerCoverage({ status: "ok", slots: [] }), "full");
+  assert.equal(answerCoverage({ status: "ok", slots: [{ epoch: 1 }], coverage: "partial" }), "partial");
+  assert.throws(() => answerCoverage({ status: "ok", slots: [], coverage: "partial" }), { code: "AVAILABILITY_INCOMPLETE" });
 });
 
 test("openSlots keeps empty and closed days but rejects a malformed day", () => {

@@ -134,12 +134,6 @@ export function fmtClock(seconds) {
   return `${h}:${m}`;
 }
 
-export function weekday(date, timeZone) {
-  return new Intl.DateTimeFormat("en", { timeZone, weekday: "short" }).format(
-    new Date(epochAt(date, "12:00", timeZone)),
-  );
-}
-
 export function humanDate(date, timeZone) {
   return new Intl.DateTimeFormat("en", {
     timeZone,

@@ -153,7 +153,7 @@ export function slotEmbed(slots, image) {
       url: groupUrl(slots),
       description: [`${headline} · ${relative(first.epoch)}`, detail].filter(Boolean).join("\n"),
       color: slotColor(first),
-      thumbnail: image ? { url: image } : undefined,
+      image,
       fields,
       footer: footer(shop),
     });
@@ -167,7 +167,7 @@ export function slotEmbed(slots, image) {
     url,
     description: [detail, slotList(slots, url)].filter(Boolean).join("\n\n"),
     color: slotColor(first),
-    thumbnail: image ? { url: image } : undefined,
+    image,
     footer: footer(shop),
   });
 }
@@ -223,7 +223,7 @@ export function offerEmbed(offer) {
       ? `**Restocked** · ${offer.previous} → ${offer.stock} left`
       : `**New offer** · ${offer.stock} left`,
     color: COLORS.slot,
-    thumbnail: offer.image ? { url: offer.image } : undefined,
+    image: offer.image,
     fields: [
       { name: "Price", value: priceText(offer), inline: true },
       { name: "Pickup", value: pickupText(offer), inline: true },
@@ -254,7 +254,7 @@ export function noticeEmbed({ shop, date, time, party, epoch, title, description
     url: url === undefined ? PROVIDERS[shop.provider].shopUrl(shop) : url,
     description: [seating, description].filter(Boolean).join("\n"),
     color,
-    thumbnail: image ? { url: image } : undefined,
+    image,
     fields,
     footer: footer(shop),
   });

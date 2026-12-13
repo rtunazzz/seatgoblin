@@ -58,7 +58,7 @@ export async function fetchTimetable({ shop, locale, date, partySize, timeoutMs 
 /**
  * Every `available: true` slot (not request-only) for one date. An entry that
  * cannot be read may be a seat, so it fails the poll rather than reading as an
- * empty day; a date the timetable does not list has no seats.
+ * empty day; a date the timetable does not list finds none.
  */
 export function openSlots(slots, date) {
   if (!Object.hasOwn(slots, date)) return [];
