@@ -37,7 +37,7 @@ The calendar covers about 82 days. A date beyond it is reported as unknown, not 
 
 ## Saved session
 
-Sign in on tabelog.com in a browser and copy the `Cookie` request header of any page. Use a throwaway account; the traffic is tied to it.
+Optional. Sign in on tabelog.com in a browser and copy the `Cookie` request header of any page. Use a throwaway account; the traffic is tied to it.
 
 ```bash
 bun tools/login.mjs --provider tabelog --cookies "name=value; name2=value2"

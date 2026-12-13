@@ -26,7 +26,7 @@ Put it on a shop, or at the top level for every shop that can book. `AUTO_BOOK=1
 | `courseId` | The course to book. Default: the shop's `course`. |
 | `country`, `postalCode` | TableCheck billing fields, when the form asks. `CARD_COUNTRY` and `CARD_POSTAL_CODE` win. |
 
-Checkout posts to the same webhook as alerts; without it set, a checkout posts nothing.
+Checkout posts to the same webhook as alerts; without it set, a checkout posts nothing. The "Watcher started" post names every shop with checkout on, and whether it pays.
 
 ## What the watcher does
 

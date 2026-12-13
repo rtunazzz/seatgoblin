@@ -6,7 +6,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 port=${PORT:-4000}
-mkdir -p "$root/.site"
+mkdir -p "$root/.site" "$HOME/.cache/seatgoblin-jekyll-3.10"
 
 flags=()
 # GitHub Pages builds with Jekyll 3.10; the same version here makes a passing
@@ -19,7 +19,8 @@ else
   cmd="jekyll build -d /out"
 fi
 
-docker run --rm "${flags[@]}" \
+# Run as the caller so the gem cache and .site/ are not left owned by root.
+docker run --rm "${flags[@]}" --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "$root/docs:/site" \
   -v "$root/.site:/out" \
   -v "$HOME/.cache/seatgoblin-jekyll-3.10:/gems" \
