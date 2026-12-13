@@ -8,7 +8,7 @@ export const MAX_TARGET_DATES = 366;
 // Nor may a shop make more checks per cycle than that, a check being one date
 // for one party size. It binds what the entries add up to, not each alone: a
 // year-long window with twenty party sizes would be thousands of requests.
-export const MAX_SHOP_CHECKS = MAX_TARGET_DATES;
+const MAX_SHOP_CHECKS = MAX_TARGET_DATES;
 
 /**
  * A shop's dates, once expanded, make one check per date and party size. The
