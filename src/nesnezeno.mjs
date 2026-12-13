@@ -135,7 +135,7 @@ export async function availability(shop, _target, { state, now = Date.now(), fet
   };
   // Deliberately unfiltered: a valid zero-stock row resets the restock baseline.
   const discovered = await fetchPages("products/discover", geo, { fetchImpl, now });
-  const channels = new Set(state?.getValue(`${prefix}|channels`) || []);
+  const channels = new Set(state.getValue(`${prefix}|channels`) || []);
   // Channels are only ever added, never dropped: an unknown channel id answers
   // 200 with an empty list, the same as an active channel that sold out, so its
   // absence from discovery proves nothing. Forgetting one loses its restocks.
