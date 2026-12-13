@@ -62,10 +62,13 @@ export const availabilityIncomplete = () =>
  */
 export function providerError(err) {
   if (err instanceof OperationError) return err;
-  // fetch rejects a network failure with a TypeError; URL parsing of a link
-  // the provider sent also throws one, and that is what it read, not the transport.
+  // Bun's fetch rejects a network failure with a TypeError carrying a system
+  // code (ECONNREFUSED, ENOTFOUND, ...). A TypeError without one is a read of
+  // what the provider sent, as is an unparseable link it sent (ERR_INVALID_URL).
   const transport =
-    (err instanceof TypeError && err.code !== "ERR_INVALID_URL") || err.name === "TimeoutError" || err.name === "AbortError";
+    (err instanceof TypeError && typeof err.code === "string" && err.code !== "ERR_INVALID_URL") ||
+    err.name === "TimeoutError" ||
+    err.name === "AbortError";
   return err.status !== undefined || transport ? providerFailure() : providerSchema();
 }
 

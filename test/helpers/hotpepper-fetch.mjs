@@ -78,7 +78,7 @@ const pages = {
 
 const fail = (status) => () => response(`private upstream detail ${status}`, status, "text/plain");
 const network = () => {
-  throw new TypeError("private network detail");
+  throw Object.assign(new TypeError("private network detail"), { code: "ECONNREFUSED" });
 };
 
 function answer(url) {

@@ -72,7 +72,7 @@ globalThis.fetch = async (input, options = {}) => {
     if (day === "2026-12-23") return response(fixture("resy-availability-disabled.json"));
     if (day === "2026-12-24") return response(fixture("resy-availability-incomplete.json"));
     if (day === "2026-12-25") return response({ message: "private rate-limit detail" }, 429);
-    if (day === "2026-12-26") throw new TypeError("private network detail");
+    if (day === "2026-12-26") throw Object.assign(new TypeError("private network detail"), { code: "ECONNREFUSED" });
     if (day === "2026-12-27") return response(withSlots([{}]));
     if (day === "2026-12-28") return response(withSlots([{ date: { start: "not-a-time" } }]));
     if (day === "2026-12-29") {

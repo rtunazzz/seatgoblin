@@ -17,7 +17,7 @@ test("parseShop normalizes a shop id or URL, requires a course, and takes option
 
   assert.throws(() => parseShop({ shop: "J001266228", times: ["19:00"] }), /course is required/);
   assert.deepEqual(parseShop({ shop: "J001266228", course: "d04" }).times, []);
-  assert.throws(() => parseShop({ shop: "J001266228", course: "d04", times: ["25:00"] }), /expected HH:MM/);
+  assert.throws(() => parseShop({ shop: "J001266228", course: "d04", times: ["24:60"] }), /expected HH:MM/);
   assert.throws(() => parseShop({ shop: "123", course: "d04", times: ["19:00"] }), /not a Hot Pepper shop/);
 });
 
@@ -74,6 +74,13 @@ test("parseTimes reads the RTM select and ignores the empty option", () => {
 
 test("parseTimes returns nothing when the shop has no time select", () => {
   assert.deepEqual(parseTimes("<html><body>no times</body></html>"), []);
+});
+
+test("parseTimes keeps an arrival after midnight on the business day's clock", () => {
+  const html = `<select name="RTM" id="RTM"><option value="2330">23:30</option><option value="2830">28:30</option><option value="2400">24:00</option></select>`;
+  assert.deepEqual(parseTimes(html), ["23:30", "24:00", "28:30"]);
+  assert.equal(parseShop({ shop: "J001231778", course: "d04", times: ["24:30"] }).times[0], "24:30");
+  assert.throws(() => parseShop({ shop: "J001231778", course: "d04", times: ["30:00"] }), /times contains "30:00"/);
 });
 
 test("parseTimes refuses a time that is not a clock instead of asking about it", () => {

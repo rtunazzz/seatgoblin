@@ -60,7 +60,7 @@ const details = {
   "blocked": () => response("<html>private blocked page</html>", 403, "text/html"),
   "non-json": () => response("private non-json venue", 200, "text/plain"),
   network: () => {
-    throw new TypeError("private network detail");
+    throw Object.assign(new TypeError("private network detail"), { code: "ECONNREFUSED" });
   },
 };
 
@@ -68,7 +68,7 @@ const details = {
 const timetables = {
   "legacy-shop": (party) => (party === "8" ? { status: "disabled" } : { data: { slots: { "2026-12-20": timetableDay, "2026-12-21": {} } } }),
   "legacy-broken": () => ({ data: { slots: { "2026-12-20": { ...timetableDay, "1790000000": { available: true, meal: "dinner" } } } } }),
-  "legacy-no-payload": () => { throw new TypeError("private network detail"); },
+  "legacy-no-payload": () => { throw Object.assign(new TypeError("private network detail"), { code: "ECONNREFUSED" }); },
 };
 
 // v2 shop metadata: only the v2 shop is read through the hub. "both" and a
