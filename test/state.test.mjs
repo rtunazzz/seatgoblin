@@ -487,6 +487,28 @@ test("two writers on one state keep each other's seen, but not each other's pend
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("a save restores what another process's write dropped, though this process changed nothing", () => {
+  const key = "tablecheck:shop|2026-12-20|39600|2";
+  const { file, dir } = stateFile([]);
+  const state = openState(file);
+  state.add(key);
+  state.save();
+  // Another process, which never saw the key, replaces the file.
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY, seen: [], values: { "area|baseline": true } }));
+  state.save();
+  const disk = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.deepEqual(disk.seen, [key]);
+  const mtime = fs.statSync(file).mtimeMs;
+  state.save();
+  assert.equal(fs.statSync(file).mtimeMs, mtime, "an unchanged file is not rewritten");
+  // Another process's own observations and values are not ours to restore.
+  fs.writeFileSync(file, JSON.stringify({ ...disk, values: { "area|2026-12-20|offer": 2 } }));
+  const other = fs.statSync(file).mtimeMs;
+  state.save();
+  assert.equal(fs.statSync(file).mtimeMs, other, "a change that drops nothing of ours is left alone");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("observation values persist beside slot keys and prune by their date segment", () => {
   const { file, dir } = stateFile(["tablecheck:shop|2026-12-20|36000|2"], {
     "area|baseline": true,
