@@ -147,6 +147,7 @@ export async function prepare(shop, slot, { session, dir }) {
   }
 
   const availability = (await graphql(SLOTS_QUERY, { id: shop.shop, date: slot.date }, { session, dir }))?.availabilitySearch;
+  if (!Array.isArray(availability)) throw new Error("unexpected availability payload");
   let seat = matchSession(availability, slot);
 
   if (!seat) {

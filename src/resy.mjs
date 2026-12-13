@@ -395,7 +395,7 @@ export async function prepare(shop, slot, { session }) {
   let configToken = slot.configToken;
   if (!configToken) {
     const body = await find(shop, await venueId(shop), slot.date);
-    const match = availabilitySlots(body?.results?.venues || [], {
+    const match = availabilitySlots(body?.results?.venues, {
       partySize: shop.partySize,
       timezone: shop.timezone,
       url: shop,

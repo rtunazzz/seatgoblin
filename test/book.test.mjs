@@ -246,10 +246,29 @@ test("a slot gone in a read-only prepare exits 4 and never dispatches the bookin
 
   const pc = setup(t, pocketconcierge, PC_SESSION);
   fake.requests.length = 0;
-  fake.replies.slots = (respond) => respond(200, { availabilitySearch: [] });
+  fake.replies.slots = (respond) => respond(200, { data: { availabilitySearch: [] } });
   const pcResult = await pc.run(pcFlags);
   assert.equal(pcResult.code, 4, pcResult.output);
   assert.deepEqual(fake.requests, ["slots", "secret"]);
+});
+
+test("an unreadable availability answer in prepare is reported as such, not as a gone slot", async (t) => {
+  const { run } = setup(t, resy, RESY_SESSION);
+  fake.replies.find = (respond) => respond(200, { results: {} });
+  const result = await run(resyFlags);
+  assert.equal(result.code, 4, result.output);
+  assert.match(result.output, /invalid response/);
+  assert.doesNotMatch(result.output, /slot is gone/);
+  assert.deepEqual(fake.requests, ["find"]);
+
+  const pc = setup(t, pocketconcierge, PC_SESSION);
+  fake.requests.length = 0;
+  fake.replies.slots = (respond) => respond(200, { data: { availabilitySearch: null } });
+  const pcResult = await pc.run(pcFlags);
+  assert.equal(pcResult.code, 4, pcResult.output);
+  assert.match(pcResult.output, /unexpected availability payload/);
+  assert.doesNotMatch(pcResult.output, /seat is gone/);
+  assert.deepEqual(fake.requests, ["slots"]);
 });
 
 test("TableCheck exits 4 for a missing card and for a slot gone before the hold", async (t) => {
