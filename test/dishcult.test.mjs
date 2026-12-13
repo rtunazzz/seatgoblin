@@ -112,6 +112,13 @@ test("an empty day stays empty, a slot past midnight belongs to the next date, a
   assert.throws(() => normal({ TimeSlots: [{ TimeSlot: "2026-12-12", HasStandardAvailability: true }] }), /unexpected Dish Cult slot time/);
 });
 
+test("a slot whose availability flags cannot be read throws rather than reading as no seat", () => {
+  const at = "2026-12-12T19:00:00";
+  assert.throws(() => normal({ TimeSlots: [{ TimeSlot: at, AvailablePromotions: [] }] }), /unexpected Dish Cult slot availability/);
+  assert.throws(() => normal({ TimeSlots: [{ TimeSlot: at, HasStandardAvailability: "true", AvailablePromotions: [] }] }), /unexpected Dish Cult slot availability/);
+  assert.throws(() => normal({ TimeSlots: [{ TimeSlot: at, HasStandardAvailability: false }] }), /unexpected Dish Cult slot availability/);
+});
+
 const shop = (name) => ({ ...parseShop({ shop: name }), partySize: 2, timezone: "Europe/Prague" });
 const EMPTY = { TimeSlots: [], Promotions: [], StandardAvailabilityMayRequireCreditCard: false };
 const SEARCH = "?date=2026-12-12&covers=2&channelCode=ONLINE&areaId=0&availabilityType=Reservation";

@@ -77,6 +77,11 @@ export function availabilitySlots(body, { date, timezone, currency, services, ur
     // A slot after midnight is the next calendar date's; this target cannot claim it.
     if (match[1] !== date) continue;
     const hhmm = match[2];
+    // A flag that cannot be read may hide a seat; it must not read as "no seat".
+    if (typeof entry.HasStandardAvailability !== "boolean" ||
+        (!entry.HasStandardAvailability && !Array.isArray(entry.AvailablePromotions))) {
+      throw new Error("unexpected Dish Cult slot availability");
+    }
 
     let promotionId = null;
     const note = [];
@@ -84,7 +89,7 @@ export function availabilitySlots(body, { date, timezone, currency, services, ur
       if (entry.StandardAvailabilityFeeAmount > 0) note.push(`fee ${money(entry.StandardAvailabilityFeeAmount, currency)}`);
       if (body.StandardAvailabilityMayRequireCreditCard === true) note.push("card may be required");
     } else {
-      const offer = Array.isArray(entry.AvailablePromotions) ? entry.AvailablePromotions[0] : null;
+      const offer = entry.AvailablePromotions[0];
       if (!offer) continue;
       const details = body.Promotions?.find((item) => item.Id === offer.Id) ?? {};
       promotionId = offer.Id;
