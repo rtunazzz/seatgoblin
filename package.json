@@ -32,6 +32,7 @@
     "book": "bun src/book.mjs",
     "login": "bun tools/login.mjs",
     "ops": "bun tools/ops.mjs",
+    "dashboard": "bun tools/cli.mjs dashboard",
     "setup": "bun tools/setup.mjs",
     "test": "bun test"
   },
