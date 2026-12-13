@@ -73,11 +73,31 @@ const nextLink = (html, change) => html.replace(NEXT_ITEM, (item) => change(item
 // A listing page for the keyword it names as applied and links onward for, so
 // only the page's own fault refuses it.
 const faulty = (name, html) => html.replace('rel="nofollow">sushi</a>', `rel="nofollow">${name}</a>`).replaceAll("sw=sushi", `sw=${name}`);
-const broken = (name) => faulty(name, listings[name](first));
 const first = page("listing-keyword");
 const at = cardBounds(first);
-const card = (index) => first.slice(at[index], at[index + 1]);
+const card = (index) => first.slice(at[index], at[index + 1] ?? first.indexOf('<div class="list-pagenation">'));
 const distinct = (index, n) => card(index).replaceAll(/13188186|13024076|13300481/g, String(14000000 + n));
+// The captures are trimmed to a few cards. Normal non-final responses expand
+// them to Tabelog's full 20-card block, with distinct restaurant ids and a
+// matching count; the raw captures remain available for malformed responses.
+const fullPage = (html, pageNumber, total = 191) => {
+  const bounds = cardBounds(html);
+  const end = html.indexOf('<div class="list-pagenation">');
+  if (!bounds.length || end < 0 || !COUNT.test(html)) throw new Error("the listing fixture no longer holds cards, pagination or a count");
+  const originals = bounds.map((at, index) => html.slice(at, bounds[index + 1] ?? end));
+  const extras = Array.from({ length: 20 - originals.length }, (_, index) => {
+    const source = originals[index % originals.length];
+    const id = /data-rst-id="(\d+)"/.exec(source)?.[1];
+    if (!id) throw new Error("the listing fixture no longer holds restaurant ids");
+    return source.replaceAll(id, String(14100000 + pageNumber * 100 + index));
+  });
+  const from = (pageNumber - 1) * 20 + 1;
+  return `${html.slice(0, bounds[0])}${[...originals, ...extras].join("")}${html.slice(end)}`.replace(COUNT, (found) => {
+    const values = [from, from + 19, total];
+    return found.replace(/\d+(?=<\/strong>)/g, () => String(values.shift()));
+  });
+};
+const broken = (name) => faulty(name, listings[name](fullPage(first, 1)));
 const listings = {
   "malformed-no-count": (html) => html.replace(/<div class="c-page-count">[\s\S]*?<\/div>/, ""),
   "malformed-count-mismatch": (html) => swap(html, "<strong>191</strong>", "<strong>3</strong>"),
@@ -223,14 +243,15 @@ function answer(url) {
     const [cuisine, pageNumber] = [listing[1], Number(listing[2]?.replace("/", "") || 1)];
     const keyword = url.searchParams.get("sw");
     if (keyword in failures) return failures[keyword]();
-    if (cuisine && !url.search) return response(pageNumber === 1 ? page("listing-cuisine") : last(withCuisine(area(second)), pageNumber));
+    if (cuisine && !url.search) return response(pageNumber === 1 ? fullPage(page("listing-cuisine"), 1, 235) : last(withCuisine(area(second)), pageNumber));
+    if (keyword === "short-nonfinal") return response(faulty(keyword, first));
     if (keyword in listings) return response(broken(keyword));
-    if (keyword in seconds) return response(faulty(keyword, pageNumber === 1 ? first : seconds[keyword](second)));
+    if (keyword in seconds) return response(pageNumber === 1 ? fullPage(faulty(keyword, first), 1) : faulty(keyword, seconds[keyword](fullPage(second, 2))));
     // Pages one to three of a keyword listing, the third its last; "last" is a listing of one page.
     if (keyword === "last") return response(faulty(keyword, last(first, 1)));
-    if (keyword === "sushi") return response(pageNumber === 1 ? faulty(keyword, first) : pageNumber === 2 ? second : last(second, pageNumber));
+    if (keyword === "sushi") return response(pageNumber === 1 ? fullPage(faulty(keyword, first), 1) : pageNumber === 2 ? fullPage(second, 2) : last(second, pageNumber));
     // The plain area listing, without a keyword.
-    if (keyword === null && url.search === "?SrtT=rt") return response(pageNumber === 1 ? area(first) : pageNumber === 2 ? area(second) : last(area(second), pageNumber));
+    if (keyword === null && url.search === "?SrtT=rt") return response(pageNumber === 1 ? fullPage(area(first), 1) : pageNumber === 2 ? fullPage(area(second), 2) : last(area(second), pageNumber));
   }
   if (path === VENUE_URL) return response(detail);
   const restaurant = /^\/en\/tokyo\/A1301\/A130101\/(\d{7,9})\/$/.exec(path);

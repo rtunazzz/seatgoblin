@@ -137,7 +137,7 @@ test("a listing returns one bounded page, and its opaque cursor reaches another 
   const data = first.body.data;
   assert.equal(data.provider, "tabelog");
   assert.equal(data.source, "listing");
-  assert.deepEqual(data.venues.map((venue) => venue.id), ids);
+  assert.deepEqual(data.venues.slice(0, 3).map((venue) => venue.id), ids);
   assert.deepEqual(data.venues[0], {
     id: "13300481",
     name: "Sushi Ikkou",
@@ -155,7 +155,7 @@ test("a listing returns one bounded page, and its opaque cursor reaches another 
   });
   assert.deepEqual(data.venues[2].budget, { currency: "JPY", dinner: { min: 60000, max: 79999 }, lunch: null });
   assert.equal(data.venues[2].closed, null);
-  assert.deepEqual([data.count, data.limit, data.totalCount, data.hasMore], [3, 20, 191, true]);
+  assert.deepEqual([data.count, data.limit, data.totalCount, data.hasMore], [20, 20, 191, true]);
   // The cursor is the CLI's own; Tabelog's next-page link is inside it and is never printed.
   assert.match(data.nextCursor, /^1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
   assert.ok(!first.stdout.includes("rstLst/2"));
@@ -167,9 +167,9 @@ test("a listing returns one bounded page, and its opaque cursor reaches another 
 
   const second = await run(listing("--query", "sushi", "--cursor", data.nextCursor), { mock, log });
   assert.equal(second.code, 0, second.stdout);
-  assert.deepEqual(second.body.data.venues.map((venue) => venue.id), ["13287552", "13295533"]);
+  assert.deepEqual(second.body.data.venues.slice(0, 2).map((venue) => venue.id), ["13287552", "13295533"]);
   assert.ok(second.body.data.venues.every((venue) => !ids.includes(venue.id)));
-  assert.deepEqual([second.body.data.count, second.body.data.totalCount, second.body.data.hasMore], [2, 191, true]);
+  assert.deepEqual([second.body.data.count, second.body.data.totalCount, second.body.data.hasMore], [20, 191, true]);
   assert.equal(calls(log).at(-1).path, `/en/${AREA}/rstLst/2/`);
   assert.deepEqual(calls(log).at(-1).query, [["SrtT", "rt"], ["sw", "sushi"]]);
 
@@ -193,7 +193,7 @@ test("a cuisine listing and a plain area listing continue the same way", async (
   const log = mockLog(t);
   const cuisine = await run(listing("--cuisine", "sushi"), { mock, log });
   assert.equal(cuisine.code, 0, cuisine.stdout);
-  assert.deepEqual(cuisine.body.data.venues.map((venue) => venue.id), ["13323643", "13277198"]);
+  assert.deepEqual(cuisine.body.data.venues.slice(0, 2).map((venue) => venue.id), ["13323643", "13277198"]);
   assert.equal(cuisine.body.data.venues[0].name, "Ginza Yotsumi Gokujou Seafood Buffet Dining");
   assert.deepEqual(cuisine.body.data.venues[0].cuisines, ["Buffet", "Sushi", "Shabu shabu (Japanese hotpot)"]);
   assert.deepEqual(cuisine.body.data.venues[0].budget, { currency: "JPY", dinner: { min: 10000, max: 14999 }, lunch: { min: 10000, max: 14999 } });
@@ -210,12 +210,12 @@ test("a cuisine listing and a plain area listing continue the same way", async (
   // Without a cuisine or a keyword the listing is the area's, highest rated first.
   const area = await run(listing(), { mock, log });
   assert.equal(area.code, 0, area.stdout);
-  assert.deepEqual(area.body.data.venues.map((venue) => venue.id), ["13300481", "13188186", "13024076"]);
+  assert.deepEqual(area.body.data.venues.slice(0, 3).map((venue) => venue.id), ["13300481", "13188186", "13024076"]);
   assert.deepEqual(calls(log).at(-1).query, [["SrtT", "rt"]]);
   const more = await run(listing("--cursor", area.body.data.nextCursor), { mock, log });
   assert.equal(more.code, 0, more.stdout);
   assert.deepEqual([calls(log).at(-1).path, calls(log).at(-1).query], [`/en/${AREA}/rstLst/2/`, [["SrtT", "rt"]]]);
-  assert.deepEqual(more.body.data.venues.map((venue) => venue.id), ["13287552", "13295533"]);
+  assert.deepEqual(more.body.data.venues.slice(0, 2).map((venue) => venue.id), ["13287552", "13295533"]);
   expectAnonymousReads(log);
 });
 
@@ -406,6 +406,14 @@ test("a malformed listing is never an empty or truncated success", async (t) => 
     invalidResponse(result);
     assert.deepEqual(calls(log).map((call) => call.query.at(-1)), [["sw", keyword]], keyword);
   }
+});
+
+test("a short non-final page is invalid instead of skipping to the next 20-result block", async (t) => {
+  const log = mockLog(t);
+  const result = await run(listing("--query", "short-nonfinal"), { mock, log });
+  invalidResponse(result);
+  assert.deepEqual(calls(log).map((call) => call.path), [`/en/${AREA}/rstLst/`]);
+  assert.ok(!("data" in result.body));
 });
 
 test("a page that is not the one asked for, or that does not link to the next one, is refused before any cursor is issued", async (t) => {

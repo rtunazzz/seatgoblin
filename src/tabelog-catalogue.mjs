@@ -292,6 +292,9 @@ function parseListing(html, filters, pageNumber) {
   const next = [...html.matchAll(/<a\b[^>]*>/g)].map((match) => match[0]).filter((tag) => attr(tag, "rel")?.split(/\s+/).includes("next"));
   // A page with results left must link to the next one, and only such a page does.
   const more = to < total;
+  // Tabelog advances in fixed 20-result blocks. A short non-final page would
+  // make the next cursor skip every row between this page and that block.
+  if (more && to !== pageNumber * LISTING_PAGE) throw providerSchema();
   if (next.length !== (more ? 1 : 0)) throw providerSchema();
   const href = more ? nextPage(attr(next[0], "href"), filters) : null;
   // Any other page than the next one would repeat or skip results.
