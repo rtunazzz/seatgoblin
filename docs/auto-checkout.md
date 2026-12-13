@@ -42,21 +42,23 @@ A seating the watcher tried or already alerted you to is never checked out, at a
 
 ## One checkout per config
 
-Every watcher on a config, and every `book --pay` run on it, shares one checkout claim: `claims/checkout.json` beside `state.json`. A checkout creates it just before it starts, recording the shop, date, time, process and start time, and only one process can. The seating it tries counts as alerted from then on, so no watcher on the config tries it again. While the file exists, every watcher on that config only alerts, logs `checkout-paused` once with the file's path, and says at start that checkout is off, with the path and the claim's status. Dry runs and `--mock` rehearsals never take it.
+Every watcher on a config, and every `book --pay` run on it, shares one checkout claim: `claims/checkout.json` beside `state.json`. A checkout creates it just before it starts, recording the shop, date, time, process and start time, and only one process can. Where the kernel permits, it also records start identity for both the claiming watcher and its checkout child, so a restart can recognize a live orphan without mistaking a reused pid for that process. Without that identity, pid-only liveness expires after 20 minutes; an exactly identified child can run longer. If procfs is unavailable, a pid signal is the fallback, and a process that exists but cannot be signalled (`EPERM`) stays fail-closed as running. The seating a checkout tries counts as alerted from then on, so no watcher on the config tries it again. While the file exists, every watcher on that config only alerts, logs `checkout-paused` once with the file's path, and says at start that checkout is off, with the path and the claim's status. Dry runs and `--mock` rehearsals never take it.
 
 How the checkout ends decides what happens to the file:
 
 - **Nothing was paid or sent** (exit 3 or 4): the file is deleted and the next match may check out.
-- **Booked, or held by a hold-only run** (exit 0): the file stays, marked `booked` or `held`. Nothing on this config checks out again until you delete it.
-- **Anything else** (exit 1 or 2, a stop, a crash): the file stays, and every start posts "Automatic checkout paused — outcome unknown" with its path. Check the provider's reservations and your card, then delete the file.
+- **Booked, held, or prepared** (exit 0): the file stays, marked `booked`, `held` for a real hold, or `prepared` for a read-only provider prepare. Nothing on this config checks out again until you delete it.
+- **Anything else** (exit 1 or 2, a stop, a crash): the file stays, and every start posts "Automatic checkout paused — outcome unknown" with its path. A running watcher posts the same warning once if recovery moves a queued unknown into the claim. Check the provider's reservations and your card, then delete the file.
 
-While the checkout that took the file is still running (3-D Secure can take minutes), a start reports it as running instead; leave the file alone.
+While the checkout that took the file is still running (3-D Secure can take minutes), a start reports it as running instead; leave the file alone. This includes a live checkout orphaned by a SIGKILLed watcher. Once both watcher and child are dead, the same unknown-outcome recovery applies. A status change alone does not release delivery: if the claiming watcher is still alive, its pending alert remains its own.
+
+A state file from before checkout claims may contain several unknown payments, including payments for dates that have passed. They move into the claim oldest first. Resolve and delete that claim: the next unknown becomes the claim immediately before any new checkout, without waiting for a restart. The new claim is checked against the durable queue again after it is taken, so deleting the previous claim in that window cannot start a payment. Checkout stays off until every one has been reconciled; none is discarded or assumed unpaid.
 
 The file is never removed on its own, and a process dying does not release it.
 
 ## Alerts that must not be lost
 
-The watcher records each checkout attempt and its alert before the checkout runs. If Discord is down or the process dies, the alert is sent on the next run without a second checkout. A watcher with such an alert waiting and no webhook set refuses to check out again.
+The watcher records each checkout attempt and its alert before the checkout runs. If Discord is down or the process dies, the alert is sent on the next run without a second checkout. On every poll, a running replacement checks the current claim and adopts a matching orphaned alert once both the checkout child and original claiming watcher are dead, even if no earlier poll saw the checkout running. It emits the paused warning once when it adopts. A watcher with such an alert waiting and no webhook set refuses to check out again. A concurrent watcher that started before any checkout alert also preserves it when saving its own state, including a hold-only alert orphaned with its checkout; only delivery or a known outcome clears it.
 
 These records hold only what the alert shows and the public booking page. Never tokens, cookies, review URLs or card data.
 

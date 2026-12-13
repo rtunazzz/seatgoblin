@@ -337,10 +337,27 @@ function markAnnounced(found) {
 
 // The checkout claim was already there: logged once per process.
 let pausedLogged = false;
+// The previous claim identity covers deletion between polls. Adoption is based
+// on the current claim on every poll, not only on an observed running transition.
+let observedClaim;
 
-/** Take the config's checkout claim for `slot`; false when a checkout already holds it. */
-function markAttempted(slot) {
+async function adoptStoppedCheckout() {
+  const held = claim.read();
+  const running = claim.running(held);
+  const candidate = held ?? observedClaim;
+  if (candidate && !running && !claim.ownerRunning(candidate) && state.adoptPending(candidate)) {
+    await warnCheckoutClaim(held, running);
+  }
+  observedClaim = held;
+}
+
+/** Take the config's checkout claim for `slot`; false when checkout must stay paused. */
+async function markAttempted(slot) {
   const paid = bookingPay(slot.shop);
+  // Persist this cycle's observations and pending writes before claiming.
+  // afterTake opens a separate queue-only ledger; this watcher's alert and
+  // delivery ownership stays intact throughout checkout.
+  saveState();
   const taken = claim.take({
     provider: slot.shop.provider,
     shop: slot.shop.shop,
@@ -351,6 +368,15 @@ function markAttempted(slot) {
     pay: paid,
   });
   if (!taken) {
+    if (!pausedLogged) log.warn("checkout-paused", { claim: claim.file, ...claim.read() });
+    pausedLogged = true;
+    return false;
+  }
+  // The queue can have changed after openState checked it and before take won
+  // the now-free claim. Recheck only while this process owns that claim.
+  const afterTake = state.afterTake();
+  if (afterTake !== "ready") {
+    if (afterTake === "migrated") await warnCheckoutClaim();
     if (!pausedLogged) log.warn("checkout-paused", { claim: claim.file, ...claim.read() });
     pausedLogged = true;
     return false;
@@ -406,9 +432,14 @@ function runBooking(slot) {
     );
     checkout = { child, slot };
     // Settled synchronously here, before a stop's own exit listener can end the watcher.
+    // Handlers come first: a failed spawn or claim annotation must never strand
+    // a started claim without the error path that settles it unknown.
+    let settled = false;
     const done = (code) => {
+      if (settled) return;
+      settled = true;
       checkout = null;
-      claim.settle(code, bookingPay(shop));
+      claim.settle(code, bookingPay(shop), !bookingPay(shop) && Boolean(PROVIDERS[shop.provider].booking.storefront));
       resolve(code ?? 1);
     };
     child.on("exit", (code) => done(code));
@@ -416,6 +447,11 @@ function runBooking(slot) {
       log.error("booking-spawn-failed", { shop: shop.shop, error: String(err) });
       done(null);
     });
+    try {
+      claim.attach(child.pid);
+    } catch (err) {
+      log.error("booking-claim-attach-failed", { shop: shop.shop, error: String(err) });
+    }
   });
 }
 
@@ -489,7 +525,7 @@ async function handleFound(found) {
   // Claim before the announcement: the post is a network await, and a second
   // watcher must lose the claim, not race a checkout during it. A held claim
   // leaves this process alert-only until it is gone.
-  if (!markAttempted(slot)) return notifyFound(found);
+  if (!await markAttempted(slot)) return notifyFound(found);
 
   await sendLifecycle(seatingNotice(slot, {
     title: "Booking now",
@@ -568,8 +604,7 @@ async function sendLifecycle(payload) {
 }
 
 /** Any checkout claim turns checkout off for this config; say so, and what clears it. */
-async function warnCheckoutClaim() {
-  const held = claim.read();
+async function warnCheckoutClaim(held = claim.read(), running = claim.running(held)) {
   if (!held) return;
   log.warn("checkout-claimed", { claim: claim.file, ...held });
   const shop = cfg.shops.find((s) => s.provider === held.provider && s.shop === held.shop);
@@ -578,18 +613,19 @@ async function warnCheckoutClaim() {
     ? ` for **${shop?.name || held.shop}** (${PROVIDERS[held.provider]?.label || held.provider}) on **${humanDate(held.date, held.timezone)} · ${held.time}**`
     : "";
   const file = `\`${claim.file}\``;
-  if (claim.running(held)) {
+  if (running) {
     // A live checkout (3-D Secure can take minutes) settles its own claim.
     return sendLifecycle(lifecycle(
       "Automatic checkout waiting — a checkout is running",
-      `A checkout${seating} is running (pid ${held.pid}). Automatic checkout here stays off while it holds ${file}.`,
+      `A checkout${seating} is running (pid ${held.childPid ?? held.pid}). Automatic checkout here stays off while it holds ${file}.`,
       COLORS.info,
     ));
   }
-  if (held.status === "booked" || held.status === "held") {
+  if (held.status === "booked" || held.status === "held" || held.status === "prepared") {
+    const outcome = held.status === "booked" ? "booked" : held.status === "held" ? "made a hold" : "prepared a checkout";
     return sendLifecycle(lifecycle(
       "Automatic checkout off",
-      `A previous checkout${seating} ${held.status === "booked" ? "booked" : "made a hold"}, so ${file} keeps automatic checkout off for this config. Delete it to turn checkout back on.`,
+      `A previous checkout${seating} ${outcome}, so ${file} keeps automatic checkout off for this config. Delete it to turn checkout back on.`,
       COLORS.warn,
     ));
   }
@@ -619,6 +655,7 @@ async function main() {
     // except when converting a state file from before claims existed.
     claim = openCheckoutClaim(file);
     state = openState(canonicalStateFile(file), claim, log);
+    observedClaim = claim.read();
     // Observations of a source that is no longer configured must not outlive
     // it: its stale baseline would alert the whole inventory once it returns.
     const observed = cfg.shops.map((shop) => PROVIDERS[shop.provider].statePrefix?.(shop)).filter(Boolean);
@@ -690,6 +727,7 @@ async function main() {
   while (!stopAt || Date.now() < stopAt) {
     let failed = null;
     try {
+      await adoptStoppedCheckout();
       const result = await check();
       if (result.empty) {
         if (result.exhausted) {

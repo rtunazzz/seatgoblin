@@ -185,29 +185,61 @@ function sameAttempt(record, slot) {
     (record.mode || null) === (slot.mode || null);
 }
 
+function attemptIdentity(record) {
+  return JSON.stringify([record.provider, record.shop, record.date, record.seconds, record.mode || null]);
+}
+
 // A state from before checkout claims kept attempted seatings and unknown
 // payments inline. An attempted seating joins `seen`, so it never books again.
-// The earliest unknown payment whose date has not passed becomes the checkout
-// claim; the claim holds one, so the rest are only logged for a human to check.
+// Unknown payments move one at a time into the single claim; the rest stay in
+// the state until the operator has reconciled the claim before them.
+function unknownClaim(record) {
+  return {
+    provider: record.provider,
+    shop: record.shop,
+    date: record.date,
+    time: fmtClock(record.seconds),
+    epoch: record.epoch,
+    timezone: record.timezone,
+    pay: true,
+    pid: null,
+    startedAt: record.createdAt,
+    status: "unknown",
+  };
+}
+
+function logMigration(unknown, claim, log) {
+  const [record, ...deferred] = unknown;
+  log.warn("state-migrated", {
+    claim: claim.file, provider: record.provider, shop: record.shop, date: record.date, time: fmtClock(record.seconds),
+  });
+  for (const record of deferred) {
+    log.warn("state-migration-deferred", {
+      provider: record.provider, shop: record.shop, date: record.date, time: fmtClock(record.seconds),
+      note: "kept in state; reconcile the active claim first",
+    });
+  }
+}
+
 function migrateLedger(raw, claim, log) {
   for (const key of raw.attempted ?? []) raw.seen.push(key);
   const unknown = (raw.unknown ?? [])
-    .filter((record) => record.date >= localParts(Date.now(), record.timezone).date)
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-  for (const [i, record] of unknown.entries()) {
-    const where = { provider: record.provider, shop: record.shop, date: record.date, time: fmtClock(record.seconds) };
-    const taken = i === 0 && claim.take({
-      ...where,
-      epoch: record.epoch,
-      timezone: record.timezone,
-      pay: true,
-      pid: null,
-      startedAt: record.createdAt,
-      status: "unknown",
-    });
-    if (taken) log.warn("state-migrated", { claim: claim.file, ...where });
-    else log.warn("state-migration-unclaimed", { ...where, note: "payment outcome unknown; check this booking too" });
+  raw.unknown = unknown;
+  if (!unknown.length) {
+    delete raw.unknown;
+    return true;
   }
+  // A claim from an earlier start still owns the queue. In particular, do not
+  // rewrite its seating or log a fresh migration on every restart.
+  if (claim.read()) return false;
+  const pending = [...unknown];
+  const taken = claim.take(unknownClaim(pending[0]));
+  if (!taken) return false; // Another starter won the claim between read and take.
+  unknown.shift();
+  if (!unknown.length) delete raw.unknown;
+  logMigration(pending, claim, log);
+  return true;
 }
 
 export function earliestShopDate(shops, now = Date.now()) {
@@ -244,32 +276,44 @@ export function openState(file, claim, log) {
     validate(raw, file);
   }
   const old = raw.attempted !== undefined || raw.unknown !== undefined;
-  if (old) migrateLedger(raw, claim, log);
+  const migrated = old && migrateLedger(raw, claim, log);
   const seen = new Set(raw.seen);
   // A pending alert of a checkout another live process is running belongs to
   // that process: this one neither loads nor delivers it, and keeps the
   // owner's copy when it saves.
+  const sameClaim = (record, held) => held.provider === record.provider &&
+    held.shop === record.shop && held.date === record.date && held.time === fmtClock(record.seconds);
   const theirs = (record) => {
     const held = claim?.read();
-    return Boolean(claim?.running(held)) && held.pid !== process.pid && held.provider === record.provider &&
-      held.shop === record.shop && held.date === record.date && held.time === fmtClock(record.seconds);
+    return Boolean(held && held.pid !== process.pid && sameClaim(record, held) &&
+      (claim.running(held) || claim.ownerRunning(held)));
   };
   const pending = (raw.pending ?? []).filter((record) => !theirs(record));
   // The date this process last pruned before, so a merge does not bring old keys back.
   let prunedBefore = "";
   // Another watcher on this config saves its own `seen`; union it so neither
   // save loses the other's announcements or attempts. Pending alerts stay with
-  // the process whose attempt they are, and observations are last-writer-wins.
-  // What another process saved, or null when there is nothing readable to merge.
+  // the process whose attempt they are; a stale writer carries, but does not own,
+  // every undelivered alert so an orphaned one survives until it is adopted.
+  // Observations are last-writer-wins.
+  // What another process saved, or null when it does not exist. A runtime
+  // parse, validation, or read failure is fatal: overwriting that file could
+  // discard an unknown payment or an alert that is still awaiting delivery.
   const readDisk = () => {
+    let diskText;
+    try {
+      diskText = fs.readFileSync(file, "utf8");
+    } catch (err) {
+      if (err.code === "ENOENT") return null;
+      throw new Error(`state: cannot read ${file}: ${err.message}`);
+    }
     let disk;
     try {
-      disk = JSON.parse(fs.readFileSync(file, "utf8"));
-      validate(disk, file);
+      disk = JSON.parse(diskText);
     } catch (err) {
-      if (err.code !== "ENOENT") log?.warn("state-merge-skipped", { file, error: String(err) });
-      return null;
+      invalid(file, `invalid JSON (${err.message})`);
     }
+    validate(disk, file);
     return disk;
   };
   const holds = (onDisk, ours) => {
@@ -300,19 +344,47 @@ export function openState(file, claim, log) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(date || "") && date < today) delete values[key];
     }
   };
-  const snapshot = (kept = []) => ({
+  const snapshot = (kept = [], unknown) => ({
     seen: [...seen].sort(),
     observations: [...scopes.values()].flatMap((entries) => [...entries.values()].map((entry) => entry.record))
       .sort((a, b) => a.key.localeCompare(b.key)),
     pending: [...pending, ...kept],
     values,
+    ...(unknown?.length ? { unknown } : {}),
   });
   // What the file holds, so an unchanged state is not rewritten every cycle.
-  // An old state is rewritten at once, so a claim a human later clears is not migrated again.
-  let saved = text === undefined || old ? null : JSON.stringify(snapshot());
+  // Only the migrator writes its shifted queue; a racing opener must not put
+  // the queue it read before that migration back onto disk.
+  let saved = text === undefined || old ? null : JSON.stringify(snapshot([], raw.unknown));
   const matches = (keys, identity) => {
     for (const key of keys) if (keyMatches(key, identity)) return true;
     return false;
+  };
+  // Alerts this process successfully delivered must not return through a merge.
+  const clearedAttempts = new Set();
+  const write = (migration = false) => {
+    const disk = readDisk();
+    mergeSeen(disk);
+    const data = snapshot((disk?.pending ?? []).filter((record) => {
+      // A prune expires the disk copy too; carrying it would resurrect the
+      // alert on the next restart. Valid records at or after the cutoff merge
+      // exactly as announced keys do.
+      if (record.date < prunedBefore) return false;
+      if (theirs(record)) return true;
+      // A writer that started before another process's alert has no local copy
+      // to deliver. Carry that alert without owning it, until a run delivers it
+      // or resolves its outcome; this includes an orphaned hold-only alert.
+      if (clearedAttempts.has(attemptIdentity(record))) return false;
+      return !pending.some((local) => attemptIdentity(local) === attemptIdentity(record));
+    }), migration ? raw.unknown : disk?.unknown);
+    const body = JSON.stringify(data);
+    // Observations and values are last-writer-wins, but a key or pending alert
+    // another process's write dropped must go back even if ours did not change.
+    // Extra disk alerts must go too: this process delivered or pruned them.
+    if (body === saved && disk && holds(disk.seen, data.seen) && holds(disk.pending, data.pending) &&
+        holds(data.pending, disk.pending) && JSON.stringify(disk.unknown ?? []) === JSON.stringify(data.unknown ?? [])) return;
+    writeFileAtomic(file, JSON.stringify({ ...data, updatedAt: new Date().toISOString() }, null, 2) + "\n");
+    saved = body;
   };
   const api = {
     seen,
@@ -432,8 +504,25 @@ export function openState(file, claim, log) {
         url: record.url,
       }));
     },
+    /** Adopt only the stopped checkout's durable alert, never a sibling's. */
+    adoptPending(held) {
+      const disk = readDisk();
+      let adopted = false;
+      for (const record of disk?.pending ?? []) {
+        if (record.date >= prunedBefore && !clearedAttempts.has(attemptIdentity(record)) &&
+            sameClaim(record, held) && !pending.some((local) => attemptIdentity(local) === attemptIdentity(record))) {
+          pending.push(record);
+          adopted = true;
+        }
+      }
+      return adopted;
+    },
     clearPending(slot) {
-      removeWhere(pending, (record) => sameAttempt(record, slot) || record.keys.some((key) => slot.keys.includes(key)));
+      removeWhere(pending, (record) => {
+        const remove = sameAttempt(record, slot) || record.keys.some((key) => slot.keys.includes(key));
+        if (remove) clearedAttempts.add(attemptIdentity(record));
+        return remove;
+      });
     },
     /** A resolved attempt stops warning on its pending alert. */
     resolveUnknown(slot) {
@@ -448,21 +537,36 @@ export function openState(file, claim, log) {
       pruneObservations(today);
       removeWhere(pending, (record) => parseSlotKey(record.keys[0]).date < today);
     },
+    /**
+     * After taking a fresh claim, give any queued legacy unknown precedence.
+     * "ready" allows checkout; "migrated" and "blocked" both refuse it.
+     */
+    afterTake() {
+      // This ledger is opened only for the queue check, after claim.take. Do
+      // not reload or replace the watcher's alert/delivery state here.
+      const ledger = readDisk();
+      if (!ledger) throw new Error(`state: cannot read ${file} after taking the checkout claim`);
+      const unknown = (ledger.unknown ?? [])
+        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+      if (!unknown.length) return "ready";
+      const pending = [...unknown];
+      if (!claim.convert(unknownClaim(pending[0]))) return "blocked";
+      unknown.shift();
+      if (unknown.length) ledger.unknown = unknown;
+      else delete ledger.unknown;
+      logMigration(pending, claim, log);
+      writeFileAtomic(file, JSON.stringify({ ...ledger, updatedAt: new Date().toISOString() }, null, 2) + "\n");
+      return "migrated";
+    },
     /** Add every key another process saved to `seen`; `save` does this first. */
     mergeSeen,
-    /** Write the state when it differs from what is on disk; a clean state is not rewritten. */
+    /** Write ordinary state with the unknown queue currently on disk. */
     save() {
-      const disk = readDisk();
-      mergeSeen(disk);
-      const data = snapshot((disk?.pending ?? []).filter(theirs));
-      const body = JSON.stringify(data);
-      // Observations and values are last-writer-wins, but a key or pending alert
-      // another process's write dropped must go back even if ours did not change.
-      if (body === saved && disk && holds(disk.seen, data.seen) && holds(disk.pending, data.pending)) return;
-      writeFileAtomic(file, JSON.stringify({ ...data, updatedAt: new Date().toISOString() }, null, 2) + "\n");
-      saved = body;
+      write(false);
     },
   };
-  if (old) api.save();
+  // A losing migrator leaves the winner's queue write alone. Its attempted keys
+  // are already in memory and join the next ordinary save if one is needed.
+  if (migrated) write(true);
   return api;
 }

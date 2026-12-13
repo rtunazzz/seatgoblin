@@ -73,7 +73,7 @@ test("state rejects invalid schemas and entries instead of dropping safety recor
   }
 });
 
-test("an old state's earliest unknown payment becomes the checkout claim and attempted keys join seen", () => {
+test("every old unknown payment is reconciled in order and attempted keys join seen", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-state-"));
   const file = path.join(dir, "state.json");
   const lines = [];
@@ -82,34 +82,190 @@ test("an old state's earliest unknown payment becomes the checkout claim and att
     provider: "tablecheck", shop: "paid", date: "2099-12-20", seconds: 68400, mode: null, epoch: 4102513200,
     party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-02T00:00:00.000Z",
   };
+  const first = { ...unknown, shop: "first", createdAt: "2026-12-01T00:00:00.000Z" };
+  const past = { ...unknown, shop: "past", date: "2020-01-01", createdAt: "2026-11-01T00:00:00.000Z" };
   const attempted = ["tablecheck:shop|2099-12-20|39600|1", "tablecheck:shop|2099-12-20|39600|2"];
-  fs.writeFileSync(file, JSON.stringify({
-    ...EMPTY,
-    attempted,
-    unknown: [
-      unknown,
-      { ...unknown, shop: "first", createdAt: "2026-12-01T00:00:00.000Z" },
-      { ...unknown, date: "2020-01-01" }, // its date has passed, as the old prune dropped it
-    ],
-  }));
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY, attempted, unknown: [unknown, first, past] }));
 
-  const state = openState(file, openCheckoutClaim(file), log);
-  assert.deepEqual(lines.map((line) => [line.event, line.shop]), [["state-migrated", "first"], ["state-migration-unclaimed", "paid"]]);
   const claim = openCheckoutClaim(file);
+  const state = openState(file, claim, log);
+  assert.deepEqual(lines.map((line) => [line.event, line.shop]), [
+    ["state-migrated", "past"], ["state-migration-deferred", "first"], ["state-migration-deferred", "paid"],
+  ]);
   assert.deepEqual(claim.read(), {
-    provider: "tablecheck", shop: "first", date: "2099-12-20", time: "19:00", epoch: 4102513200, timezone: "Asia/Tokyo",
-    pay: true, pid: null, startedAt: "2026-12-01T00:00:00.000Z", status: "unknown",
+    provider: "tablecheck", shop: "past", date: "2020-01-01", time: "19:00", epoch: 4102513200, timezone: "Asia/Tokyo",
+    pay: true, pid: null, startedAt: "2026-11-01T00:00:00.000Z", status: "unknown",
   });
   assert.equal(claim.take({}), false, "checkout stays paused");
   assert.deepEqual([...state.seen].sort(), attempted, "an attempted seating never books again");
-  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
-  assert.equal("attempted" in saved || "unknown" in saved, false, "the arrays are gone from the file");
+  let saved = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal("attempted" in saved, false);
+  assert.deepEqual(saved.unknown, [first, unknown], "later unknowns stay durable while the first is reconciled");
 
-  // A restart migrates nothing again.
+  // Reopening after each reconciliation reveals the next unknown, including a
+  // past-date payment, and never a free checkout.
+  for (const [index, record] of [first, unknown].entries()) {
+    fs.rmSync(claim.file);
+    lines.length = 0;
+    openState(file, claim, log);
+    const expected = [["state-migrated", record.shop], ...(index === 0 ? [["state-migration-deferred", "paid"]] : [])];
+    assert.deepEqual(lines.map((line) => [line.event, line.shop]), expected);
+    assert.equal(claim.read().shop, record.shop);
+    saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.equal(saved.unknown?.length ?? 0, index === 0 ? 1 : 0);
+    assert.equal(claim.take({}), false);
+  }
+
+  // A restart with a claim present changes neither the claim nor the remaining queue.
   lines.length = 0;
   openState(file, claim, log);
   assert.deepEqual(lines, []);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("ordinary stale saves never resurrect a reconciled unknown queue", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-state-"));
+  const file = path.join(dir, "state.json");
+  const first = {
+    provider: "tablecheck", shop: "first", date: "2099-12-20", seconds: 68400, mode: null, epoch: 4102513200,
+    party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-01T00:00:00.000Z",
+  };
+  const second = { ...first, shop: "second", createdAt: "2026-12-02T00:00:00.000Z" };
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY, unknown: [first, second] }));
+  const claim = openCheckoutClaim(file);
+  const log = { warn() {} };
+  const stale = openState(file, claim, log);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).unknown, [second]);
+
+  fs.rmSync(claim.file);
+  openState(file, claim, log);
+  assert.equal(claim.read().shop, "second");
+  assert.equal("unknown" in JSON.parse(fs.readFileSync(file, "utf8")), false, "the second unknown was reconciled into the claim");
+
+  stale.add("tablecheck:shop|2099-12-20|72000|2");
+  stale.save();
+  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal("unknown" in saved, false, "the stale writer carried the current empty disk queue");
+  assert.deepEqual(saved.seen, ["tablecheck:shop|2099-12-20|72000|2"]);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a racing migrator does not rewrite the queue read before the winner migrated", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-state-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "state.json");
+  const first = {
+    provider: "tablecheck", shop: "first", date: "2099-12-20", seconds: 68400, mode: null, epoch: 4102513200,
+    party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-01T00:00:00.000Z",
+  };
+  const second = { ...first, shop: "second", createdAt: "2026-12-02T00:00:00.000Z" };
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY, unknown: [first, second] }));
+  const log = { warn() {} };
+  let loser;
+  let stateRenames = 0;
+  const renameSync = fs.renameSync;
+  t.mock.method(fs, "renameSync", function (from, to) {
+    if (to === file) {
+      stateRenames++;
+      if (!loser) loser = openState(file, openCheckoutClaim(file), log);
+    }
+    return renameSync.call(this, from, to);
+  });
+
+  const winnerClaim = openCheckoutClaim(file);
+  openState(file, winnerClaim, log);
+  assert.ok(loser, "the loser opened after the winner took the claim but before its state write");
+  assert.equal(stateRenames, 1, "only the actual migrator wrote the legacy queue");
+  assert.equal(winnerClaim.read().shop, "first");
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).unknown, [second]);
+
+  loser.add("tablecheck:shop|2099-12-20|72000|2");
+  loser.save();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).unknown, [second], "the loser's ordinary save carried the winner's queue");
+});
+
+test("after taking a fresh claim, a queued unknown replaces it without a release window", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-state-"));
+  const file = path.join(dir, "state.json");
+  const unknown = {
+    provider: "tablecheck", shop: "next", date: "2099-12-20", seconds: 68400, mode: null, epoch: 4102513200,
+    party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-01T00:00:00.000Z",
+  };
+  const previous = { ...unknown, shop: "previous", createdAt: "2026-11-01T00:00:00.000Z" };
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY, unknown: [previous, unknown] }));
+  const claim = openCheckoutClaim(file);
+  const state = openState(file, claim, { warn() {} });
+  fs.rmSync(claim.file);
+  assert.equal(claim.take({ provider: "tablecheck", shop: "new", date: "2099-12-21", time: "20:00", pay: true }), true);
+  assert.equal(state.afterTake(), "migrated");
+  assert.deepEqual(claim.read(), {
+    provider: "tablecheck", shop: "next", date: "2099-12-20", time: "19:00", epoch: 4102513200,
+    timezone: "Asia/Tokyo", pay: true, pid: null, startedAt: unknown.createdAt, status: "unknown",
+  });
+  assert.equal("unknown" in JSON.parse(fs.readFileSync(file, "utf8")), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("afterTake sorts and shifts the current disk queue, not the ledger opened before acquisition", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-state-"));
+  const file = path.join(dir, "state.json");
+  const a = {
+    provider: "tablecheck", shop: "A", date: "2099-12-20", seconds: 68400, mode: null, epoch: 4102513200,
+    party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-01T00:00:00.000Z",
+  };
+  const b = { ...a, shop: "B", createdAt: "2026-12-02T00:00:00.000Z" };
+  const c = { ...a, shop: "C", createdAt: "2026-12-03T00:00:00.000Z" };
+  fs.writeFileSync(file, JSON.stringify(EMPTY));
+  const claim = openCheckoutClaim(file);
+  const stale = openState(file, claim, { warn() {} });
+  // The open-time ledger is empty. A current disk queue can still appear
+  // before this process wins the claim, and need not already be sorted.
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY, unknown: [c, a, b] }));
+  assert.equal(claim.take({ provider: "tablecheck", shop: "new", date: "2099-12-21", time: "20:00", pay: true }), true);
+  assert.equal(stale.afterTake(), "migrated");
+  assert.equal(claim.read().shop, "A");
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).unknown.map((record) => record.shop), ["B", "C"]);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("afterTake disk failure retains the owned claim and never shifts the queue", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-state-"));
+  const file = path.join(dir, "state.json");
+  fs.writeFileSync(file, JSON.stringify(EMPTY));
+  const claim = openCheckoutClaim(file);
+  const state = openState(file, claim, { warn() {} });
+  assert.equal(claim.take({ provider: "tablecheck", shop: "new", date: "2099-12-21", time: "20:00", pay: true }), true);
+  const owned = claim.read();
+  const broken = '{"seen":[],"pending":[],"unknown":[';
+  fs.writeFileSync(file, broken);
+  assert.throws(() => state.afterTake(), /invalid JSON/);
+  assert.deepEqual(claim.read(), owned, "the unstarted owned claim remains fail-closed");
+  assert.equal(fs.readFileSync(file, "utf8"), broken, "the queue remains for operator repair");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("after-take conversion refuses a deleted or changed claim and never releases it", () => {
+  for (const change of ["delete", "replace"]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-state-"));
+    const file = path.join(dir, "state.json");
+    const unknown = {
+      provider: "tablecheck", shop: "next", date: "2099-12-20", seconds: 68400, mode: null, epoch: 4102513200,
+      party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-01T00:00:00.000Z",
+    };
+    const previous = { ...unknown, shop: "previous", createdAt: "2026-11-01T00:00:00.000Z" };
+    fs.writeFileSync(file, JSON.stringify({ ...EMPTY, unknown: [previous, unknown] }));
+    const claim = openCheckoutClaim(file);
+    const state = openState(file, claim, { warn() {} });
+    fs.rmSync(claim.file);
+    assert.equal(claim.take({ provider: "tablecheck", shop: "new", date: "2099-12-21", time: "20:00", pay: true }), true);
+    if (change === "delete") fs.rmSync(claim.file);
+    else fs.writeFileSync(claim.file, JSON.stringify({ ...claim.read(), shop: "other" }));
+    const before = claim.read();
+    assert.equal(state.afterTake(), "blocked");
+    assert.deepEqual(claim.read(), before, "conversion left the deleted or foreign claim alone");
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).unknown, [unknown], "a failed conversion did not shift the queue");
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a malformed old checkout entry still stops startup", () => {
@@ -452,7 +608,7 @@ test("pending checkout alerts persist only safe public display fields and clear 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("two writers on one state keep each other's seen, but not each other's pending or pruned keys", () => {
+test("two writers keep seen and carry pending without adopting it; runtime corruption fails closed", () => {
   const { file, dir } = stateFile([]);
   const lines = [];
   const a = openState(file, null, { warn: (event, data) => lines.push({ event, ...data }) });
@@ -470,20 +626,22 @@ test("two writers on one state keep each other's seen, but not each other's pend
   a.save();
   const saved = JSON.parse(fs.readFileSync(file, "utf8"));
   assert.deepEqual(saved.seen, [ka, kb]);
-  assert.deepEqual(saved.pending, [], "another process's in-flight attempt keeps its own pending alert");
-  assert.deepEqual(a.pendingSlots(), []);
+  assert.deepEqual(saved.pending.map((record) => record.keys), [[kb]], "a stale writer preserves the other alert");
+  assert.deepEqual(a.pendingSlots(), [], "carrying an alert does not adopt its delivery");
 
   // A pruned key stays pruned after another save merges.
   a.prune("2100-01-01");
   a.save();
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).seen, []);
 
-  // A file broken under a running watcher is logged and overwritten, not thrown on.
-  fs.writeFileSync(file, "{broken");
+  // A file broken under a running watcher is preserved byte for byte. Saving
+  // fails closed instead of dropping alerts or legacy unknown payments.
+  const broken = "{broken";
+  fs.writeFileSync(file, broken);
   a.add(ka);
-  assert.doesNotThrow(() => a.save());
-  assert.deepEqual(lines.map((line) => line.event), ["state-merge-skipped"]);
-  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).seen, [ka]);
+  assert.throws(() => a.save(), /invalid JSON/);
+  assert.equal(fs.readFileSync(file, "utf8"), broken);
+  assert.deepEqual(lines, [], "a runtime disk failure is not a skippable merge warning");
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -507,6 +665,110 @@ test("a save restores what another process's write dropped, though this process 
   state.save();
   assert.equal(fs.statSync(file).mtimeMs, other, "a change that drops nothing of ours is left alone");
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a stale writer carries an unknown pending alert, but successful delivery does not resurrect it", () => {
+  const { file, dir } = stateFile([]);
+  const stale = openState(file);
+  const owner = openState(file);
+  const slot = {
+    keys: ["tablecheck:fake-shop|2099-12-20|68400|2"],
+    shop: { provider: "tablecheck", shop: "fake-shop", name: "Fake Shop", timezone: "Asia/Tokyo" },
+    date: "2099-12-20", seconds: 68400, mode: null, epoch: 4102513200, parties: [2], unknown: true,
+  };
+  owner.deferNotification(slot);
+  owner.save();
+  stale.add("tablecheck:fake-shop|2099-12-20|72000|2");
+  stale.save();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).pending.map((record) => record.seconds), [68400]);
+
+  owner.clearPending(slot);
+  owner.save();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).pending, []);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("prune expires carried disk pending without losing valid concurrent merges", (t) => {
+  const { file, dir } = stateFile([]);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const stale = openState(file);
+  stale.setValue("area|baseline", true);
+  const pending = (seconds, date) => ({
+    keys: [`tablecheck:fake-shop|${date}|${seconds}|2`], provider: "tablecheck", shop: "fake-shop", name: "Fake Shop",
+    date, seconds, mode: null, epoch: 4102513200, parties: [2], timezone: "Asia/Tokyo",
+    url: "https://www.tablecheck.com/en/shops/fake-shop/reserve", unknown: false,
+  });
+  const mergedKey = "tablecheck:other-shop|2099-12-21|68400|2";
+  fs.writeFileSync(file, JSON.stringify({
+    ...EMPTY,
+    seen: [mergedKey],
+    pending: [pending(68400, "2099-12-20"), pending(72000, "2099-12-21")],
+    values: { "area|baseline": true },
+  }));
+
+  stale.prune("2099-12-21");
+  stale.save();
+  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.deepEqual(saved.pending.map((record) => record.seconds), [72000], "the expired disk alert is not carried back");
+  assert.deepEqual(saved.seen, [mergedKey], "the concurrent seen merge is preserved");
+  assert.deepEqual(saved.values, { "area|baseline": true }, "valid undated observations are untouched");
+  assert.deepEqual(openState(file).pendingSlots().map((record) => record.seconds), [72000]);
+});
+
+test("stopped-checkout adoption loads only its pending record and malformed disk fails closed", (t) => {
+  const { file, dir } = stateFile([]);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const state = openState(file);
+  const pending = (seconds) => ({
+    keys: [`tablecheck:fake-shop|2099-12-20|${seconds}|2`], provider: "tablecheck", shop: "fake-shop", name: "Fake Shop",
+    date: "2099-12-20", seconds, mode: null, epoch: 4102513200, parties: [2], timezone: "Asia/Tokyo",
+    url: "https://www.tablecheck.com/en/shops/fake-shop/reserve", unknown: true,
+  });
+  const original = pending(68400);
+  const sibling = { ...pending(72000), shop: "sibling-shop", keys: ["tablecheck:sibling-shop|2099-12-20|72000|2"] };
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY, pending: [original, sibling] }));
+  const previousClaim = { provider: "tablecheck", shop: "fake-shop", date: "2099-12-20", time: "19:00" };
+
+  assert.equal(state.adoptPending(previousClaim), true, "the unowned matching alert is adopted");
+  assert.equal(state.adoptPending(previousClaim), false, "an already owned alert does not trigger another adoption");
+  assert.deepEqual(state.pendingSlots().map((record) => record.seconds), [68400], "only the stopped checkout is adopted");
+  state.save();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).pending.map((record) => record.seconds), [68400, 72000]);
+  state.clearPending(state.pendingSlots()[0]);
+  state.save();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).pending.map((record) => record.seconds), [72000]);
+
+  const broken = "{broken";
+  fs.writeFileSync(file, broken);
+  assert.throws(() => state.adoptPending(previousClaim), /invalid JSON/);
+  assert.equal(fs.readFileSync(file, "utf8"), broken, "failed adoption preserves safety state");
+  assert.deepEqual(state.pendingSlots(), [], "a failed disk read adopts nothing");
+});
+
+test("a stale writer cannot make a delivered orphan alert repeat", (t) => {
+  const { file, dir } = stateFile([]);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const state = openState(file);
+  const record = {
+    keys: ["tablecheck:fake-shop|2099-12-20|68400|2"], provider: "tablecheck", shop: "fake-shop", name: "Fake Shop",
+    date: "2099-12-20", seconds: 68400, mode: null, epoch: 4102513200, parties: [2], timezone: "Asia/Tokyo",
+    url: "https://www.tablecheck.com/en/shops/fake-shop/reserve", unknown: true,
+  };
+  const previousClaim = { provider: "tablecheck", shop: "fake-shop", date: "2099-12-20", time: "19:00" };
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY, pending: [record] }));
+  assert.equal(state.adoptPending(previousClaim), true);
+  state.clearPending(state.pendingSlots()[0]);
+  state.save();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).pending, []);
+
+  // A writer that read the alert before delivery restores it with an otherwise
+  // identical state. It is neither delivered again nor left on disk to repeat.
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY, pending: [record] }));
+  assert.equal(state.adoptPending(previousClaim), false);
+  assert.deepEqual(state.pendingSlots(), []);
+  state.save();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).pending, []);
+  assert.equal(state.adoptPending(previousClaim), false);
 });
 
 test("observation values persist beside slot keys and prune by their date segment", () => {

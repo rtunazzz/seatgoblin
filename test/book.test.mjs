@@ -11,7 +11,10 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { epochAt } from "../src/time.mjs";
+import { openCheckoutClaim } from "../src/claims.mjs";
+import { openState } from "../src/state.mjs";
 import { preloadFile } from "./helpers/preload.mjs";
+import { EMPTY_STATE } from "./helpers/state.mjs";
 
 const BOOK = fileURLToPath(new URL("../src/book.mjs", import.meta.url));
 // Preloaded into the CLI: every request goes to the fake server below. With
@@ -31,10 +34,24 @@ export const chromium = { launch: async () => ({
 }) };
 `);
 const PRELOAD = preloadFile(String.raw`
+import fs from "node:fs";
+
 const realFetch = globalThis.fetch;
 const origin = process.env.FAKE_ORIGIN;
 if (!origin) throw new Error("FAKE_ORIGIN is not set; refusing to reach a live provider");
 globalThis.fetch = (url, options) => realFetch(String(url).replace(/^https?:\/\/[^/]+/, origin), options);
+
+if (process.env.FAKE_DELETE_CLAIM_BEFORE_TAKE) {
+  const writeFileSync = fs.writeFileSync;
+  let deleted = false;
+  fs.writeFileSync = (file, data, options) => {
+    if (!deleted && String(file) === process.env.FAKE_DELETE_CLAIM_BEFORE_TAKE && options?.flag === "wx") {
+      deleted = true;
+      fs.rmSync(file, { force: true });
+    }
+    return writeFileSync(file, data, options);
+  };
+}
 
 if (process.env.FAKE_3DS_TEXT) {
   const { chromium } = await import(${JSON.stringify(BROWSER)});
@@ -588,6 +605,63 @@ test("a manual --pay run refuses with exit 4 while the checkout claim exists", a
   assert.equal(fs.readFileSync(claimFile, "utf8"), held, "the refusal leaves the other checkout's claim alone");
 });
 
+test("a manual --pay run migrates every older unknown before any provider request", async (t) => {
+  const { dir, run, claimFile } = setup(t, resy, RESY_SESSION);
+  const file = path.join(dir, "state.json");
+  const unknown = {
+    provider: "resy", shop: "old", date: DATE, seconds: 68400, mode: null, epoch: EPOCH,
+    party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-01T00:00:00.000Z",
+  };
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY_STATE, unknown: [unknown, { ...unknown, shop: "older", createdAt: "2026-11-01T00:00:00.000Z" }] }));
+  const claim = openCheckoutClaim(file);
+  openState(file, claim, { warn() {} });
+  assert.equal(claim.read().shop, "older");
+  fs.rmSync(claimFile);
+
+  const blocked = await run(resyFlags, manual);
+  assert.equal(blocked.code, 4, blocked.output);
+  assert.match(blocked.output, /another checkout.*\(unknown\)/);
+  assert.deepEqual(fake.requests, [], "the queued unknown became a claim instead of a checkout");
+  assert.equal(readClaim(claimFile).shop, "old");
+  assert.equal(readClaim(claimFile).status, "unknown");
+
+  fs.rmSync(claimFile);
+  const rearmed = await run(resyFlags, manual);
+  assert.equal(rearmed.code, 0, rearmed.output);
+  assert.deepEqual(fake.requests, ["find", "details", "book"], "checkout resumes only after the queue is reconciled");
+});
+
+test("manual after-take recovery survives deletion stress and state symlinks without any provider request", async (t) => {
+  for (let run = 0; run < 8; run++) {
+    const { dir, run: book, claimFile } = setup(t, resy, RESY_SESSION);
+    const file = path.join(dir, "state.json");
+    const unknown = {
+      provider: "resy", shop: "older", date: DATE, seconds: 68400, mode: null, epoch: EPOCH,
+      party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-01T00:00:00.000Z",
+    };
+    const next = { ...unknown, shop: "next", createdAt: "2026-12-02T00:00:00.000Z" };
+    fs.writeFileSync(file, JSON.stringify({ ...EMPTY_STATE, unknown: [unknown, next] }));
+    const claim = openCheckoutClaim(file);
+    openState(file, claim, { warn() {} });
+    assert.equal(claim.read().shop, "older");
+    if (run % 2) {
+      fs.renameSync(file, path.join(dir, "shared-state.json"));
+      fs.symlinkSync("shared-state.json", file);
+    }
+
+    fake.requests.length = 0;
+    const blocked = await book(resyFlags, { ...manual, FAKE_DELETE_CLAIM_BEFORE_TAKE: claimFile });
+    assert.equal(blocked.code, 4, blocked.output);
+    assert.match(blocked.output, /older unknown payment.*\(unknown\)/);
+    assert.deepEqual(fake.requests, [], `run ${run}: no prepare, mutation, or payment`);
+    assert.deepEqual(readClaim(claimFile), {
+      provider: "resy", shop: "next", date: DATE, time: "19:00", epoch: EPOCH,
+      timezone: "Asia/Tokyo", pay: true, pid: null, startedAt: next.createdAt, status: "unknown",
+    });
+    assert.equal("unknown" in JSON.parse(fs.readFileSync(file, "utf8")), false);
+  }
+});
+
 test("a manual --pay run takes the claim and keeps or clears it by its exit", async (t) => {
   const { run, claimFile } = setup(t, resy, RESY_SESSION);
 
@@ -601,9 +675,11 @@ test("a manual --pay run takes the claim and keeps or clears it by its exit", as
 
   fake.replies = { book: rejected };
   assert.equal((await run(resyFlags, manual)).code, 1);
-  assert.deepEqual({ ...readClaim(claimFile), pid: 0, startedAt: "" }, {
-    provider: "resy", shop: "123", date: DATE, time: readClaim(claimFile).time, epoch: EPOCH,
-    timezone: readClaim(claimFile).timezone, pay: true, pid: 0, startedAt: "", status: "unknown", exitCode: 1,
+  const settled = readClaim(claimFile);
+  assert.ok(settled.ownerStart, "the manual claimant records its kernel identity");
+  assert.deepEqual({ ...settled, pid: 0, startedAt: "", ownerStart: "" }, {
+    provider: "resy", shop: "123", date: DATE, time: settled.time, epoch: EPOCH,
+    timezone: settled.timezone, pay: true, pid: 0, startedAt: "", ownerStart: "", status: "unknown", exitCode: 1,
   });
 
   fs.rmSync(claimFile);

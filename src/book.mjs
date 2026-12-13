@@ -3,8 +3,9 @@
 // the `booking` hooks their provider module exports. One attempt per process.
 import path from "node:path";
 import { cliArgs, loadConfigOrExit, pickShop } from "./cli.mjs";
-import { openCheckoutClaim } from "./claims.mjs";
+import { canonicalStateFile, openCheckoutClaim } from "./claims.mjs";
 import { createLogger } from "./log.mjs";
+import { openState } from "./state.mjs";
 import { sendEmbeds, COLORS } from "./notify.mjs";
 import { USER_AGENT } from "./http.mjs";
 import { createHold, expireHold, payHold, paymentOutcome } from "./checkout.mjs";
@@ -33,7 +34,7 @@ is enabled; run it by hand to rehearse a checkout.
   --no-notify       do not post to Discord
   -h, --help        show this help
 
-Exit codes: 0 booked or hold made, 2 not confirmed, 3 sign-in needed,
+Exit codes: 0 booked, held, or prepared, 2 not confirmed, 3 sign-in needed,
 4 failed without payment, 1 anything else (the outcome may be unknown).`;
 
 const args = cliArgs({
@@ -365,10 +366,23 @@ async function runProvider() {
 function takeClaim() {
   if (!pay || mock) return;
   const claim = openCheckoutClaim(path.join(cfg.dir, "state.json"));
-  if (process.env.SEATGOBLIN_CHECKOUT_CLAIM === claim.file && claim.read()?.pid === process.ppid) return;
+  if (process.env.SEATGOBLIN_CHECKOUT_CLAIM === claim.file) {
+    const held = claim.read();
+    if (held?.pid === process.ppid && (held.childPid === undefined || held.childPid === process.pid)) return;
+  }
+  const file = canonicalStateFile(path.join(cfg.dir, "state.json"));
+  const state = openState(file, claim, log);
+  // A fresh manual run has a durable, readable ledger for the after-take
+  // check even when this is the config's first checkout.
+  state.save();
   if (!claim.take({ provider: shop.provider, shop: shop.shop, date, time: slot.time, epoch, timezone: shop.timezone, pay })) {
     const held = claim.read();
     console.error(`Error: another checkout on this config holds ${claim.file}${held.status ? ` (${held.status})` : ""}, so nothing was booked. Once no checkout is running and you have checked your bookings, delete that file.`);
+    process.exit(4);
+  }
+  if (state.afterTake() !== "ready") {
+    const held = claim.read();
+    console.error(`Error: an older unknown payment holds ${claim.file}${held?.status ? ` (${held.status})` : ""}, so nothing was booked. Reconcile that payment before checkout.`);
     process.exit(4);
   }
   process.on("exit", (code) => claim.settle(code, pay));

@@ -90,6 +90,7 @@ const DATE = "2099-12-20";
 const SECONDS = 68400;
 const EPOCH = epochAt(DATE, "19:00", "Asia/Tokyo") / 1000;
 const SLOT = slotKey({ provider: "tablecheck", shop: "fake-shop" }, DATE, SECONDS, null, 2);
+const RESY_SLOT = slotKey({ provider: "resy", shop: "123" }, DATE, SECONDS, "instant", 2);
 const NEVER_SHIPPED =
   /(^|\/)(test|assets|\.github|\.site|node_modules)\/|\.env|\.session\.json$|\.log$|(^|\/)(config|state)\.json$|\.tgz$|\.lock$|(^|\/)(CLAUDE|AGENTS)\.md$/;
 
@@ -132,13 +133,13 @@ function launch(command, args, { cwd, env }) {
   return { child, exited };
 }
 
-async function until(read) {
-  for (let i = 0; i < 200; i++) {
+async function until(read, description, timeout = 10_000) {
+  for (const deadline = Date.now() + timeout; Date.now() < deadline; ) {
     const value = read();
     if (value) return value;
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  return read();
+  assert.fail(`timed out waiting for ${description}`);
 }
 
 test("the package is a bin-only CLI with no required dependency", () => {
@@ -215,15 +216,46 @@ test("the packed package installs offline and its bins keep state in the working
   // shebang, with Bun found on PATH.
   const watch = path.join(consumer, "watch");
   const other = path.join(consumer, "other");
+  const booking = path.join(consumer, "booking");
   fs.mkdirSync(watch);
   fs.mkdirSync(other);
+  fs.mkdirSync(booking);
   fs.writeFileSync(
     path.join(watch, "config.json"),
     JSON.stringify({ partySize: 2, shops: [{ provider: "tablecheck", shop: "fake-shop", name: "Fake Shop", targets: [{ date: DATE }] }] }),
   );
+  fs.writeFileSync(
+    path.join(booking, "config.json"),
+    JSON.stringify({ partySize: 2, booking: { enabled: true, pay: true }, shops: [{ provider: "resy", shop: "123", name: "Fake Resy", targets: [{ date: DATE }] }] }),
+  );
+  fs.writeFileSync(path.join(booking, "resy.session.json"), JSON.stringify({ token: "offline-fake-token" }), { mode: 0o600 });
   // A .env beside the config, as a checkout keeps one for systemd: the bins
   // never read it, so it can neither book, pay, nor name the webhook.
+  let findBarrier = null;
   const hub = await serve((req, res) => {
+    if (req.url.includes("/3/book")) {
+      res.setHeader("content-type", "application/json");
+      return res.end(JSON.stringify({ reservation_id: 1 }));
+    }
+    if (req.url.includes("/3/details")) {
+      res.setHeader("content-type", "application/json");
+      return res.end(JSON.stringify({ book_token: { value: "bt" }, payment: { config: { type: "free" } } }));
+    }
+    if (req.url.includes("/4/find")) {
+      const reply = () => {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({
+          results: {
+            venues: [{
+              venue: { url_slug: "fake", location: { time_zone: "Asia/Tokyo" } },
+              slots: [{ date: { start: `${DATE} 19:00:00` }, size: { min: 1, max: 4 }, config: { type: "free", token: "cfg" } }],
+            }],
+          },
+        }));
+      };
+      if (findBarrier) return findBarrier(reply);
+      return reply();
+    }
     if (req.method === "POST") return void res.writeHead(204).end();
     if (req.url === "/offline-probe") {
       res.setHeader("x-offline-probe", "hub");
@@ -249,7 +281,7 @@ test("the packed package installs offline and its bins keep state in the working
   const before = files(installed).map((file) => `${file} ${fs.statSync(path.join(installed, file)).mtimeMs}`);
 
   // Not a subtest: a failed one would let the bins after it start.
-  for (const cwd of [watch, other]) {
+  for (const cwd of [watch, other, booking]) {
     const proof = await launch(bun, [probeFile], { cwd, env: env() }).exited;
     assert.equal(proof.code, 0, proof.stderr);
     const held = JSON.parse(proof.stdout);
@@ -281,23 +313,55 @@ test("the packed package installs offline and its bins keep state in the working
     assert.equal(fs.existsSync(path.join(other, "watcher.log")), false, "an explicit config keeps its log beside it");
   });
 
-  await t.test("two watchers on one state file stay one checkout", async () => {
-    // No checkout is possible here, so this proves the claims exist only when
-    // a run can book: the monitor-only config writes none.
-    // An earlier run already wrote state.json, so wait for this daemon's own start line:
-    // a stop before it has installed its signal handlers would not exit as 143.
+  await t.test("an installed daemon exits 143 on SIGTERM", async () => {
+    // An earlier run already wrote state.json, so wait for this daemon's own
+    // start line before stopping it; its signal handlers are installed then.
     const starts = () => fs.readFileSync(path.join(watch, "watcher.log"), "utf8").split('"event":"start"').length;
     const before = starts();
     const daemon = launch(...bin("seatgoblin", []), { cwd: watch, env: env({ DISCORD_WEBHOOK_URL: `${hub.origin}/webhook` }) });
     t.after(() => daemon.child.kill("SIGKILL"));
-    await until(() => starts() > before);
-
-    const second = await run(other, "seatgoblin", ["--config", path.join(watch, "config.json"), "--once"]);
-    assert.equal(second.code, 0, second.stderr);
-
+    await until(() => starts() > before, "the installed daemon to start");
     daemon.child.kill("SIGTERM");
     assert.equal((await daemon.exited).code, 143);
-    assert.equal(fs.existsSync(path.join(watch, "seatgoblin.pid")), false, "no lock file is written");
+  });
+
+  await t.test("two installed watchers overlap and share one real book checkout claim", async () => {
+    // Hold both availability answers until each watcher has a request in
+    // flight. Neither can reach checkout or make a second find before then,
+    // so two arrivals prove the installed daemons actually overlapped.
+    const waiting = [];
+    let overlapped = false;
+    findBarrier = (reply) => {
+      waiting.push(reply);
+      if (waiting.length === 2) {
+        overlapped = true;
+        findBarrier = null;
+        for (const answer of waiting) answer();
+      }
+    };
+    // Resy's free loopback confirmation runs the actual installed book.mjs.
+    // If SEATGOBLIN_CHECKOUT_CLAIM were not handed down, that child would refuse
+    // its parent's claim and no process would reach a booked settlement.
+    const first = launch(...bin("seatgoblin", ["--once"]), { cwd: booking, env: env({ DISCORD_WEBHOOK_URL: `${hub.origin}/webhook` }) });
+    const second = launch(...bin("seatgoblin", ["--once"]), { cwd: booking, env: env({ DISCORD_WEBHOOK_URL: `${hub.origin}/webhook` }) });
+    t.after(() => {
+      first.child.kill("SIGKILL");
+      second.child.kill("SIGKILL");
+      findBarrier = null;
+    });
+    const results = await Promise.all([first.exited, second.exited]);
+    assert.equal(overlapped, true, "both installed watchers had an availability request in flight together");
+    for (const result of results) assert.equal(result.code, 0, result.stderr || result.stdout);
+    assert.equal(hub.requests.filter((request) => request.url.includes("/3/book")).length, 1, "two watchers confirmed only one checkout");
+
+    const claim = JSON.parse(fs.readFileSync(path.join(booking, "claims", "checkout.json"), "utf8"));
+    assert.equal(claim.status, "booked");
+    assert.ok([first.child.pid, second.child.pid].includes(claim.pid), "the winning watcher owns settlement");
+    assert.ok(Number.isSafeInteger(claim.childPid), "the real book child is recorded");
+    assert.ok(claim.childStart, "the real book child's start identity is recorded");
+    assert.equal(claim.exitCode, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(booking, "state.json"), "utf8")).seen, [RESY_SLOT]);
+    assert.equal(fs.existsSync(path.join(booking, "seatgoblin.pid")), false, "no lock file is written");
   });
 
   await t.test("seatgoblin-cli runs each subcommand under its installed name", async () => {

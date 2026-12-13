@@ -32,7 +32,7 @@ A long-running watcher without a webhook exits at start, unless `--dry-run` is s
 
 ## book
 
-One checkout attempt for one slot of a configured shop. See [Auto-checkout]({{ '/auto-checkout/#book-by-hand' | relative_url }}) for when to use it.
+One checkout attempt for one slot of a configured shop. See [Auto-checkout]({{ '/auto-checkout/#book-by-hand' | relative_url }}) for when to use it. With `--pay`, it validates `state.json` before taking the checkout claim or contacting the provider; malformed state is left unchanged and exits 1 without a checkout.
 
 | Flag | Meaning |
 |---|---|

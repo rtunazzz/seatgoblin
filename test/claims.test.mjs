@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawn } from "node:child_process";
 import { openCheckoutClaim, canonicalStateFile } from "../src/claims.mjs";
 
 function scratch(t) {
@@ -22,6 +23,7 @@ test("one checkout claim per config, taken once", (t) => {
   const held = claim.read();
   assert.equal(held.status, "started");
   assert.equal(held.pid, process.pid);
+  assert.ok(held.ownerStart, "the watcher's kernel start identity is recorded");
   assert.equal(held.shop, "shop");
   assert.ok(Date.parse(held.startedAt));
   assert.equal(fs.statSync(claim.file).mode & 0o777, 0o600);
@@ -29,9 +31,9 @@ test("one checkout claim per config, taken once", (t) => {
 
 test("only a definitely unpaid exit releases the claim", (t) => {
   const claim = openCheckoutClaim(path.join(scratch(t), "state.json"));
-  for (const [code, pay, status] of [[3, true, null], [4, false, null], [0, true, "booked"], [0, false, "held"], [1, true, "unknown"], [2, true, "unknown"], [null, false, "unknown"]]) {
+  for (const [code, pay, status, held] of [[3, true, null], [4, false, null], [0, true, "booked"], [0, false, "held"], [0, false, "prepared", false], [1, true, "unknown"], [2, true, "unknown"], [null, false, "unknown"]]) {
     assert.equal(claim.take(record), true);
-    claim.settle(code, pay);
+    claim.settle(code, pay, held);
     assert.equal(claim.read()?.status ?? null, status, `exit ${code}`);
     if (status) assert.equal(claim.take(record), false, `exit ${code} keeps checkout paused`);
     fs.rmSync(claim.file, { force: true });
@@ -86,6 +88,60 @@ test("settle and release leave a claim this process did not take alone", (t) => 
   assert.equal(fs.existsSync(second.file), true);
 });
 
+test("child identity detects a live orphan, a dead child, and pid reuse without changing ownership", async (t) => {
+  const claim = openCheckoutClaim(path.join(scratch(t), "state.json"));
+  assert.equal(claim.take(record), true);
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
+  t.after(() => child.kill("SIGKILL"));
+  assert.equal(claim.attach(child.pid), true);
+  const held = claim.read();
+  assert.equal(held.childPid, child.pid);
+  assert.ok(held.childStart);
+
+  const noParent = 2 ** 22 + 12345;
+  const orphan = { ...held, pid: noParent, startedAt: new Date(Date.now() - 21 * 60 * 1000).toISOString() };
+  assert.equal(claim.running(orphan), true, "the exact child is alive even though its watcher is gone");
+  assert.equal(claim.running({ ...orphan, childStart: "0" }), false, "a reused pid is not the child");
+  const before = fs.readFileSync(claim.file, "utf8");
+  assert.equal(openCheckoutClaim(path.join(path.dirname(claim.file), "..", "state.json")).attach(child.pid), false);
+  assert.equal(fs.readFileSync(claim.file, "utf8"), before, "a non-owner cannot annotate the claim");
+
+  child.kill("SIGKILL");
+  await new Promise((resolve) => child.once("exit", resolve));
+  assert.equal(claim.running(orphan), false, "with both processes dead, unknown recovery remains");
+  claim.settle(0, true);
+  assert.equal(claim.read().status, "booked", "the owner still settles normally");
+});
+
+test("child attachment tolerates a missing kernel identity and an undefined spawn pid", async (t) => {
+  const claim = openCheckoutClaim(path.join(scratch(t), "state.json"));
+  assert.equal(claim.take(record), true);
+  assert.equal(claim.attach(undefined), false);
+  assert.equal(claim.read().childPid, undefined);
+
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
+  t.after(() => child.kill("SIGKILL"));
+  const readFileSync = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", function (file, ...args) {
+    if (String(file).startsWith("/proc/")) {
+      const err = new Error("no procfs");
+      err.code = "ENOENT";
+      throw err;
+    }
+    return readFileSync.call(this, file, ...args);
+  });
+  assert.equal(claim.attach(child.pid), true);
+  const held = claim.read();
+  assert.equal(held.childPid, child.pid);
+  assert.equal(held.childStart, undefined);
+  assert.equal(claim.running({ ...held, pid: 2 ** 22 + 12345, startedAt: new Date().toISOString() }), true,
+    "without procfs, a recent pid-only child stays blocked");
+  assert.equal(claim.running({ ...held, pid: 2 ** 22 + 12345, startedAt: new Date(Date.now() - 21 * 60 * 1000).toISOString() }), false,
+    "without a start tick, the bounded rule expires a possibly reused child pid");
+  child.kill("SIGKILL");
+  await new Promise((resolve) => child.once("exit", resolve));
+});
+
 test("a started claim is running only while its process lives", (t) => {
   const claim = openCheckoutClaim(path.join(scratch(t), "state.json"));
   const now = new Date().toISOString();
@@ -97,4 +153,32 @@ test("a started claim is running only while its process lives", (t) => {
   assert.equal(claim.running({ status: "unknown", pid: process.pid }), false);
   assert.equal(claim.running({ status: "started", pid: null }), false);
   assert.equal(claim.running({ status: "started", pid: 2 ** 22 + 12345 }), false, "no such process");
+
+  assert.equal(claim.take(record), true);
+  const owned = claim.read();
+  assert.equal(claim.ownerRunning({ ...owned, status: "unknown", startedAt: old }), true,
+    "an exact owner remains live across status changes and the legacy time bound");
+  assert.equal(claim.ownerRunning({ ...owned, ownerStart: "0" }), false, "a reused owner pid is not the claimant");
+  assert.equal(claim.ownerRunning({ status: "unknown", pid: process.pid, startedAt: old }), false,
+    "a legacy owner without a start tick retains the bounded rule");
+});
+
+test("an owner that cannot be signalled remains fail-closed without procfs", (t) => {
+  const claim = openCheckoutClaim(path.join(scratch(t), "state.json"));
+  const readFileSync = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", function (file, ...args) {
+    if (String(file).startsWith("/proc/")) {
+      const err = new Error("no procfs");
+      err.code = "EACCES";
+      throw err;
+    }
+    return readFileSync.call(this, file, ...args);
+  });
+  t.mock.method(process, "kill", () => {
+    const err = new Error("not ours");
+    err.code = "EPERM";
+    throw err;
+  });
+  const held = { status: "unknown", pid: 12345, ownerStart: "tick", startedAt: new Date().toISOString() };
+  assert.equal(claim.ownerRunning(held), true, "EPERM proves a process exists even though it is not ours");
 });

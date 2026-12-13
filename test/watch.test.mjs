@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { slotKey } from "../src/gate.mjs";
 import { openCheckoutClaim } from "../src/claims.mjs";
+import { openState } from "../src/state.mjs";
 import { COLORS } from "../src/notify.mjs";
 import { epochAt, humanDate, localParts, parseClock } from "../src/time.mjs";
 import { EMPTY_STATE, writeState } from "./helpers/state.mjs";
@@ -55,7 +56,52 @@ globalThis.fetch = async (url, options) => {
   return res;
 };
 
-if (process.argv[1]?.endsWith("/book.mjs")) {
+if (process.argv[1]?.endsWith("/watch.mjs") && process.env.FAKE_CHECKOUT_SPAWN_ERROR) {
+  process.execPath = process.env.FAKE_CHECKOUT_SPAWN_ERROR;
+}
+
+if (process.argv[1]?.endsWith("/watch.mjs") && process.env.FAKE_CLAIM_ATTACH_ERROR) {
+  const renameSync = fs.renameSync;
+  let failed = false;
+  fs.renameSync = (...args) => {
+    if (!failed && args[0].includes("/claims/checkout.json.")) {
+      failed = true;
+      throw new Error("fake claim attachment failure");
+    }
+    return renameSync(...args);
+  };
+}
+
+if (process.argv[1]?.endsWith("/watch.mjs") && process.env.FAKE_DELETE_CLAIM_BEFORE_TAKE) {
+  const writeFileSync = fs.writeFileSync;
+  let deleted = false;
+  fs.writeFileSync = (file, data, options) => {
+    // The operator reconciles the migrated claim after openState's queue check,
+    // immediately before the watcher's fresh exclusive claim create.
+    if (!deleted && String(file) === process.env.FAKE_DELETE_CLAIM_BEFORE_TAKE && options?.flag === "wx") {
+      deleted = true;
+      fs.rmSync(file, { force: true });
+    }
+    return writeFileSync(file, data, options);
+  };
+}
+
+if (process.argv[1]?.endsWith("/watch.mjs") && process.env.FAKE_FAST_POLL) {
+  const setTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (callback, delay = 0, ...args) => {
+    // Only the configured 15-second poll and this test's two failure backoffs;
+    // leave provider request timeouts and other timers at their real durations.
+    const fast = delay === 60_000 || delay === 120_000 || (delay >= 14_000 && delay <= 15_000);
+    return setTimeout(callback, fast ? Number(process.env.FAKE_POLL_MS || 25) : delay, ...args);
+  };
+}
+
+if (process.argv[1]?.endsWith("/book.mjs") && process.env.FAKE_REAL_BOOK) {
+  fs.appendFileSync(process.env.FAKE_CHECKOUT_LOG, "checkout " + process.argv.slice(2).join(" ") + "\n");
+  fs.writeFileSync(process.env.FAKE_CHECKOUT_PID, String(process.pid));
+}
+
+if (process.argv[1]?.endsWith("/book.mjs") && !process.env.FAKE_REAL_BOOK) {
   fs.appendFileSync(process.env.FAKE_CHECKOUT_LOG, "checkout " + process.argv.slice(2).join(" ") + "\n");
   // Card details or a payment switch the watcher did not pass on came from a .env.
   if (process.env.CARD_NUMBER || process.env.AUTO_PAY) fs.writeFileSync(process.env.FAKE_CHECKOUT_LOG + ".env", "");
@@ -87,10 +133,12 @@ const key = (party, time) => slotKey({ provider: "tablecheck", shop: SHOP }, dat
 // `times` may be a function, asked again for each request. `zones` maps a shop
 // slug to the timezone its timetable is answered in. `offers` is the Nesnězeno
 // product inventory the hub answers.
-async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [], cult = [] } = {}) {
+async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [], cult = [], resy = false } = {}) {
   // Every timetable request, as the shop and date it asked about.
   const queries = [];
   const posts = [];
+  const bookings = [];
+  const heldPosts = new Set();
   // `reply` is switched by a test: an error status, or `null` to leave the
   // request hanging so the watcher is stuck inside a delivery. `rewind` puts the
   // clock header on every reply. `delayMs` holds each timetable reply, and
@@ -98,14 +146,38 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
   // with an error, a disabled shop, or an unreadable timetable.
   const hub = { reply: 204, rewind: null, delayMs: 0, fail: null, disabled: null, malformed: null, inFlight: 0, maxInFlight: 0 };
   const server = http.createServer((req, res) => {
+    if (resy && req.url.includes("/3/book")) {
+      bookings.push(req.url);
+      res.setHeader("content-type", "application/json");
+      req.resume();
+      return req.on("end", () => res.end(JSON.stringify({ reservation_id: 1 })));
+    }
+    if (resy && req.url.includes("/3/details")) {
+      res.setHeader("content-type", "application/json");
+      return res.end(JSON.stringify({ book_token: { value: "bt" }, payment: { config: { type: "free" } } }));
+    }
+    if (resy && req.url.includes("/4/find")) {
+      const url = new URL(req.url, "http://x");
+      const day = url.searchParams.get("day");
+      const serving = typeof times === "function" ? times({ shop: "123", date: day }) : times;
+      const slots = serving.map((time) => ({ date: { start: `${day} ${time}:00` }, size: { min: 1, max: 4 }, config: { type: "free", token: "cfg" } }));
+      res.setHeader("content-type", "application/json");
+      return res.end(JSON.stringify({ results: { venues: [{ venue: { url_slug: "fake", location: { time_zone: "Asia/Tokyo" } }, slots }] } }));
+    }
     if (req.method === "POST") {
       let body = "";
       req.on("data", (chunk) => (body += chunk));
       req.on("end", () => {
-        posts.push(JSON.parse(body));
-        if (hub.reply === null) return;
+        const post = JSON.parse(body);
+        posts.push(post);
+        const reply = typeof hub.reply === "function" ? hub.reply(post) : hub.reply;
+        if (reply === null) {
+          heldPosts.add(res);
+          res.on("close", () => heldPosts.delete(res));
+          return;
+        }
         if (hub.rewind) res.setHeader("x-fake-rewind", hub.rewind);
-        res.writeHead(hub.reply).end();
+        res.writeHead(reply).end();
       });
       return;
     }
@@ -173,6 +245,11 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
   return Object.assign(hub, {
     origin: `http://127.0.0.1:${server.address().port}`,
     posts,
+    bookings,
+    releasePosts: () => {
+      for (const res of heldPosts) if (!res.destroyed) res.writeHead(204).end();
+      heldPosts.clear();
+    },
     titles: () => posts.map((post) => post.embeds[0].title),
     // Every embed of every post, since one delivery carries several alerts.
     alerts: () => posts.flatMap((post) => post.embeds.map((item) => item.title)),
@@ -218,7 +295,7 @@ function setup(t, { partySize = 2, booking, targets = [{ date }], shops } = {}) 
 
 // The stub checkout fails without paying unless a test says otherwise, so the
 // checkout claim is released and only the seatings gate the next run.
-function startWatcher(dir, hub, { checkout = "4", once = true, webhook = true, dry = false, now = null, config = "config.json" } = {}) {
+function startWatcher(dir, hub, { checkout = "4", once = true, webhook = true, dry = false, now = null, config = "config.json", realBook = false, spawnError = false, attachError = false, deleteMigratedClaim = false, fastPoll = false } = {}) {
   const child = spawn(
     process.execPath,
     ["--import", PRELOAD, WATCH, "--config", path.isAbsolute(config) ? config : path.join(dir, config), ...(once ? ["--once"] : []), ...(dry ? ["--dry-run"] : [])],
@@ -231,6 +308,13 @@ function startWatcher(dir, hub, { checkout = "4", once = true, webhook = true, d
         FAKE_CHECKOUT_PID: path.join(dir, "checkout.pid"),
         FAKE_CHECKOUT_LOG: path.join(dir, "checkouts"),
         FAKE_CHECKOUT_EXIT: checkout,
+        ...(realBook ? { FAKE_REAL_BOOK: "1" } : {}),
+        ...(spawnError ? { FAKE_CHECKOUT_SPAWN_ERROR: path.join(dir, "missing-runtime") } : {}),
+        ...(attachError ? { FAKE_CLAIM_ATTACH_ERROR: "1" } : {}),
+        ...(deleteMigratedClaim ? {
+          FAKE_DELETE_CLAIM_BEFORE_TAKE: path.join(fs.realpathSync(dir), "claims", "checkout.json"),
+        } : {}),
+        ...(fastPoll ? { FAKE_FAST_POLL: "1", FAKE_POLL_MS: String(fastPoll === true ? 25 : fastPoll) } : {}),
         ...(now ? { FAKE_NOW: now } : {}),
         ...(webhook ? { DISCORD_WEBHOOK_URL: `${hub.origin}/webhook` } : {}),
       },
@@ -243,8 +327,8 @@ function startWatcher(dir, hub, { checkout = "4", once = true, webhook = true, d
   return { child, output: () => output, exited: new Promise((resolve) => child.on("exit", (code) => resolve({ code, output }))) };
 }
 
-async function waitFor(read, description) {
-  for (const deadline = Date.now() + 10_000; Date.now() < deadline; ) {
+async function waitFor(read, description, timeout = 10_000) {
+  for (const deadline = Date.now() + timeout; Date.now() < deadline; ) {
     const value = read();
     if (value) return value;
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -324,8 +408,9 @@ function seedUnknown(dir) {
   });
 }
 
-test("an old state's unknown payment becomes the checkout claim and pauses checkout", async (t) => {
-  const hub = await startHub(["19:00", "20:00"]);
+test("old unknown payments pause checkout one at a time through the documented delete and restart recovery", async (t) => {
+  let open = ["19:00", "20:00"];
+  const hub = await startHub(() => open);
   t.after(() => hub.close());
   const { dir, claim, checkouts } = setup(t, { booking: paidBooking });
   const file = path.join(dir, "state.json");
@@ -339,9 +424,10 @@ test("an old state's unknown payment becomes the checkout claim and pauses check
     assert.equal(run.code, 0, run.output);
     if (migrated) {
       assert.equal(run.output.match(/"event":"state-migrated"/g).length, 1, run.output);
-      assert.match(run.output, /"event":"state-migration-unclaimed".*"shop":"later-shop"/, "the later record is only logged");
+      assert.match(run.output, /"event":"state-migration-deferred".*"shop":"later-shop"/);
+      assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).unknown.length, 1, "the second unknown remains on disk");
     } else {
-      assert.doesNotMatch(run.output, /state-migrat/, "a restart migrates nothing again");
+      assert.doesNotMatch(run.output, /state-migrat/, "a restart with a claim migrates nothing again");
     }
     // The attempted 19:00 is announced; the fresh 20:00 alerts once, without a checkout.
     assert.deepEqual(hub.titles(), [paused, migrated ? `Fake Shop — ${day} · 20:00 · party of 2` : noMatch]);
@@ -350,8 +436,156 @@ test("an old state's unknown payment becomes the checkout claim and pauses check
     assert.equal(claim().shop, SHOP, "the earliest record is the claim");
     assert.equal(checkouts(), 0);
   }
-  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
-  assert.equal("attempted" in saved || "unknown" in saved, false);
+
+  // Reconcile the claim Discord names, delete it, and restart. The second old
+  // unknown must become the next pause before any fresh slot can check out.
+  fs.rmSync(path.join(dir, "claims", "checkout.json"));
+  hub.posts.length = 0;
+  const second = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(second.code, 0, second.output);
+  assert.equal(claim().shop, "later-shop");
+  assert.equal(claim().status, "unknown");
+  assert.equal(checkouts(), 0, "resolving the first unknown did not re-arm checkout");
+  assert.match(second.output, /"event":"state-migrated".*"shop":"later-shop"/);
+  assert.deepEqual(hub.titles(), [paused, noMatch]);
+  assert.equal("unknown" in JSON.parse(fs.readFileSync(file, "utf8")), false);
+
+  // Only after both are reconciled does a new seating check out.
+  fs.rmSync(path.join(dir, "claims", "checkout.json"));
+  open = ["21:00"];
+  hub.posts.length = 0;
+  const rearmed = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(rearmed.code, 0, rearmed.output);
+  assert.equal(checkouts(), 1);
+  assert.equal(claim().status, "booked");
+  assert.deepEqual(hub.titles(), [attempting]);
+});
+
+test("running watchers remigrate a queued unknown after claim deletion instead of checking out", { timeout: 50_000 }, async (t) => {
+  let open = [];
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, claim, checkouts } = setup(t, { booking: paidBooking });
+  const configFile = path.join(dir, "config.json");
+  const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+  config.poll = { from: "00:00", to: "23:59", seconds: 15, jitter: 0, burst: null };
+  fs.writeFileSync(configFile, JSON.stringify(config));
+  const unknown = {
+    provider: "tablecheck", shop: SHOP, date, seconds: parseClock("19:00"), mode: null,
+    epoch: epochAt(date, "19:00", "Asia/Tokyo") / 1000, party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-10T00:00:00.000Z",
+  };
+  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ ...EMPTY_STATE, unknown: [unknown, { ...unknown, shop: "later-shop", createdAt: "2026-12-11T00:00:00.000Z" }] }));
+
+  // Both daemons load the deferred queue, then the operator reconciles and
+  // deletes the active claim without restarting either one.
+  const daemons = [startWatcher(dir, hub, { once: false, checkout: "0" }), startWatcher(dir, hub, { once: false, checkout: "0" })];
+  t.after(() => { for (const daemon of daemons) daemon.child.kill("SIGKILL"); });
+  await waitFor(() => daemons.every((daemon) => daemon.output().includes('"event":"check"')), "both daemons' first checks");
+  assert.equal(claim().shop, SHOP);
+  fs.rmSync(path.join(dir, "claims", "checkout.json"));
+  open = ["19:00"];
+
+  await waitFor(() => checkouts() > 0 || claim()?.shop === "later-shop", "the queued migration or an unsafe checkout", 25_000);
+  assert.equal(checkouts(), 0, "neither racing watcher checked out while an older unknown was queued");
+  assert.equal(claim().shop, "later-shop");
+  assert.equal(claim().status, "unknown");
+  await waitFor(() => hub.titles().filter((title) => title === paused).length >= 3, "the mid-run migration warning");
+  assert.equal(hub.titles().filter((title) => title === paused).length, 3, "two startup warnings and one mid-run migration warning");
+  const checks = () => daemons.reduce((sum, daemon) => sum + (daemon.output().match(/"event":"check"/g) ?? []).length, 0);
+  const before = checks();
+  await waitFor(() => checks() > before, "another poll without a new migration", 25_000);
+  assert.equal(hub.titles().filter((title) => title === paused).length, 3, "later polls do not repeat the migration warning");
+  for (const daemon of daemons) daemon.child.kill("SIGTERM");
+  for (const daemon of daemons) assert.ok([0, 143].includes((await daemon.exited).code));
+});
+
+test("a running daemon preserves runtime corruption and never checks out after claim deletion until the queue is repaired", { timeout: 70_000 }, async (t) => {
+  let open = [];
+  const hub = await startHub(() => open, { resy: true });
+  t.after(() => hub.close());
+  const shop = { provider: "resy", shop: "123", name: "Fake Resy", targets: [{ date }] };
+  const { dir, claim, checkouts } = setup(t, { booking: paidBooking, shops: [shop] });
+  fs.writeFileSync(path.join(dir, "resy.session.json"), JSON.stringify({ token: "offline-fake-token" }), { mode: 0o600 });
+  const configFile = path.join(dir, "config.json");
+  const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+  config.poll = { from: "00:00", to: "23:59", seconds: 15, jitter: 0, burst: null };
+  fs.writeFileSync(configFile, JSON.stringify(config));
+  const file = path.join(dir, "state.json");
+  const older = {
+    provider: "resy", shop: "older", date, seconds: parseClock("19:00"), mode: null,
+    epoch: epochAt(date, "19:00", "Asia/Tokyo") / 1000, party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-10T00:00:00.000Z",
+  };
+  const next = { ...older, shop: "next", createdAt: "2026-12-11T00:00:00.000Z" };
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY_STATE, unknown: [older, next] }));
+
+  const daemon = startWatcher(dir, hub, { once: false, realBook: true, checkout: "0", fastPoll: true });
+  t.after(() => daemon.child.kill("SIGKILL"));
+  await waitFor(() => daemon.output().includes('"event":"check"') && claim()?.shop === "older", "the daemon's initial migration");
+  const broken = JSON.stringify({ ...EMPTY_STATE, unknown: [next] }).slice(0, -1);
+  fs.writeFileSync(file, broken);
+  await waitFor(() => daemon.output().includes('"event":"check-failed"') && daemon.output().includes("invalid JSON"), "the first corrupt runtime save", 25_000);
+  assert.equal(fs.readFileSync(file, "utf8"), broken, "the failed save did not overwrite the damaged queue");
+
+  // Deleting the reconciled claim cannot turn an unreadable queue into a free
+  // checkout window. The next poll reaches the same fail-closed save.
+  fs.rmSync(path.join(dir, "claims", "checkout.json"));
+  open = ["20:00"];
+  const failures = () => daemon.output().match(/"event":"check-failed"/g)?.length ?? 0;
+  const before = failures();
+  await waitFor(() => failures() > before, "the post-deletion corrupt save", 25_000);
+  assert.equal(fs.readFileSync(file, "utf8"), broken, "the unknown queue remains in the damaged file for repair");
+  assert.equal(checkouts(), 0, "no checkout child started");
+  assert.equal(hub.bookings.length, 0, "no provider reservation or payment mutation");
+  assert.equal(claim(), null, "no fresh claim was taken before the readable queue check");
+
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY_STATE, unknown: [next] }));
+  await waitFor(() => checkouts() > 0 || claim()?.shop === "next", "recovery after queue repair", 25_000);
+  assert.equal(checkouts(), 0, "repair remigrates the older unknown instead of checking out");
+  assert.equal(hub.bookings.length, 0);
+  assert.equal(claim().status, "unknown");
+  daemon.child.kill("SIGTERM");
+  assert.equal((await daemon.exited).code, 143);
+});
+
+test("an after-take queue check survives deletion stress and symlinked configs without a provider mutation", { timeout: 50_000 }, async (t) => {
+  const hub = await startHub(["20:00"], { resy: true });
+  t.after(() => hub.close());
+  for (let run = 0; run < 8; run++) {
+    const shop = { provider: "resy", shop: "123", name: "Fake Resy", targets: [{ date }] };
+    const { dir, claim, checkouts, state } = setup(t, { booking: paidBooking, shops: [shop] });
+    fs.writeFileSync(path.join(dir, "resy.session.json"), JSON.stringify({ token: "offline-fake-token" }), { mode: 0o600 });
+    const file = path.join(dir, "state.json");
+    const unknown = {
+      provider: "resy", shop: "older", date, seconds: parseClock("19:00"), mode: null,
+      epoch: epochAt(date, "19:00", "Asia/Tokyo") / 1000, party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-10T00:00:00.000Z",
+    };
+    const next = { ...unknown, shop: "next", createdAt: "2026-12-11T00:00:00.000Z" };
+    fs.writeFileSync(file, JSON.stringify({ ...EMPTY_STATE, unknown: [unknown, next] }));
+    const ledger = openCheckoutClaim(file);
+    openState(file, ledger, { warn() {} });
+    assert.equal(ledger.read().shop, "older");
+    assert.deepEqual(state().unknown.map((record) => record.shop), ["next"]);
+
+    let runDir = dir;
+    if (run % 2) {
+      runDir = `${dir}-alias`;
+      fs.symlinkSync(dir, runDir, "dir");
+      t.after(() => fs.rmSync(runDir, { force: true }));
+    }
+    hub.posts.length = 0;
+    const result = await startWatcher(runDir, hub, {
+      checkout: "0", realBook: true, deleteMigratedClaim: true, config: path.join(runDir, "config.json"),
+    }).exited;
+    assert.equal(result.code, 0, result.output);
+    assert.equal(checkouts(), 0, `run ${run}: no checkout child started`);
+    assert.equal(hub.bookings.length, 0, `run ${run}: no provider reservation or payment`);
+    assert.equal(claim().shop, "next");
+    assert.equal(claim().status, "unknown");
+    assert.equal(claim().pid, null);
+    assert.equal(claim().startedAt, next.createdAt);
+    assert.equal("unknown" in state(), false);
+    assert.deepEqual(hub.titles(), [paused, paused, `Fake Resy — ${day} · 20:00 · party of 2`], `run ${run}: startup and the next mid-run unknown each warn once`);
+  }
 });
 
 test("a malformed state refuses startup, preserves the file, and blocks checkout", async (t) => {
@@ -419,6 +653,81 @@ test("only a paying shop passes --pay to its checkout", async (t) => {
   const paid = setup(t, { booking: paidBooking });
   await startWatcher(paid.dir, hub).exited;
   assert.match(paid.dispatched()[0], / --pay$/);
+});
+
+test("the real watcher hands its claim to the real book CLI and settles only that checkout", async (t) => {
+  let open = ["19:00"];
+  const hub = await startHub(() => open, { resy: true });
+  t.after(() => hub.close());
+  const shop = { provider: "resy", shop: "123", name: "Fake Resy", targets: [{ date }] };
+  const { dir, claim, checkouts, dispatched } = setup(t, { booking: paidBooking, shops: [shop] });
+  fs.writeFileSync(path.join(dir, "resy.session.json"), JSON.stringify({ token: "offline-fake-token" }), { mode: 0o600 });
+
+  const run = startWatcher(dir, hub, { checkout: "0", realBook: true });
+  const first = await run.exited;
+  assert.equal(first.code, 0, first.output);
+  assert.equal(hub.bookings.length, 1, "the real book CLI confirmed against the loopback provider");
+  assert.match(dispatched()[0], /--provider resy .*--pay$/);
+  assert.equal(checkouts(), 1);
+  assert.equal(claim().status, "booked");
+  assert.equal(claim().pid, run.child.pid, "the watcher, not its child, owns settlement");
+  assert.equal(claim().childPid, Number(fs.readFileSync(path.join(dir, "checkout.pid"), "utf8")));
+  assert.ok(claim().childStart);
+  assert.equal(claim().exitCode, 0);
+
+  open = ["20:00"];
+  hub.posts.length = 0;
+  const second = await startWatcher(dir, hub, { checkout: "0", realBook: true }).exited;
+  assert.equal(second.code, 0, second.output);
+  assert.equal(hub.bookings.length, 1, "the kept claim blocks a second real checkout");
+  assert.equal(checkouts(), 1);
+  assert.deepEqual(hub.titles(), [off, `Fake Resy — ${day} · 20:00 · party of 2`]);
+});
+
+test("a failed checkout spawn settles its claim unknown instead of stranding it unsettled", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, claim, checkouts } = setup(t, { booking: paidBooking });
+
+  const run = await startWatcher(dir, hub, { spawnError: true }).exited;
+  assert.equal(run.code, 0, run.output);
+  assert.match(run.output, /"event":"booking-spawn-failed"/);
+  assert.equal(checkouts(), 0, "the checkout executable never started");
+  assert.equal(claim().status, "unknown");
+  assert.equal(claim().exitCode, null);
+});
+
+test("a claim attachment failure leaves the child supervised and settled", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, claim, checkouts } = setup(t, { booking: paidBooking });
+
+  const run = await startWatcher(dir, hub, { checkout: "1", attachError: true }).exited;
+  assert.equal(run.code, 0, run.output);
+  assert.match(run.output, /"event":"booking-claim-attach-failed".*fake claim attachment failure/);
+  assert.equal(checkouts(), 1);
+  assert.equal(claim().status, "unknown");
+  assert.equal(claim().exitCode, 1);
+});
+
+test("a real read-only provider prepare settles as prepared, not held", async (t) => {
+  const hub = await startHub(["19:00"], { resy: true });
+  t.after(() => hub.close());
+  const shop = { provider: "resy", shop: "123", name: "Fake Resy", targets: [{ date }] };
+  const { dir, claim } = setup(t, { booking, shops: [shop] });
+  fs.writeFileSync(path.join(dir, "resy.session.json"), JSON.stringify({ token: "offline-fake-token" }), { mode: 0o600 });
+
+  const first = await startWatcher(dir, hub, { realBook: true }).exited;
+  assert.equal(first.code, 0, first.output);
+  assert.equal(hub.bookings.length, 0, "prepare never confirms a reservation");
+  assert.equal(claim().status, "prepared");
+
+  hub.posts.length = 0;
+  const second = await startWatcher(dir, hub, { realBook: true }).exited;
+  assert.equal(second.code, 0, second.output);
+  assert.deepEqual(hub.titles(), [off, noMatch]);
+  assert.match(hub.posts[0].embeds[0].description, /prepared a checkout/);
+  assert.doesNotMatch(hub.posts[0].embeds[0].description, /made a hold/);
 });
 
 test("a missing session exits 3 and still links the slot", async (t) => {
@@ -732,12 +1041,16 @@ for (const signal of ["SIGTERM", "SIGKILL"]) {
     const { dir, claim, checkouts } = setup(t, { booking: paidBooking });
 
     const run = startWatcher(dir, hub, { checkout: "hang" });
-    await hangingCheckout(t, dir);
+    const checkoutPid = await hangingCheckout(t, dir);
     run.child.kill(signal);
     const first = await run.exited;
     assert.equal(first.code, signal === "SIGKILL" ? null : 143, first.output);
     // SIGTERM ends the child and settles the claim; SIGKILL leaves it as the checkout started it.
     assert.equal(claim()?.status, signal === "SIGKILL" ? "started" : "unknown");
+    if (signal === "SIGKILL") {
+      process.kill(checkoutPid, "SIGKILL");
+      await waitFor(() => dead(checkoutPid), "the orphaned checkout to die");
+    }
 
     open = ["20:00"];
     hub.posts.length = 0;
@@ -848,6 +1161,101 @@ test("a rejected failed-checkout alert retries after restart without a second ch
   await startWatcher(dir, hub).exited;
   assert.deepEqual(hub.titles(), [noMatch]);
   assert.equal(checkouts(), 1);
+});
+
+test("a long-running watcher's save preserves another run's webhook-500 payment-unknown alert", { timeout: 40_000 }, async (t) => {
+  let open = [];
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, state, checkouts } = setup(t, { booking: paidBooking });
+  const configFile = path.join(dir, "config.json");
+  const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+  config.poll = { from: "00:00", to: "23:59", seconds: 15, jitter: 0, burst: null };
+  fs.writeFileSync(configFile, JSON.stringify(config));
+
+  const daemon = startWatcher(dir, hub, { once: false });
+  t.after(() => daemon.child.kill("SIGKILL"));
+  await waitFor(() => daemon.output().includes('"event":"check"'), "the daemon's first empty check");
+
+  // A separate one-shot pays, then Discord rejects its durable unknown alert.
+  open = ["19:00"];
+  hub.reply = (post) => JSON.stringify(post).includes("Payment outcome unknown") ? 500 : 204;
+  const failed = await startWatcher(dir, hub, { checkout: "1" }).exited;
+  assert.equal(failed.code, 1, failed.output);
+  assert.equal(checkouts(), 1);
+
+  // The daemon started before that alert existed. Its next ordinary state save
+  // must carry it forward instead of erasing it with its older in-memory state.
+  open = ["20:00"];
+  await waitFor(() => (state().observations ?? []).some((record) => record.key === key(2, "20:00")), "the daemon's next state save", 20_000);
+  assert.equal(state().pending.length, 1);
+  assert.equal(state().pending[0].unknown, true);
+  assert.equal(state().pending[0].seconds, parseClock("19:00"));
+  assert.equal(state().seen.includes(key(2, "20:00")), false, "the adopted alert's failed delivery blocks the fresh alert");
+  daemon.child.kill("SIGTERM");
+  assert.equal((await daemon.exited).code, 143);
+
+  open = [];
+  hub.reply = 204;
+  hub.posts.length = 0;
+  const retry = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(retry.code, 0, retry.output);
+  assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 19:00 · party of 2`]);
+  assertPaidUnknownAlert(hub.posts[1]);
+  assert.deepEqual(state().pending, [], "delivery, not another writer, clears the alert");
+  assert.equal(checkouts(), 1);
+});
+
+test("a running watcher prunes a carried expired disk alert so restart neither reposts it nor lets it block checkout", { timeout: 40_000 }, async (t) => {
+  let open = [];
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, state, pending, checkouts } = setup(t, { booking: paidBooking });
+  const configFile = path.join(dir, "config.json");
+  const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+  config.poll = { from: "00:00", to: "23:59", seconds: 15, jitter: 0, burst: null };
+  fs.writeFileSync(configFile, JSON.stringify(config));
+
+  const daemon = startWatcher(dir, hub, { once: false, checkout: "4", fastPoll: true });
+  t.after(() => daemon.child.kill("SIGKILL"));
+  await waitFor(() => daemon.output().includes('"event":"check"'), "the daemon's first empty check");
+
+  // Another writer adds an already-expired durable alert after this daemon
+  // opened state. Its next prune+save must not carry that disk record back.
+  const expiredDate = localParts(Date.now() - 86_400_000, "Asia/Tokyo").date;
+  const expired = {
+    keys: [slotKey({ provider: "tablecheck", shop: SHOP }, expiredDate, parseClock("18:00"), null, 2)],
+    provider: "tablecheck",
+    shop: SHOP,
+    name: "Fake Shop",
+    date: expiredDate,
+    seconds: parseClock("18:00"),
+    mode: null,
+    epoch: epochAt(expiredDate, "18:00", "Asia/Tokyo") / 1000,
+    parties: [2],
+    timezone: "Asia/Tokyo",
+    url: LINK,
+    unknown: true,
+  };
+  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ ...state(), pending: [expired] }));
+  open = ["19:00"];
+  await waitFor(() => hub.titles().includes(`Fake Shop — ${day} · 19:00 · party of 2`), "the fresh checkout alert", 20_000);
+  assert.equal(checkouts(), 1);
+  await waitFor(() => pending().length === 0, "the fresh alert's delivery save");
+  assert.deepEqual(pending(), [], "prune expires the carried disk copy, not only the in-memory copy");
+
+  daemon.child.kill("SIGTERM");
+  assert.equal((await daemon.exited).code, 143);
+
+  // With no webhook, a resurrected pending alert would fail before this fresh
+  // checkout. A clean restart instead checks out normally and never reposts it.
+  open = ["20:00"];
+  hub.posts.length = 0;
+  const restart = await startWatcher(dir, hub, { checkout: "4", webhook: false }).exited;
+  assert.equal(restart.code, 0, restart.output);
+  assert.equal(checkouts(), 2, "the expired alert does not block the next checkout");
+  assert.deepEqual(pending().map((record) => record.date), [date], "only the fresh no-webhook checkout remains pending");
+  assert.deepEqual(hub.posts, [], "no expired alert is reposted");
 });
 
 test("a failed checkout alert retries after its slot closes and clears only after delivery", async (t) => {
@@ -1227,26 +1635,239 @@ test("SIGTERM during a failed checkout's alert leaves it eligible for alert retr
   assert.equal(checkouts(), 1);
 });
 
-test("SIGKILL during a checkout leaves its claims and never duplicates checkout", async (t) => {
+test("SIGKILL during a checkout keeps a live orphan blocked, then recovers a dead one as unknown", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
   const { dir, seen, claim, checkouts } = setup(t, { partySize: [1, 2], booking: paidBooking });
 
   const run = startWatcher(dir, hub, { checkout: "hang" });
-  await hangingCheckout(t, dir);
+  const checkoutPid = await hangingCheckout(t, dir);
   run.child.kill("SIGKILL");
   assert.equal((await run.exited).code, null, "the watcher survived SIGKILL");
   assert.deepEqual(seen(), [key(1, "19:00"), key(2, "19:00")], "a tried seating is announced when it is claimed");
   assert.equal(claim()?.status, "started", "the paid attempt outlives the process that made it");
+  assert.equal(claim()?.childPid, checkoutPid);
+  assert.ok(claim()?.childStart, "the child's kernel start identity survives the watcher");
 
   hub.posts.length = 0;
-  const restarted = await startWatcher(dir, hub).exited;
-  assert.equal(restarted.code, 0, restarted.output);
-  // The crash left the paid claim, so the restart pauses the shop/date first.
+  const orphan = await startWatcher(dir, hub).exited;
+  assert.equal(orphan.code, 0, orphan.output);
+  assert.deepEqual(hub.titles(), [running, noMatch]);
+  assert.match(hub.posts[0].embeds[0].description, new RegExp(`is running \\(pid ${checkoutPid}\\)`));
+  assert.doesNotMatch(hub.posts[0].embeds[0].description, /delete/i, "a live orphan never gets delete advice");
+  assert.equal(checkouts(), 1, "the restarted watcher did not charge beside the orphan");
+
+  process.kill(checkoutPid, "SIGKILL");
+  await waitFor(() => dead(checkoutPid), "the orphaned checkout to die");
+  hub.posts.length = 0;
+  const deadOrphan = await startWatcher(dir, hub).exited;
+  assert.equal(deadOrphan.code, 0, deadOrphan.output);
   assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 19:00 · party of 1 or 2`]);
   assertPaidUnknownAlert(hub.posts[1]);
-  assert.deepEqual(seen(), [key(1, "19:00"), key(2, "19:00")]);
-  assert.equal(checkouts(), 1, "the restarted watcher did not charge again");
+  assert.equal(checkouts(), 1);
+});
+
+test("an orphaned hold-only pending alert survives a live orphan and is adopted after its child dies", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, pending, checkouts } = setup(t, { booking });
+
+  const holder = startWatcher(dir, hub, { checkout: "hang" });
+  const checkoutPid = await hangingCheckout(t, dir);
+  holder.child.kill("SIGKILL");
+  assert.equal((await holder.exited).code, null);
+  assert.equal(pending().length, 1);
+  assert.equal(pending()[0].unknown, false);
+
+  // The live orphan still owns delivery. Another watcher neither adopts nor
+  // drops its ordinary hold-only alert while saving its own observations.
+  hub.posts.length = 0;
+  const live = await startWatcher(dir, hub).exited;
+  assert.equal(live.code, 0, live.output);
+  assert.deepEqual(hub.titles(), [running, noMatch]);
+  assert.equal(pending().length, 1, "the live orphan's alert survives another writer");
+  assert.equal(checkouts(), 1);
+
+  process.kill(checkoutPid, "SIGKILL");
+  await waitFor(() => dead(checkoutPid), "the orphaned hold-only checkout to die");
+  hub.posts.length = 0;
+  const adopted = await startWatcher(dir, hub).exited;
+  assert.equal(adopted.code, 0, adopted.output);
+  assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 19:00 · party of 2`]);
+  assertUnknownAlert(hub.posts[1]);
+  assert.deepEqual(pending(), [], "adoption delivers and clears the orphaned alert");
+  assert.equal(checkouts(), 1);
+});
+
+for (const claimChange of ["keep", "delete", "unknown"]) {
+  test(`a replacement daemon adopts a stopped orphan's alert without restart when its claim is ${claimChange}`, { timeout: 40_000 }, async (t) => {
+    const { dir, claim, pending, checkouts } = setup(t, { booking: paidBooking });
+    let replacement = false;
+    let siblingInjected = false;
+    const hub = await startHub(() => {
+      if (replacement && claimChange === "keep" && !siblingInjected) {
+        siblingInjected = true;
+        const disk = JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8"));
+        const sibling = {
+          ...disk.pending[0],
+          keys: [key(2, "20:00")],
+          seconds: parseClock("20:00"),
+          epoch: epochAt(date, "20:00", "Asia/Tokyo") / 1000,
+        };
+        fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ ...disk, pending: [...disk.pending, sibling] }));
+      }
+      return ["19:00"];
+    });
+    t.after(() => hub.close());
+
+    const holder = startWatcher(dir, hub, { checkout: "hang" });
+    const checkoutPid = await hangingCheckout(t, dir);
+    holder.child.kill("SIGKILL");
+    assert.equal((await holder.exited).code, null);
+    assert.equal(pending().length, 1);
+    hub.posts.length = 0;
+
+    const configFile = path.join(dir, "config.json");
+    const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+    config.poll = { from: "00:00", to: "23:59", seconds: 15, jitter: 0, burst: null };
+    fs.writeFileSync(configFile, JSON.stringify(config));
+    replacement = true;
+    const daemon = startWatcher(dir, hub, { once: false, checkout: "0", fastPoll: true });
+    t.after(() => daemon.child.kill("SIGKILL"));
+    await waitFor(() => daemon.output().includes('"event":"check"') && (claimChange !== "keep" || siblingInjected), "the replacement's first poll");
+    assert.equal(hub.titles().filter((title) => title === running).length, 1, "the live orphan is reported at startup");
+    assert.equal(pending().length, claimChange === "keep" ? 2 : 1, "the live orphan and an unrelated sibling remain on disk");
+    assert.equal(hub.titles().filter((title) => title.includes("20:00")).length, 0, "the sibling is not broadly adopted");
+
+    process.kill(checkoutPid, "SIGKILL");
+    if (claimChange === "delete") fs.rmSync(path.join(dir, "claims", "checkout.json"));
+    if (claimChange === "unknown") fs.writeFileSync(path.join(dir, "claims", "checkout.json"), JSON.stringify({ ...claim(), status: "unknown" }));
+    await waitFor(() => dead(checkoutPid), "the orphaned checkout to die");
+
+    const originalTitle = `Fake Shop — ${day} · 19:00 · party of 2`;
+    await waitFor(() => hub.titles().filter((title) => title === originalTitle).length === 1 &&
+      pending().length === (claimChange === "keep" ? 1 : 0), "the stopped orphan's delivery", 20_000);
+    assertPaidUnknownAlert(hub.posts.find((post) => post.embeds[0].title === originalTitle));
+    assert.equal(hub.titles().filter((title) => title === paused).length, claimChange === "delete" ? 0 : 1, "the stopped claim warns once");
+    assert.equal(hub.titles().filter((title) => title.includes("20:00")).length, 0, "only the stopped checkout's alert is delivered");
+    if (claimChange === "keep") {
+      assert.equal(pending()[0].seconds, parseClock("20:00"), "the unrelated sibling remains pending");
+      assert.equal(claim().status, "started", "the dead orphan's claim remains fail-closed");
+      assert.equal(claim().childPid, checkoutPid);
+    } else if (claimChange === "unknown") {
+      assert.equal(claim().status, "unknown");
+    } else {
+      assert.equal(claim(), null);
+    }
+    assert.equal(checkouts(), 1, "no replacement checkout starts beside or after the orphan");
+
+    const checks = () => daemon.output().match(/"event":"check"/g)?.length ?? 0;
+    const before = checks();
+    await waitFor(() => checks() > before, "a later poll without another transition", 20_000);
+    assert.equal(hub.titles().filter((title) => title === originalTitle).length, 1, "delivery is not duplicated");
+    assert.equal(hub.titles().filter((title) => title === paused).length, claimChange === "delete" ? 0 : 1, "the paused warning is not repeated");
+    daemon.child.kill("SIGTERM");
+    assert.equal((await daemon.exited).code, 143);
+  });
+}
+
+test("a live owner keeps exclusive delivery after settling unknown; its death permits one adoption", { timeout: 40_000 }, async (t) => {
+  const hub = await startHub(["19:00"]);
+  t.after(() => hub.close());
+  const { dir, claim, pending, checkouts } = setup(t, { booking: paidBooking });
+  const configFile = path.join(dir, "config.json");
+  const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+  config.poll = { from: "00:00", to: "23:59", seconds: 15, jitter: 0, burst: null };
+  fs.writeFileSync(configFile, JSON.stringify(config));
+
+  const owner = startWatcher(dir, hub, { once: false, checkout: "wait", fastPoll: true });
+  const checkoutPid = await hangingCheckout(t, dir);
+  const sibling = startWatcher(dir, hub, { once: false, checkout: "0", fastPoll: true });
+  t.after(() => {
+    owner.child.kill("SIGKILL");
+    sibling.child.kill("SIGKILL");
+  });
+  await waitFor(() => sibling.output().includes('"event":"check"') && hub.titles().includes(running), "the sibling's first poll beside the live checkout");
+  assert.equal(claim().pid, owner.child.pid);
+  assert.ok(claim().ownerStart, "the claiming watcher's exact identity is durable");
+  hub.posts.length = 0;
+
+  // The owner settles unknown, then remains alive with Discord holding its only
+  // pending alert request. A sibling must neither adopt it nor warn about it.
+  hub.reply = (post) => post.embeds.some((item) => /Payment outcome unknown|Checkout not confirmed/.test(item.description)) ? null : 204;
+  fs.writeFileSync(path.join(dir, "checkouts.release"), "1");
+  const originalTitle = `Fake Shop — ${day} · 19:00 · party of 2`;
+  await waitFor(() => claim()?.status === "unknown" && hub.titles().includes(originalTitle), "the owner's held Discord delivery");
+  const checks = () => sibling.output().match(/"event":"check"/g)?.length ?? 0;
+  let before = checks();
+  await waitFor(() => checks() > before + 1, "two sibling polls while the owner is alive");
+  assert.equal(owner.child.exitCode, null, "the claiming watcher is still alive");
+  assert.equal(hub.titles().filter((title) => title === paused).length, 0, "the sibling emits no paused warning");
+  assert.equal(hub.titles().filter((title) => title === originalTitle).length, 1, "only the owner attempts delivery");
+  assert.equal(pending().length, 1);
+  assert.equal(checkouts(), 1);
+  assert.equal(dead(checkoutPid), true, "the checkout has exited; only its watcher remains alive");
+
+  // Once the owner dies, the same sibling adopts without needing a running edge.
+  // Its paused lifecycle post succeeds; its one alert delivery remains held
+  // until Discord recovers, proving no duplicate successful delivery.
+  hub.posts.length = 0;
+  owner.child.kill("SIGKILL");
+  assert.equal((await owner.exited).code, null);
+  await waitFor(() => hub.titles().includes(paused) && hub.titles().includes(originalTitle), "the sibling's adoption and held delivery", 20_000);
+  assert.equal(hub.titles().filter((title) => title === paused).length, 1);
+  assert.equal(hub.titles().filter((title) => title === originalTitle).length, 1);
+  hub.reply = 204;
+  hub.releasePosts();
+  await waitFor(() => pending().length === 0, "the adopted alert's successful delivery");
+  before = checks();
+  await waitFor(() => checks() > before + 1, "later polls after adoption");
+  assert.equal(hub.titles().filter((title) => title === paused).length, 1, "the paused warning is not repeated");
+  assert.equal(hub.titles().filter((title) => title === originalTitle).length, 1, "the alert is delivered exactly once");
+  assert.equal(checkouts(), 1, "no second checkout runs");
+  sibling.child.kill("SIGTERM");
+  assert.equal((await sibling.exited).code, 143);
+});
+
+test("a checkout created and orphaned during one sibling sleep is adopted on the next poll", { timeout: 40_000 }, async (t) => {
+  let open = [];
+  const hub = await startHub(() => open);
+  t.after(() => hub.close());
+  const { dir, claim, pending, checkouts } = setup(t, { booking: paidBooking });
+  const configFile = path.join(dir, "config.json");
+  const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+  config.poll = { from: "00:00", to: "23:59", seconds: 15, jitter: 0, burst: null };
+  fs.writeFileSync(configFile, JSON.stringify(config));
+
+  const sibling = startWatcher(dir, hub, { once: false, checkout: "0", fastPoll: 2000 });
+  t.after(() => sibling.child.kill("SIGKILL"));
+  await waitFor(() => sibling.output().includes('"event":"check"'), "the sibling's first poll");
+  assert.equal(claim(), null);
+
+  // No poll sees this checkout running. Its whole creation, parent death and
+  // child death happen inside the sibling's single sleep.
+  open = ["19:00"];
+  const owner = startWatcher(dir, hub, { checkout: "hang" });
+  const checkoutPid = await hangingCheckout(t, dir);
+  owner.child.kill("SIGKILL");
+  assert.equal((await owner.exited).code, null);
+  process.kill(checkoutPid, "SIGKILL");
+  await waitFor(() => dead(checkoutPid), "the short-window orphan to die");
+  assert.equal(pending().length, 1);
+  hub.posts.length = 0;
+
+  const originalTitle = `Fake Shop — ${day} · 19:00 · party of 2`;
+  await waitFor(() => hub.titles().includes(originalTitle) && pending().length === 0, "adoption without an observed running transition", 20_000);
+  assertPaidUnknownAlert(hub.posts.find((post) => post.embeds[0].title === originalTitle));
+  assert.equal(hub.titles().filter((title) => title === paused).length, 1, "the dead claim warns once");
+  assert.equal(checkouts(), 1);
+  const checks = () => sibling.output().match(/"event":"check"/g)?.length ?? 0;
+  const before = checks();
+  await waitFor(() => checks() > before + 1, "later polls after the short-window adoption", 20_000);
+  assert.equal(hub.titles().filter((title) => title === paused).length, 1, "no repeated warning");
+  assert.equal(hub.titles().filter((title) => title === originalTitle).length, 1, "no duplicate delivery");
+  sibling.child.kill("SIGTERM");
+  assert.equal((await sibling.exited).code, 143);
 });
 
 test("a stopped checkout that ignores the signal is killed after the grace period", { timeout: 30_000 }, async (t) => {
@@ -1340,7 +1961,7 @@ test("an armed one-shot run beside an in-flight checkout alerts but checks out n
   // The running checkout is reported without delete advice, and its pending
   // warning is the holder's to deliver: the second run neither posts nor drops it.
   assert.deepEqual(hub.titles(), [running, `Fake Shop — ${day} · 20:00 · party of 2`]);
-  assert.match(hub.posts[0].embeds[0].description, new RegExp(`is running \\(pid ${holder.child.pid}\\)`));
+  assert.match(hub.posts[0].embeds[0].description, new RegExp(`is running \\(pid ${checkoutPid}\\)`));
   assert.doesNotMatch(hub.posts[0].embeds[0].description, /delete/i);
   assert.match(hub.posts[0].embeds[0].description, /checkout\.json/);
   assert.equal(pending().length, 1);
