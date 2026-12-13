@@ -15,7 +15,7 @@ test("session round-trips through a 0600 file", () => {
   const loaded = loadSession(dir, "demo");
   assert.equal(loaded.token, "abc");
   assert.deepEqual(loaded.cookies, { a: "1" });
-  assert.ok(loaded.savedAt);
+  assert.match(loaded.savedAt, /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/);
   clearSession(dir, "demo");
   assert.equal(loadSession(dir, "demo"), null);
   fs.rmSync(dir, { recursive: true, force: true });
