@@ -4,6 +4,7 @@
 import { readJson, XHR_ACCEPT } from "./http.mjs";
 import { attr, stripTags as text, withoutScripts } from "./html.mjs";
 import {
+  answerCoverage,
   availabilityIncomplete,
   availabilityTarget,
   decodeCursor,
@@ -462,8 +463,8 @@ async function searchAvailability(args) {
   const target = availabilityTarget(args);
   // No config directory: no saved session is read, and the Japanese vacancy fallback that needs one is never made.
   const answer = await availability(shop, target, { context: createContext() });
-  // A date outside the calendar, and a partial read that found nothing, have not answered for the date.
-  if (answer.status !== "ok" || (answer.coverage === "partial" && !answer.slots.length)) throw availabilityIncomplete();
+  // A date outside the calendar has not answered for the date.
+  if (answer.status !== "ok") throw availabilityIncomplete();
   const slots = answer.slots
     .filter((slot) => inWindow(target, slot.seconds))
     .map((slot) => ({
@@ -482,7 +483,7 @@ async function searchAvailability(args) {
   return {
     date: target.date,
     party: target.partySize,
-    coverage: answer.coverage ?? "full",
+    coverage: answerCoverage(answer),
     ...(answer.coverageDetail && { coverageDetail: answer.coverageDetail }),
     slots,
   };

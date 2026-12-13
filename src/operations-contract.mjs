@@ -66,6 +66,12 @@ export function providerError(err) {
   return err.status !== undefined || transport ? providerFailure() : providerSchema();
 }
 
+/** The coverage of an "ok" watcher answer; a partial one without a slot has not answered for the date. */
+export function answerCoverage(answer) {
+  if (answer.coverage && !answer.slots.length) throw availabilityIncomplete();
+  return answer.coverage ? "partial" : "full";
+}
+
 export function success(operation, data) {
   return { version: CONTRACT_VERSION, ok: true, operation, data };
 }

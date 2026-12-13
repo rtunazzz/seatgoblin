@@ -1,9 +1,8 @@
 // TableCheck provider: the legacy timetable (tablecheck-client.mjs), and the v2
 // hub for a shop whose timetable is disabled. Read-only; checkout lives in checkout.mjs.
-import { fetchTimetable, openSlots, reserveUrl } from "./tablecheck-client.mjs";
-import { createContext, fetchHubAvailability } from "./tablecheck-hub.mjs";
+import { reserveUrl } from "./tablecheck-client.mjs";
 
-export { createContext };
+export { availability, createContext } from "./tablecheck-hub.mjs";
 export { parseShop } from "./tablecheck-client.mjs";
 export { operations } from "./tablecheck-catalogue.mjs";
 
@@ -24,10 +23,4 @@ export function shopUrl(shop) {
 
 export function imageFrom(html) {
   return HEADER_IMAGE.exec(html)?.[0];
-}
-
-export async function availability(shop, target, { context = createContext() } = {}) {
-  const result = await fetchTimetable({ shop: shop.shop, locale: shop.locale, date: target.date, partySize: shop.partySize });
-  if (result.status === "disabled") return fetchHubAvailability(shop, target, { context });
-  return { status: "ok", slots: openSlots(result.slots, target.date) };
 }
