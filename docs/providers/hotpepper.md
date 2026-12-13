@@ -13,7 +13,7 @@ permalink: /providers/hotpepper/
 
 ## Shop
 
-`shop` is the shop page URL or its id (`J` and nine digits). `course` is required:
+`shop` is the shop page URL, or its id (`J` and nine digits) with `"provider": "hotpepper"`. `course` is required:
 
 ```json
 {

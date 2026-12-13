@@ -198,11 +198,13 @@ function normalizeShop(raw, global, index) {
   const targets = normalizeTargets(raw.targets, where, api.dateless);
   // A shop never asks for more than on the day it is loaded: dates only pass.
   checkBudget(where, expandTargets(targets, localParts(Date.now(), timezone).date), partySizes);
-  // A shop's course filter is also the course its checkout books, unless booking names one.
-  const booking = { ...global.booking, ...raw.booking };
+  // Top-level booking is the default for checkout providers only, so a config can
+  // mix them with monitor-only shops. A shop's course filter is also the course
+  // its checkout books, unless booking names one.
+  const booking = { ...(api.booking ? global.booking : DEFAULTS.booking), ...raw.booking };
   if (identity.course) booking.courseId ??= identity.course;
   if (booking.enabled && !api.booking) {
-    fail(`${where}.booking.enabled is not available for ${provider} yet (monitor-only)`);
+    fail(`${where}.booking.enabled is not available for ${provider} (monitor-only)`);
   }
 
   return {

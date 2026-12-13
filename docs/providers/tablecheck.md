@@ -26,7 +26,7 @@ permalink: /providers/tablecheck/
 
 A bare slug works when `provider` is `tablecheck`, or with no `provider` at all. The newer `/<locale>/<slug>/reserve/landing` URL works too. The locale comes from the URL when it has one.
 
-TableCheck has no home timezone: set the global or shop `timezone` to the restaurant's.
+TableCheck has no home timezone. Outside Japan, set the top-level `timezone` to the restaurant's: a shop's own `timezone` does not move the [poll window]({{ '/configuration/#polling' | relative_url }}).
 
 `filter.meal` works on the classic booking page. `filter.maxPrice` does not.
 
@@ -39,7 +39,7 @@ Some shops moved to TableCheck's newer page, and their timetable answers `disabl
 - It is never complete. Its tables alert, but an empty answer is not proof the day is full, so a table seen there is never marked gone.
 - It has no meal or course. A shop with `filter.meal`, a course, or a `timezone` that differs from the shop's own watches nothing and says why in the log.
 - It cannot book. Alerts link to the restaurant's booking page.
-- Several requests per date, in one queue per cycle. A 429 pauses every TableCheck shop for the `Retry-After`, at most 15 minutes.
+- Several requests per date, in one queue per cycle. A 429 pauses every TableCheck shop for its `Retry-After`.
 
 A shop set to offer both pages at once is not supported and says so in the log.
 
@@ -53,7 +53,7 @@ Checkout works on the classic page only. It needs a card and guest details in th
 
 1. Read the booking page: courses and required questions.
 2. Pick the course. Without `--course` or `booking.courseId`, it takes the prepaid course on offer for that time, preferring one named regular, standard or normal.
-3. Create the hold. The table is yours for about five minutes.
+3. Create the hold.
 4. Encrypt the card the same way TableCheck's own page does, for the GMO gateway, and pay.
 5. If the card issuer asks for 3-D Secure, open a browser for you ([details]({{ '/auto-checkout/#3-d-secure' | relative_url }})).
 
@@ -61,7 +61,7 @@ It succeeds only when the result page clearly says the booking is confirmed. Any
 
 It stops with a clear error instead of guessing when the shop uses another payment gateway, or asks a required question that is not a checkbox. Without `--pay` it makes the hold and stops; the hold's payment page only works in the session that made it, so it cannot be finished from a link.
 
-`--mock` uses a test card: the hold is real, the payment fails, nothing is charged. The research behind the checkout is in [TableCheck checkout]({{ '/research/tablecheck-checkout/' | relative_url }}).
+The research behind the checkout is in [TableCheck checkout]({{ '/research/tablecheck-checkout/' | relative_url }}).
 
 ## Endpoints
 
@@ -103,7 +103,7 @@ POST https://production.tablecheck.com/v2/hub/availability_calendar_v2
      {"shop_id":"<_id>","locale":"<locale>","start_at":"<UTC time>","num_people":N}
 ```
 
-The shop must say `booking_page_mode: "v2"`, with an `_id` and a `time_zone` matching the config. One calendar answer holds nine half-hour slots around `start_at`; SeatGoblin asks at several anchors per date. `is_available: true` entries and validated `alternate_timeslots` count as tables.
+The shop must say `booking_page_mode: "v2"`, with an `_id` and a `time_zone` matching the config; metadata missing either fails the check. One calendar answer holds nine half-hour slots around `start_at`; SeatGoblin asks at several anchors per date. `is_available: true` entries and validated `alternate_timeslots` count as tables.
 
 ### Checkout
 

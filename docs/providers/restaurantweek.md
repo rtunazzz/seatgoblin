@@ -13,11 +13,11 @@ permalink: /providers/restaurantweek/
 
 ## Shop
 
-`shop` is the restaurant slug, or its `restaurant-week.cz/<slug>` page URL:
+`shop` is the restaurant's `restaurant-week.cz/<slug>` page URL, or its slug with `"provider": "restaurantweek"`:
 
 ```json
 {
-  "shop": "le-petit-beefbar-au-grand-cafe",
+  "shop": "https://restaurant-week.cz/le-petit-beefbar-au-grand-cafe",
   "partySize": 2,
   "targets": [{ "date": "2027-03-12", "after": "18:00" }]
 }
@@ -29,7 +29,7 @@ Times are `Europe/Prague` unless the shop sets `timezone`. `filter.meal` and `fi
 
 A slot alerts only for a party size the festival lists for it. A voucher or account does not reserve a table: you still pick the table when bookings open. The alert links to the restaurant's page for that date, time and party.
 
-Slot sizes, surcharges and links have only been checked against a closed season. The first live check is due when the next sale opens.
+Slot sizes, surcharges and links have only been checked against a closed season.
 
 ## Limits
 

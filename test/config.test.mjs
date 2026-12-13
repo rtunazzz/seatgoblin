@@ -96,6 +96,23 @@ test("tabelog shops cannot enable checkout", () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("a top-level booking applies only to shops with checkout", () => {
+  const { file, dir } = writeConfig({
+    poll: { seconds: 120 },
+    booking: { enabled: true, pay: true },
+    shops: [
+      { shop: "one", targets: [target] },
+      { provider: "tabelog", shop: tabelogUrl, targets: [target] },
+    ],
+  });
+  const cfg = loadConfig(file);
+  assert.deepEqual(cfg.shops.map((s) => [s.provider, s.booking.enabled, s.booking.pay]), [
+    ["tablecheck", true, true],
+    ["tabelog", false, false],
+  ]);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("tabelog shops require a poll interval of at least 120s", () => {
   const { file, dir } = writeConfig({
     poll: { seconds: 60 },
@@ -556,7 +573,7 @@ test("neither Dutch platform can enable checkout", () => {
     { provider: "guestplan", shop: "50315", accessKey: "abc123" },
   ]) {
     const { file, dir } = writeConfig({ shops: [{ ...shop, booking: { enabled: true }, targets: [target] }] });
-    assert.throws(() => loadConfig(file), /not available for .* yet \(monitor-only\)/, shop.provider);
+    assert.throws(() => loadConfig(file), /not available for .* \(monitor-only\)/, shop.provider);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

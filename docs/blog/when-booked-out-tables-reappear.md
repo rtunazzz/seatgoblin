@@ -51,7 +51,7 @@ Pocket Concierge has a second inventory: seats held back from the public list, t
 
 ## Waitlists are not seats
 
-Several platforms separate "instant confirmation" from "waitlist" or "request". Pocket Concierge and Resy both do, and they are different outcomes: one is a table, the other is a form the restaurant may ignore. Treat a waitlist alert as a hint to call, not as a booking.
+Several platforms separate "instant confirmation" from "waitlist" or "request", and they are different outcomes: one is a table, the other is a form the restaurant may ignore. Pocket Concierge alerts on both. Treat a waitlist alert as a hint to call, not as a booking.
 
 ## Per-platform notes
 

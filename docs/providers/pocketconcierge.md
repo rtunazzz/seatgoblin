@@ -13,7 +13,7 @@ permalink: /providers/pocketconcierge/
 
 ## Shop
 
-`shop` is the restaurant URL or its numeric id:
+`shop` is the restaurant URL, or its numeric id with `"provider": "pocketconcierge"`:
 
 ```json
 {
@@ -38,7 +38,7 @@ Times are `Asia/Tokyo` unless the shop sets `timezone`.
 A time can be offered two ways, and each alerts on its own:
 
 - **Instant.** Book it and the seat is yours.
-- **Waitlist.** A request the restaurant may decline. Alerts are yellow, and checkout never books one.
+- **Waitlist.** A request the restaurant may decline. Alerts are yellow.
 
 With `course` set, a silent answer says nothing about the restaurant's other courses, so it never marks a seen seat gone.
 

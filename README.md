@@ -17,14 +17,14 @@
   <img width="100%" src="https://raw.githubusercontent.com/rtunazzz/seatgoblin/main/assets/social.png" alt="SeatGoblin: restaurant availability, watched">
 </p>
 
-You tell SeatGoblin which restaurants, dates, times and party sizes you want. It polls the same availability the booking page reads, harder around the morning release window, and sends a Discord alert with a link to book when a table opens. It remembers what it sent, so restarts stay quiet, and it tells you again when a table that was gone comes back. One process watches any mix of platforms. On some of them it can also book the table for you, if you turn that on.
+You tell SeatGoblin which restaurants, dates, times and party sizes you want. It polls the same availability the booking page reads, harder around the morning release window, and sends a Discord alert with a link to book when a table opens. It remembers what it sent, so restarts stay quiet, and it tells you again when a table that was gone comes back. One process watches any mix of platforms. On some of them it can also book the table for you.
 
 **Documentation: <https://rtunazzz.github.io/seatgoblin/>**
 
 ## Requirements
 
 - [Bun](https://bun.sh) 1.4.1 or newer. No other dependencies.
-- Linux. Only `--once --dry-run` runs elsewhere.
+- Linux ([why](https://rtunazzz.github.io/seatgoblin/running/#one-watcher-per-state-file)).
 - A Discord webhook.
 
 ## Install
@@ -53,7 +53,7 @@ Config, state and logs live in the directory you run from, never inside the inst
 ```bash
 cp config.example.json config.json
 $EDITOR config.json                    # your restaurant's booking URL, dates, party size
-bun src/watch.mjs --once --dry-run     # one check; prints what it would alert
+bun src/watch.mjs --once --dry-run
 export DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/...'
 bun src/watch.mjs
 ```

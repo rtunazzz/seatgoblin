@@ -9,7 +9,7 @@ permalink: /auto-checkout/
 
 With auto-checkout on, the watcher books the first matching table instead of waiting for you to tap the link. Only turn it on when your targets and filters describe a table you would take without looking.
 
-Only providers in the "Monitor and checkout" group of the [provider list]({{ '/providers/' | relative_url }}) can book. Each of their pages has a Checkout section with what that provider needs: a saved sign-in, a card, or both.
+See [Providers]({{ '/providers/' | relative_url }}) for which can book; each such page's Checkout section says what it needs.
 
 ## Turn it on
 
@@ -17,12 +17,16 @@ Only providers in the "Monitor and checkout" group of the [provider list]({{ '/p
 "booking": { "enabled": true, "pay": true }
 ```
 
-Put it on a shop, or at the top level for every shop. `AUTO_BOOK=1` and `AUTO_PAY=1` in the environment do the same for every shop that can book. All four affect only the watcher; a [manual run](#book-by-hand) pays only with `--pay`. Turning it on for a monitor-only provider is a startup error.
+Put it on a shop, or at the top level for every shop that can book. `AUTO_BOOK=1` and `AUTO_PAY=1` in the environment do the same. All four affect only the watcher. Turning it on for a monitor-only shop is a startup error.
 
-- `enabled` lets the watcher start a checkout.
-- `pay` lets that checkout confirm. Without it the checkout stops short: a TableCheck checkout makes a hold that expires in about five minutes, and the others only read the price and terms and post them.
+| Field | Meaning |
+|---|---|
+| `enabled` | Lets the watcher start a checkout. |
+| `pay` | Lets that checkout confirm. Without it the checkout stops where the provider page's Checkout section says. |
+| `courseId` | The course to book. Default: the shop's `course`. |
+| `country`, `postalCode` | TableCheck billing fields, when the form asks. `CARD_COUNTRY` and `CARD_POSTAL_CODE` win. |
 
-The "Watcher started" post names every shop with checkout on, and whether it pays.
+Checkout posts to the same webhook as alerts; without it set, a checkout posts nothing. The "Watcher started" post names every shop with checkout on, and whether it pays.
 
 ## What the watcher does
 
@@ -30,7 +34,7 @@ On a matching slot, the watcher posts "Booking now" and runs one checkout. It ne
 
 One checkout per process. Whatever the result, the watcher goes back to alerts only, so a bad card cannot make a string of holds. Restart it to arm checkout again.
 
-- **Booked.** The confirmation posts in bright green with the reservation, price, card's last four digits and cancellation policy. The watcher then exits; under systemd it stays stopped.
+- **Booked.** The confirmation posts in bright green with the reservation, price, card's last four digits and cancellation policy. The watcher then [exits]({{ '/running/#systemd' | relative_url }}).
 - **Hold or preview only** (no `pay`). The held seat stays quiet; other new slots alert as usual.
 - **Anything else.** The slot alerts with its booking link and a warning that checkout did not confirm it.
 
@@ -55,13 +59,13 @@ These records hold only what the alert shows and the public booking page. Never 
 
 ## Book by hand
 
-`seatgoblin-cli book` (`bun src/book.mjs`) runs one checkout for one slot of a configured shop. It is what the watcher runs, and it ignores `booking.enabled`. It confirms only with `--pay`; `booking.pay` and `AUTO_PAY` only tell the watcher to pass `--pay`. The [CLI page]({{ '/cli/#book' | relative_url }}) has its flags and exit codes.
+`seatgoblin-cli book` (`bun src/book.mjs`) runs one checkout for one slot of a configured shop. It is what the watcher runs, and it ignores `booking.enabled` and `booking.pay`. The [CLI page]({{ '/cli/#book' | relative_url }}) has its flags and exit codes.
 
 ```bash
 bun src/book.mjs --shop your-shop-slug --date 2027-01-15 --epoch 1799999999 --party 2
 ```
 
-Without `--pay` this is a dry rehearsal against the live site. TableCheck's `--mock` goes one step further: it uses a test card, so payment fails and nothing is charged.
+It always runs against the live site. Without `--pay` it stops short of paying, but a TableCheck run still makes a real hold.
 
 ## 3-D Secure
 
