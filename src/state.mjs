@@ -265,6 +265,10 @@ export function openState(file, claim, log) {
     }
     return disk;
   };
+  const holds = (onDisk, ours) => {
+    const have = new Set(onDisk.map((item) => JSON.stringify(item)));
+    return ours.every((item) => have.has(JSON.stringify(item)));
+  };
   const mergeSeen = (disk = readDisk()) => {
     for (const key of disk?.seen ?? []) if (parseSlotKey(key).date >= prunedBefore) seen.add(key);
   };
@@ -445,7 +449,9 @@ export function openState(file, claim, log) {
       mergeSeen(disk);
       const data = snapshot((disk?.pending ?? []).filter(theirs));
       const body = JSON.stringify(data);
-      if (body === saved) return;
+      // Observations and values are last-writer-wins, but a key or pending alert
+      // another process's write dropped must go back even if ours did not change.
+      if (body === saved && disk && holds(disk.seen, data.seen) && holds(disk.pending, data.pending)) return;
       writeFileAtomic(file, JSON.stringify({ ...data, updatedAt: new Date().toISOString() }, null, 2) + "\n");
       saved = body;
     },
