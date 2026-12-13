@@ -336,6 +336,19 @@ test("discover saves partial off-grid results from the real command surface", as
   }
 });
 
+test("discover says a timetable it cannot read is unreadable, never zero slots", async () => {
+  const legacy = { "2027-01-10": { [Date.parse("2027-01-10T09:15:00Z") / 1000]: { available: "yes", seconds: 65_700 } } };
+  const cfg = config([legacyShop]);
+  try {
+    const { stdout } = await execute("tools/discover.mjs", cfg.file, mockLoader({ legacy }), []);
+    assert.match(stdout, /slots: unreadable \(unexpected timetable payload\)/);
+    const report = JSON.parse(fs.readFileSync(path.join(cfg.dir, "data/discover-fixture-legacy-2027-01-10.json"), "utf8"));
+    assert.equal(report.timetable.error, "unexpected timetable payload");
+  } finally {
+    fs.rmSync(cfg.dir, { recursive: true, force: true });
+  }
+});
+
 test("discover saves safe metadata, HTTP, and normalization errors with anonymous evidence", async () => {
   const malformed = structuredClone(calendar);
   malformed.availability_calendar.data["2027-01-10"] = null;

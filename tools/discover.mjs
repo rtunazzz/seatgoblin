@@ -88,8 +88,9 @@ try {
   slots = openSlots(body.data?.slots || {}, date);
   report.timetable.queriedDate = body.queried_date || null;
   legacyDisabled = timetable.status >= 200 && timetable.status < 300 && body?.status === "disabled";
-} catch {
-  // The caller sees the raw body and content type.
+} catch (err) {
+  // The raw body and content type are in the report; an unreadable one is not zero slots.
+  report.timetable.error = err.message;
 }
 if (legacyDisabled) {
   const target = shop.targets.find((t) => t.date === date) || { date };
@@ -122,14 +123,14 @@ if (legacyDisabled) {
 let courses = [];
 try {
   courses = JSON.parse(menuItems.text).menu_items || [];
-} catch {
-  // Same as above.
+} catch (err) {
+  report.menuItems.error = err.message;
 }
 
 console.log(`shop      ${shop.shop} (${shop.locale})`);
 console.log(`date      ${date}, party ${partySize}`);
 console.log(`reserve   HTTP ${reserve.status}  common form: ${report.reserve.commonForm ? "yes" : "no"}`);
-console.log(`timetable HTTP ${timetable.status} ${timetable.contentType}  slots: ${slots.length}`);
+console.log(`timetable HTTP ${timetable.status} ${timetable.contentType}  slots: ${report.timetable.error ? `unreadable (${report.timetable.error})` : slots.length}`);
 for (const slot of slots.slice(0, 8)) console.log(`  ${fmtClock(slot.seconds)}  epoch ${slot.epoch}`);
 if (slots.length > 8) console.log(`  ... ${slots.length - 8} more`);
 if (report.hub) {
@@ -140,7 +141,7 @@ if (report.hub) {
   for (const slot of hubSlots.slice(0, 8)) console.log(`  ${fmtClock(slot.seconds)}  epoch ${slot.epoch}`);
   if (hubSlots.length > 8) console.log(`  ... ${hubSlots.length - 8} more`);
 }
-console.log(`courses   ${courses.length}`);
+console.log(`courses   ${report.menuItems.error ? `unreadable (${report.menuItems.error})` : courses.length}`);
 for (const course of courses) {
   const first = course.online_time_steps?.[0];
   const last = course.online_time_steps?.at(-1);
