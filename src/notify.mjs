@@ -45,13 +45,13 @@ async function post(webhook, payload, { attempts = 3, timeoutMs = 15000 } = {}) 
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 // Provider text is unbounded; an embed over Discord's limits fails the whole message.
-export function embed({ title, url, description, color = COLORS.error, fields = [], thumbnail, footer }) {
+export function embed({ title, url, description, color = COLORS.error, fields = [], image, footer }) {
   return {
     title: clip(title, 256),
     ...(url ? { url } : {}),
     ...(description ? { description: clip(description, 4096) } : {}),
     color,
-    ...(thumbnail ? { thumbnail } : {}),
+    ...(image ? { thumbnail: { url: image } } : {}),
     ...(fields.length
       ? { fields: fields.slice(0, 25).map((f) => ({ ...f, name: clip(f.name, 256), value: clip(f.value, 1024) })) }
       : {}),
