@@ -4,6 +4,10 @@ import { PROVIDERS } from "./providers.mjs";
 import { MAX_PARTY } from "./targets.mjs";
 import { isCalendarDate, localParts, validTimezone } from "./time.mjs";
 
+// A slot's seconds count from the start of its date. Hot Pepper writes a late
+// arrival on the business day's clock, so a date runs to 29:59.
+const LAST_SECOND = 29 * 3600 + 59 * 60;
+
 const MODES = new Set(["instant", "waitlist"]);
 const UNKNOWN_FIELDS = ["provider", "shop", "date", "seconds", "mode", "epoch", "party", "timezone", "createdAt"];
 const PENDING_FIELDS = ["keys", "provider", "shop", "name", "date", "seconds", "mode", "epoch", "parties", "timezone", "url", "unknown"];
@@ -36,7 +40,7 @@ function parseSlotKey(key) {
   const colon = shop.indexOf(":");
   if (colon < 1 || colon === shop.length - 1 || !Object.hasOwn(PROVIDERS, shop.slice(0, colon))) return null;
   if (!isCalendarDate(date)) return null;
-  const seconds = integerField(secondsText, 0, 86399);
+  const seconds = integerField(secondsText, 0, LAST_SECOND);
   const party = integerField(partyText, 1, MAX_PARTY);
   if (seconds === null || party === null) return null;
   const mode = MODES.has(rest[0]) ? rest.shift() : null;
@@ -57,8 +61,8 @@ function validateRecord(record, file, where, fields, strings) {
   }
   if (!Object.hasOwn(PROVIDERS, record.provider)) invalid(file, `${where}.provider is unknown`);
   if (!isCalendarDate(record.date)) invalid(file, `${where}.date must be an actual YYYY-MM-DD date`);
-  if (!Number.isInteger(record.seconds) || record.seconds < 0 || record.seconds > 86399) {
-    invalid(file, `${where}.seconds must be an integer from 0 to 86399`);
+  if (!Number.isInteger(record.seconds) || record.seconds < 0 || record.seconds > LAST_SECOND) {
+    invalid(file, `${where}.seconds must be an integer from 0 to ${LAST_SECOND}`);
   }
   if (!Number.isSafeInteger(record.epoch) || record.epoch < 0) invalid(file, `${where}.epoch must be a non-negative integer`);
   if (record.mode !== null && !MODES.has(record.mode)) invalid(file, `${where}.mode must be instant, waitlist, or null`);

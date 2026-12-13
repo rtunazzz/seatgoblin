@@ -27,7 +27,7 @@ permalink: /providers/hotpepper/
 | Field | Meaning |
 |---|---|
 | `course` | Required. The id in the course page URL, e.g. `d04` from `/strJ001266228/course_cnod04/`. |
-| `times` | Optional arrival times, e.g. `["18:00", "18:30"]`. Default: every time on the shop's booking page; a time there that is not a clock fails the check. |
+| `times` | Optional arrival times, e.g. `["18:00", "18:30"]`. Default: every time on the shop's booking page; a time there that is not a clock fails the check. Late shops write arrivals after midnight as 24:00–29:59, on the date they belong to; `before` before midnight leaves them out. |
 
 Hot Pepper sells seats per course and arrival time, not per restaurant. A full 19:00 can be open at 19:30, and a full course says nothing about the others. That is why its answers never mark a seen seat gone. A date the day calendar has no mark for (past, beyond the booking window, or a month it did not title) is still checked, but counts as incomplete.
 

@@ -5,7 +5,7 @@
 // them. No account, no booking: the reserve link needs a login.
 import { decodeEntities } from "./html.mjs";
 import { checkStatus, createPacer, memoAsync, rateLimitError, USER_AGENT } from "./http.mjs";
-import { inWindow, parseClock, slotTime, validClock } from "./time.mjs";
+import { inWindow, parseClock, slotTime } from "./time.mjs";
 
 export const timezone = "Asia/Tokyo";
 
@@ -40,7 +40,7 @@ export function parseShop(raw) {
 
   const times = Array.isArray(raw.times) ? raw.times.map((time) => String(time)) : [];
   for (const time of times) {
-    if (!validClock(time)) throw new Error(`times contains "${time}" (expected HH:MM)`);
+    if (!arrivalClock(time)) throw new Error(`times contains "${time}" (expected HH:MM, after midnight as 24:00-29:59)`);
   }
 
   return {
@@ -59,10 +59,16 @@ export function shopUrl(shop) {
  * Arrival times the shop offers, from the RTM select on its booking page. A
  * time that is not a clock fails the read rather than being asked about.
  */
+// Late shops write an arrival after midnight on the business day's clock
+// (24:00-29:59), and the stock check takes it as that, against the same RDT.
+function arrivalClock(value) {
+  return /^(?:[01]\d|2\d):[0-5]\d$/.test(value);
+}
+
 export function parseTimes(html) {
   const select = /id="RTM"[\s\S]*?<\/select>/.exec(html)?.[0] || "";
   const times = [...select.matchAll(/<option value="(\d{2})(\d{2})"/g)].map(([, h, m]) => `${h}:${m}`);
-  const bad = times.find((time) => !validClock(time));
+  const bad = times.find((time) => !arrivalClock(time));
   if (bad) throw new Error(`unreadable arrival time "${bad}" on the shop page; set times explicitly`);
   return [...new Set(times)].sort();
 }

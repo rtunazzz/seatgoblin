@@ -69,7 +69,7 @@ test("state rejects invalid schemas and entries instead of dropping safety recor
     { unknown: [{ ...validUnknown, provider: "unknown-provider" }] },
     { unknown: [{ ...validUnknown, date: "2026-02-29" }] },
     { unknown: [{ ...validUnknown, seconds: "68400" }] },
-    { unknown: [{ ...validUnknown, seconds: 86400 }] },
+    { unknown: [{ ...validUnknown, seconds: 107941 }] },
     { unknown: [{ ...validUnknown, epoch: 1.5 }] },
     { unknown: [{ ...validUnknown, party: 0 }] },
     { unknown: [{ ...validUnknown, mode: {} }] },
@@ -115,9 +115,23 @@ test("prune uses the date segment, not the shop prefix", () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("a Hot Pepper slot after midnight survives observe, booking checks, prune, save and reload", () => {
+  const late = "hotpepper:J001231778|2026-12-20|88200|2";
+  const { file, dir } = stateFile([]);
+  const state = openState(file);
+  state.observePositive(late);
+  state.add(late);
+  assert.equal(state.bookingBlocked({ provider: "tablecheck", shop: "other", date: "2026-12-20", seconds: 39600, party: 2 }), false);
+  state.prune("2026-12-19");
+  state.save();
+  assert.equal(openState(file).has(late), true);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("every form of the slot-key grammar is accepted", () => {
   const keys = [
     "tablecheck:shop|2024-02-29|86399|20",
+    "hotpepper:J001231778|2024-02-29|107940|2",
     "tablecheck:shop|2024-02-29|0|1|instant",
     "tablecheck:shop|2024-02-29|39600|2|waitlist",
     "tablecheck:shop|2024-02-29|39600|2|1709164800",
@@ -136,7 +150,7 @@ for (const key of [
   "tablecheck:|2026-12-20|39600|1",
   "tablecheck:shop|2026-02-29|39600|1",
   "tablecheck:shop|2026-13-01|39600|1",
-  "tablecheck:shop|2026-12-20|86400|1",
+  "tablecheck:shop|2026-12-20|107941|1",
   "tablecheck:shop|2026-12-20|1.5|1",
   "tablecheck:shop|2026-12-20|039600|1",
   "tablecheck:shop|2026-12-20|39600|0",
