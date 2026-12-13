@@ -1,6 +1,6 @@
 // Pocket Concierge signed-in flow: HTTP login and signup, then secret seats,
 // the default card on file, and reservationCreate. Never adds or changes a card.
-import { absorbCookies, loadSession as readSession, saveSession } from "./auth.mjs";
+import { absorbCookies, loadSession as readSession } from "./auth.mjs";
 import { USER_AGENT } from "./http.mjs";
 import { graphql, NAME, SLOTS_QUERY } from "./pocketconcierge-client.mjs";
 
@@ -52,10 +52,6 @@ export function loadSession(dir) {
   // devise-token-auth returns an absolute Unix expiry in seconds.
   if (Number.isFinite(expiry) && expiry > 0 && expiry * 1000 <= Date.now()) return null;
   return session;
-}
-
-export function saveLogin(dir, session) {
-  return saveSession(dir, NAME, session);
 }
 
 // The home page sets the cookies and CSRF token a guest mutation needs.
@@ -190,4 +186,4 @@ export async function confirm(shop, prepared, { session, dir }) {
 }
 
 // Pocket Concierge seats expire on their own (secretSeatExpiration), so there is no release.
-export const booking = { prepare, confirm, loadSession, login, signup, confirmSignup, saveLogin, needsSession: true };
+export const booking = { prepare, confirm, loadSession, login, signup, confirmSignup, needsSession: true };

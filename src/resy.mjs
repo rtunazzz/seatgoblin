@@ -1,7 +1,7 @@
 // Resy client. Availability and booking are plain HTTP: /4/find, /3/details,
 // /3/book. The public client key is only an app identifier, so it can be
 // overridden when Resy rotates it.
-import { loadSession as readSession, saveSession } from "./auth.mjs";
+import { loadSession as readSession } from "./auth.mjs";
 import { memoAsync, rateLimitError, USER_AGENT } from "./http.mjs";
 import {
   ambiguous,
@@ -389,10 +389,6 @@ export async function login({ email, password }) {
   return { token: body.token, user: body };
 }
 
-export function saveLogin(dir, session) {
-  return saveSession(dir, NAME, session);
-}
-
 export async function prepare(shop, slot, { session }) {
   if (!session?.token) throw Object.assign(new Error("Resy session is missing"), { auth: true });
 
@@ -451,4 +447,4 @@ export async function confirm(shop, prepared, { session }) {
 }
 
 // Resy book tokens expire on their own; there is no hold to release.
-export const booking = { prepare, confirm, loadSession, login, saveLogin, needsSession: true };
+export const booking = { prepare, confirm, loadSession, login, needsSession: true };

@@ -76,7 +76,7 @@ async function main() {
       }
       const pending = readSession(dir, providerName) || { cookies: {}, csrf: null };
       const session = await booking.confirmSignup(args.confirm, pending);
-      booking.saveLogin(dir, session);
+      saveSession(dir, providerName, session);
       console.log(`${providerName}: email confirmed and session saved`);
       return;
     }
@@ -107,7 +107,7 @@ async function main() {
     }
 
     const session = await booking.login({ email, password });
-    const file = booking.saveLogin(dir, session);
+    const file = saveSession(dir, providerName, session);
     console.log(`${providerName}: signed in as ${email}`);
     console.log(`session: ${file} (0600)`);
     return;
