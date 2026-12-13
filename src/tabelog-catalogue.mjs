@@ -54,10 +54,6 @@ const SEARCH_LIMITATIONS = [SEARCH_LIMITATION, CATALOGUE_LIMITATION, FILTER_LIMI
 const AVAILABILITY_LIMITATION =
   "Read anonymously, without a saved session: the Japanese vacancy fallback is never used, so a date the English vacancy call leaves empty while the Japanese calendar lists it is incomplete rather than empty. A date outside the calendar is incomplete. The vacancy path is throttled by IP, so repeated calls can be refused; a refused request fails the read and is not retried.";
 
-// A calendar error is a failed request when the transport, the HTTP status or a
-// rate limit caused it, and an invalid response when the client rejected what it read.
-const failedRequest = (err) => err.status !== undefined || err instanceof TypeError || err.name === "TimeoutError";
-
 /** One anonymous GET on the calendar's spacing. It follows no redirect: the page must be the one asked for. */
 async function anonymous(url, { accept = HTML_ACCEPT, referer } = {}) {
   await pace();
@@ -82,12 +78,7 @@ async function readPage(url, { absent = false } = {}) {
 
 async function readSuggest(query) {
   const res = await anonymous(`${SUGGEST}?${new URLSearchParams({ keyword: query })}`, { accept: XHR_ACCEPT, referer: `${ORIGIN}/en/` });
-  if (!res.ok) throw providerFailure();
-  try {
-    return await readJson(res, "Tabelog", RATE_LIMITED_MS);
-  } catch (err) {
-    throw failedRequest(err) ? providerFailure() : providerSchema();
-  }
+  return readJson(res, "Tabelog", RATE_LIMITED_MS);
 }
 
 const hasClass = (tag, className) => attr(tag, "class")?.split(/\s+/).includes(className) ?? false;
@@ -470,12 +461,7 @@ async function searchAvailability(args) {
   const shop = { ...venueSelector(args), partySize: Number(args.party), timezone };
   const target = availabilityTarget(args);
   // No config directory: no saved session is read, and the Japanese vacancy fallback that needs one is never made.
-  let answer;
-  try {
-    answer = await availability(shop, target, { context: createContext() });
-  } catch (err) {
-    throw failedRequest(err) ? providerFailure() : providerSchema();
-  }
+  const answer = await availability(shop, target, { context: createContext() });
   // A date outside the calendar, and a partial read that found nothing, have not answered for the date.
   if (answer.status !== "ok" || (answer.coverage === "partial" && !answer.slots.length)) throw availabilityIncomplete();
   const slots = answer.slots

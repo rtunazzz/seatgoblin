@@ -12,7 +12,6 @@ import {
   invalid,
   notFound,
   nullableText,
-  providerFailure,
   providerSchema,
   record,
   unsupported,
@@ -37,27 +36,12 @@ const AVAILABILITY_LIMITATION =
 // One list for `providers list` and for every search answer, empty or not.
 const SEARCH_LIMITATIONS = [SEARCH_LIMITATION, CATALOGUE_LIMITATION, FILTER_LIMITATION];
 
-// A client error is a failed request when the transport, the HTTP status or a
-// rate limit caused it, and an invalid response when the client rejected what
-// it read.
-function catalogueError(err) {
-  const transport = err instanceof TypeError || err.name === "TimeoutError" || err.name === "AbortError";
-  return err.status !== undefined || transport ? providerFailure() : providerSchema();
-}
-
 async function catalogue(path) {
-  try {
-    return await hubJson(
-      await fetch(`${CATALOGUE}/${path}`, {
-        headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
-        signal: AbortSignal.timeout(20000),
-      }),
-      "catalogue",
-      { url: path },
-    );
-  } catch (err) {
-    throw catalogueError(err);
-  }
+  const res = await fetch(`${CATALOGUE}/${path}`, {
+    headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+    signal: AbortSignal.timeout(20000),
+  });
+  return hubJson(res, "catalogue", { url: path });
 }
 
 // A list: absent or null reads as empty, and another type is an invalid response.
@@ -293,8 +277,7 @@ async function searchAvailability(args) {
     // The same order the watcher reads in: only a disabled legacy shop goes to the v2 hub.
     hub = legacy.status === "disabled" ? await fetchHubAvailability(shop, target) : null;
   } catch (err) {
-    if (err.code === "SHOP_MISSING") throw notFound();
-    throw catalogueError(err);
+    throw err.code === "SHOP_MISSING" ? notFound() : err;
   }
 
   let source;

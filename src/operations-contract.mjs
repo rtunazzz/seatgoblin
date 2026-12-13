@@ -55,6 +55,17 @@ export const availabilityDisabled = () =>
 export const availabilityIncomplete = () =>
   new OperationError("AVAILABILITY_INCOMPLETE", "provider returned incomplete availability", EXIT.PROVIDER);
 
+/**
+ * A client error as an operation reports it: a failed request when the
+ * transport or an HTTP status caused it, an invalid response when the client
+ * rejected what it read.
+ */
+export function providerError(err) {
+  if (err instanceof OperationError) return err;
+  const transport = err instanceof TypeError || err.name === "TimeoutError" || err.name === "AbortError";
+  return err.status !== undefined || transport ? providerFailure() : providerSchema();
+}
+
 export function success(operation, data) {
   return { version: CONTRACT_VERSION, ok: true, operation, data };
 }
