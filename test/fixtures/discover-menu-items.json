@@ -1,0 +1,14 @@
+{
+  "menu_items": [
+    {
+      "id": "course-lunch",
+      "name": "Lunch course",
+      "online_time_steps": [[1799978400, 39600]]
+    },
+    {
+      "id": "course-dinner",
+      "name": "Dinner course",
+      "online_time_steps": [[1800005400, 66600], [1800010800, 72000]]
+    }
+  ]
+}

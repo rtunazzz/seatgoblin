@@ -69,10 +69,18 @@ Each provider page says whether it has a sign-in and what it is for. `--signup` 
 ## discover
 
 ```bash
+bun tools/discover.mjs --url "https://www.tablecheck.com/ja/shops/your-shop-slug/reserve" \
+  --date 2027-01-15 --party 2 --json
 bun tools/discover.mjs --shop your-shop-slug --date 2027-01-15 --party 2
 ```
 
-Probes a configured TableCheck shop over HTTP: open times with their epochs, courses, and required checkout questions. A shop on TableCheck's newer booking page gets its availability read instead. The full report goes to `data/discover-<shop>-<date>.json`.
+Probes a TableCheck shop over HTTP: open times with their epochs, courses, and required checkout questions. A shop on TableCheck's newer booking page gets its availability read instead. Discovery is anonymous: it never signs in, holds or books a table, and writes no config, state, claim or session file.
+
+`--url` needs no config and keeps the URL's locale and canonical shop slug. It requires `--date` and `--party`, accepts only TableCheck shop URLs, and cannot be combined with `--config`, `--shop` or another provider. A v2 shop supplies its own timezone from metadata; `--timezone <iana>` instead requires an explicit matching zone. URL discovery writes nothing by default. `--save` saves the complete raw report to `data/discover-<shop>-<date>.json` under the current directory.
+
+Configured discovery accepts `--config`, `--shop` and `--provider tablecheck`; date and party default to the shop's first watched date and party size. It keeps the existing behavior of saving the full report beside the config in `data/`.
+
+Without `--json`, the command prints its human-readable summary. With `--json`, stdout is exactly one JSON object and a newline, using the same envelope and exit codes as [ops output]({{ '/cli/#ops' | relative_url }}). `data` contains the complete report, including parsed `slots` and `courses` alongside the raw timetable and menu-item responses, plus `saved` when a file was requested. Validation and provider failures use the matching JSON error envelope; diagnostics stay on stderr.
 
 ## setup
 

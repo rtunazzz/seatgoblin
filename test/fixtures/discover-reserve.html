@@ -1,0 +1,18 @@
+<form id="new_reservation">
+  <div class="menu-item-data" data-id="course-lunch" data-name="Lunch course" data-payment-type="0" data-min-time-cutoff-at="0">
+    <input type="hidden" name="reservation[orders_attributes][0][menu_item_id]" value="course-lunch">
+  </div>
+  <div class="menu-item-data" data-id="course-dinner" data-name="Dinner course" data-payment-type="1" data-min-time-cutoff-at="3600">
+    <input type="hidden" name="reservation[orders_attributes][1][menu_item_id]" value="course-dinner">
+  </div>
+  <div class="form-group reserveform-question" data-menu-item-id="course-dinner">
+    <span class="question-item-required">Required</span>
+    <input type="hidden" name="reservation[enquete_drafts_attributes][0][question_id]" value="question-terms">
+    <input type="checkbox" class="question-item-checkbox" name="reservation[enquete_drafts_attributes][0][is_selected]" value="1">
+  </div>
+  <div class="form-group reserveform-question">
+    <input type="hidden" name="reservation[enquete_drafts_attributes][1][question_id]" value="question-note">
+    <textarea class="question-item-textarea" name="reservation[enquete_drafts_attributes][1][answer]"></textarea>
+  </div>
+</form>
+<script src="/assets/reservation-form.js"></script>

@@ -304,6 +304,9 @@ test("the packed package installs offline and its bins keep state in the working
     const help = await run(other, "seatgoblin-cli", ["--help"]);
     assert.equal(help.code, 0, help.stderr);
     for (const name of ["book", "login", "ops", "discover"]) assert.match(help.stdout, new RegExp(`^  ${name} `, "m"));
+    const discoverHelp = await run(other, "seatgoblin-cli", ["discover", "--help"]);
+    assert.equal(discoverHelp.code, 0, discoverHelp.stderr);
+    for (const flag of ["--url", "--save", "--json"]) assert.ok(discoverHelp.stdout.includes(flag), flag);
     const unknown = await run(other, "seatgoblin-cli", ["nope"]);
     assert.equal(unknown.code, 1);
     assert.ok(unknown.stderr.startsWith('Error: unknown command "nope"'), unknown.stderr);
@@ -333,6 +336,33 @@ test("the packed package installs offline and its bins keep state in the working
     const probe = await run(watch, "seatgoblin-cli", ["discover", "--shop", "fake-shop", "--date", DATE, "--party", "2"]);
     assert.equal(probe.code, 0, probe.stderr);
     assert.equal(fs.existsSync(path.join(watch, "data", `discover-fake-shop-${DATE}.json`)), true, "the report lands in the config directory");
+  });
+
+  await t.test("installed URL discovery is config-free JSON and writes only with --save", async () => {
+    const result = await run(other, "seatgoblin-cli", [
+      "discover",
+      "--url",
+      "https://www.tablecheck.com/en/shops/fake-shop/reserve",
+      "--date",
+      DATE,
+      "--party",
+      "2",
+      "--json",
+    ]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    const answer = JSON.parse(result.stdout);
+    assert.equal(answer.version, 1);
+    assert.equal(answer.ok, true);
+    assert.equal(answer.operation, "discover");
+    assert.equal(answer.data.shop, "fake-shop");
+    assert.equal(answer.data.locale, "en");
+    assert.deepEqual(answer.data.slots.map((slot) => slot.epoch), [EPOCH]);
+    assert.equal(answer.data.saved, undefined);
+    assert.equal(fs.existsSync(path.join(other, "config.json")), false);
+    assert.equal(fs.existsSync(path.join(other, "state.json")), false);
+    assert.equal(fs.existsSync(path.join(other, "claims")), false);
+    assert.equal(fs.existsSync(path.join(other, "data")), false);
   });
 
   await t.test("installed setup prints a draft without a config or a request", async () => {
