@@ -633,7 +633,7 @@ async function main() {
     process.exit(1);
   }
 
-  const watched = cfg.shops.map((s) => shopTargets(s, Date.now()).length);
+  const watched = cfg.shops.map((s) => (PROVIDERS[s.provider].targets ?? shopTargets)(s, Date.now()).length);
   log.info("start", {
     shops: cfg.shops.map((s, i) => ({ provider: s.provider, shop: s.shop, partySizes: s.partySizes, targets: watched[i] })),
     timezone: cfg.timezone,

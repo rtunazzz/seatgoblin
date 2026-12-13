@@ -196,8 +196,10 @@ function normalizeShop(raw, global, index) {
   if (api.dateless && filter.minNoticeHours) fail(`${where}.filter.minNoticeHours: ${provider} has no bookable slot time`);
 
   const targets = normalizeTargets(raw.targets, where, api.dateless);
-  // A shop never asks for more than on the day it is loaded: dates only pass.
-  checkBudget(where, expandTargets(targets, localParts(Date.now(), timezone).date), partySizes);
+  // A shop never asks for more than on the day it is loaded: dates only pass. A
+  // provider that keeps yesterday while its late arrivals run may ask one date more.
+  const dates = expandTargets(targets, localParts(Date.now(), timezone).date);
+  checkBudget(where, api.targets ? [...dates, null] : dates, partySizes);
   // Top-level booking is the default for checkout providers only, so a config can
   // mix them with monitor-only shops. A shop's course filter is also the course
   // its checkout books, unless booking names one.

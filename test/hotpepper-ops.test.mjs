@@ -16,6 +16,7 @@ const SHOP = {
   empty: "J000000002",
   "malformed-times": "J000000010",
   "bad-time": "J000000011",
+  "mixed-bad-time": "J000000014",
   "malformed-calendar": "J000000012",
   "malformed-seats": "J000000013",
   "page-error": "J000000020",
@@ -34,6 +35,8 @@ const SHOP = {
   "token-link": "J000000051",
   "malformed-link": "J000000052",
   "credential-link": "J000000053",
+  "action-link": "J000000054",
+  "path-token-link": "J000000055",
 };
 const get = (...args) => ["venues", "get", "--provider", "hotpepper", ...args];
 const availability = (shop = SHOP.open, extra = []) => ["availability", "search", "--provider", "hotpepper", "--id", shop, "--course", "d04", "--date", "2026-12-20", "--party", "2", ...extra];
@@ -148,7 +151,7 @@ read("venues get reads a shop's arrival times by id or by its shop URL, and noth
 
 read("venues get refuses a shop page that has no arrival-time select, an unreadable time, or a challenge", async (t) => {
   const log = mockLog(t);
-  for (const id of [SHOP["malformed-times"], SHOP["bad-time"], SHOP.challenge]) {
+  for (const id of [SHOP["malformed-times"], SHOP["bad-time"], SHOP["mixed-bad-time"], SHOP.challenge]) {
     const result = await run(get("--id", id), { mock, log });
     invalidResponse(result);
     assert.deepEqual(calls(log).map((call) => call.path), [PAGE(id)]);
@@ -333,6 +336,11 @@ read("a malformed calendar or seat answer is never an empty day", async (t) => {
   invalidResponse(times);
   assert.deepEqual(calls(log).map((call) => call.path), [CALENDAR, PAGE(SHOP["bad-time"])]);
 
+  // A valid 19:00 does not hide the malformed 180 beside it.
+  const mixed = await run(availability(SHOP["mixed-bad-time"]), { mock, log });
+  invalidResponse(mixed);
+  assert.deepEqual(calls(log).map((call) => call.path), [CALENDAR, PAGE(SHOP["mixed-bad-time"])]);
+
   const link = await run(availability(SHOP["malformed-link"]), { mock, log });
   invalidResponse(link);
   assert.equal(calls(log).at(-1).path, STOCK);
@@ -362,9 +370,9 @@ read("a failed, rate-limited or unreachable request is a failed request, and sto
   );
 });
 
-read("a seat card whose link leaves the shop's reserve page is returned without a link", async (t) => {
+read("a seat card whose link is not the captured initial reserve page is returned without a link", async (t) => {
   const log = mockLog(t);
-  for (const shop of [SHOP["foreign-link"], SHOP["token-link"], SHOP["credential-link"]]) {
+  for (const shop of [SHOP["foreign-link"], SHOP["token-link"], SHOP["credential-link"], SHOP["action-link"], SHOP["path-token-link"]]) {
     const result = await run(availability(shop), { mock, log });
     assert.equal(result.code, 0, result.stdout);
     const seats = result.body.data.slots.flatMap((entry) => entry.seats);
@@ -372,6 +380,8 @@ read("a seat card whose link leaves the shop's reserve page is returned without 
     assert.ok(seats.every((seat) => seat.url === null));
     assert.doesNotMatch(result.stdout, /private-|\[object Object\]/);
   }
+  // No emitted link is followed: only the anonymous availability reads occurred.
+  expectAnonymousReads(log);
 });
 
 read("every request is anonymous and spaced 1.5 s apart", async (t) => {

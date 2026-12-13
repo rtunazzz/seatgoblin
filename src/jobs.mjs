@@ -15,7 +15,7 @@ export function availabilityJobs(shops, now) {
       jobs.push({ shop, target: null, size: null, api });
       continue;
     }
-    const targets = shopTargets(shop, now);
+    const targets = api.targets ? api.targets(shop, now) : shopTargets(shop, now);
     checkBudget(`shops[${i}]`, targets, shop.partySizes);
     for (const target of targets) {
       for (const size of shop.partySizes) {

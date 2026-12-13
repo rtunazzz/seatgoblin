@@ -48,6 +48,7 @@ const SHOP = {
   empty: "J000000002",
   "malformed-times": "J000000010",
   "bad-time": "J000000011",
+  "mixed-bad-time": "J000000014",
   "malformed-calendar": "J000000012",
   "malformed-seats": "J000000013",
   "page-error": "J000000020",
@@ -66,6 +67,8 @@ const SHOP = {
   "token-link": "J000000051",
   "malformed-link": "J000000052",
   "credential-link": "J000000053",
+  "action-link": "J000000054",
+  "path-token-link": "J000000055",
 };
 const TIMES = ["17:30", "18:00", "19:00"];
 
@@ -74,6 +77,7 @@ const pages = {
   // A challenge page answers 200.
   [SHOP.challenge]: "<html><head><title>Just a moment...</title></head><body>private challenge canary</body></html>",
   [SHOP["bad-time"]]: shopPage(["2599", "18:00"]),
+  [SHOP["mixed-bad-time"]]: shopPage(["1900", "180"]),
 };
 
 const fail = (status) => () => response(`private upstream detail ${status}`, status, "text/plain");
@@ -119,6 +123,8 @@ function answer(url) {
     if (shop === SHOP["token-link"]) return response(card("カウンター", `${reserve(shop, params, 1)}?token=private-token-canary`));
     if (shop === SHOP["malformed-link"]) return response(card("カウンター", "https://[/yoyaku/reserve/private-malformed-link-canary"));
     if (shop === SHOP["credential-link"]) return response(card("カウンター", `https://private-credential-canary@www.hotpepper.jp${reserve(shop, params, 1)}`));
+    if (shop === SHOP["action-link"]) return response(card("カウンター", `/str${shop}/yoyaku/reserve/complete/private-action-canary`));
+    if (shop === SHOP["path-token-link"]) return response(card("カウンター", `/str${shop}/yoyaku/reserve/private-path-token-canary/`));
     return cards(shop, params);
   }
   return response(JSON.stringify({ message: "forbidden request in read test" }), 599, "application/json");

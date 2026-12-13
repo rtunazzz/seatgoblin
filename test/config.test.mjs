@@ -438,8 +438,8 @@ const over = (checks, dates, parties) =>
   new RegExp(`shops\\[0\\]: targets make ${checks} checks per cycle \\(${dates} dates × ${parties} party sizes\\); at most 366`);
 
 // A config of one shop with these targets, to load once.
-function shop(targets, partySize) {
-  const { file, dir } = writeConfig({ shops: [{ shop: "one", targets, partySize }] });
+function shop(targets, partySize, extra = {}) {
+  const { file, dir } = writeConfig({ shops: [{ shop: "one", targets, partySize, ...extra }] });
   return () => {
     try {
       return loadConfig(file).shops[0];
@@ -463,6 +463,12 @@ test("a rolling window is held to the same limit as exact dates", () => {
   assert.throws(shop([{ days: 366 }], [1, 2]), over(732, 366, 2));
   assert.doesNotThrow(shop([{ days: 183 }], [1, 2]));
   assert.throws(shop([{ days: 184 }], [1, 2]), over(368, 184, 2));
+});
+
+test("Hot Pepper counts the date it keeps past midnight toward the limit at startup", () => {
+  const hotpepper = { provider: "hotpepper", shop: "J001231778", course: "d04" };
+  assert.doesNotThrow(shop([{ days: 365 }], 1, hotpepper));
+  assert.throws(shop([{ days: 366 }], 1, hotpepper), over(367, 367, 1));
 });
 
 test("the limit is on what a shop's entries add up to", () => {
