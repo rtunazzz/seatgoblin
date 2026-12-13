@@ -32,7 +32,11 @@ test("providers list is an offline capability matrix", async () => {
 test("a client error is a failed request for the transport or a status, and an invalid response otherwise", () => {
   const code = (err) => providerError(err).code;
   assert.equal(code(Object.assign(new Error("Resy HTTP 500"), { status: 500 })), "PROVIDER_REQUEST_FAILED");
-  assert.equal(code(new TypeError("fetch failed")), "PROVIDER_REQUEST_FAILED");
+  for (const failed of ["ECONNREFUSED", "ENOTFOUND", "ECONNRESET"]) {
+    assert.equal(code(Object.assign(new TypeError(failed), { code: failed })), "PROVIDER_REQUEST_FAILED");
+  }
+  // Reading a field of an answer that lacks it is the answer's fault, not the network's.
+  assert.equal(code((() => { try { null.slots; } catch (err) { return err; } })()), "PROVIDER_RESPONSE_INVALID");
   for (const name of ["TimeoutError", "AbortError"]) assert.equal(code(new DOMException("stopped", name)), "PROVIDER_REQUEST_FAILED");
   assert.equal(code(new Error("unexpected Resy response")), "PROVIDER_RESPONSE_INVALID");
   // An unparseable link the provider sent is what it read, not the transport.

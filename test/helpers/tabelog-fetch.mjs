@@ -149,7 +149,7 @@ const details = {
   13000010: () => response("<html><head><title>Just a moment...</title></head><body>private challenge canary</body></html>"),
   13000011: () => new Response(null, { status: 302, headers: { location: "https://tabelog.com/en/tokyo/A1301/A130101/13300481/" } }),
   13000012: () => {
-    throw new TypeError("private network detail");
+    throw Object.assign(new TypeError("private network detail"), { code: "ECONNREFUSED" });
   },
   13000013: () => detail.replace(CANONICAL, ""),
   13000014: () => swap(detail, '"latitude":35.66950157834758', '"latitude":350.66950157834758'),
@@ -183,7 +183,7 @@ const calendars = {
   [SHOP["other-party"]]: { en: () => calendar(2), ja: () => calendar(2), vacancy: () => vacancy(4) },
   [SHOP["vacancy-blocked"]]: { en: () => calendar(2), ja: () => calendar(2), vacancy: () => response("access concentrated", 403) },
   [SHOP["vacancy-rate-limited"]]: { en: () => calendar(2), ja: () => calendar(2), vacancy: () => response("private rate-limit detail", 429) },
-  [SHOP["vacancy-network"]]: { en: () => calendar(2), ja: () => calendar(2), vacancy: () => { throw new TypeError("private network detail"); } },
+  [SHOP["vacancy-network"]]: { en: () => calendar(2), ja: () => calendar(2), vacancy: () => { throw Object.assign(new TypeError("private network detail"), { code: "ECONNREFUSED" }); } },
   // The refusal carries a cookie, which an anonymous read must not keep.
   [SHOP.blocked]: { en: () => new Response("access concentrated", { status: 403, headers: { "set-cookie": "__cf_bm=private cloudflare canary; Path=/" } }), ja: () => response("access concentrated", 403), vacancy },
   [SHOP["calendar-rate-limited"]]: { en: () => response("private rate-limit detail", 429), ja: () => response("private rate-limit detail", 429), vacancy },
@@ -221,7 +221,7 @@ const failures = {
   "rate-limited": () => response("private rate-limit detail", 429),
   blocked: () => response("<html>private blocked page</html>", 403),
   network: () => {
-    throw new TypeError("private network detail");
+    throw Object.assign(new TypeError("private network detail"), { code: "ECONNREFUSED" });
   },
 };
 
