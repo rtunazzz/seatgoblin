@@ -1,7 +1,7 @@
 ---
 layout: docs
 title: CLI
-description: "Every SeatGoblin command: the watcher, book, login, discover, the read-only JSON ops interface, and the environment variables they read."
+description: "Every SeatGoblin command: the watcher, URL-first setup, book, login, discover, the read-only JSON ops interface, and the environment variables they read."
 permalink: /cli/
 ---
 
@@ -13,6 +13,7 @@ permalink: /cli/
 | `seatgoblin-cli book` | `bun src/book.mjs` | One checkout for one slot. |
 | `seatgoblin-cli login` | `bun tools/login.mjs` | Save or remove a provider sign-in. |
 | `seatgoblin-cli discover` | `bun tools/discover.mjs` | Probe a TableCheck shop. |
+| `seatgoblin-cli setup` | `bun tools/setup.mjs` | Turn a provider URL into a validated draft shop. |
 | `seatgoblin-cli ops` | `bun tools/ops.mjs` | Read-only provider queries as JSON. |
 
 Every command takes `--help`. Those that read a config default to `config.json` in the current directory and keep their files next to it.
@@ -72,6 +73,29 @@ bun tools/discover.mjs --shop your-shop-slug --date 2027-01-15 --party 2
 ```
 
 Probes a configured TableCheck shop over HTTP: open times with their epochs, courses, and required checkout questions. A shop on TableCheck's newer booking page gets its availability read instead. The full report goes to `data/discover-<shop>-<date>.json`.
+
+## setup
+
+```bash
+bun tools/setup.mjs "https://www.tablecheck.com/en/shops/your-shop-slug/reserve" \
+  --date 2027-01-15 --party 2 --after 18:00 --before 21:00 --timezone Asia/Tokyo
+bun tools/setup.mjs "https://resy.com/cities/new-york-ny/venues/demo" \
+  --from 2027-01-10 --to 2027-01-20 --party 2 --timezone America/New_York
+bun tools/setup.mjs "https://www.tablecheck.com/en/shops/your-shop-slug/reserve" \
+  --days 30 --probe
+```
+
+Turns a booking-page URL into one draft `shops[]` entry and validates it exactly as the watcher does. Select exactly one target shape: `--date`, `--from` with `--to`, or `--days`. `--after` and `--before` narrow any shape. Nesnězeno takes no target flags. `--party`, `--name` and `--timezone` set those shop fields. Provider-required opaque values have matching options such as `--course`, repeatable `--times`, `--access-key`, and `--venue-id`; the [provider pages]({{ '/providers/' | relative_url }}) explain where to find them and which are required.
+
+Setup is offline by default: it reads no config and makes no request. It never invents a venue timezone from a URL. A provider without a home timezone gets a `needs` entry when neither the command nor a probe supplied one; set the shop or global timezone before relying on local dates. An explicit `--probe` uses the provider's anonymous `venues get` operation to enrich only the canonical name, URL and timezone. Unsupported probes fail cleanly, and `probe.enriched`, `probe.missing` and `limitations` describe a partial answer.
+
+Stdout is one JSON object and a newline, with diagnostics on stderr. A success carries the entry in `data.draft`, plus `data.needs` and `data.limitations`:
+
+```json
+{"version":1,"ok":true,"operation":"setup","data":{"draft":{"provider":"tablecheck","shop":"https://www.tablecheck.com/en/shops/your-shop-slug/reserve","locale":"en","name":"your-shop-slug","timezone":"Asia/Tokyo","partySize":2,"targets":[{"days":30}]},"needs":[],"limitations":[]}}
+```
+
+Copy `data.draft` into `shops` yourself. Setup has no write option, changes no config, state or session, and never books. Validation and option errors use the same JSON envelope and exit codes as [ops output]({{ '/cli/#ops' | relative_url }}); unknown URL hosts are errors rather than TableCheck shops.
 
 ## ops
 

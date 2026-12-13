@@ -335,6 +335,34 @@ test("the packed package installs offline and its bins keep state in the working
     assert.equal(fs.existsSync(path.join(watch, "data", `discover-fake-shop-${DATE}.json`)), true, "the report lands in the config directory");
   });
 
+  await t.test("installed setup prints a draft without a config or a request", async () => {
+    const help = await run(other, "seatgoblin-cli", ["setup", "--help"]);
+    assert.equal(help.code, 0, help.stderr);
+    assert.match(help.stdout, /^usage: seatgoblin-cli setup <url>/);
+
+    const requests = hub.requests.length;
+    const result = await run(other, "seatgoblin-cli", [
+      "setup",
+      "https://www.tablecheck.com/en/shops/fake-shop/reserve",
+      "--date",
+      DATE,
+      "--party",
+      "2",
+      "--timezone",
+      "Asia/Tokyo",
+    ]);
+    assert.equal(result.code, 0, result.stderr);
+    const answer = JSON.parse(result.stdout);
+    assert.equal(answer.ok, true);
+    assert.equal(answer.operation, "setup");
+    assert.equal(answer.data.draft.provider, "tablecheck");
+    assert.equal(answer.data.draft.partySize, 2);
+    assert.deepEqual(answer.data.draft.targets, [{ date: DATE }]);
+    assert.equal(hub.requests.length, requests, "offline setup asked a provider");
+    assert.equal(fs.existsSync(path.join(other, "config.json")), false);
+    assert.equal(fs.existsSync(path.join(other, "state.json")), false);
+  });
+
   await t.test("the .env beside the config was never read", () => {
     assert.deepEqual(hub.requests.filter((request) => request.url === "/env-webhook"), [], "a run posted to the .env webhook");
     assert.doesNotMatch(fs.readFileSync(path.join(watch, "watcher.log"), "utf8"), /"event":"booking-/, "a run started a checkout");

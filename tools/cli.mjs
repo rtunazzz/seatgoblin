@@ -8,6 +8,7 @@ const COMMANDS = {
   login: ["./login.mjs", "save a signed-in provider session"],
   ops: ["./ops.mjs", "read-only provider queries as JSON"],
   discover: ["./discover.mjs", "probe a TableCheck shop's times, courses, and questions"],
+  setup: ["./setup.mjs", "turn a provider URL into a validated draft shop"],
 };
 
 const USAGE = `usage: seatgoblin-cli <command> [options]
