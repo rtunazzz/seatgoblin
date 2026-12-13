@@ -167,6 +167,8 @@ export function mapCalendar(list) {
   const days = new Map();
   for (const day of list) {
     if (!Number.isInteger(day?.year) || !Number.isInteger(day?.month) || !Number.isInteger(day?.day)) continue;
+    // An unreadable status would read as "not bookable", a complete empty answer.
+    if (!Number.isInteger(day.available)) throw new Error("unexpected calendar payload");
     const date = `${day.year}-${String(day.month).padStart(2, "0")}-${String(day.day).padStart(2, "0")}`;
     days.set(date, day.available);
   }

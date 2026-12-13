@@ -42,6 +42,12 @@ test("mapCalendar keys dates and keeps Tabelog's status code", () => {
   assert.equal(days.get("2027-01-01"), 4);
 });
 
+test("mapCalendar throws on a listed date whose status cannot be read", () => {
+  // An unreadable status would otherwise read as "not bookable": an empty answer that marks seen seats gone.
+  assert.throws(() => mapCalendar([{ year: 2026, month: 12, day: 9, available: "2" }]), /unexpected calendar payload/);
+  assert.throws(() => mapCalendar([{ year: 2026, month: 12, day: 9 }]), /unexpected calendar payload/);
+});
+
 test("vacancySlots maps a slot time to local seconds, an epoch, and an absolute URL", () => {
   const slots = vacancySlots(
     {
