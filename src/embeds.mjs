@@ -66,7 +66,7 @@ function status(slot) {
   const [label, detail] = slot.unknown
     ? [
       "Payment outcome unknown",
-      "A previous paid checkout for this shop and date may have created a reservation or payment. Automatic booking is paused; use the booking link to check.",
+      "This paid checkout may have created a reservation or payment. Automatic booking is paused; use the booking link to check.",
     ]
     : slot.attempted
       ? ["Checkout not confirmed", "Checkout was not confirmed; availability is unknown. Use the booking link to check."]

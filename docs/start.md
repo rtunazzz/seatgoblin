@@ -9,8 +9,7 @@ permalink: /start/
 
 ## You need
 
-- [Bun](https://bun.sh) 1.4.1 or newer.
-- Linux ([why]({{ '/running/#one-watcher-per-state-file' | relative_url }})). A small VPS or a Raspberry Pi is enough.
+- [Bun](https://bun.sh) 1.4.1 or newer, on any platform it supports. A small VPS or a Raspberry Pi is enough.
 - A Discord webhook: Server Settings → Integrations → Webhooks → New Webhook. Treat the URL like a password.
 
 ## Install

@@ -23,8 +23,7 @@ You tell SeatGoblin which restaurants, dates, times and party sizes you want. It
 
 ## Requirements
 
-- [Bun](https://bun.sh) 1.4.1 or newer. No other dependencies.
-- Linux ([why](https://rtunazzz.github.io/seatgoblin/running/#one-watcher-per-state-file)).
+- [Bun](https://bun.sh) 1.4.1 or newer, on any platform it supports. No other dependencies.
 - A Discord webhook.
 
 ## Install

@@ -1,7 +1,7 @@
 ---
 layout: docs
 title: Running it
-description: "Keep SeatGoblin running under systemd, and what it writes next to its config: state, logs, the lock, and sessions."
+description: "Keep SeatGoblin running under systemd, and what it writes next to its config: state, claims, logs, and sessions."
 permalink: /running/
 ---
 
@@ -41,18 +41,16 @@ Everything lives in the directory that holds `config.json`, never inside the ins
 |---|---|
 | `state.json` | What was alerted, what checkout tried, and what each slot was last seen doing. A restart picks up from it. |
 | `watcher.log` | JSON lines, one per event. `--log` renames it. `booking.log` is the checkout's. |
-| `seatgoblin.pid` | The pid of the running watcher, for your information only. |
+| `claims/` | `checkout.json`, the [checkout claim]({{ '/auto-checkout/#one-checkout-per-config' | relative_url }}) while a checkout runs or needs you. |
 | `<provider>.session.json` | A saved sign-in, written by `seatgoblin-cli login`. Mode `0600`, never a password. |
 | `data/` | Reports saved by `discover`. |
 
-## One watcher per state file
+## Two watchers on one state file
 
-Every run except `--once --dry-run` takes a lock on `state.json` before it reads anything. A second run against the same state exits with `already running as pid N`. Two configs in one directory share `state.json`, so they cannot run at once; give each its own directory.
-
-The lock is a Linux abstract socket, released by the kernel when the process dies. There is no fallback on other systems: they refuse to start.
+Two configs in one directory, or two watchers on one config, share `state.json` and `claims/`. Both may run, but each posts its own alerts, so you get duplicates. Each save keeps the slots the other already alerted or tried, and leaves a checkout warning still waiting to the watcher whose checkout is running; other waiting warnings and the slot and offer observations go to the last one to save. They share one [checkout claim]({{ '/auto-checkout/#one-checkout-per-config' | relative_url }}), so only one of them ever checks out. Give each config its own directory.
 
 ## The state file
 
-The watcher checks `state.json` strictly when it starts. If the file is not valid JSON or has an entry it cannot read, the watcher stops and names the file rather than reset it, because that file records which payments may have gone through. Repair it, restore it, or move it away to start fresh. An `unknown` entry has its own recovery steps in [Auto-checkout]({{ '/auto-checkout/#unknown-payment-outcome' | relative_url }}).
+The watcher checks `state.json` strictly when it starts. If the file is not valid JSON or has an entry it cannot read, the watcher stops and names the file rather than reset it, because it holds alerts not yet delivered and, in a file from before the `claims/` directory, which payments may have gone through. Repair it or restore it. A readable older file is converted on the first start: its attempted seatings count as alerted, and the earliest unknown payment whose date has not passed becomes the checkout claim (`state-migrated` in the log). Any other unknown payment is only logged as `state-migration-unclaimed`; check those bookings yourself.
 
 Entries for dates that have passed in every shop's timezone are dropped on their own.

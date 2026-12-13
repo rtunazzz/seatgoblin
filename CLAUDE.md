@@ -19,7 +19,7 @@ Use a scratch config under `~/.cache/` for live probes.
 
 - `src/providers.mjs` is the provider registry; its header lists every export the rest of the code reads. A provider is one module plus one page in `docs/providers/`.
 - `src/gate.mjs` decides what counts as a match and which slot may book; the money path is tested there without spawning a child.
-- The watcher runs checkout as a child process (`src/book.mjs`) with the runtime it runs on, one attempt per process. `state.json` carries the attempted/unknown/pending ledger that makes that safe across restarts; a malformed file stops startup on purpose.
+- The watcher runs checkout as a child process (`src/book.mjs`) with the runtime it runs on, one attempt per process. `src/claims.mjs` makes checkout one-at-a-time per config across every process: an exclusive-create `claims/checkout.json` that the watcher (or a manual `book --pay`) takes before checkout and settles by exit code; the watcher passes it to its child in `SEATGOBLIN_CHECKOUT_CLAIM`. `docs/auto-checkout.md` owns the rules. `state.json` keeps only alerts, pending alerts and observations, each save unions `seen` from disk, and a tried seating joins `seen` when it is claimed; a malformed file stops startup on purpose, and the `attempted`/`unknown` arrays of an older file are converted at load.
 - A provider answer may carry `coverage: "partial"` or `"filtered"`. Only a complete answer can mark a seen slot gone (two absences ≥60 s apart, `src/state.mjs`).
 - `src/commands.mjs` names commands as installed bins inside `node_modules`, and as `bun <path>` in a checkout.
 - `deploy/seatgoblin.service` restarts only on failure; the clean exits listed in `docs/running.md` must stay stopped.
@@ -47,6 +47,7 @@ Use a scratch config under `~/.cache/` for live probes.
 - Never log or commit full card numbers, webhook URLs, session cookies, or `.env` files. The booking log only records the last four digits.
 - Pocket Concierge booking uses the default card on file; never call addCard, setDefaultCard, or setup-intent. Refuse waitlist seats.
 - Resy booking needs `x-resy-auth-token`; the client key is a public app identifier, not a credential.
+- Never reintroduce a process lock: it is released on death, exactly when "we may have paid" must survive. Checkout exclusivity is the one checkout claim per config; only a definitely-unpaid exit deletes it, never a prune.
 - Do not commit the local files `SECURITY.md` lists as gitignored.
 - TableCheck's review URL is session-bound; a browser is required to finish 3-D Secure with the same cookies.
 - Avoid leaving TableCheck holds behind during tests; `expireHold()` is best-effort.

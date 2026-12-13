@@ -2,6 +2,7 @@ node_modules/
 data/
 config.json
 state.json
+claims/
 *.session.json
 watcher.log
 booking.log
@@ -13,6 +14,5 @@ booking.log
 .env.*
 !.env.example
 .DS_Store
-*.pid
 .site/
 *.tgz

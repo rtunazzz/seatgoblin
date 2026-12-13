@@ -9,6 +9,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { slotKey } from "../src/gate.mjs";
+import { openCheckoutClaim } from "../src/claims.mjs";
 import { COLORS } from "../src/notify.mjs";
 import { epochAt, humanDate, localParts, parseClock } from "../src/time.mjs";
 import { EMPTY_STATE, writeState } from "./helpers/state.mjs";
@@ -62,6 +63,12 @@ if (process.argv[1]?.endsWith("/book.mjs")) {
   // Ignore SIGTERM before the pid file tells the test the child is up.
   if (exit === "ignore") process.on("SIGTERM", () => {});
   fs.writeFileSync(process.env.FAKE_CHECKOUT_PID, String(process.pid));
+  // A waiting checkout exits with the code a test writes to its release file.
+  if (exit === "wait") {
+    const release = process.env.FAKE_CHECKOUT_LOG + ".release";
+    while (!fs.existsSync(release)) await new Promise((resolve) => setTimeout(resolve, 20));
+    process.exit(Number(fs.readFileSync(release, "utf8")));
+  }
   if (exit === "hang" || exit === "ignore") {
     // A hanging checkout blocks here, so the real book.mjs never starts.
     await new Promise((resolve) => setInterval(resolve, 2 ** 31 - 1));
@@ -192,8 +199,8 @@ function setup(t, { partySize = 2, booking, targets = [{ date }], shops } = {}) 
   return {
     dir,
     seen: () => state().seen,
-    attempted: () => state().attempted,
-    unknown: () => state().unknown,
+    // The config's checkout claim, or null when no checkout holds it.
+    claim: () => openCheckoutClaim(path.join(dir, "state.json")).read(),
     pending: () => state().pending,
     // The observation of one party's 19:00 seating, by default party 2.
     observation: (party = 2, time = "19:00") => (state().observations ?? []).find((record) => record.key === key(party, time)),
@@ -209,7 +216,9 @@ function setup(t, { partySize = 2, booking, targets = [{ date }], shops } = {}) 
   };
 }
 
-function startWatcher(dir, hub, { checkout = "1", once = true, webhook = true, dry = false, now = null, config = "config.json" } = {}) {
+// The stub checkout fails without paying unless a test says otherwise, so the
+// checkout claim is released and only the seatings gate the next run.
+function startWatcher(dir, hub, { checkout = "4", once = true, webhook = true, dry = false, now = null, config = "config.json" } = {}) {
   const child = spawn(
     process.execPath,
     ["--import", PRELOAD, WATCH, "--config", path.isAbsolute(config) ? config : path.join(dir, config), ...(once ? ["--once"] : []), ...(dry ? ["--dry-run"] : [])],
@@ -288,7 +297,9 @@ function dead(pid) {
 const booking = { enabled: true };
 const paidBooking = { enabled: true, pay: true };
 const attempting = "Booking now — Fake Shop";
-const paused = "Automatic booking paused — payment outcome unknown";
+const paused = "Automatic checkout paused — outcome unknown";
+const off = "Automatic checkout off";
+const running = "Automatic checkout waiting — a checkout is running";
 
 function assertPaidUnknownAlert(post) {
   const alert = post.embeds[0];
@@ -305,50 +316,61 @@ function setPartySizes(dir, sizes) {
   fs.writeFileSync(file, JSON.stringify(config));
 }
 
-function seedUnknown(dir, over = {}) {
-  writeState(dir, {
-    seen: [],
-    attempted: [],
-    unknown: [{
-      provider: "tablecheck",
-      shop: SHOP,
-      date,
-      seconds: parseClock("19:00"),
-      mode: null,
-      epoch: epochAt(date, "19:00", "Asia/Tokyo") / 1000,
-      party: 2,
-      timezone: "Asia/Tokyo",
-      createdAt: "2026-12-10T00:00:00.000Z",
-      ...over,
-    }],
+/** Leave the checkout claim of an interrupted paid checkout of tomorrow's 19:00. */
+function seedUnknown(dir) {
+  openCheckoutClaim(path.join(dir, "state.json")).take({
+    provider: "tablecheck", shop: SHOP, date, time: "19:00", epoch: epochAt(date, "19:00", "Asia/Tokyo") / 1000,
+    timezone: "Asia/Tokyo", pay: true, status: "unknown",
   });
 }
 
-test("malformed state refuses startup, preserves the file, and blocks checkout", async (t) => {
+test("an old state's unknown payment becomes the checkout claim and pauses checkout", async (t) => {
+  const hub = await startHub(["19:00", "20:00"]);
+  t.after(() => hub.close());
+  const { dir, claim, checkouts } = setup(t, { booking: paidBooking });
+  const file = path.join(dir, "state.json");
+  const paid = { provider: "tablecheck", shop: SHOP, date, seconds: parseClock("19:00"), mode: null, epoch: 1, party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-10T00:00:00.000Z" };
+  const later = { ...paid, shop: "later-shop", createdAt: "2026-12-11T00:00:00.000Z" };
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY_STATE, attempted: [key(2, "19:00")], unknown: [later, paid] }));
+
+  for (const migrated of [true, false]) {
+    hub.posts.length = 0;
+    const run = await startWatcher(dir, hub, { checkout: "0" }).exited;
+    assert.equal(run.code, 0, run.output);
+    if (migrated) {
+      assert.equal(run.output.match(/"event":"state-migrated"/g).length, 1, run.output);
+      assert.match(run.output, /"event":"state-migration-unclaimed".*"shop":"later-shop"/, "the later record is only logged");
+    } else {
+      assert.doesNotMatch(run.output, /state-migrat/, "a restart migrates nothing again");
+    }
+    // The attempted 19:00 is announced; the fresh 20:00 alerts once, without a checkout.
+    assert.deepEqual(hub.titles(), [paused, migrated ? `Fake Shop — ${day} · 20:00 · party of 2` : noMatch]);
+    assert.match(hub.posts[0].embeds[0].description, /Fake Shop.* · 19:00.*claims\/checkout\.json/s);
+    assert.equal(claim().status, "unknown");
+    assert.equal(claim().shop, SHOP, "the earliest record is the claim");
+    assert.equal(checkouts(), 0);
+  }
+  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal("attempted" in saved || "unknown" in saved, false);
+});
+
+test("a malformed state refuses startup, preserves the file, and blocks checkout", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
   const { dir, checkouts } = setup(t, { booking: paidBooking });
   const file = path.join(dir, "state.json");
-  const paid = { provider: "tablecheck", shop: SHOP, date, seconds: parseClock("19:00"), mode: null, epoch: 1, party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-10T00:00:00.000Z" };
   const broken = [
     ['{"seen":[],"attempted":[],"unknown":[', /invalid JSON/],
-    [JSON.stringify({ ...EMPTY_STATE, seen: [key(2, "19:00")], attempted: {}, unknown: [] }), /attempted must be an array/],
-    [JSON.stringify({ ...EMPTY_STATE, seen: [], attempted: [7], unknown: [] }), /attempted\[0\] must be a non-empty string/],
-    [JSON.stringify({ ...EMPTY_STATE, seen: [], attempted: [], unknown: [null] }), /unknown\[0\] must be an object/],
-    [JSON.stringify({ ...EMPTY_STATE, seen: [], attempted: [], unknown: [{ ...paid, date: 2026 }] }), /unknown\[0\]\.date must be a non-empty string/],
-    [JSON.stringify({ ...EMPTY_STATE, seen: [], attempted: [], unknown: [{ ...paid, timezone: "Mars/Olympus" }] }), /unknown\[0\]\.timezone is invalid/],
+    // An old checkout entry that cannot be read is not dropped: it may be a payment.
+    [JSON.stringify({ ...EMPTY_STATE, unknown: [{ provider: "tablecheck" }] }), /unknown\[0\]/],
     [JSON.stringify({ ...EMPTY_STATE, seen: [`tablecheck:${SHOP}|${date}`] }), /seen\[0\] is not a supported slot key/],
-    [JSON.stringify({ ...EMPTY_STATE, attempted: [`tablecheck:${SHOP}|${date}|68400|2|instant|extra`] }), /attempted\[0\] is not a supported slot key/],
     [JSON.stringify({ ...EMPTY_STATE, seen: [`tablecheck:${SHOP}|2027-02-29|68400|2`] }), /seen\[0\] is not a supported slot key/],
-    [JSON.stringify({ ...EMPTY_STATE, attempted: [`tablecheck:${SHOP}|${date}|68400|2|pending`] }), /attempted\[0\] is not a supported slot key/],
-    [JSON.stringify({ ...EMPTY_STATE, unknown: [{ ...paid, seconds: 107941 }] }), /unknown\[0\]\.seconds/],
-    [JSON.stringify({ ...EMPTY_STATE, unknown: [{ ...paid, party: 2.5 }] }), /unknown\[0\]\.party/],
-    [JSON.stringify({ ...EMPTY_STATE, unknown: [{ ...paid, mode: "pending" }] }), /unknown\[0\]\.mode/],
+    [JSON.stringify({ ...EMPTY_STATE, pending: {} }), /pending must be an array/],
     [JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|baseline": 1 } }), /values\["area\|baseline"\] is not a supported observation/],
     [JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|channels": "3" } }), /values\["area\|channels"\] is not a supported observation/],
     [JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|2026-12-20|offer": -1 } }), /is not a supported observation/],
-    // A file an older watcher wrote: no attempted, unknown, pending, values or updatedAt.
-    [JSON.stringify({ seen: [key(2, "19:00")] }), /attempted must be an array/],
+    // A file an older watcher wrote: no pending, values or updatedAt.
+    [JSON.stringify({ seen: [key(2, "19:00")] }), /pending must be an array/],
   ];
 
   for (const [text, error] of broken) {
@@ -367,14 +389,14 @@ test("malformed state refuses startup, preserves the file, and blocks checkout",
 test("a failed checkout sends a warning with its booking link, not an open-slot claim", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
-  const { dir, seen, attempted } = setup(t, { booking });
+  const { dir, seen, claim } = setup(t, { booking });
 
   const { code, output } = await startWatcher(dir, hub, { checkout: "1" }).exited;
   assert.equal(code, 0, output);
   assert.deepEqual(hub.titles(), [attempting, `Fake Shop — ${day} · 19:00 · party of 2`]);
   assertUnknownAlert(hub.posts[1]);
   assert.deepEqual(seen(), [key(2, "19:00")]);
-  assert.deepEqual(attempted(), [key(2, "19:00")]);
+  assert.equal(claim().status, "unknown", "exit 1 keeps the claim");
 });
 
 test("a .env beside the config never reaches the checkout", async (t) => {
@@ -413,12 +435,11 @@ test("a missing session exits 3 and still links the slot", async (t) => {
 test("a hold-only checkout withholds the held seat and marks every party size", async (t) => {
   const hub = await startHub(["19:00", "20:00"]);
   t.after(() => hub.close());
-  const { dir, seen, attempted } = setup(t, { partySize: [1, 2], booking });
+  const { dir, seen, claim } = setup(t, { partySize: [1, 2], booking });
 
   await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.deepEqual(hub.titles(), [attempting, `Fake Shop — ${day} · 20:00 · party of 1 or 2`]);
   assert.deepEqual(seen(), [key(1, "19:00"), key(2, "19:00"), key(1, "20:00"), key(2, "20:00")]);
-  assert.deepEqual(attempted(), [key(1, "19:00"), key(2, "19:00")]);
 });
 
 test("party sizes merged into one slot are attempted and announced once", async (t) => {
@@ -434,17 +455,16 @@ test("party sizes merged into one slot are attempted and announced once", async 
   assert.equal(checkouts(), 1);
   hub.posts.length = 0;
   await startWatcher(dir, hub, { checkout: "1" }).exited;
-  assert.deepEqual(hub.titles(), [noMatch]);
+  assert.deepEqual(hub.titles(), [paused, noMatch]);
   assert.equal(checkouts(), 1);
 });
 
 test("one previously attempted party size blocks checkout for the merged seating", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
-  const { dir, seen, attempted, checkouts } = setup(t, { partySize: 1, booking });
+  const { dir, seen, claim, checkouts } = setup(t, { partySize: 1, booking });
 
   await startWatcher(dir, hub, { webhook: false }).exited;
-  assert.deepEqual(attempted(), [key(1, "19:00")]);
 
   const config = JSON.parse(fs.readFileSync(path.join(dir, "config.json"), "utf8"));
   config.partySize = [1, 2];
@@ -455,7 +475,6 @@ test("one previously attempted party size blocks checkout for the merged seating
   assert.equal(checkouts(), 1);
   assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 1 or 2`]);
   assertUnknownAlert(hub.posts[0]);
-  assert.deepEqual(attempted(), [key(1, "19:00")]);
   assert.deepEqual(seen(), [key(1, "19:00"), key(2, "19:00")]);
 });
 
@@ -466,12 +485,14 @@ test("a paid announced party blocks a newly configured party at the same seating
 
   await startWatcher(dir, hub, { checkout: "0" }).exited;
   setPartySizes(dir, [1, 2]);
+  // Only the seating, not the kept claim, is what blocks it here.
+  fs.rmSync(path.join(dir, "claims", "checkout.json"));
   hub.posts.length = 0;
   await startWatcher(dir, hub, { checkout: "0" }).exited;
 
   assert.equal(checkouts(), 1);
   assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`]);
-  assertUnknownAlert(hub.posts[0]);
+  assert.equal(hub.posts[0].embeds[0].color, COLORS.slot);
 });
 
 test("a party that opens after another party was announced cannot check out the same seating", async (t) => {
@@ -483,12 +504,14 @@ test("a party that opens after another party was announced cannot check out the 
   await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(checkouts(), 1);
   secondPartyOpen = true;
+  // Only the seating, not the kept claim, is what blocks it here.
+  fs.rmSync(path.join(dir, "claims", "checkout.json"));
   hub.posts.length = 0;
   await startWatcher(dir, hub, { checkout: "0" }).exited;
 
   assert.equal(checkouts(), 1);
   assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`]);
-  assertUnknownAlert(hub.posts[0]);
+  assert.equal(hub.posts[0].embeds[0].color, COLORS.slot);
 });
 
 test("a Tokyo global date cannot prune New York's current-day attempt", async (t) => {
@@ -497,7 +520,7 @@ test("a Tokyo global date cannot prune New York's current-day attempt", async (t
   const ny = "ny-shop";
   const hub = await startHub(() => ["19:00"], { on: "2026-12-12", zones: { [ny]: "America/New_York" } });
   t.after(() => hub.close());
-  const { dir, checkouts, state } = setup(t, { booking });
+  const { dir, checkouts } = setup(t, { booking });
   const attemptedKey = slotKey({ provider: "tablecheck", shop: ny }, "2026-12-11", parseClock("19:00"), null, 2);
   fs.writeFileSync(
     path.join(dir, "config.json"),
@@ -510,12 +533,13 @@ test("a Tokyo global date cannot prune New York's current-day attempt", async (t
       ],
     }),
   );
-  writeState(dir, { seen: [attemptedKey], attempted: [attemptedKey], unknown: [] });
+  writeState(dir, { seen: [attemptedKey] });
 
   // The first run saves the ledger; a second one reads it back after pruning.
   for (let run = 1; run <= 2; run++) {
     hub.posts.length = 0;
-    const result = await startWatcher(dir, hub, { now }).exited;
+    // A known-unpaid exit releases the claim, so only the seatings gate the second run.
+    const result = await startWatcher(dir, hub, { now, checkout: "4" }).exited;
     assert.equal(result.code, 0, result.output);
     // Only the Tokyo shop has work left: New York's 19:00 was already attempted.
     assert.deepEqual(
@@ -524,7 +548,6 @@ test("a Tokyo global date cannot prune New York's current-day attempt", async (t
       "New York's slot is neither re-announced nor re-attempted",
     );
     assert.equal(checkouts(), 1);
-    assert.deepEqual(state().attempted, [slotKey({ provider: "tablecheck", shop: SHOP }, "2026-12-12", parseClock("19:00"), null, 2), attemptedKey]);
   }
 });
 
@@ -549,77 +572,72 @@ const seatTitle = (name, party) => `${name} — ${day} · 19:00 · party of ${pa
 test("the same shop id, date, time, and party on two providers alert and persist separately", async (t) => {
   const hub = await startHub(["19:00"], { cult: ["19:00"] });
   t.after(() => hub.close());
-  const { dir, seen, attempted } = setup(t, { shops: [{ shop: SHOP, name: "Fake Shop", targets: [{ date }] }, CULT] });
+  const { dir, seen, claim } = setup(t, { shops: [{ shop: SHOP, name: "Fake Shop", targets: [{ date }] }, CULT] });
 
   const run = await startWatcher(dir, hub).exited;
   assert.equal(run.code, 0, run.output);
   assert.deepEqual(hub.alerts(), [seatTitle("Fake Shop", 2), seatTitle("Fake Cult", 2)]);
   assert.deepEqual(seen(), [slotKey({ provider: "dishcult", shop: SHOP }, date, parseClock("19:00"), "instant", 2), key(2, "19:00")]);
-  assert.deepEqual(attempted(), []);
 
   hub.posts.length = 0;
   await startWatcher(dir, hub).exited;
   assert.deepEqual(hub.alerts(), [noMatch]);
 });
 
-test("a provider-qualified key blocks checkout and a second alert", async (t) => {
-  const hub = await startHub();
-  t.after(() => hub.close());
-  const { dir, seen, attempted, checkouts } = setup(t, { booking });
-  writeState(dir, { seen: [], attempted: [key(2, "19:00")], unknown: [] });
-
-  await startWatcher(dir, hub, { checkout: "0" }).exited;
-  assert.equal(checkouts(), 0);
-  assert.deepEqual(hub.titles(), [seatTitle("Fake Shop", 2)]);
-  assertUnknownAlert(hub.posts[0]);
-  assert.deepEqual(attempted(), [key(2, "19:00")]);
-
-  hub.posts.length = 0;
-  await startWatcher(dir, hub, { checkout: "0" }).exited;
-  assert.deepEqual(hub.alerts(), [noMatch]);
-  assert.equal(checkouts(), 0);
-  assert.deepEqual(seen(), [key(2, "19:00")]);
-});
-
-test("a paid booking is on record before the watcher exits, so a restart does not pay again", async (t) => {
-  const hub = await startHub();
+test("a booking keeps the claim, so nothing on the config checks out again until it is deleted", async (t) => {
+  let open = ["19:00"];
+  const hub = await startHub(() => open);
   t.after(() => hub.close());
   // The stub exits 0 without charging anything.
-  const { dir, seen, attempted, unknown, checkouts } = setup(t, { booking: paidBooking });
+  const { dir, seen, claim, checkouts } = setup(t, { booking: paidBooking });
 
   const first = await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(first.code, 0, first.output);
   assert.deepEqual(seen(), [key(2, "19:00")]);
-  assert.deepEqual(attempted(), [key(2, "19:00")]);
-  assert.deepEqual(unknown(), [], "confirmed paid success clears its pre-ledger record");
+  assert.equal(claim().status, "booked");
 
   // Even a manual restart must not produce a later open-slot alert or pay again.
   hub.posts.length = 0;
   const second = await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(second.code, 0, second.output);
-  assert.deepEqual(hub.titles(), [noMatch]);
+  assert.deepEqual(hub.titles(), [off, noMatch]);
   assert.equal(checkouts(), 1);
+
+  // A new time only alerts, and says once why it did not check out.
+  open = ["20:00"];
+  hub.posts.length = 0;
+  const paused = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(paused.code, 0, paused.output);
+  assert.deepEqual(hub.titles(), [off, `Fake Shop — ${day} · 20:00 · party of 2`]);
+  assert.match(paused.output, /"event":"checkout-paused".*checkout\.json.*"status":"booked"/);
+  assert.equal(checkouts(), 1);
+
+  fs.rmSync(path.join(dir, "claims", "checkout.json"));
+  open = ["21:00"];
+  hub.posts.length = 0;
+  await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.deepEqual(hub.titles(), [attempting]);
+  assert.equal(checkouts(), 2, "deleting the claim re-arms checkout");
 });
 
 test("a paid pre-auth failure clears its unknown record", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
-  const { dir, unknown } = setup(t, { booking: paidBooking });
+  const { dir, claim } = setup(t, { booking: paidBooking });
 
   await startWatcher(dir, hub, { checkout: "3" }).exited;
-  assert.deepEqual(unknown(), []);
+  assert.equal(claim(), null);
   assertUnknownAlert(hub.posts[1]);
 });
 
-test("a known-unpaid paid checkout clears its unknown record and another time can book after restart", async (t) => {
+test("a known-unpaid paid checkout releases the claim and another time can book after restart", async (t) => {
   let open = ["19:00"];
   const hub = await startHub(() => open);
   t.after(() => hub.close());
-  const { dir, unknown, attempted, checkouts } = setup(t, { booking: paidBooking });
+  const { dir, claim, checkouts } = setup(t, { booking: paidBooking });
 
   await startWatcher(dir, hub, { checkout: "4" }).exited;
-  assert.deepEqual(unknown(), [], "nothing was charged, so the shop/date is not paused");
-  assert.deepEqual(attempted(), [key(2, "19:00")], "the failed seating itself stays attempted");
+  assert.equal(claim(), null, "nothing was charged, so checkout is not paused");
   assert.deepEqual(hub.titles(), [attempting, `Fake Shop — ${day} · 19:00 · party of 2`]);
   assertUnknownAlert(hub.posts[1]);
 
@@ -635,19 +653,19 @@ test("a known-unpaid paid checkout clears its unknown record and another time ca
   assert.equal(restart.code, 0, restart.output);
   assert.equal(checkouts(), 2, "a different time may check out again");
   assert.deepEqual(hub.titles(), [attempting]);
-  assert.deepEqual(unknown(), []);
+  assert.equal(claim().status, "booked");
 });
 
 test("a multiline 3-D Secure contradiction keeps paid-unknown and blocks a second paid attempt after restart", async (t) => {
   let open = ["19:00"];
   const hub = await startHub(() => open);
   t.after(() => hub.close());
-  const { dir, unknown, checkouts } = setup(t, { booking: paidBooking });
+  const { dir, claim, checkouts } = setup(t, { booking: paidBooking });
 
   // The real local-fake book regression exits 2 for raw multiline innerText
   // containing both confirmation and decline/failure evidence, never 4 or 0.
   await startWatcher(dir, hub, { checkout: "2" }).exited;
-  assert.equal(unknown().length, 1, "the contradictory challenge outcome is not resolved");
+  assert.equal(claim()?.status, "unknown", "the contradictory challenge outcome is not resolved");
   assert.equal(checkouts(), 1);
   assertPaidUnknownAlert(hub.posts[1]);
 
@@ -656,7 +674,7 @@ test("a multiline 3-D Secure contradiction keeps paid-unknown and blocks a secon
   const restart = await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(restart.code, 0, restart.output);
   assert.equal(checkouts(), 1, "the restart cannot start another paid checkout");
-  assert.equal(unknown().length, 1);
+  assert.equal(claim()?.status, "unknown");
   assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 20:00 · party of 2`]);
 });
 
@@ -664,11 +682,11 @@ test("a complete URL with explicit not-yet-booked text keeps paid-unknown and bl
   let open = ["19:00"];
   const hub = await startHub(() => open);
   t.after(() => hub.close());
-  const { dir, unknown, checkouts } = setup(t, { booking: paidBooking });
+  const { dir, claim, checkouts } = setup(t, { booking: paidBooking });
 
   // book.mjs exits 1 for /reserve/complete plus bare "not yet booked", never 4.
   await startWatcher(dir, hub, { checkout: "1" }).exited;
-  assert.equal(unknown().length, 1);
+  assert.equal(claim()?.status, "unknown");
   assertPaidUnknownAlert(hub.posts[1]);
 
   open = ["19:00", "20:00"];
@@ -676,14 +694,13 @@ test("a complete URL with explicit not-yet-booked text keeps paid-unknown and bl
   await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(checkouts(), 1, "the new time must not start a paid child");
   assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 20:00 · party of 2`]);
-  assertPaidUnknownAlert(hub.posts[1]);
-  assert.equal(unknown().length, 1, "Discord delivery is not payment resolution");
+  assert.equal(claim()?.status, "unknown", "Discord delivery is not payment resolution");
 
   open = [];
   hub.posts.length = 0;
   await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.deepEqual(hub.titles(), [paused, noMatch]);
-  assert.equal(unknown().length, 1, "an absent slot does not resolve the attempt");
+  assert.equal(claim()?.status, "unknown", "an absent slot does not resolve the attempt");
   assert.equal(checkouts(), 1);
 });
 
@@ -691,11 +708,11 @@ test("confirmation plus contradictory payment failure keeps paid-unknown and blo
   let open = ["19:00"];
   const hub = await startHub(() => open);
   t.after(() => hub.close());
-  const { dir, unknown, checkouts } = setup(t, { booking: paidBooking });
+  const { dir, claim, checkouts } = setup(t, { booking: paidBooking });
 
   // The real local-fake book regression exits 1 for this contradictory page.
   await startWatcher(dir, hub, { checkout: "1" }).exited;
-  assert.equal(unknown().length, 1);
+  assert.equal(claim()?.status, "unknown");
   assert.equal(checkouts(), 1);
 
   open = ["20:00"];
@@ -703,117 +720,102 @@ test("confirmation plus contradictory payment failure keeps paid-unknown and blo
   const restart = await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(restart.code, 0, restart.output);
   assert.equal(checkouts(), 1, "the contradictory outcome cannot clear the paid-unknown guard");
-  assert.equal(unknown().length, 1);
+  assert.equal(claim()?.status, "unknown");
   assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 20:00 · party of 2`]);
 });
 
 for (const signal of ["SIGTERM", "SIGKILL"]) {
-  test(`${signal} during paid checkout leaves a shop/date block for a different time`, async (t) => {
+  test(`${signal} during paid checkout keeps the claim as unknown and pauses a different time`, async (t) => {
     let open = ["19:00"];
     const hub = await startHub(() => open);
     t.after(() => hub.close());
-    const { dir, unknown, checkouts } = setup(t, { booking: paidBooking });
+    const { dir, claim, checkouts } = setup(t, { booking: paidBooking });
 
     const run = startWatcher(dir, hub, { checkout: "hang" });
     await hangingCheckout(t, dir);
     run.child.kill(signal);
     const first = await run.exited;
     assert.equal(first.code, signal === "SIGKILL" ? null : 143, first.output);
-    assert.equal(unknown().length, 1, "the unknown record predates the paid child");
+    // SIGTERM ends the child and settles the claim; SIGKILL leaves it as the checkout started it.
+    assert.equal(claim()?.status, signal === "SIGKILL" ? "started" : "unknown");
 
     open = ["20:00"];
     hub.posts.length = 0;
     await startWatcher(dir, hub, { checkout: "0" }).exited;
     assert.equal(checkouts(), 1);
-    assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 19:00 · party of 2`]);
-    assert.deepEqual(hub.posts[1].embeds.map((item) => item.title), [
-      `Fake Shop — ${day} · 19:00 · party of 2`,
-      `Fake Shop — ${day} · 20:00 · party of 2`,
-    ]);
+    // The undelivered warning first, then the new time as a plain alert.
+    assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 19:00 · party of 2`, `Fake Shop — ${day} · 20:00 · party of 2`]);
     assertPaidUnknownAlert(hub.posts[1]);
-    assert.match(hub.posts[1].embeds[1].description, /may have created a reservation or payment/);
-    assert.equal(unknown().length, 1);
+    assert.match(hub.posts[2].embeds[0].description, /New table/);
+    assert.equal(checkouts(), 1);
   });
 }
 
-test("removing only a verified unknown record restores booking for another time", async (t) => {
+test("deleting the claim of a verified attempt restores booking for another time", async (t) => {
   let open = ["19:00"];
   const hub = await startHub(() => open);
   t.after(() => hub.close());
-  const { dir, state, unknown, checkouts } = setup(t, { booking: paidBooking });
+  const { dir, claim, checkouts } = setup(t, { booking: paidBooking });
 
   await startWatcher(dir, hub, { checkout: "1" }).exited;
-  assert.equal(unknown().length, 1);
-  const recovered = state();
-  recovered.unknown = [];
-  writeState(dir, recovered);
+  assert.equal(claim()?.status, "unknown");
+  // The documented recovery: delete the claim the startup alert names.
+  fs.rmSync(path.join(dir, "claims", "checkout.json"));
 
   open = ["20:00"];
   hub.posts.length = 0;
-  await startWatcher(dir, hub, { checkout: "0" }).exited;
+  await startWatcher(dir, hub, { checkout: "4" }).exited;
   assert.equal(checkouts(), 2);
-  assert.deepEqual(unknown(), []);
-  assert.deepEqual(hub.titles(), [attempting]);
+  assert.equal(claim(), null);
+  assert.deepEqual(hub.titles(), [attempting, `Fake Shop — ${day} · 20:00 · party of 2`]);
 });
 
-test("an unknown paid attempt warns on startup even when its slot is absent", async (t) => {
+test("an unknown claim warns on startup even when its slot is absent", async (t) => {
   const hub = await startHub([]);
   t.after(() => hub.close());
-  const { dir, unknown, checkouts } = setup(t, { booking: paidBooking });
+  const { dir, claim, checkouts } = setup(t, { booking: paidBooking });
   seedUnknown(dir);
 
   const run = await startWatcher(dir, hub, { checkout: "0" }).exited;
-  assert.match(run.output, /paid-outcome-unknown/);
+  assert.match(run.output, /"event":"checkout-claimed".*"status":"unknown"/);
   assert.deepEqual(hub.titles(), [paused, noMatch]);
   assert.match(hub.posts[0].embeds[0].description, /may have created a reservation or payment/);
-  assert.match(hub.posts[0].embeds[0].description, /shop\/date is paused/);
-  assert.equal(unknown().length, 1);
+  assert.match(hub.posts[0].embeds[0].description, /Automatic checkout is off for this config/);
+  assert.match(hub.posts[0].embeds[0].description, /check your bookings with the provider, then delete `[^`]*claims\/checkout\.json`/);
+  assert.equal(claim()?.status, "unknown");
   assert.equal(checkouts(), 0);
 });
 
-test("an unknown paid attempt leaves another date eligible", async (t) => {
+test("an unknown claim pauses checkout for every shop and date on the config", async (t) => {
   const otherDate = localParts(Date.now() + 2 * 86_400_000, "Asia/Tokyo").date;
-  const hub = await startHub(["19:00"], { on: [date, otherDate] });
+  const hub = await startHub(["20:00"], { on: [date, otherDate] });
   t.after(() => hub.close());
-  const { dir, seen, unknown, checkouts } = setup(t, { booking: paidBooking });
+  const { dir, seen, claim, checkouts } = setup(t, { booking: paidBooking });
   seedUnknown(dir);
   const configFile = path.join(dir, "config.json");
   const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
   config.shops[0].targets.push({ date: otherDate });
-  fs.writeFileSync(configFile, JSON.stringify(config));
-
-  await startWatcher(dir, hub, { checkout: "0" }).exited;
-  assert.equal(checkouts(), 1);
-  assert.ok(seen().includes(slotKey({ provider: "tablecheck", shop: SHOP }, otherDate, parseClock("19:00"), null, 2)));
-  assert.equal(unknown().length, 1, "success on another date cannot resolve this attempt");
-});
-
-test("an unknown paid attempt leaves another shop eligible", async (t) => {
-  const hub = await startHub();
-  t.after(() => hub.close());
-  const { dir, seen, unknown, checkouts } = setup(t, { booking: paidBooking });
-  seedUnknown(dir);
-  const configFile = path.join(dir, "config.json");
-  const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
   config.shops.push({ shop: "other-shop", name: "Other Shop", targets: [{ date }] });
   fs.writeFileSync(configFile, JSON.stringify(config));
 
-  await startWatcher(dir, hub, { checkout: "0" }).exited;
-  assert.equal(checkouts(), 1);
-  assert.ok(seen().includes(slotKey({ provider: "tablecheck", shop: "other-shop" }, date, parseClock("19:00"), null, 2)));
-  assert.equal(unknown().length, 1, "success at another shop cannot resolve this attempt");
+  const run = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(run.code, 0, run.output);
+  assert.equal(checkouts(), 0);
+  assert.equal(hub.titles()[0], paused);
+  assert.equal(seen().length, 3, "every new slot still alerts");
+  assert.equal(run.output.match(/"event":"checkout-paused"/g).length, 1, "the pause is logged once");
+  assert.equal(claim().status, "unknown");
 });
 
 test("a failed checkout without a webhook retries only its alert after restart", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
-  const { dir, seen, attempted, checkouts } = setup(t, { booking });
+  const { dir, seen, claim, checkouts } = setup(t, { booking });
 
   const run = await startWatcher(dir, hub, { webhook: false }).exited;
   assert.equal(run.code, 0, run.output);
   assert.match(run.output, /notify-skipped/);
-  assert.deepEqual(seen(), []);
-  assert.deepEqual(attempted(), [key(2, "19:00")]);
+  assert.deepEqual(seen(), [key(2, "19:00")], "a tried seating is announced when it is claimed");
 
   hub.posts.length = 0;
   await startWatcher(dir, hub).exited;
@@ -826,14 +828,13 @@ test("a failed checkout without a webhook retries only its alert after restart",
 test("a rejected failed-checkout alert retries after restart without a second checkout", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
-  const { dir, seen, attempted, checkouts } = setup(t, { booking });
+  const { dir, seen, claim, checkouts } = setup(t, { booking });
 
   hub.reply = 404;
   const run = await startWatcher(dir, hub).exited;
   assert.equal(run.code, 1, run.output);
   assert.deepEqual(hub.titles(), [attempting, `Fake Shop — ${day} · 19:00 · party of 2`, "Watcher crashed"]);
-  assert.deepEqual(seen(), []);
-  assert.deepEqual(attempted(), [key(2, "19:00")]);
+  assert.deepEqual(seen(), [key(2, "19:00")], "a tried seating is announced when it is claimed");
 
   hub.reply = 204;
   hub.posts.length = 0;
@@ -853,14 +854,13 @@ test("a failed checkout alert retries after its slot closes and clears only afte
   let open = ["19:00"];
   const hub = await startHub(() => open);
   t.after(() => hub.close());
-  const { dir, seen, attempted, pending, checkouts } = setup(t, { booking });
+  const { dir, seen, claim, pending, checkouts } = setup(t, { booking });
 
   hub.reply = 404;
   const first = await startWatcher(dir, hub).exited;
   assert.equal(first.code, 1, first.output);
   assert.equal(checkouts(), 1);
-  assert.deepEqual(seen(), []);
-  assert.deepEqual(attempted(), [key(2, "19:00")]);
+  assert.deepEqual(seen(), [key(2, "19:00")], "a tried seating is announced when it is claimed");
   assert.equal(pending().length, 1);
   assert.equal(pending()[0].url, LINK, "only the public booking page is retained");
 
@@ -905,9 +905,6 @@ function setupMixed(t, booking, pending = [], targets = [{ date }]) {
   fs.writeFileSync(configFile, JSON.stringify(config));
   writeState(ctx.dir, {
     seen: [],
-    // A pending alert only ever follows an attempt its run recorded.
-    attempted: pending.flatMap((record) => record.keys),
-    unknown: [],
     pending,
     values: { "nesnezeno:50.0755,14.4378|baseline": true, [OFFER_KEY]: 1 },
   });
@@ -932,7 +929,7 @@ const pendingAlert = {
 test("a mixed batch delivers a pending checkout alert, a fresh failed checkout, and the offer", async (t) => {
   const hub = await startHub(["19:00", "20:00"], { offers: [PRODUCT] });
   t.after(() => hub.close());
-  const { dir, seen, attempted, pending, values, checkouts } = setupMixed(t, booking, [pendingAlert]);
+  const { dir, seen, claim, pending, values, checkouts } = setupMixed(t, booking, [pendingAlert]);
 
   const run = await startWatcher(dir, hub, { checkout: "1", now: OFFER_NOW }).exited;
   assert.equal(run.code, 0, run.output);
@@ -949,7 +946,6 @@ test("a mixed batch delivers a pending checkout alert, a fresh failed checkout, 
   assert.match(hub.posts[3].embeds[0].description, /Restocked\*\* · 1 → 3 left/);
   assert.deepEqual(pending(), []);
   assert.deepEqual(seen(), [key(2, "19:00"), key(2, "20:00")]);
-  assert.deepEqual(attempted(), [key(2, "19:00"), key(2, "20:00")]);
   assert.equal(values()[OFFER_KEY], 3);
 });
 
@@ -981,13 +977,13 @@ test("a rejected pending retry leaves the offer uncommitted and redelivers both 
 test("a paid booking commits the batch's offer before the watcher exits", async (t) => {
   const hub = await startHub(["19:00"], { offers: [PRODUCT] });
   t.after(() => hub.close());
-  const { dir, unknown, values } = setupMixed(t, paidBooking);
+  const { dir, claim, values } = setupMixed(t, paidBooking);
 
   const run = await startWatcher(dir, hub, { checkout: "0", now: OFFER_NOW }).exited;
   assert.equal(run.code, 0, run.output);
   assert.deepEqual(hub.titles(), [attempting, offerTitle]);
   assert.match(run.output, /"event":"booked"/);
-  assert.deepEqual(unknown(), []);
+  assert.equal(claim().status, "booked");
   assert.equal(values()[OFFER_KEY], 3);
 });
 
@@ -1079,13 +1075,14 @@ test("a disappeared shop's pending alert is delivered before another shop's paid
     return [];
   });
   t.after(() => hub.close());
-  const { dir, state, checkouts } = setup(t, { booking: paidBooking });
+  const { dir, state, claim, checkouts } = setup(t, { booking: paidBooking });
 
   hub.reply = 404;
-  const first = await startWatcher(dir, hub, { checkout: "1" }).exited;
+  // A known-unpaid exit releases the claim, so B may check out once A is alerted.
+  const first = await startWatcher(dir, hub, { checkout: "4" }).exited;
   assert.equal(first.code, 1, first.output);
   assert.equal(checkouts(), 1);
-  assert.equal(state().unknown.length, 1);
+  assert.equal(claim(), null);
   assert.equal(state().pending.length, 1);
 
   // A's slot is gone and B can now pay, but A's durable alert still comes first.
@@ -1098,27 +1095,27 @@ test("a disappeared shop's pending alert is delivered before another shop's paid
   const failedRetry = await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(failedRetry.code, 1, failedRetry.output);
   assert.equal(checkouts(), 1, "failed pending delivery prevents B's paid dispatch");
-  assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 19:00 · party of 2`, "Watcher crashed"]);
-  assertPaidUnknownAlert(hub.posts[1]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`, "Watcher crashed"]);
+  assertUnknownAlert(hub.posts[0]);
   assert.equal(state().pending.length, 1);
-  assert.equal(state().unknown.length, 1);
+  assert.equal(claim(), null);
 
   hub.reply = 204;
   hub.posts.length = 0;
   const delivered = await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(delivered.code, 0, delivered.output);
-  assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 19:00 · party of 2`, "Booking now — Other Shop"]);
-  assertPaidUnknownAlert(hub.posts[1]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`, "Booking now — Other Shop"]);
+  assertUnknownAlert(hub.posts[0]);
   assert.equal(checkouts(), 2, "B checks out only after A's alert succeeds");
   assert.deepEqual(state().pending, []);
-  assert.equal(state().unknown.length, 1, "B's success does not resolve A's unknown payment");
+  assert.equal(claim().status, "booked");
   assert.ok(state().seen.includes(key(2, "19:00")));
   assert.ok(state().seen.includes(slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 2)));
 
   hub.posts.length = 0;
   const quiet = await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(quiet.code, 0, quiet.output);
-  assert.deepEqual(hub.titles(), [paused, noMatch], "A's successful delivery is not duplicated");
+  assert.deepEqual(hub.titles(), [off, noMatch], "A's successful delivery is not duplicated");
   assert.equal(checkouts(), 2);
   assert.deepEqual(state().pending, []);
 });
@@ -1132,20 +1129,20 @@ test("a changed-party pending retry merges its seating and still checks out fres
     return [];
   });
   t.after(() => hub.close());
-  const { dir, state, checkouts } = setup(t, { partySize: [1, 2], booking: paidBooking });
+  const { dir, state, claim, checkouts } = setup(t, { partySize: [1, 2], booking: paidBooking });
   const configFile = path.join(dir, "config.json");
   const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
   config.shops.push({ shop: other, name: "Other Shop", targets: [{ date }] });
   fs.writeFileSync(configFile, JSON.stringify(config));
 
   hub.reply = 404;
-  const first = await startWatcher(dir, hub, { checkout: "1" }).exited;
+  // A known-unpaid exit releases the claim, so B may check out once A is alerted.
+  const first = await startWatcher(dir, hub, { checkout: "4" }).exited;
   assert.equal(first.code, 1, first.output);
   assert.equal(checkouts(), 1);
-  assert.deepEqual(state().seen, []);
-  assert.deepEqual(state().attempted, [key(1, "19:00")]);
+  assert.deepEqual(state().seen, [key(1, "19:00")], "a tried seating is announced when it is claimed");
   assert.equal(state().pending.length, 1);
-  assert.equal(state().unknown.length, 1);
+  assert.equal(claim(), null);
 
   // Only A's party 2 is visible now. Its party-1 pending alert must merge into
   // that seating, while B remains a fresh, eligible paid checkout.
@@ -1155,24 +1152,20 @@ test("a changed-party pending retry merges its seating and still checks out fres
   const retry = await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(retry.code, 0, retry.output);
   assert.equal(checkouts(), 2, "fresh B checks out after A's pending alert");
-  assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 19:00 · party of 1 or 2`, "Booking now — Other Shop"]);
-  assertPaidUnknownAlert(hub.posts[1]);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 1 or 2`, "Booking now — Other Shop"]);
+  assertUnknownAlert(hub.posts[0]);
   assert.deepEqual(state().pending, []);
   assert.deepEqual(state().seen, [
     key(1, "19:00"), key(2, "19:00"),
     slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 1), slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 2),
   ]);
-  assert.deepEqual(state().attempted, [
-    key(1, "19:00"),
-    slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 1), slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 2),
-  ]);
-  assert.deepEqual(state().unknown.map((record) => record.shop), [SHOP], "B's success does not resolve A's unknown payment");
+  assert.equal(claim().status, "booked");
 
   hub.posts.length = 0;
   const quiet = await startWatcher(dir, hub, { checkout: "0" }).exited;
   assert.equal(quiet.code, 0, quiet.output);
   assert.equal(checkouts(), 2);
-  assert.deepEqual(hub.titles(), [paused, noMatch], "neither party variant of A is announced twice");
+  assert.deepEqual(hub.titles(), [off, noMatch], "neither party variant of A is announced twice");
   assert.deepEqual(state().pending, []);
 });
 
@@ -1185,18 +1178,19 @@ test("a missing webhook fails a persisted pending retry without dispatching fres
     return [];
   });
   t.after(() => hub.close());
-  const { dir, state, checkouts } = setup(t, { booking: paidBooking });
+  const { dir, state, claim, checkouts } = setup(t, { booking: paidBooking });
   const configFile = path.join(dir, "config.json");
   const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
   config.shops.push({ shop: other, name: "Other Shop", targets: [{ date }] });
   fs.writeFileSync(configFile, JSON.stringify(config));
 
   hub.reply = 404;
-  const first = await startWatcher(dir, hub, { checkout: "1" }).exited;
+  // A known-unpaid exit releases the claim, so B may check out once A is alerted.
+  const first = await startWatcher(dir, hub, { checkout: "4" }).exited;
   assert.equal(first.code, 1, first.output);
   assert.equal(checkouts(), 1);
   assert.equal(state().pending.length, 1);
-  assert.equal(state().unknown.length, 1);
+  assert.equal(claim(), null);
 
   firstRun = false;
   hub.posts.length = 0;
@@ -1204,17 +1198,16 @@ test("a missing webhook fails a persisted pending retry without dispatching fres
   assert.equal(retry.code, 1, retry.output);
   assert.match(retry.output, /pending.*DISCORD_WEBHOOK_URL|DISCORD_WEBHOOK_URL.*pending/);
   assert.equal(checkouts(), 1, "B cannot check out while A's delivery has no transport");
-  assert.deepEqual(state().seen, []);
-  assert.deepEqual(state().attempted, [key(2, "19:00")]);
+  assert.deepEqual(state().seen, [key(2, "19:00")], "a tried seating is announced when it is claimed");
   assert.equal(state().pending.length, 1);
-  assert.equal(state().unknown.length, 1);
+  assert.equal(claim(), null);
   assert.deepEqual(hub.posts, []);
 });
 
 test("SIGTERM during a failed checkout's alert leaves it eligible for alert retry only", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
-  const { dir, seen, attempted, checkouts } = setup(t, { booking });
+  const { dir, seen, claim, checkouts } = setup(t, { booking });
 
   // The checkout is over and its slot is not yet announced when the stop lands.
   const run = startWatcher(dir, hub);
@@ -1224,8 +1217,7 @@ test("SIGTERM during a failed checkout's alert leaves it eligible for alert retr
   run.child.kill("SIGTERM");
   const { code, output } = await run.exited;
   assert.equal(code, 143, output);
-  assert.deepEqual(seen(), []);
-  assert.deepEqual(attempted(), [key(2, "19:00")]);
+  assert.deepEqual(seen(), [key(2, "19:00")], "a tried seating is announced when it is claimed");
 
   hub.reply = 204;
   hub.posts.length = 0;
@@ -1235,27 +1227,26 @@ test("SIGTERM during a failed checkout's alert leaves it eligible for alert retr
   assert.equal(checkouts(), 1);
 });
 
-test("SIGKILL releases the mutex, leaves a stale pid, and never duplicates checkout", async (t) => {
+test("SIGKILL during a checkout leaves its claims and never duplicates checkout", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
-  const { dir, seen, attempted, checkouts } = setup(t, { partySize: [1, 2], booking });
+  const { dir, seen, claim, checkouts } = setup(t, { partySize: [1, 2], booking: paidBooking });
 
   const run = startWatcher(dir, hub, { checkout: "hang" });
   await hangingCheckout(t, dir);
   run.child.kill("SIGKILL");
   assert.equal((await run.exited).code, null, "the watcher survived SIGKILL");
-  assert.equal(fs.readFileSync(path.join(dir, "seatgoblin.pid"), "utf8"), String(run.child.pid), "SIGKILL leaves stale information");
-  assert.deepEqual(seen(), []);
-  assert.deepEqual(attempted(), [key(1, "19:00"), key(2, "19:00")]);
+  assert.deepEqual(seen(), [key(1, "19:00"), key(2, "19:00")], "a tried seating is announced when it is claimed");
+  assert.equal(claim()?.status, "started", "the paid attempt outlives the process that made it");
 
   hub.posts.length = 0;
   const restarted = await startWatcher(dir, hub).exited;
   assert.equal(restarted.code, 0, restarted.output);
-  assert.equal(fs.existsSync(path.join(dir, "seatgoblin.pid")), false, "the replacement cleans its own pid");
-  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 1 or 2`]);
-  assertUnknownAlert(hub.posts[0]);
+  // The crash left the paid claim, so the restart pauses the shop/date first.
+  assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 19:00 · party of 1 or 2`]);
+  assertPaidUnknownAlert(hub.posts[1]);
   assert.deepEqual(seen(), [key(1, "19:00"), key(2, "19:00")]);
-  assert.equal(checkouts(), 1);
+  assert.equal(checkouts(), 1, "the restarted watcher did not charge again");
 });
 
 test("a stopped checkout that ignores the signal is killed after the grace period", { timeout: 30_000 }, async (t) => {
@@ -1295,7 +1286,7 @@ test("a second signal skips the grace period", { timeout: 30_000 }, async (t) =>
 test("SIGTERM during a checkout stops the checkout before the watcher exits", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
-  const { dir, seen, attempted } = setup(t, { partySize: [1, 2], booking });
+  const { dir, seen, claim } = setup(t, { partySize: [1, 2], booking });
   const run = startWatcher(dir, hub, { checkout: "hang" });
   const pidFile = path.join(dir, "checkout.pid");
   const checkoutPid = Number(
@@ -1313,69 +1304,131 @@ test("SIGTERM during a checkout stops the checkout before the watcher exits", as
   assert.equal(code, 143, output);
   assert.equal(dead(checkoutPid), true, "the checkout child outlived the watcher");
   // A stopped payment has an unknown outcome: a restart must not charge again.
-  assert.deepEqual(seen(), []);
-  assert.deepEqual(attempted(), [key(1, "19:00"), key(2, "19:00")]);
+  assert.deepEqual(seen(), [key(1, "19:00"), key(2, "19:00")], "a tried seating is announced when it is claimed");
   assert.deepEqual(hub.titles(), [attempting]);
 });
 
-test("SIGINT outside a checkout exits with its code and releases the config mutex", async (t) => {
+test("SIGINT outside a checkout exits with its code and leaves no stale claim", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
-  const { dir } = setup(t);
+  const { dir, claim } = setup(t);
 
   const run = startWatcher(dir, hub, { once: false });
   await waitFor(() => hub.posts.length >= 2, "the slot alert");
   run.child.kill("SIGINT");
   assert.equal((await run.exited).code, 130);
-  assert.equal(fs.existsSync(path.join(dir, "seatgoblin.pid")), false);
 });
 
-test("a writing one-shot run takes the daemon's config mutex and refuses to run beside it", async (t) => {
-  const hub = await startHub();
+test("an armed one-shot run beside an in-flight checkout alerts but checks out nothing", async (t) => {
+  let open = ["19:00"];
+  const hub = await startHub(() => open);
   t.after(() => hub.close());
-  const { dir, checkouts, state } = setup(t, { booking });
-  const lock = path.join(dir, "seatgoblin.pid");
+  const { dir, checkouts, claim, pending } = setup(t, { booking: paidBooking });
 
   const holder = startWatcher(dir, hub, { checkout: "hang" });
   t.after(() => holder.child.kill("SIGKILL"));
   const checkoutPid = await hangingCheckout(t, dir);
-  assert.equal(fs.readFileSync(lock, "utf8"), String(holder.child.pid));
+  assert.deepEqual([claim().status, claim().pid, claim().time], ["started", holder.child.pid, "19:00"]);
 
-  // A second one-shot run on the same state.json stops before writing it.
-  const before = state();
-  const second = await startWatcher(dir, hub, { checkout: "1" }).exited;
-  assert.equal(second.code, 1);
-  assert.match(second.output, /already running as pid \d+/);
-  assert.deepEqual(hub.titles(), [attempting]);
-  assert.deepEqual(state(), before, "the refused run did not touch the ledger");
+  // A different seating, which a per-seating claim would have let through.
+  open = ["20:00"];
+  hub.posts.length = 0;
+  const second = await startWatcher(dir, hub, { checkout: "0" }).exited;
+  assert.equal(second.code, 0, second.output);
+  assert.doesNotMatch(second.output, /"event":"booking-attempt"/, "the second run did not attempt a checkout");
+  assert.match(second.output, /"event":"checkout-paused".*checkout\.json/);
+  // The running checkout is reported without delete advice, and its pending
+  // warning is the holder's to deliver: the second run neither posts nor drops it.
+  assert.deepEqual(hub.titles(), [running, `Fake Shop — ${day} · 20:00 · party of 2`]);
+  assert.match(hub.posts[0].embeds[0].description, new RegExp(`is running \\(pid ${holder.child.pid}\\)`));
+  assert.doesNotMatch(hub.posts[0].embeds[0].description, /delete/i);
+  assert.match(hub.posts[0].embeds[0].description, /checkout\.json/);
+  assert.equal(pending().length, 1);
+  assert.equal(checkouts(), 1, "only the holder's checkout ran");
 
   holder.child.kill("SIGTERM");
   assert.equal((await holder.exited).code, 143);
   assert.equal(dead(checkoutPid), true, "the checkout child outlived the watcher");
-  assert.equal(fs.existsSync(lock), false);
+  assert.equal(claim().status, "unknown", "a stopped checkout has an unknown outcome");
 });
 
-test("a stale pid file is atomically replaced once the kernel mutex is held", async (t) => {
+// A watcher whose check is held by the hub until another process has claimed,
+// so it acts on the state it read before that process's checkout.
+async function lateWatcher(t, dir, hub) {
+  hub.delayMs = 8000;
+  const late = startWatcher(dir, hub, { checkout: "0" });
+  t.after(() => late.child.kill("SIGKILL"));
+  await waitFor(() => hub.checks(SHOP).length === 1, "the late watcher's check");
+  hub.delayMs = 0;
+  return late;
+}
+
+test("a watcher that read the state earlier does not take over an in-flight checkout's pending alert", { timeout: 30_000 }, async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
-  const { dir, checkouts } = setup(t, { booking });
-  const lock = path.join(dir, "seatgoblin.pid");
-  fs.writeFileSync(lock, "not-a-pid");
+  const { dir, checkouts, pending } = setup(t, { booking: paidBooking });
+  const late = await lateWatcher(t, dir, hub);
 
-  const run = startWatcher(dir, hub, { checkout: "hang" });
-  const checkoutPid = await hangingCheckout(t, dir);
-  assert.equal(fs.readFileSync(lock, "utf8"), String(run.child.pid));
+  const holder = startWatcher(dir, hub, { checkout: "wait" });
+  t.after(() => holder.child.kill("SIGKILL"));
+  await hangingCheckout(t, dir);
+  assert.equal(pending().length, 1, "the holder's alert is on record");
+  const before = hub.posts.length;
+
+  const { code, output } = await late.exited;
+  assert.equal(code, 0, output);
+  // At most a duplicate of the open table; never the holder's checkout warning.
+  for (const post of hub.posts.slice(before)) {
+    for (const item of post.embeds) assert.doesNotMatch(item.description, /Checkout not confirmed|Payment outcome unknown/);
+  }
+  assert.equal(pending().length, 1, "the late watcher's save kept the holder's pending alert");
   assert.equal(checkouts(), 1);
-  run.child.kill("SIGTERM");
-  assert.equal((await run.exited).code, 143);
-  assert.equal(dead(checkoutPid), true);
-  assert.equal(fs.existsSync(lock), false);
+
+  fs.writeFileSync(path.join(dir, "checkouts.release"), "1");
+  assert.equal((await holder.exited).code, 0);
+  assert.deepEqual(pending(), [], "the holder delivered its own alert");
 });
 
-test("concurrent one-shot writers have one mutex holder and one checkout", async (t) => {
+test("a seating another process tried stays blocked for a watcher that read the state earlier", { timeout: 30_000 }, async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
-  const { dir, checkouts, attempted } = setup(t, { booking });
+  const { dir, checkouts, claim } = setup(t, { booking: paidBooking });
+  const late = await lateWatcher(t, dir, hub);
+
+  // The first checkout fails without paying, which releases the claim.
+  const first = await startWatcher(dir, hub, { checkout: "4" }).exited;
+  assert.equal(first.code, 0, first.output);
+  assert.equal(claim(), null);
+
+  const { code, output } = await late.exited;
+  assert.equal(code, 0, output);
+  assert.doesNotMatch(output, /"event":"booking-attempt"/, "the free claim did not re-arm a tried seating");
+  assert.equal(checkouts(), 1);
+  assert.equal(claim(), null, "the claim taken to check the seating was released");
+});
+
+test("a booked or held claim turns checkout off in the startup post", async (t) => {
+  const hub = await startHub([]);
+  t.after(() => hub.close());
+  const { dir, checkouts } = setup(t, { booking: paidBooking });
+  openCheckoutClaim(path.join(dir, "state.json")).take({
+    provider: "tablecheck", shop: SHOP, date, time: "19:00", timezone: "Asia/Tokyo", pay: false, status: "held",
+  });
+
+  const run = startWatcher(dir, hub, { once: false });
+  await waitFor(() => hub.posts.length >= 2, "the startup posts");
+  run.child.kill("SIGINT");
+  assert.equal((await run.exited).code, 130);
+  assert.deepEqual(hub.titles(), [off, "Watcher started"]);
+  assert.match(hub.posts[0].embeds[0].description, /made a hold, so `[^`]*claims\/checkout\.json` keeps automatic checkout off .* Delete it/);
+  assert.match(hub.posts[1].embeds[0].description, /Auto-checkout is \*\*off\*\* while the checkout claim `[^`]*claims\/checkout\.json` exists \(held\)/);
+  assert.equal(checkouts(), 0);
+});
+
+test("concurrent one-shot writers have one claim recipient and one checkout", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, checkouts, claim } = setup(t, { booking });
   const runs = Array.from({ length: 4 }, () => startWatcher(dir, hub, { checkout: "hang" }));
   const results = Array(runs.length).fill(null);
   runs.forEach((run, i) => void run.exited.then((result) => (results[i] = result)));
@@ -1384,24 +1437,24 @@ test("concurrent one-shot writers have one mutex holder and one checkout", async
   t.after(() => {
     for (const run of runs) run.child.kill("SIGKILL");
   });
-  await waitFor(() => results.filter(Boolean).length === 3, "three refused writers");
+  // The holder is blocked inside its hanging checkout; the other three exit.
+  await waitFor(() => results.filter(Boolean).length === runs.length - 1, "the three refused writers");
   const winner = results.findIndex((result) => result === null);
-  assert.notEqual(winner, -1);
+  assert.notEqual(winner, -1, "exactly one process still holds the claim");
   for (const [i, result] of results.entries()) {
     if (i === winner) continue;
-    assert.equal(result.code, 1);
-    assert.match(result.output, /already running/);
+    assert.equal(result.code, 0, result.output);
+    // A loser either finds the claim at check time or loses the create; neither attempts a checkout.
+    assert.doesNotMatch(result.output, /"event":"booking-attempt"/);
   }
-  assert.equal(fs.readFileSync(path.join(dir, "seatgoblin.pid"), "utf8"), String(runs[winner].child.pid));
-  assert.equal(checkouts(), 1);
+  assert.equal(checkouts(), 1, "one claim, so one checkout");
 
   runs[winner].child.kill("SIGTERM");
   assert.equal((await runs[winner].exited).code, 143);
   assert.equal(dead(checkoutPid), true);
-  assert.deepEqual(attempted(), [key(2, "19:00")]);
 });
 
-test("different config names and a symlinked directory share the paid-writer mutex", async (t) => {
+test("different config names and a symlinked directory share one claim ledger", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
   const { dir, checkouts } = setup(t, { booking: paidBooking });
@@ -1424,35 +1477,29 @@ test("different config names and a symlinked directory share the paid-writer mut
   t.after(() => {
     for (const run of runs) run.child.kill("SIGKILL");
   });
-  await waitFor(() => results.filter(Boolean).length === 1, "the other config writer to be refused");
-
-  const winner = results.findIndex((result) => result === null);
-  assert.notEqual(winner, -1);
-  const loser = results[1 - winner];
-  assert.equal(loser.code, 1, loser.output);
-  assert.match(loser.output, /already running/);
-  assert.doesNotMatch(loser.output, /"event":"start"/, "the loser stopped before watcher side effects");
+  await waitFor(() => results.filter(Boolean).length === 1, "the writer that lost the claim");
+  const holder = results.findIndex((result) => result === null);
+  assert.notEqual(holder, -1, "one process still holds the claim");
+  const loser = results[1 - holder];
+  assert.equal(loser.code, 0, loser.output);
+  assert.doesNotMatch(loser.output, /"event":"booking-attempt"/);
   assert.equal(checkouts(), 1);
-  assert.deepEqual(hub.titles(), [attempting], "only the holder queried availability or notified");
-  assert.equal(fs.readFileSync(path.join(real, "seatgoblin.pid"), "utf8"), String(runs[winner].child.pid));
+  assert.equal(hub.titles().filter((title) => title === attempting).length, 1, "only the holder announced a checkout");
 
-  // Once the holder has loaded state, make it invalid. A third writer must hit
-  // the mutex first, not parse/reset the file or emit its own lifecycle posts.
-  const stateFile = path.join(real, "state.json");
-  fs.writeFileSync(stateFile, '{"seen":[');
-  const refused = await startWatcher(dir, hub, { config: path.join(alias, "c.json") }).exited;
-  assert.equal(refused.code, 1, refused.output);
-  assert.match(refused.output, /already running as pid \d+/);
-  assert.doesNotMatch(refused.output, /invalid JSON/);
-  assert.equal(fs.readFileSync(stateFile, "utf8"), '{"seen":[');
-  assert.deepEqual(hub.titles(), [attempting]);
+  // Once the holder has claimed, the config being invalid cannot re-enable a
+  // second checkout: the third writer must stop before it reaches a claim.
+  fs.writeFileSync(path.join(real, "c.json"), "{not json");
+  const refused = await startWatcher(dir, hub, { config: path.join(real, "c.json") }).exited;
+  assert.equal(refused.code, 1);
+  assert.match(refused.output, /not valid JSON/);
+  assert.equal(checkouts(), 1);
 
-  runs[winner].child.kill("SIGTERM");
-  assert.equal((await runs[winner].exited).code, 143);
+  runs[holder].child.kill("SIGTERM");
+  assert.equal((await runs[holder].exited).code, 143);
   assert.equal(dead(checkoutPid), true);
 });
 
-test("state-file symlinks share one lock and survive ledger writes", async (t) => {
+test("state-file symlinks share one claim ledger and survive ledger writes", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
   const { dir, checkouts } = setup(t, { booking: paidBooking });
@@ -1471,20 +1518,21 @@ test("state-file symlinks share one lock and survive ledger writes", async (t) =
   const holder = startWatcher(dir, hub, { checkout: "hang", config: configs[0] });
   t.after(() => holder.child.kill("SIGKILL"));
   const checkoutPid = await hangingCheckout(t, dir);
-  const refused = await startWatcher(dir, hub, { config: configs[1] }).exited;
-  assert.equal(refused.code, 1, refused.output);
-  assert.match(refused.output, /already running/);
+  // The second config resolves to the same ledger, so it loses the claim.
+  const second = await startWatcher(dir, hub, { config: configs[1] }).exited;
+  assert.equal(second.code, 0, second.output);
+  assert.doesNotMatch(second.output, /"event":"booking-attempt"/);
   assert.equal(checkouts(), 1);
   assert.equal(fs.lstatSync(path.join(dir, "one/state.json")).isSymbolicLink(), true, "saving did not replace the link");
   assert.equal(fs.lstatSync(path.join(dir, "two/state.json")).isSymbolicLink(), true);
-  assert.equal(JSON.parse(fs.readFileSync(shared, "utf8")).attempted.length, 1);
+  assert.equal(fs.existsSync(path.join(dir, "claims", "checkout.json")), true, "the two links share one claim");
 
   holder.child.kill("SIGTERM");
   assert.equal((await holder.exited).code, 143);
   assert.equal(dead(checkoutPid), true);
 });
 
-test("dangling relative and absolute state symlink chains share one lock and persist through restart", async (t) => {
+test("dangling relative and absolute state symlink chains share one claim ledger and persist through restart", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
   const { dir, checkouts } = setup(t, { booking: paidBooking });
@@ -1504,9 +1552,9 @@ test("dangling relative and absolute state symlink chains share one lock and per
   const holder = startWatcher(dir, hub, { checkout: "hang", config: configs[0] });
   t.after(() => holder.child.kill("SIGKILL"));
   const checkoutPid = await hangingCheckout(t, dir);
-  const refused = await startWatcher(dir, hub, { config: configs[1] }).exited;
-  assert.equal(refused.code, 1, refused.output);
-  assert.match(refused.output, /already running/);
+  const second = await startWatcher(dir, hub, { config: configs[1] }).exited;
+  assert.equal(second.code, 0, second.output);
+  assert.doesNotMatch(second.output, /"event":"booking-attempt"/);
   assert.equal(checkouts(), 1, "both dangling links resolve to the future shared target");
 
   holder.child.kill("SIGTERM");
@@ -1515,12 +1563,11 @@ test("dangling relative and absolute state symlink chains share one lock and per
   assert.equal(fs.lstatSync(path.join(dir, "one/state.json")).isSymbolicLink(), true);
   assert.equal(fs.lstatSync(path.join(dir, "two/state.json")).isSymbolicLink(), true);
   assert.equal(fs.lstatSync(intermediate).isSymbolicLink(), true);
-  assert.equal(JSON.parse(fs.readFileSync(shared, "utf8")).attempted.length, 1, "the atomic write renamed the resolved target");
 
   hub.posts.length = 0;
   const restart = await startWatcher(dir, hub, { checkout: "0", config: configs[1] }).exited;
   assert.equal(restart.code, 0, restart.output);
-  assert.equal(checkouts(), 1, "the restart reads the attempt through the other link");
+  assert.equal(checkouts(), 1, "the restart reads the claim through the other link");
   const persisted = JSON.parse(fs.readFileSync(shared, "utf8"));
   assert.deepEqual(persisted.pending, []);
   assert.equal(persisted.seen.length, 1);
@@ -1529,17 +1576,16 @@ test("dangling relative and absolute state symlink chains share one lock and per
   assert.equal(fs.lstatSync(intermediate).isSymbolicLink(), true);
 });
 
-test("a dry one-shot run takes no lock", async (t) => {
+test("a dry one-shot run writes no state and takes no claim", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
   const { dir } = setup(t);
-  fs.writeFileSync(path.join(dir, "seatgoblin.pid"), String(process.pid));
 
   const run = await startWatcher(dir, hub, { dry: true }).exited;
   assert.equal(run.code, 0, run.output);
   assert.match(run.output, /"dryRun":true/);
   assert.deepEqual(hub.posts, []);
-  assert.equal(fs.readFileSync(path.join(dir, "seatgoblin.pid"), "utf8"), String(process.pid), "a dry run leaves even a stale pid alone");
+  assert.equal(fs.existsSync(path.join(dir, "claims")), false, "a dry run claims nothing");
   assert.equal(fs.existsSync(path.join(dir, "state.json")), false, "a dry run writes no ledger");
 });
 
@@ -1702,7 +1748,7 @@ test("checkout follows a rolling window as its dates come due, and attempts a da
   let open = ["2026-12-11", "2026-12-12"];
   const hub = await startHub(({ date: asked }) => (open.includes(asked) ? ["19:00"] : []), { on: ["2026-12-11", "2026-12-12", "2026-12-13"] });
   t.after(() => hub.close());
-  const { dir, seen, attempted, checkouts, dispatched } = setup(t, { booking, targets: [{ days: 3 }] });
+  const { dir, seen, claim, checkouts, dispatched } = setup(t, { booking, targets: [{ days: 3 }] });
 
   // Noon on the 10th: the window holds the 10th, the 11th and the 12th. The
   // earliest open date is the one checked out; the rest are announced with it.
@@ -1713,7 +1759,6 @@ test("checkout follows a rolling window as its dates come due, and attempts a da
   assertUnknownAlert(hub.posts[1]);
   assert.equal(hub.posts[1].embeds[1].color, COLORS.slot, "the 12th is an ordinary open-slot alert");
   assert.deepEqual(dispatched(), [`--provider tablecheck --shop ${SHOP} --date 2026-12-11 --epoch ${evening("2026-12-11")} --party 2`]);
-  assert.deepEqual(attempted(), [seat("2026-12-11")]);
   assert.deepEqual(seen(), [seat("2026-12-11"), seat("2026-12-12")]);
 
   // The same day again: every date was announced or attempted.
@@ -1741,7 +1786,6 @@ test("checkout follows a rolling window as its dates come due, and attempts a da
     `--provider tablecheck --shop ${SHOP} --date 2026-12-13 --epoch ${evening("2026-12-13")} --party 2`,
   ]);
   assert.equal(checkouts(), 2, "the 11th was not attempted twice");
-  assert.deepEqual(attempted(), [seat("2026-12-11"), seat("2026-12-13")]);
   assert.deepEqual(seen(), [seat("2026-12-11"), seat("2026-12-12"), seat("2026-12-13")]);
 });
 
@@ -1750,7 +1794,7 @@ test("checkout follows a range's remaining dates, after an undelivered warning",
   const hub = await startHub(({ date: asked }) => (open.includes(asked) ? ["12:00", "19:00"] : []), { on: ["2026-12-10", "2026-12-11", "2026-12-12"] });
   t.after(() => hub.close());
   // The window applies to every date the range stands for: lunch is never a slot.
-  const { dir, seen, attempted, pending, checkouts, dispatched } = setup(t, {
+  const { dir, seen, claim, pending, checkouts, dispatched } = setup(t, {
     booking,
     targets: [{ from: "2026-12-10", to: "2026-12-12", after: "18:00" }],
   });
@@ -1763,7 +1807,6 @@ test("checkout follows a range's remaining dates, after an undelivered warning",
   assert.deepEqual(hub.alerts(), [attempting, eveningTitle("2026-12-10"), eveningTitle("2026-12-11"), "Watcher crashed"]);
   assertUnknownAlert(hub.posts[1]);
   assert.deepEqual(dispatched(), [`--provider tablecheck --shop ${SHOP} --date 2026-12-10 --epoch ${evening("2026-12-10")} --party 2`]);
-  assert.deepEqual(attempted(), [seat("2026-12-10")]);
   assert.deepEqual(pending().map((record) => record.date), ["2026-12-10"]);
 
   // Noon on the 11th: the 10th is no longer asked for, the 11th has lost its
@@ -1783,8 +1826,8 @@ test("checkout follows a range's remaining dates, after an undelivered warning",
     `--provider tablecheck --shop ${SHOP} --date 2026-12-12 --epoch ${evening("2026-12-12")} --party 2`,
   ]);
   assert.deepEqual(pending(), []);
-  // The passed 10th leaves the ledger once its warning is delivered.
-  assert.deepEqual(attempted(), [seat("2026-12-12")]);
+  // A claim is durable: the passed 10th keeps its claim until every timezone
+  // has left the date, so nothing can re-claim that seating by accident.
   assert.deepEqual(seen(), [seat("2026-12-12")]);
 
   hub.posts.length = 0;
@@ -1902,7 +1945,6 @@ function seedGoneWithPendingWarning(dir, parties) {
   const keys = parties.map((party) => key(party, "19:00"));
   writeState(dir, {
     seen: keys,
-    attempted: [key(parties[0], "19:00")],
     pending: [{ ...pendingAlert, keys: [keys[0]], parties: [parties[0]] }],
     observations: keys.map((k) => ({ key: k, status: "gone", absentSince: Date.now(), reopenPending: false })),
   });
@@ -1934,7 +1976,8 @@ test("delivering an old pending warning does not acknowledge an undelivered reop
   open = ["19:00"];
   hub.posts.length = 0;
   assert.equal((await startWatcher(dir, hub, { now: iso(now + 2000) }).exited).code, 0);
-  assert.match(hub.posts[0].embeds[0].description, /^\*\*Available again\*\* · Checkout not confirmed/);
+  // The delivered warning already said checkout was tried; the reopening alerts as itself.
+  assert.match(hub.posts[0].embeds[0].description, /^\*\*Available again\*\* · <t:/);
   assert.equal(observation().reopenPending, false);
   assert.equal(checkouts(), 0, "reopening never re-enables checkout");
 });
@@ -2059,23 +2102,22 @@ test("a seating outside the window or held back by a filter is not absent", asyn
   assert.deepEqual(hub.titles(), [noMatch]);
 });
 
-test("reopening keeps the attempted and paid-unknown booking guards", async (t) => {
+test("reopening keeps the announced-seating and checkout-claim guards", async (t) => {
   let open;
   const hub = await startHub(() => open);
   t.after(() => hub.close());
-  const { dir, attempted, unknown, checkouts } = setup(t, { booking: paidBooking });
+  const { dir, claim, checkouts } = setup(t, { booking: paidBooking });
   const now = await seenThenGone(dir, hub, (times) => (open = times), { checkout: "1" });
   assert.equal(checkouts(), 1);
-  assert.equal(unknown().length, 1);
+  assert.equal(claim()?.status, "unknown");
 
   open = ["19:00"];
   hub.posts.length = 0;
   await startWatcher(dir, hub, { checkout: "0", now: iso(now + 66_000) }).exited;
   assert.equal(checkouts(), 1, "a reopened seating cannot trigger another checkout");
-  assert.deepEqual(attempted(), [key(2, "19:00")]);
-  assert.equal(unknown().length, 1);
+  assert.equal(claim()?.status, "unknown");
   assert.deepEqual(hub.titles(), [paused, title()]);
-  assert.match(hub.posts[1].embeds[0].description, /^\*\*Available again\*\* · Payment outcome unknown/);
+  assert.match(hub.posts[1].embeds[0].description, /^\*\*Available again\*\*/);
 });
 
 test("dateless offer scans never create or age slot observations", async (t) => {

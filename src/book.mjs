@@ -3,6 +3,7 @@
 // the `booking` hooks their provider module exports. One attempt per process.
 import path from "node:path";
 import { cliArgs, loadConfigOrExit, pickShop } from "./cli.mjs";
+import { openCheckoutClaim } from "./claims.mjs";
 import { createLogger } from "./log.mjs";
 import { sendEmbeds, COLORS } from "./notify.mjs";
 import { USER_AGENT } from "./http.mjs";
@@ -279,15 +280,6 @@ async function runTableCheck() {
 }
 
 async function runProvider() {
-  if (mock) {
-    const labels = (storefront) =>
-      Object.values(PROVIDERS)
-        .filter((p) => p.booking && Boolean(p.booking.storefront) === storefront)
-        .map((p) => p.label)
-        .join(" and ");
-    console.error(`--mock is ${labels(true)}-only; ${labels(false)} confirm real bookings with the card on file`);
-    process.exit(1);
-  }
   const booking = api.booking;
   const session = booking.needsSession ? booking.loadSession(cfg.dir) : null;
   if (booking.needsSession && !session) {
@@ -367,6 +359,24 @@ async function runProvider() {
   process.exit(2);
 }
 
+// A paying run checks out under the config's claim, the same one the watcher
+// takes. A watcher's child is already covered by the claim its parent holds and
+// settles. A mock run pays nothing, so it leaves the live claim alone.
+function takeClaim() {
+  if (!pay || mock) return;
+  const claim = openCheckoutClaim(path.join(cfg.dir, "state.json"));
+  if (process.env.SEATGOBLIN_CHECKOUT_CLAIM === claim.file && claim.read()?.pid === process.ppid) return;
+  if (!claim.take({ provider: shop.provider, shop: shop.shop, date, time: slot.time, epoch, timezone: shop.timezone, pay })) {
+    const held = claim.read();
+    console.error(`Error: another checkout on this config holds ${claim.file}${held.status ? ` (${held.status})` : ""}, so nothing was booked. Once no checkout is running and you have checked your bookings, delete that file.`);
+    process.exit(4);
+  }
+  process.on("exit", (code) => claim.settle(code, pay));
+  // A stopped run has an unknown outcome; exiting lets the claim say so.
+  process.on("SIGINT", () => process.exit(130));
+  process.on("SIGTERM", () => process.exit(143));
+}
+
 async function main() {
   if (!date || !epoch) {
     console.error(`Error: --date and --epoch are required\n${USAGE}`);
@@ -376,6 +386,16 @@ async function main() {
     console.error(`Error: ${api.label} is monitor-only; there is no checkout for it.`);
     process.exit(1);
   }
+  if (mock && !api.booking.storefront) {
+    const labels = (storefront) =>
+      Object.values(PROVIDERS)
+        .filter((p) => p.booking && Boolean(p.booking.storefront) === storefront)
+        .map((p) => p.label)
+        .join(" and ");
+    console.error(`--mock is ${labels(true)}-only; ${labels(false)} confirm real bookings with the card on file`);
+    process.exit(1);
+  }
+  takeClaim();
   if (api.booking.storefront) return runTableCheck();
   return runProvider();
 }

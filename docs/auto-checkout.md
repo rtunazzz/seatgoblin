@@ -32,24 +32,27 @@ Checkout posts to the same webhook as alerts; without it set, a checkout posts n
 
 On a matching slot, the watcher posts "Booking now" and runs one checkout. It never picks a waitlist seat.
 
-One checkout per process. Whatever the result, the watcher goes back to alerts only, so a bad card cannot make a string of holds. Restart it to arm checkout again.
+One checkout per process. Whatever the result, the watcher goes back to alerts only, so a bad card cannot make a string of holds. A restart arms checkout again only when the [checkout claim](#one-checkout-per-config) is gone.
 
 - **Booked.** The confirmation posts in bright green with the reservation, price, card's last four digits and cancellation policy. The watcher then [exits]({{ '/running/#systemd' | relative_url }}).
 - **Hold or preview only** (no `pay`). The held seat stays quiet; other new slots alert as usual.
 - **Anything else.** The slot alerts with its booking link and a warning that checkout did not confirm it.
 
-A seating the watcher tried once is never tried again, at any party size, even across restarts. Nor is one it already alerted you to: checkout only acts on tables that are new to it.
+A seating the watcher tried or already alerted you to is never checked out, at any party size, even across restarts: checkout only acts on tables that are new to it.
 
-## Unknown payment outcome
+## One checkout per config
 
-Before a paying checkout starts, the watcher writes an `unknown` entry to `state.json`. It is cleared when the checkout confirms, or when it is clear nothing was paid. If the checkout times out, crashes, or ends in a way that might have gone through, the entry stays.
+Every watcher on a config, and every `book --pay` run on it, shares one checkout claim: `claims/checkout.json` beside `state.json`. A checkout creates it just before it starts, recording the shop, date, time, process and start time, and only one process can. The seating it tries counts as alerted from then on, so no watcher on the config tries it again. While the file exists, every watcher on that config only alerts, logs `checkout-paused` once with the file's path, and says at start that checkout is off, with the path and the claim's status. Dry runs and `--mock` rehearsals never take it.
 
-While it stays, nothing for that shop on that date is booked automatically, and every start posts "Automatic booking paused — payment outcome unknown". To clear it:
+How the checkout ends decides what happens to the file:
 
-1. Stop the watcher.
-2. Check the provider's reservations and your card.
-3. Delete that one object from the `unknown` array in `state.json`. Leave everything else.
-4. Start the watcher.
+- **Nothing was paid or sent** (exit 3 or 4): the file is deleted and the next match may check out.
+- **Booked, or held by a hold-only run** (exit 0): the file stays, marked `booked` or `held`. Nothing on this config checks out again until you delete it.
+- **Anything else** (exit 1 or 2, a stop, a crash): the file stays, and every start posts "Automatic checkout paused — outcome unknown" with its path. Check the provider's reservations and your card, then delete the file.
+
+While the checkout that took the file is still running (3-D Secure can take minutes), a start reports it as running instead; leave the file alone.
+
+The file is never removed on its own, and a process dying does not release it.
 
 ## Alerts that must not be lost
 
@@ -65,7 +68,7 @@ These records hold only what the alert shows and the public booking page. Never 
 bun src/book.mjs --shop your-shop-slug --date 2027-01-15 --epoch 1799999999 --party 2
 ```
 
-It always runs against the live site. Without `--pay` it stops short of paying, but a TableCheck run still makes a real hold.
+It always runs against the live site. Without `--pay` it stops short of paying, but a TableCheck run still makes a real hold. With `--pay` it takes the [checkout claim](#one-checkout-per-config) and keeps or deletes it by the same rules, or exits 4 without booking while another checkout holds it.
 
 ## 3-D Secure
 
