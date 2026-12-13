@@ -1,0 +1,40 @@
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{% if page.title %}{{ page.title | escape }} · SeatGoblin{% else %}{{ site.title }}{% endif %}</title>
+  {% assign description = page.description | default: site.description | escape %}
+  <meta name="description" content="{{ description }}">
+  {% if site.google_site_verification %}<meta name="google-site-verification" content="{{ site.google_site_verification }}">{% endif %}
+  <link rel="canonical" href="{{ page.url | absolute_url }}">
+  <meta property="og:type" content="{% if page.kind == 'post' %}article{% else %}website{% endif %}">
+  <meta property="og:title" content="{{ page.title | default: site.title | escape }}">
+  <meta property="og:description" content="{{ description }}">
+  <meta property="og:url" content="{{ page.url | absolute_url }}">
+  <meta property="og:image" content="{{ '/assets/social.png' | absolute_url }}">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="{{ '/assets/icon.svg' | relative_url }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ '/assets/site.css' | relative_url }}">
+  <script type="application/ld+json">
+  {% if page.kind == 'post' %}{
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    "headline": {{ page.title | jsonify }},
+    "description": {{ page.description | default: site.description | jsonify }},
+    "datePublished": "{{ page.date | date: '%Y-%m-%d' }}",
+    "url": "{{ page.url | absolute_url }}",
+    "image": "{{ '/assets/social.png' | absolute_url }}",
+    "author": { "@type": "Person", "name": "rtunazzz" }
+  }{% else %}{
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "SeatGoblin",
+    "description": {{ site.description | jsonify }},
+    "url": "{{ '/' | absolute_url }}",
+    "codeRepository": "https://github.com/rtunazzz/seatgoblin",
+    "applicationCategory": "UtilitiesApplication",
+    "operatingSystem": "Linux",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+  }{% endif %}
+  </script>
+</head>

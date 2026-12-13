@@ -1,13 +1,10 @@
 {
-  "locale": "en",
   "timezone": "Asia/Tokyo",
   "partySize": 2,
-  "stopAt": "2026-12-10T12:00:00+09:00",
   "poll": {
     "from": "08:00",
     "to": "22:00",
     "seconds": 120,
-    "jitter": 0.1,
     "burst": { "from": "08:55", "to": "09:15", "seconds": 60 }
   },
   "notify": {
@@ -15,20 +12,9 @@
   },
   "shops": [
     {
-      "provider": "tablecheck",
-      "shop": "your-first-shop-slug",
-      "name": "First Shop",
-      "targets": [
-        { "date": "2026-12-08" },
-        { "date": "2026-12-09", "before": "16:00" },
-        { "from": "2026-12-10", "to": "2026-12-12", "after": "11:00", "before": "13:00" }
-      ]
-    },
-    {
-      "shop": "your-second-shop-slug",
-      "name": "Second Shop",
-      "partySize": 1,
-      "targets": [{ "days": 14, "weekdays": ["sat", "sun"] }]
+      "shop": "https://www.tablecheck.com/en/shops/your-shop-slug/reserve",
+      "name": "Your Restaurant",
+      "targets": [{ "days": 30, "weekdays": ["fri", "sat"], "after": "18:00" }]
     }
   ]
 }

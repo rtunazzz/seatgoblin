@@ -25,13 +25,21 @@ docker run --rm "${flags[@]}" \
   -w /site \
   ruby:3.3 bash -c "gem list -i jekyll >/dev/null || gem install jekyll jekyll-sitemap --no-document -q; $cmd"
 
-# A root-relative link ignores the baseurl and 404s on the published site.
+# Every internal link must resolve to a built file. A root-relative link that
+# skips the baseurl, or a relative one, 404s on the published site.
 if [ "${1:-}" != "--serve" ]; then
-  bad=$(grep -rEho '(href|src)="/[^/][^"]*"' "$root/.site" --include='*.html' |
-    grep -v '"/seatgoblin' | sed 's/.*="//;s/"$//' | sort -u || true)
-  if [ -n "$bad" ]; then
-    echo "links escape the baseurl (use {{ site.baseurl }}):" >&2
-    printf '  %s\n' $bad >&2
+  links=$(grep -rEho '(href|src)="[^"]*"' "$root/.site" --include='*.html' |
+    sed 's/^[a-z]*="//;s/"$//;s/[#?].*//' | grep -vE '^(https?:|mailto:|$)' | sort -u || true)
+  bad=()
+  for link in $links; do
+    file="$root/.site/${link#/seatgoblin/}"
+    case "$link" in /seatgoblin/*) ;; *) bad+=("$link"); continue ;; esac
+    [ -d "$file" ] && file="$file/index.html"
+    [ -f "$file" ] || bad+=("$link")
+  done
+  if [ ${#bad[@]} -gt 0 ]; then
+    echo "broken internal links (use relative_url):" >&2
+    printf '  %s\n' "${bad[@]}" >&2
     exit 1
   fi
 fi

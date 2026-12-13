@@ -1,9 +1,10 @@
 ---
-layout: default
-title: "TasteTown public web API research"
+kind: research
+title: "TasteTown public web API probe"
+summary: "Not supported: deal rules are public, but no remaining capacity or slots."
+probed: 2026-12-10
 description: "Read-only probe of TasteTown's anonymous venue and deal-rule surfaces, and the boundary before credentialed app inventory."
-permalink: /providers/tastetown-research/
-sitemap: false
+permalink: /research/tastetown/
 ---
 
 # TasteTown public web research

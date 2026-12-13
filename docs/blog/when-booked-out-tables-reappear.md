@@ -1,6 +1,7 @@
 ---
 layout: default
 kind: post
+date: 2026-12-10
 title: "When Booked-Out Tables Reappear: Release Windows and Cancellation Cutoffs"
 description: "Tables do not vanish forever — they are released on a schedule and returned just before cancellation fees start. What that means for when to watch, and how each platform differs."
 permalink: /blog/when-booked-out-tables-reappear/
@@ -9,6 +10,16 @@ permalink: /blog/when-booked-out-tables-reappear/
 A restaurant that has been "fully booked" for a month is rarely full. It is a queue of release dates and cancellations, and once you know when those happen, the calendar stops looking random.
 
 A table comes back on a schedule, and the schedule differs across TableCheck, Tabelog, Pocket Concierge, Hot Pepper, and Resy.
+
+## Nothing tells you
+
+There is no "cancelled" event and no webhook. On TableCheck, a cancellation is just one slot's `available` flag flipping from `false` to `true` in the timetable the booking page reads:
+
+```json
+"1796695200": { "available": true, "seconds": 39600, "meal": "lunch" }
+```
+
+The only way to see it is to ask again. Refreshing the booking page works, but it is slow, covers one date and one party size, and tells you nothing while you are not looking. Asking the timetable directly is cheap: one request answers a whole day for one party size, so one process can watch many dates and restaurants.
 
 ## Tables are released on a clock
 
@@ -49,6 +60,10 @@ Several platforms separate "instant confirmation" from "waitlist" or "request". 
 - **[Pocket Concierge]({{ site.baseurl }}/providers/pocketconcierge/)** — course-based inventory with explicit fees; supports both meal and price filters.
 - **[Hot Pepper]({{ site.baseurl }}/providers/hotpepper/)** — per course and per arrival time; a fully booked shop can still have seats on another course.
 - **[Resy]({{ site.baseurl }}/providers/resy/)** — live cancellations; in Tokyo it is TableCheck inventory, so watch it on TableCheck instead.
+
+## The race you cannot win
+
+A table can go between the alert and your tap. The data says what is open now, not what will be open when you arrive. That is why an alert should carry a direct link, and why checkout, if you turn it on, has to run at once rather than after you read the message.
 
 ## When to watch
 

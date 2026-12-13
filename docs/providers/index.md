@@ -1,25 +1,27 @@
 ---
-layout: default
-title: "Providers: TableCheck, Tabelog, Pocket Concierge, Hot Pepper, Resy, Dish Cult, RestaurantWeek, Nesnězeno"
-description: "Endpoint and behaviour notes for every platform SeatGoblin watches: reservation slots and Nesnězeno offers."
+layout: docs
+title: Providers
+description: "The booking platforms SeatGoblin watches, and which of them it can book on."
 permalink: /providers/
 ---
 
 # Providers
 
-SeatGoblin watches one platform per shop entry. Each page covers the endpoint, the quirks that change how you configure it, and what checkout can do there.
+Each shop in the config watches one platform. Paste a booking-page URL and SeatGoblin picks the provider from it.
 
-| Provider | `shops[].shop` (a pasted URL picks the provider) | Booking |
-|---|---|---|
-| [TableCheck]({{ site.baseurl }}/providers/tablecheck/) | shop slug | yes, optional |
-| [Tabelog]({{ site.baseurl }}/providers/tabelog/) | restaurant URL | monitor only |
-| [Pocket Concierge]({{ site.baseurl }}/providers/pocketconcierge/) | restaurant URL or venue id | yes, optional |
-| [Hot Pepper]({{ site.baseurl }}/providers/hotpepper/) | shop id | monitor only |
-| [Resy]({{ site.baseurl }}/providers/resy/) | venue URL or id | yes, optional |
-| [Dish Cult]({{ site.baseurl }}/providers/dishcult-research/) | restaurant URL or microsite name | monitor only |
-| [RestaurantWeek]({{ site.baseurl }}/providers/restaurantweek-research/) | restaurant slug or page URL | monitor only |
-| [Nesnězeno]({{ site.baseurl }}/providers/nesnezeno-research/) | `latitude,longitude` or storefront URL with coordinates | monitor only |
+{% assign providers = site.pages | where: "kind", "provider" | sort: "label" %}
+## Monitor and checkout
 
-Every request each platform exposes — method, auth, response shape — is in [Provider APIs]({{ site.baseurl }}/providers/api/).
+<ul class="entries">
+{% for p in providers %}{% if p.checkout %}<li><a href="{{ p.url | relative_url }}">{{ p.label }}</a><p>{{ p.summary }}</p></li>
+{% endif %}{% endfor %}
+</ul>
 
-Setup, the config reference, and the CLI live in the [README](https://github.com/rtunazzz/seatgoblin#readme). Checkout mechanics and exit codes are in [Auto-checkout notes]({{ site.baseurl }}/auto-checkout/).
+## Monitor only
+
+You get the alert and book on the site yourself.
+
+<ul class="entries">
+{% for p in providers %}{% unless p.checkout %}<li><a href="{{ p.url | relative_url }}">{{ p.label }}</a><p>{{ p.summary }}</p></li>
+{% endunless %}{% endfor %}
+</ul>

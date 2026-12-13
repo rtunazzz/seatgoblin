@@ -30,7 +30,7 @@ function parse(argv) {
 
 const USAGE = `usage: ${OPS} <command> [--option value ...]
 
-Read-only provider queries; prints one JSON object. Reference: docs/cli.md
+Read-only provider queries; prints one JSON object. Reference: https://rtunazzz.github.io/seatgoblin/cli/
 
   providers list
   venues search        --provider <name> [--query TEXT] ...
