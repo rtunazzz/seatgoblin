@@ -11,6 +11,9 @@ test("providers list is an offline capability matrix", async () => {
   const providers = Object.fromEntries(result.body.data.providers.map((item) => [item.provider, item.capabilities]));
   assert.deepEqual(Object.keys(providers), ["tablecheck", "tabelog", "pocketconcierge", "hotpepper", "resy", "dishcult", "restaurantweek", "zenchef", "guestplan", "nesnezeno"]);
   assert.equal(providers.tablecheck["venues.search"].supported, true);
+  assert.equal(providers.hotpepper["venues.search"].supported, false);
+  assert.deepEqual(providers.hotpepper["venues.get"].options, ["id", "url"]);
+  assert.deepEqual(providers.hotpepper["availability.search"].options, ["id", "url", "course", "date", "party", "after", "before"]);
   assert.equal(providers.resy["venues.search"].supported, true);
   assert.match(providers.resy["venues.search"].limitations[0], /first 20/);
   assert.match(providers.resy["venues.get"].limitations[0], /direct slug detail is unsupported/);
@@ -32,6 +35,8 @@ test("a client error is a failed request for the transport or a status, and an i
   assert.equal(code(new TypeError("fetch failed")), "PROVIDER_REQUEST_FAILED");
   for (const name of ["TimeoutError", "AbortError"]) assert.equal(code(new DOMException("stopped", name)), "PROVIDER_REQUEST_FAILED");
   assert.equal(code(new Error("unexpected Resy response")), "PROVIDER_RESPONSE_INVALID");
+  // An unparseable link the provider sent is what it read, not the transport.
+  assert.equal(code((() => { try { new URL("https://[/x"); } catch (err) { return err; } })()), "PROVIDER_RESPONSE_INVALID");
   const missing = notFound();
   assert.equal(providerError(missing), missing);
 });
@@ -45,7 +50,9 @@ test("command grammar and provider requirements have stable errors", async () =>
     { args: ["venues", "get", "--provider", "resy"], code: 3, error: "MISSING_REQUIREMENT" },
     { args: ["venues", "get", "--provider", "resy", "--id", "101", "--slug", "demo"], code: 2, error: "INVALID_ARGUMENT" },
     { args: ["venues", "get", "--url", "https://unknown.example/venue"], code: 3, error: "MISSING_REQUIREMENT" },
-    { args: ["venues", "get", "--url", "https://hotpepper.jp/"], code: 3, error: "UNSUPPORTED_CAPABILITY" },
+    // The URL names Hot Pepper, which reads it: a URL that is not a shop page is invalid before any request.
+    { args: ["venues", "get", "--url", "https://hotpepper.jp/"], code: 2, error: "INVALID_ARGUMENT" },
+    { args: ["venues", "search", "--provider", "hotpepper", "--query", "sushi"], code: 3, error: "UNSUPPORTED_CAPABILITY" },
     // The URL names Tabelog, which reads it: a URL that is not a restaurant page is invalid before any request.
     { args: ["venues", "get", "--url", "https://tabelog.com/en/"], code: 2, error: "INVALID_ARGUMENT" },
     { args: ["venues", "get", "--provider", "tablecheck", "--id", "647ea7571d18a9019778a695"], code: 3, error: "UNSUPPORTED_OPTION" },

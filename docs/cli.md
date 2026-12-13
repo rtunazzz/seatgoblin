@@ -83,6 +83,9 @@ bun tools/ops.mjs venues search --provider tablecheck --lat 35.68 --lon 139.76 -
 bun tools/ops.mjs venues get --url "https://resy.com/cities/new-york-ny/venues/demo"
 bun tools/ops.mjs availability search --url "https://www.pocket-concierge.jp/restaurants/245375" \
   --date 2027-01-15 --party 2 --after 17:00 --before 21:00
+bun tools/ops.mjs venues get --provider hotpepper --id J001266228
+bun tools/ops.mjs availability search --url "https://www.hotpepper.jp/strJ001266228/" \
+  --course d04 --date 2027-01-15 --party 2 --after 18:00 --before 21:00
 ```
 
 `providers list` prints, offline, which commands and options each provider supports and their limits. Start there.
@@ -91,7 +94,7 @@ bun tools/ops.mjs availability search --url "https://www.pocket-concierge.jp/res
 |---|---|
 | `venues search` | `--provider`, plus that provider's filters. |
 | `venues get` | A venue `--url`, or `--provider` with `--id` or `--slug`. |
-| `availability search` | A venue selector as for `venues get`, `--date`, `--party`, and optional `--after`/`--before` (`after` inclusive, `before` not). |
+| `availability search` | A venue selector as for `venues get`, `--date`, `--party`, and optional `--after`/`--before` (`after` inclusive, `before` not). Hot Pepper also requires `--course`. |
 
 Options are `--name value` or `--name=value`. Anything unknown, repeated, or unsupported by that provider is rejected before a request is made. Only `--area` and `--cuisine` may repeat, where the provider takes several.
 
@@ -106,7 +109,7 @@ Stdout is always one JSON object and a newline:
 {"version":1,"ok":false,"operation":"venues.get","error":{"code":"NOT_FOUND","message":"venue not found"}}
 ```
 
-A field the provider does not give is `null`, never guessed. A slot has `date`, `time`, `timezone`, `epoch`, `course`, `mode`, `price`, `cancellationFee` and `url`. Tokens, session data and raw responses are never included. An availability answer that may be incomplete says `coverage: "partial"`: its slots are real, but an empty list proves nothing.
+A field the provider does not give is `null`, never guessed. A slot has `date`, `time`, `timezone`, `epoch`, `course`, `mode`, `price`, `cancellationFee` and `url`. Tokens, session data and raw responses are never included. An availability answer that may be incomplete says `coverage: "partial"`: its slots are real, but an empty list proves nothing. One limited to a filter the provider requires, such as a single course, says `coverage: "filtered"`: its list is complete for that filter, and says nothing about seats outside it.
 
 | Exit | Meaning | Codes |
 |---:|---|---|

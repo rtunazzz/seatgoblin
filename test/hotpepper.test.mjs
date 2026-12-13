@@ -25,32 +25,43 @@ const card = (seat, url) =>
   `<li><div class="seatInfo"><span class="seatTypeName">\n\t\t\t\t\t${seat}</span></div>` +
   `<div class="reservationBtnWrap"><a href="${url}" class="reservationBtn">予約する</a></div></li>`;
 
-test("parseSeats returns every seat card with an absolute reserve link", () => {
+test("parseSeats returns every seat card with its absolute reserve page", () => {
   const html =
     `<ul class="reserveSeatList">` +
     card("カウンター", "/strJ001266228/yoyaku/reserve/20261226_1900_rpn2_cnod04_rsi1/") +
     card("テーブル", "/strJ001266228/yoyaku/reserve/20261226_1900_rpn2_cnod04_rsi2/") +
     `</ul>`;
-  assert.deepEqual(parseSeats(html), [
+  assert.deepEqual(parseSeats(html, "J001266228"), [
     { seat: "カウンター", url: "https://www.hotpepper.jp/strJ001266228/yoyaku/reserve/20261226_1900_rpn2_cnod04_rsi1/" },
     { seat: "テーブル", url: "https://www.hotpepper.jp/strJ001266228/yoyaku/reserve/20261226_1900_rpn2_cnod04_rsi2/" },
   ]);
+  // A link off this shop's reserve page is never passed on.
+  for (const href of [
+    "/strJ000000009/yoyaku/reserve/x/",
+    "https://reserve.example/strJ001266228/yoyaku/reserve/x/",
+    "/strJ001266228/yoyaku/reserve/x/?token=t",
+    "https://u:p@www.hotpepper.jp/strJ001266228/yoyaku/reserve/x/",
+  ]) {
+    assert.deepEqual(parseSeats(card("カウンター", href), "J001266228"), [{ seat: "カウンター", url: null }], href);
+  }
 });
 
-test("parseSeats decodes the seat name and the reserve link", () => {
-  const html = card("カウンター&amp;テーブル", "/strJ001266228/yoyaku/reserve/20261226_1900_rpn2_cnod04_rsi1/?a=1&amp;b=2");
-  assert.deepEqual(parseSeats(html), [
-    { seat: "カウンター&テーブル", url: "https://www.hotpepper.jp/strJ001266228/yoyaku/reserve/20261226_1900_rpn2_cnod04_rsi1/?a=1&b=2" },
+test("parseSeats decodes the seat name and the reserve link before checking the link", () => {
+  const html = card("カウンター&amp;テーブル", "/strJ001266228/yoyaku/reserve/20261226_1900_rpn2_cnod04_rsi1&#x2F;");
+  assert.deepEqual(parseSeats(html, "J001266228"), [
+    { seat: "カウンター&テーブル", url: "https://www.hotpepper.jp/strJ001266228/yoyaku/reserve/20261226_1900_rpn2_cnod04_rsi1/" },
   ]);
+  // An escaped link to another host is refused once decoded.
+  assert.deepEqual(parseSeats(card("カウンター", "&#x2F;&#x2F;reserve.example/strJ001266228/yoyaku/reserve/x/"), "J001266228"), [{ seat: "カウンター", url: null }]);
 });
 
 test("parseSeats reads the explicit no-seats marker", () => {
   const html = `<div class="reserveSearchResultNone"><p class="seatListNotFoundTitle icnAlert">ご指定の条件でご予約できるお席が見つかりませんでした。</p></div>`;
-  assert.deepEqual(parseSeats(html), []);
+  assert.deepEqual(parseSeats(html, "J001266228"), []);
 });
 
 test("parseSeats refuses an unrecognised fragment instead of claiming no seats", () => {
-  assert.throws(() => parseSeats("<html><body>maintenance</body></html>"), /unexpected seat response/);
+  assert.throws(() => parseSeats("<html><body>maintenance</body></html>", "J001266228"), /unexpected seat response/);
 });
 test("parseTimes reads the RTM select and ignores the empty option", () => {
   const html =
@@ -63,6 +74,11 @@ test("parseTimes reads the RTM select and ignores the empty option", () => {
 
 test("parseTimes returns nothing when the shop has no time select", () => {
   assert.deepEqual(parseTimes("<html><body>no times</body></html>"), []);
+});
+
+test("parseTimes refuses a time that is not a clock instead of asking about it", () => {
+  const html = `<select name="RTM" id="RTM"><option value="1800">18:00</option><option value="2599">25:99</option></select>`;
+  assert.throws(() => parseTimes(html), /unreadable arrival time "25:99"/);
 });
 
 const day = (number, mark) =>
@@ -176,8 +192,10 @@ test("a day that may hold seats keeps its per-time requests, from one calendar r
     result.map((r) => r.slots.map((slot) => slot.seconds)),
     dates.map(() => [18 * 3600]),
   );
-  // One course at chosen arrival times never proves a seat gone.
-  assert.ok(result.every((r) => r.coverage === "filtered"));
+  // One course at chosen arrival times never proves a seat gone, and a date
+  // the calendar does not mark is incomplete besides.
+  assert.deepEqual(result.map((r) => r.coverage), ["filtered", "filtered", "partial"]);
+  assert.equal(result[2].coverageDetail, "the day calendar has no mark for this date");
   // ◎ and □ are checked. Both months come from one answer; the last date falls
   // outside them and is checked anyway.
   assert.deepEqual(counts(calls), { calendar: 2, stock: 3 });
@@ -203,5 +221,22 @@ test("an unreadable calendar fails the date instead of guessing or falling back 
       ),
     );
     assert.deepEqual(counts(calls), { calendar: 1, stock: 0 });
+  }
+});
+
+test("an unmarked day in a titled month is checked, partial, and alerts with the shop's own reserve page only", async () => {
+  const shop = { ...parseShop({ shop: "J000000002", course: "d04", times: ["18:00"] }), partySize: 2, timezone: "Asia/Tokyo" };
+  const foreign = () => new Response(card("カウンター", "https://reserve.example/strJ000000002/yoyaku/reserve/x/"));
+  for (const [respond, url] of [
+    [seats, "https://www.hotpepper.jp/strJ000000002/yoyaku/reserve/20261220_1800_rpn2_cnod04_rsi1/"],
+    [foreign, null],
+  ]) {
+    const { result, calls } = await against(
+      (req) => (req.includes(CALENDAR_PATH) ? calendar() : respond()),
+      () => availability(shop, { date: "2026-12-09" }),
+    );
+    assert.equal(result.coverage, "partial");
+    assert.deepEqual(result.slots.map((slot) => slot.url), [url]);
+    assert.deepEqual(counts(calls), { calendar: 1, stock: 1 });
   }
 });
