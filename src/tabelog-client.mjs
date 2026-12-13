@@ -153,12 +153,15 @@ async function withWarmup(shop, run, { dropOnBlock = true } = {}) {
   }
 }
 
-/** The union of two date maps; a date is bookable when either path says so. */
+/**
+ * The union of two date maps; a date is bookable when either path says so, and
+ * unreadable (null) when neither does and one path could not be read.
+ */
 export function mergeCalendars(primary, secondary) {
   const days = new Map(primary);
   for (const [date, status] of secondary) {
     const current = days.get(date);
-    if (current === undefined || (!BOOKABLE.has(current) && BOOKABLE.has(status))) days.set(date, status);
+    if (current === undefined || (!BOOKABLE.has(current) && (BOOKABLE.has(status) || status === null))) days.set(date, status);
   }
   return days;
 }
@@ -167,10 +170,9 @@ export function mapCalendar(list) {
   const days = new Map();
   for (const day of list) {
     if (!Number.isInteger(day?.year) || !Number.isInteger(day?.month) || !Number.isInteger(day?.day)) continue;
-    // An unreadable status would read as "not bookable", a complete empty answer.
-    if (!Number.isInteger(day.available)) throw new Error("unexpected calendar payload");
     const date = `${day.year}-${String(day.month).padStart(2, "0")}-${String(day.day).padStart(2, "0")}`;
-    days.set(date, day.available);
+    // Unreadable is null, not "not bookable": only a check of that date fails on it.
+    days.set(date, Number.isInteger(day.available) ? day.available : null);
   }
   return days;
 }
@@ -247,6 +249,7 @@ export async function availability(shop, target, { context = createContext() } =
   // Beyond the calendar's window nothing is known. A date it lists as not
   // bookable is an empty answer: a seat seen there before has gone.
   if (!days.has(target.date)) return { status: "disabled", slots: [] };
+  if (days.get(target.date) === null) throw new Error("unexpected calendar payload");
   if (!BOOKABLE.has(days.get(target.date))) return answer([]);
 
   const slots = await vacancy(shop, target.date, shop.partySize);

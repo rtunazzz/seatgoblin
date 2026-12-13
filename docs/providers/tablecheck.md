@@ -90,7 +90,7 @@ No login and no key. The browser also sends `X-Requested-With: XMLHttpRequest` a
 - The inner key is the slot's Unix time; `seconds` is the shop-local time of day (`39600` is 11:00).
 - `available: true` is a bookable table. `rr_available` is a request, not a table, and is ignored.
 - `num_people_adult` is required. Without it the answer is `{"status":"disabled"}`, which also means online booking is off.
-- The answer may cover a few days around `start_date` rather than the date asked, so SeatGoblin asks for each date separately. A date missing from the answer reads as no tables.
+- The answer may cover a few days around `start_date` rather than the date asked, so SeatGoblin asks for each date separately. A date missing from the answer is unknown: its tables are never marked gone.
 - A malformed entry fails the check rather than reading as an empty day.
 
 ### Newer booking page

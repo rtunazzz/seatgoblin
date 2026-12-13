@@ -105,7 +105,7 @@ async function fetchPages(path, params, { fetchImpl, now }) {
       signal: AbortSignal.timeout(20_000),
     });
     if (res.status === 503) throw Object.assign(httpError("Nesnězeno", res), { retryAfterMs: retryAfterMs(res, 0, now) });
-    checkStatus(res, "Nesnězeno");
+    checkStatus(res, "Nesnězeno", 0, now);
     const body = await res.json().catch(() => null);
     if (!Array.isArray(body?.data) || !Number.isInteger(body.meta?.total_found) || body.meta.total_found < 0) {
       throw new Error("unexpected Nesnězeno product response");

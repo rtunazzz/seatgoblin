@@ -18,8 +18,8 @@ export function retryAfterMs(res, fallbackMs = 0, now = Date.now()) {
  * A 429 as an error the watcher's backoff reads: `retryAfterMs` holds the next
  * cycle, Retry-After or a minute, and never less than `floorMs`.
  */
-export function rateLimitError(label, res, floorMs = 0) {
-  const ms = Math.max(retryAfterMs(res, 60_000), floorMs);
+export function rateLimitError(label, res, floorMs = 0, now = Date.now()) {
+  const ms = Math.max(retryAfterMs(res, 60_000, now), floorMs);
   const err = new Error(`${label} rate limited (429), retry after ${Math.ceil(ms / 1000)}s`);
   return Object.assign(err, { status: res.status, retryAfterMs: ms });
 }
@@ -29,8 +29,8 @@ export function httpError(label, res) {
 }
 
 /** Throw for a 429 (as `rateLimitError`) or another failed status. */
-export function checkStatus(res, label, floorMs = 0) {
-  if (res.status === 429) throw rateLimitError(label, res, floorMs);
+export function checkStatus(res, label, floorMs = 0, now = Date.now()) {
+  if (res.status === 429) throw rateLimitError(label, res, floorMs, now);
   if (!res.ok) throw httpError(label, res);
 }
 

@@ -42,10 +42,17 @@ test("mapCalendar keys dates and keeps Tabelog's status code", () => {
   assert.equal(days.get("2027-01-01"), 4);
 });
 
-test("mapCalendar throws on a listed date whose status cannot be read", () => {
-  // An unreadable status would otherwise read as "not bookable": an empty answer that marks seen seats gone.
-  assert.throws(() => mapCalendar([{ year: 2026, month: 12, day: 9, available: "2" }]), /unexpected calendar payload/);
-  assert.throws(() => mapCalendar([{ year: 2026, month: 12, day: 9 }]), /unexpected calendar payload/);
+test("an unreadable date status stays unknown through the merge, and only that date is affected", () => {
+  // An unreadable status must not read as "not bookable": an empty answer that marks seen seats gone.
+  const en = mapCalendar([{ year: 2026, month: 12, day: 9, available: "2" }, { year: 2026, month: 12, day: 10 }, { year: 2026, month: 12, day: 11, available: 0 }]);
+  assert.equal(en.get("2026-12-09"), null);
+  assert.equal(en.get("2026-12-10"), null);
+  assert.equal(en.get("2026-12-11"), 0);
+  const ja = mapCalendar([{ year: 2026, month: 12, day: 9, available: 0 }, { year: 2026, month: 12, day: 10, available: 2 }, { year: 2026, month: 12, day: 11, available: "x" }]);
+  const days = mergeCalendars(en, ja);
+  assert.equal(days.get("2026-12-09"), null, "a readable 'closed' cannot outvote an unreadable side");
+  assert.equal(days.get("2026-12-10"), 2, "either side's seats still count");
+  assert.equal(days.get("2026-12-11"), null);
 });
 
 test("vacancySlots maps a slot time to local seconds, an epoch, and an absolute URL", () => {
@@ -211,6 +218,17 @@ test("the calendar decides a date: listed and not bookable is empty, unlisted is
   assert.equal(calls.filter((url) => url.includes("find_vacancy")).length, 0);
   const { result: beyond } = await against(respond, () => availability(shop, { date: "2027-06-30" }));
   assert.deepEqual(beyond, { status: "disabled", slots: [] });
+});
+
+test("an unreadable far-off date fails only a check of that date", async () => {
+  const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/9/", shop: "odd-date", partySize: 1 };
+  const respond = (url) => json(url.includes("initial_vacancy")
+    ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 30, available: 0 }, { year: 2027, month: 2, day: 1, available: null }] } }
+    : { members: 1, selection: {} });
+  const { result: watched } = await against(respond, () => availability(shop, { date: "2026-12-30" }));
+  assert.deepEqual(watched, { status: "ok", slots: [] });
+  const { result: odd } = await against(respond, () => availability(shop, { date: "2027-02-01" }).then(() => "no error", (err) => err.message));
+  assert.match(odd, /unexpected calendar payload/);
 });
 
 test("an empty English vacancy the Japanese calendar contradicts is incomplete without a session", async () => {

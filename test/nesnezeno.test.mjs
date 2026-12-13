@@ -138,6 +138,12 @@ test("429 preserves Retry-After and does not mutate baselines", async () => {
     availability(shop, null, { state: saved, now, fetchImpl: async () => json({ error: "limited" }, 429) }),
     (err) => err.retryAfterMs === 60_000,
   );
+  // An HTTP-date Retry-After counts from the injected clock, as the 503 path does.
+  const date = new Date(now + 90_000).toUTCString();
+  await assert.rejects(
+    availability(shop, null, { state: saved, now, fetchImpl: async () => json({ error: "limited" }, 429, { "retry-after": date }) }),
+    (err) => err.retryAfterMs === 90_000,
+  );
 });
 
 test("shop identity requires explicit coordinates, not a hand-maintained city catalog", () => {
