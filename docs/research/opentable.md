@@ -1,9 +1,10 @@
 ---
-layout: default
-title: "OpenTable Czech Republic API research"
+kind: research
+title: "OpenTable Czech Republic API probe"
+summary: "Not supported: the availability API sits behind Akamai and a per-page CSRF token."
+probed: 2026-12-10
 description: "Read-only discovery of OpenTable's persisted GraphQL availability API and the Akamai/CSRF boundary that currently blocks a dependency-free watcher."
-permalink: /providers/opentable-research/
-sitemap: false
+permalink: /research/opentable/
 ---
 
 # OpenTable Czech Republic API research

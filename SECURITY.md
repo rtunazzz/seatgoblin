@@ -1,26 +1,23 @@
 # Security
 
-SeatGoblin holds provider sessions, a Discord webhook URL, and card details you supply at booking time. Nothing here is stored on a server; everything lives on the machine you run it on.
-
-## What is stored
+SeatGoblin runs on your machine and keeps everything there. It holds three kinds of secret:
 
 | Data | Where | Protection |
 |---|---|---|
-| Provider sessions (cookies/tokens) | `<config dir>/<provider>.session.json` | written `0600`, gitignored, never contains a password |
-| Card number | the booking process only | passed from the environment, never written or logged; logs keep the last four digits |
-| Discord webhook URL | the environment | read by name from config, never logged or written to disk |
-| `config.json` | your repo or config dir | may name session files and webhook env vars; gitignored |
+| Provider sessions (cookies, tokens) | `<config dir>/<provider>.session.json` | Written `0600` and gitignored. Never a password. |
+| Card details | The environment of the checkout process | Never written to disk. Logs keep only the last four digits. |
+| Discord webhook URL | The environment | The config names the variable, not the URL. Never logged. |
 
-`state.json`, `*.log`, `data/`, and `.env*` are gitignored for the same reason. `.env.example` is the only committed template and holds no values.
+`config.json`, `state.json`, `*.log`, `data/` and `.env*` are gitignored. `.env.example` is the only committed template and holds no values.
 
 ## Reporting a vulnerability
 
-Open a private advisory: **Security → Report a vulnerability** on <https://github.com/rtunazzz/seatgoblin/security/advisories/new>.
+Open a private advisory: <https://github.com/rtunazzz/seatgoblin/security/advisories/new>.
 
-Do not open a public issue for anything involving a bypass of the checkout confirmation, a leaked session or card value, or a request that could move money unexpectedly.
+Do not open a public issue for a bypass of the checkout confirmation, a leaked session or card value, or anything that could move money unexpectedly.
 
-## What is not a vulnerability
+## Not vulnerabilities
 
-- A restaurant or platform changing its markup, endpoints, or anti-bot rules. That breaks the watcher; it is not a security bug.
+- A platform changing its pages, endpoints or bot defences. That breaks the watcher; open a normal issue.
 - Card declines, 3-D Secure, or a provider refusing a booking.
-- ToS questions about automating a site. That is a choice for whoever runs it.
+- Whether automating a site is allowed by its terms. That is up to whoever runs it.

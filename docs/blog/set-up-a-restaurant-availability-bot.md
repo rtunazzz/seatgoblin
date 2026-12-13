@@ -1,6 +1,7 @@
 ---
 layout: default
 kind: post
+date: 2026-12-10
 title: "Set Up a Restaurant Availability Bot Without Writing Code"
 description: "A walkthrough for non-programmers: one config file, a Discord webhook, and a watcher that pings you the moment a table opens on TableCheck, Tabelog, Pocket Concierge, Hot Pepper, or Resy."
 permalink: /blog/set-up-a-restaurant-availability-bot/
@@ -12,7 +13,8 @@ This is the setup for [SeatGoblin](https://github.com/rtunazzz/seatgoblin), a wa
 
 ## What you need
 
-- **Bun 1.4.1 or newer.** On macOS or Linux `curl -fsSL https://bun.sh/install | bash`; on Windows `powershell -c "irm bun.sh/install.ps1 | iex"`. The watcher itself has no dependencies, so there is nothing else to install.
+- **A Linux machine.** The watcher locks its state with a Linux-only feature. A cheap VPS or a Raspberry Pi works; on Windows, use WSL. A Mac can only do the one-off dry run below.
+- **Bun 1.4.1 or newer.** `curl -fsSL https://bun.sh/install | bash`. The watcher itself has no dependencies, so there is nothing else to install.
 - **A Discord webhook.** Server settings → Integrations → Webhooks → New Webhook, pick the channel, copy the URL. Treat it like a password: anyone with it can post there.
 
 ## Get the code
@@ -32,7 +34,7 @@ Open `config.json`. The minimum is a shop and a date:
   "shops": [
     {
       "shop": "https://www.tablecheck.com/en/shops/your-shop/reserve",
-      "targets": [{ "date": "2026-12-20", "after": "18:00" }]
+      "targets": [{ "days": 30, "after": "18:00" }]
     }
   ]
 }
@@ -52,8 +54,6 @@ Worth setting while you are here:
 export DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/...'
 bun src/watch.mjs
 ```
-
-On Windows PowerShell, `$env:DISCORD_WEBHOOK_URL='...'` instead of `export`.
 
 You should see a "Watcher started" message in the channel within a few seconds. That is the startup check — if it does not arrive, the webhook is wrong, not the shop.
 
@@ -88,6 +88,6 @@ Three things, in order of likelihood:
 
 ## What you get
 
-One embed per new slot: the restaurant photo, the date with a relative "in 3 days", the time, the party size, and a button that opens the booking page. Waitlist seats are yellow, instant seats are green.
+One alert per restaurant per check: the restaurant photo, the date with a relative "in 3 days", the times, the party size, and a button that opens the booking page. Waitlist seats are yellow, instant seats are green.
 
 If the platform supports checkout — TableCheck, Pocket Concierge, Resy — you can opt into booking, but leave that off until you have watched for a while. The alert alone is what gets most people their table.

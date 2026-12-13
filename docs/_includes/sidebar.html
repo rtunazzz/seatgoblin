@@ -1,0 +1,16 @@
+{% assign providers = site.pages | where: "kind", "provider" | sort: "label" %}
+<nav class="sidebar" aria-label="Documentation">
+  <ul>
+    <li><a href="{{ '/start/' | relative_url }}"{% if page.url == '/start/' %} aria-current="page"{% endif %}>Getting started</a></li>
+    <li><a href="{{ '/configuration/' | relative_url }}"{% if page.url == '/configuration/' %} aria-current="page"{% endif %}>Configuration</a></li>
+    <li><a href="{{ '/providers/' | relative_url }}"{% if page.url == '/providers/' %} aria-current="page"{% elsif page.kind == 'provider' %} class="section"{% endif %}>Providers</a>
+      <ul class="sub">
+        {% for p in providers %}<li><a href="{{ p.url | relative_url }}"{% if page.url == p.url %} aria-current="page"{% endif %}>{{ p.label }}</a></li>
+        {% endfor %}
+      </ul>
+    </li>
+    <li><a href="{{ '/auto-checkout/' | relative_url }}"{% if page.url == '/auto-checkout/' %} aria-current="page"{% endif %}>Auto-checkout</a></li>
+    <li><a href="{{ '/cli/' | relative_url }}"{% if page.url == '/cli/' %} aria-current="page"{% endif %}>CLI</a></li>
+    <li><a href="{{ '/running/' | relative_url }}"{% if page.url == '/running/' %} aria-current="page"{% endif %}>Running it</a></li>
+  </ul>
+</nav>

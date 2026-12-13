@@ -1,6 +1,7 @@
 ---
 layout: default
 kind: post
+date: 2026-12-08
 title: "How I Built a TableCheck Monitor and Finally Got a Seat at a Booked-Out Restaurant"
 description: "A practical TableCheck monitor that polls availability, sends Discord alerts, survives rate limits, and optionally checks out with GMO tokenization and 3-D Secure."
 permalink: /blog/how-i-built-a-tablecheck-monitor/
@@ -22,7 +23,7 @@ GET /<locale>/shops/<shop>/available/timetable
     &reservation[num_people_adult]=1
 ```
 
-No browser, no account, no API key. You need the shop slug, a date, a party size, and something to notify you. The parameters and the rolling-window trap are in [TableCheck availability API]({{ site.baseurl }}/tablecheck-availability-api/).
+No browser, no account, no API key. You need the shop slug, a date, a party size, and something to notify you. The parameters and the rolling-window trap are on the [TableCheck page]({{ '/providers/tablecheck/#timetable' | relative_url }}).
 
 The response is a map of dates to slots:
 
@@ -106,7 +107,7 @@ The mock-card test was the useful one. A test PAN tokenizes (`resultCode: "000"`
 
 The flow is built to finish over HTTP when the card skips 3DS. If the issuer challenges, the gateway redirects outside `tablecheck.com`. The checkout opens a visible Playwright window with the same cookies and waits for a human.
 
-That is the limit: **unattended 3-D Secure does not work** unless the card skips the challenge. The monitor is still useful without checkout, and the auto-book path is opt-in and best-effort. The full flow and caveats are in [docs/auto-checkout.md](https://github.com/rtunazzz/seatgoblin/blob/main/docs/auto-checkout.md).
+That is the limit: **unattended 3-D Secure does not work** unless the card skips the challenge. The monitor is still useful without checkout, and the auto-book path is opt-in and best-effort. The full flow and caveats are in [Auto-checkout]({{ '/auto-checkout/' | relative_url }}).
 
 ## What I use
 
@@ -126,24 +127,7 @@ bun src/watch.mjs
 
 No dependencies to install for watching. It runs on Bun. Playwright is only needed when a card triggers 3-D Secure.
 
-The same watcher covers Tabelog, Pocket Concierge, Hot Pepper, and Resy; each has a page under [providers]({{ site.baseurl }}/providers/) with its config shape and caveats.
-
-## FAQ
-
-**Is this a TableCheck bot?**
-It is a TableCheck monitor and bot: it watches availability, sends Discord alerts, and can optionally create a hold and pay.
-
-**Can it snipe a TableCheck reservation?**
-It can poll fast around a release window and attempt the hold and payment. If the card requires 3-D Secure, you will need to finish the challenge in the browser.
-
-**Does it work for any TableCheck restaurant?**
-It supports the common storefront. Shops on a different availability or checkout API need an adapter.
-
-**Do I need a TableCheck account?**
-No for watching. Auto-checkout needs customer details and a card.
-
-**Is it polite?**
-The defaults are deliberately slow: 120 seconds normally, 60 seconds in the release burst, with jitter and backoff. Tune it down only if you know the shop tolerates it.
+The same watcher covers Tabelog, Pocket Concierge, Hot Pepper, and Resy; each has a page under [providers]({{ '/providers/' | relative_url }}) with its config shape and caveats.
 
 ---
 
