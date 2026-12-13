@@ -12,15 +12,16 @@ function exit(message) {
  * value exits. `--help` prints `usage` and exits.
  */
 export function cliArgs(options, usage) {
-  let values;
-  try {
-    values = parseArgs({ args: process.argv.slice(2), options: { ...options, help: { type: "boolean", short: "h" } }, strict: true }).values;
-  } catch (err) {
-    exit(`${err.message}\nRun with --help for usage.`);
-  }
-  if (values.help) {
+  const args = process.argv.slice(2);
+  if (args.includes("--help") || args.includes("-h")) {
     console.log(usage.trim());
     process.exit(0);
+  }
+  let values;
+  try {
+    values = parseArgs({ args, options: { ...options, help: { type: "boolean", short: "h" } }, strict: true }).values;
+  } catch (err) {
+    exit(`${err.message}\nRun with --help for usage.`);
   }
   return values;
 }
