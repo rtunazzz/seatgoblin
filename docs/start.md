@@ -10,29 +10,12 @@ permalink: /start/
 ## You need
 
 - [Bun](https://bun.sh) 1.4.1 or newer.
-- Linux. The watcher locks its state file with a Linux-only socket, so on macOS and Windows only `--once --dry-run` works. A small VPS or a Raspberry Pi is enough.
+- Linux ([why]({{ '/running/#one-watcher-per-state-file' | relative_url }})). A small VPS or a Raspberry Pi is enough.
 - A Discord webhook: Server Settings → Integrations → Webhooks → New Webhook. Treat the URL like a password.
 
 ## Install
 
-From a clone, run the commands from the repository root:
-
-```bash
-git clone https://github.com/rtunazzz/seatgoblin.git
-cd seatgoblin
-```
-
-Or install the two commands, `seatgoblin` and `seatgoblin-cli`, from a packed tarball:
-
-```bash
-mkdir -p ~/.cache/seatgoblin
-bun pm pack --destination ~/.cache/seatgoblin
-bun add -g ~/.cache/seatgoblin/seatgoblin-0.1.0.tgz
-```
-
-Do not install a configured checkout by directory. Bun copies the whole directory, including your `.env`, sessions, state and logs.
-
-The [CLI page]({{ '/cli/' | relative_url }}) maps each installed command to its `bun` form. This guide uses the clone form.
+Clone the repository, or install the commands from it, as the [README](https://github.com/rtunazzz/seatgoblin#install) shows. This guide uses the clone form, run from the repository root; the [CLI page]({{ '/cli/' | relative_url }}) maps each command to its installed name.
 
 ## Write a config
 
@@ -62,7 +45,7 @@ The URL tells SeatGoblin which platform it is. This entry watches Friday and Sat
 bun src/watch.mjs --once --dry-run
 ```
 
-This runs one check and prints what it would alert. It sends nothing and saves nothing.
+One check, printed instead of posted ([flags]({{ '/cli/#seatgoblin' | relative_url }})).
 
 ## Run it
 

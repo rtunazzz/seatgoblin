@@ -2,9 +2,6 @@
 // 10 embeds and 6000 characters of embed text.
 const MAX_EMBEDS = 10;
 const MAX_CHARS = 6000;
-// The published PNG. The query string is load-bearing: Discord's image proxy
-// cached the 404 it saw before the first deploy, and an exact repeat of that URL
-// still renders nothing. Bump the version when the icon changes.
 const ICON_URL = "https://raw.githubusercontent.com/rtunazzz/seatgoblin/main/assets/icon.png";
 
 async function post(webhook, payload, { attempts = 3, timeoutMs = 15000 } = {}) {

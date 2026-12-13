@@ -37,13 +37,11 @@ The calendar covers about 82 days. A date beyond it is reported as unknown, not 
 
 ## Saved session
 
-Watching needs no account. A saved session is optional:
+Sign in on tabelog.com in a browser and copy the `Cookie` request header of any page. Use a throwaway account; the traffic is tied to it.
 
 ```bash
 bun tools/login.mjs --provider tabelog --cookies "name=value; name2=value2"
 ```
-
-Sign in on tabelog.com in a browser and copy the `Cookie` request header of any page. Use a throwaway account; the traffic is tied to it.
 
 The watcher sends the cookies with its requests and drops them for the rest of the run if Tabelog rejects them. They also enable one extra request: when the English times for a date come back empty but the Japanese calendar lists the date, the watcher asks the Japanese times too. Without a session, or when that request is refused, the answer is partial: it never marks a seen table gone. That request is throttled by IP, not by account; see the [research notes]({{ '/research/tabelog/' | relative_url }}).
 

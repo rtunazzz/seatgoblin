@@ -13,7 +13,7 @@ permalink: /providers/resy/
 
 ## Shop
 
-`shop` is the venue URL or its numeric id:
+`shop` is the venue URL, or its numeric id with `"provider": "resy"`:
 
 ```json
 {
@@ -24,7 +24,7 @@ permalink: /providers/resy/
 }
 ```
 
-Resy has no home timezone: set the venue's. No filter beyond `minNoticeHours` applies; every Resy seat is instant.
+Resy has no home timezone. Set the top-level `timezone` to the venue's: a shop's own `timezone` does not move the [poll window]({{ '/configuration/#polling' | relative_url }}). No filter beyond `minNoticeHours` applies; every Resy seat is instant.
 
 **Tokyo venues on Resy are TableCheck inventory and never return a table.** Watch them with the [TableCheck provider]({{ '/providers/tablecheck/' | relative_url }}).
 

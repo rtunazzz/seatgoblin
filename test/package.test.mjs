@@ -199,7 +199,7 @@ test("the packed package installs offline and its bins keep state in the working
 
   const installed = path.join(consumer, "node_modules", "seatgoblin");
 
-  await t.test("the install ships the CLI, its docs, and nothing else", () => {
+  await t.test("the install ships the CLI and nothing else", () => {
     assert.deepEqual(fs.readdirSync(path.join(consumer, "node_modules")).sort(), [".bin", "seatgoblin"], "an optional peer is not installed");
     const shipped = files(installed);
     assert.equal(shipped.filter((file) => NEVER_SHIPPED.test(file)).join("\n"), "", "tests, site, secrets, or state are shipped");

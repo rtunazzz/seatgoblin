@@ -1,6 +1,6 @@
 # SeatGoblin — project notes
 
-SeatGoblin watches restaurant booking platforms and posts new tables (and Nesnězeno offers) to Discord, with optional checkout on some providers. User documentation is the Pages site in `docs/`; this file holds only what a contributor needs beyond it.
+SeatGoblin watches restaurant booking platforms and posts new tables (and Nesnězeno offers) to Discord, with optional checkout on some providers. User documentation is the Pages site in `docs/`.
 
 ## Commands
 
@@ -13,7 +13,7 @@ bun src/book.mjs --config config.json --shop <slug> --date YYYY-MM-DD --epoch <u
 bun tools/discover.mjs --shop <slug> --date YYYY-MM-DD --party N
 ```
 
-Use a scratch config under `~/.cache/` for live probes. `--mock` implies the test PAN `4111111111111111` and test customer; it creates a real hold, tokenizes, then fails payment with no charge.
+Use a scratch config under `~/.cache/` for live probes.
 
 ## Architecture notes
 
@@ -22,7 +22,7 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - The watcher runs checkout as a child process (`src/book.mjs`) with the runtime it runs on, one attempt per process. `state.json` carries the attempted/unknown/pending ledger that makes that safe across restarts; a malformed file stops startup on purpose.
 - A provider answer may carry `coverage: "partial"` or `"filtered"`. Only a complete answer can mark a seen slot gone (two absences ≥60 s apart, `src/state.mjs`).
 - `src/commands.mjs` names commands as installed bins inside `node_modules`, and as `bun <path>` in a checkout.
-- `deploy/seatgoblin.service`: `Restart=on-failure` is the crash backstop; clean exits (paid booking, stop time, dates exhausted, handled signals) stay stopped.
+- `deploy/seatgoblin.service` restarts only on failure; the clean exits listed in `docs/running.md` must stay stopped.
 
 ## Docs
 
@@ -42,14 +42,14 @@ Use a scratch config under `~/.cache/` for live probes. `--mock` implies the tes
 - Dish Cult and RestaurantWeek are monitor-only: no booking adapter, no login, no voucher purchase. Never call the Dish Cult frontend API (Cloudflare-blocked) or request RestaurantWeek's `menusCount` or capacity counters.
 - Login is HTTP-only. Never add a Playwright login capture; providers either take credentials or a pasted Cookie header.
 - Session files hold cookies/tokens only, never passwords, and are written 0600. They stay out of git.
-- A Tabelog shop forces `poll.seconds` and every computed poll delay to at least 120 s; keep it there. Each cycle makes two calendar requests per Tabelog shop (English and Japanese) and one vacancy request per bookable target date and party size.
-- A shop makes at most 366 checks per cycle (its expanded dates × party sizes), checked at load and at each check, and at most four availability checks run at once across all shops. Keep both; per-shop pacing and backoff beyond that belong to #6.
+- Keep Tabelog's pacing floor and request budget as `docs/providers/tabelog.md` describes them.
+- Keep the per-shop check cap and the global concurrency limit (`docs/configuration.md`, Date targets), enforced at load and at each check; per-shop pacing and backoff beyond that belong to #6.
 - Never log or commit full card numbers, webhook URLs, session cookies, or `.env` files. The booking log only records the last four digits.
 - Pocket Concierge booking uses the default card on file; never call addCard, setDefaultCard, or setup-intent. Refuse waitlist seats.
-- Resy booking needs `x-resy-auth-token`; the client key is an app identifier and may be overridden with `RESY_API_KEY`.
-- Do not commit `config.json`, `state.json`, `*.log`, `data/`, or `.env*` (`.env.example` is the template).
+- Resy booking needs `x-resy-auth-token`; the client key is a public app identifier, not a credential.
+- Do not commit the local files `SECURITY.md` lists as gitignored.
 - TableCheck's review URL is session-bound; a browser is required to finish 3-D Secure with the same cookies.
-- A TableCheck hold lasts ~5 minutes. `expireHold()` is best-effort; avoid leaving holds behind during tests.
+- Avoid leaving TableCheck holds behind during tests; `expireHold()` is best-effort.
 - TableCheck checkout supports the common storefront and required checkbox questions. Do not guess at text/radio questions or non-GMO gateways; fail clearly and document the limitation.
 
 ## Testing

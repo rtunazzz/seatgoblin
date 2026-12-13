@@ -15,10 +15,11 @@ Nesnězeno sells surplus food at a discount for pickup in a time window. SeatGob
 
 ## Shop
 
-`shop` is `latitude,longitude`, or a `shop.nesnezeno.eco` URL with `latitude` and `longitude` in its query. There are no dates:
+`shop` is `latitude,longitude` with `"provider": "nesnezeno"`, or a `shop.nesnezeno.eco` URL with `latitude` and `longitude` in its query. There are no dates:
 
 ```json
 {
+  "provider": "nesnezeno",
   "shop": "50.0755,14.4378",
   "name": "Near home",
   "radius": 3,
@@ -39,11 +40,11 @@ The first complete scan of an area is a silent baseline. After that, a new offer
 
 The alert shows the vendor, stock, price and discount, pickup window, and a link. You buy the offer yourself; SeatGoblin never claims or reserves one. Prices exclude the service fee added at checkout.
 
-There is no vendor or category filter yet, so a few small areas beat one large one.
+There is no vendor or category filter, so a few small areas beat one large one.
 
 ## Limits
 
-`poll.seconds` must be at least 60, and faster bursts are held at 60. One scan reads the area's offers, then every shop that only lists its offers in its own channel.
+`poll.seconds` must be at least 60, and faster bursts are held at 60.
 
 ## Endpoints
 

@@ -25,6 +25,8 @@ Run `loginctl enable-linger $USER` once if it should keep running while you are 
 
 The unit restarts the watcher after a crash. It stays stopped after a clean exit: a confirmed paid booking, the stop time, every date passed, or a `SIGINT`/`SIGTERM`.
 
+A signal during a checkout stops the checkout first. It is killed if it has not exited after 5 seconds, or at once on a second signal.
+
 ## The .env file
 
 systemd's `EnvironmentFile` is the only thing that reads `.env`. Copy `.env.example` and fill in the webhook. Bun's own `.env` loading is off for the installed commands and for `bun` runs from the clone root (`bunfig.toml`). For a manual run, export the variables yourself. A `bun <path>/src/...` run from another directory needs `--no-env-file`, or Bun reads that directory's `.env`.

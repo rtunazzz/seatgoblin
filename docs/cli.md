@@ -22,7 +22,7 @@ Every command takes `--help`. Those that read a config default to `config.json` 
 | Flag | Meaning |
 |---|---|
 | `--config <file>` | The config. Default `config.json`. |
-| `--once` | Check once and exit. Posts "No matching slots right now" when nothing is new, so it doubles as a webhook test. |
+| `--once` | Check once and exit. Posts "No matching slots right now" (or "No new offers", "No new slots or offers" with offer areas) when nothing is new, so it doubles as a webhook test. Never posts "Watcher started". |
 | `--dry-run` | Log what would alert. Never posts, books, or writes state. |
 | `--no-test` | Skip the "Watcher started" post. |
 | `--log <file>` | Log file name in the config directory. Default `watcher.log`. |
@@ -42,7 +42,7 @@ One checkout attempt for one slot of a configured shop. See [Auto-checkout]({{ '
 | `--mode <instant\|waitlist>` | Waitlist seats are refused. |
 | `--course <id>` | The course to book. Default: `booking.courseId`, then the shop's `course`. |
 | `--pay` | Confirm and pay. Without it the checkout stops before confirming, whatever `booking.pay` or `AUTO_PAY` say. |
-| `--mock` | TableCheck only: a test card and customer. Payment fails; nothing is charged. |
+| `--mock` | TableCheck, with `--pay`: a test card and customer. The hold is real; payment fails and nothing is charged. |
 | `--no-notify` | Post nothing to Discord. |
 
 | Exit | Meaning |
@@ -51,7 +51,7 @@ One checkout attempt for one slot of a configured shop. See [Auto-checkout]({{ '
 | 1 | Failed, and it may have gone through. Check your reservations. |
 | 2 | Not confirmed: 3-D Secure was not finished, or the provider did not confirm. |
 | 3 | Sign-in missing or expired. Nothing was sent. |
-| 4 | Failed with nothing paid: the slot was gone, a card or detail was missing (including no default Pocket Concierge card), or the provider refused outright. |
+| 4 | Failed with nothing paid: the slot was gone, a card or detail was missing, or the provider refused outright. |
 
 ## login
 
@@ -61,7 +61,7 @@ RESY_EMAIL=you@example.com RESY_PASSWORD=... bun tools/login.mjs --provider resy
 bun tools/login.mjs --provider tabelog --cookies "name=value; name2=value2"
 ```
 
-Saves `<provider>.session.json` with mode `0600` in the directory of `--config`, or the current directory without it. Providers that take a password sign in over HTTP; the password is not saved. Cookie providers take the `Cookie` request header copied from a signed-in browser tab (`--cookies` or `--cookie-file`). No browser is opened. `--logout` deletes the session.
+Saves `<provider>.session.json` ([what it holds]({{ '/running/#files-next-to-the-config' | relative_url }})) in the directory of `--config`, or the current directory without it. Providers that take a password sign in over HTTP. Cookie providers take the `Cookie` request header copied from a signed-in browser tab (`--cookies` or `--cookie-file`). No browser is opened. `--logout` deletes the session.
 
 Each provider page says whether it has a sign-in and what it is for. `--signup` and `--confirm <token>` create an account where the provider page says so.
 
@@ -134,5 +134,5 @@ A malformed or truncated provider answer is always an error, never an empty resu
 | `CARD_COUNTRY`, `CARD_POSTAL_CODE` | book | TableCheck billing fields, when the form asks. Also `booking.country` and `booking.postalCode`. |
 | `PC_EMAIL`, `PC_PASSWORD` | login | Pocket Concierge sign-in. |
 | `RESY_EMAIL`, `RESY_PASSWORD` | login | Resy sign-in. |
-| `RESY_API_KEY` | all | Replaces Resy's public client key if it rotates. |
+| `RESY_API_KEY` | all | Resy's client key; see [Resy]({{ '/providers/resy/#endpoints' | relative_url }}). |
 | `RESY_PAYMENT_METHOD_ID` | book | Saved Resy card id, for venues that charge. |
