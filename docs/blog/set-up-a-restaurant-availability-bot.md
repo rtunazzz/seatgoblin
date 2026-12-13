@@ -13,7 +13,7 @@ This is the setup for [SeatGoblin](https://github.com/rtunazzz/seatgoblin), a wa
 
 ## What you need
 
-- **A Linux machine.** The watcher locks its state with a Linux-only feature. A cheap VPS or a Raspberry Pi works; on Windows, use WSL. A Mac can only do the one-off dry run below.
+- **A machine that stays on.** Anything Bun runs on; a cheap VPS or a Raspberry Pi works.
 - **Bun 1.4.1 or newer.** `curl -fsSL https://bun.sh/install | bash`. The watcher itself has no dependencies, so there is nothing else to install.
 - **A Discord webhook.** Server settings → Integrations → Webhooks → New Webhook, pick the channel, copy the URL. Treat it like a password: anyone with it can post there.
 

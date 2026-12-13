@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { cliArgs, loadConfigOrExit } from "./cli.mjs";
 import { createLogger } from "./log.mjs";
-import { acquireLock, canonicalStateFile } from "./lock.mjs";
+import { canonicalStateFile, openCheckoutClaim } from "./claims.mjs";
 import { earliestShopDate, openState } from "./state.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import {
@@ -39,6 +39,7 @@ Watches every shop in the config and posts new slots and offers to Discord.
   --config <file>  config JSON (default: config.json in the current directory)
   --once           one check, then exit; posts "No matching slots" when nothing is new
   --dry-run        log what would be alerted; never notify, book, or save state
+                   (a state file from before checkout claims is still converted)
   --no-test        skip the "Watcher started" post
   --log <file>     log file name inside the config directory (default: watcher.log)
   -h, --help       show this help
@@ -59,6 +60,8 @@ const cfg = loadConfigOrExit(configPath);
 
 const log = createLogger(path.join(cfg.dir, args.log));
 let state;
+// The config's checkout claim, opened once at startup.
+let claim;
 const webhook = process.env[cfg.notify.discordWebhookEnv] || "";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // How many availability requests may be in flight at once, across every shop.
@@ -204,12 +207,10 @@ async function check() {
       present.add(key);
       const alert = state.observePositive(key);
       if (!alert || !passesFilters(shop, slot, now)) continue;
-      const identity = slotIdentity(shop, target.date, seconds, slot.mode, epoch);
-      const unknown = state.hasUnknown(shop, target.date);
-      const bookingBlocked = unknown || state.bookingBlocked(identity);
-      const attempted = state.wasAttempted(identity);
+      // An announced seating, attempted or only alerted, never checks out.
+      const bookingBlocked = state.announced(slotIdentity(shop, target.date, seconds, slot.mode, epoch));
       const reopenedKeys = alert === "reopen" ? [key] : [];
-      found.push({ key, keys: [key], shop, date: target.date, party: size, parties: [size], attempted, bookingBlocked, unknown, reopenedKeys, ...slot, seconds });
+      found.push({ key, keys: [key], shop, date: target.date, party: size, parties: [size], attempted: false, bookingBlocked, unknown: false, reopenedKeys, ...slot, seconds });
     }
     // Only a complete answer proves absence; partial or filtered coverage
     // speaks for its positives alone. The answer covers the seatings still in
@@ -322,8 +323,7 @@ async function notifyFound(found) {
 }
 
 function saveState() {
-  const now = Date.now();
-  state.prune(earliestShopDate(cfg.shops, now), now);
+  state.prune(earliestShopDate(cfg.shops, Date.now()));
   state.save();
 }
 
@@ -335,16 +335,42 @@ function markAnnounced(found) {
   saveState();
 }
 
+// The checkout claim was already there: logged once per process.
+let pausedLogged = false;
+
+/** Take the config's checkout claim for `slot`; false when a checkout already holds it. */
 function markAttempted(slot) {
-  for (const key of slot.keys) state.attempt(key);
+  const paid = bookingPay(slot.shop);
+  const taken = claim.take({
+    provider: slot.shop.provider,
+    shop: slot.shop.shop,
+    date: slot.date,
+    time: fmtClock(slot.seconds),
+    epoch: slot.epoch,
+    timezone: slot.shop.timezone,
+    pay: paid,
+  });
+  if (!taken) {
+    if (!pausedLogged) log.warn("checkout-paused", { claim: claim.file, ...claim.read() });
+    pausedLogged = true;
+    return false;
+  }
+  // The claim orders checkouts across processes: one that held it before may
+  // have tried this seating since this process last read the state.
+  state.mergeSeen();
+  if (state.announced(slotIdentity(slot.shop, slot.date, slot.seconds, slot.mode, slot.epochKey ? slot.epoch : undefined))) {
+    claim.release();
+    slot.bookingBlocked = true;
+    return false;
+  }
+  // A tried seating is announced at once, so no other watcher on this config tries it.
+  for (const key of slot.keys) state.add(key);
   slot.attempted = true;
   slot.bookingBlocked = true;
-  if (bookingPay(slot.shop)) {
-    state.startUnknown(slot);
-    slot.unknown = true;
-  }
+  slot.unknown = paid;
   state.deferNotification(slot);
   saveState();
+  return true;
 }
 
 let bookingBlocked = false;
@@ -354,6 +380,7 @@ let checkout = null;
 let stopping = null;
 // How long a stopped checkout gets to exit on its own before it is killed.
 const STOP_GRACE_MS = 5000;
+const paused = "Automatic checkout paused — outcome unknown";
 
 function runBooking(slot) {
   return new Promise((resolve) => {
@@ -374,17 +401,20 @@ function runBooking(slot) {
         ...(shop.booking.courseId ? ["--course", shop.booking.courseId] : []),
         ...(bookingPay(shop) ? ["--pay"] : []),
       ],
-      { cwd: cfg.dir, env: process.env, stdio: "inherit" },
+      // The child checks out under this process's claim instead of taking its own.
+      { cwd: cfg.dir, env: { ...process.env, SEATGOBLIN_CHECKOUT_CLAIM: claim.file }, stdio: "inherit" },
     );
     checkout = { child, slot };
-    child.on("exit", (code) => {
+    // Settled synchronously here, before a stop's own exit listener can end the watcher.
+    const done = (code) => {
       checkout = null;
+      claim.settle(code, bookingPay(shop));
       resolve(code ?? 1);
-    });
+    };
+    child.on("exit", (code) => done(code));
     child.on("error", (err) => {
       log.error("booking-spawn-failed", { shop: shop.shop, error: String(err) });
-      checkout = null;
-      resolve(1);
+      done(null);
     });
   });
 }
@@ -456,6 +486,11 @@ async function handleFound(found) {
     }
   }
 
+  // Claim before the announcement: the post is a network await, and a second
+  // watcher must lose the claim, not race a checkout during it. A held claim
+  // leaves this process alert-only until it is gone.
+  if (!markAttempted(slot)) return notifyFound(found);
+
   await sendLifecycle(seatingNotice(slot, {
     title: "Booking now",
     description: `Checkout started${bookingPay(slot.shop) ? " and will pay" : " (hold only, no payment)"}. Card: ${
@@ -464,7 +499,6 @@ async function handleFound(found) {
     color: COLORS.info,
   }));
 
-  markAttempted(slot);
   log.info("booking-attempt", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch });
 
   const code = await runBooking(slot);
@@ -533,18 +567,37 @@ async function sendLifecycle(payload) {
   }
 }
 
-async function warnUnknownPaidAttempts() {
-  for (const attempt of state.unknown) {
-    const where = { provider: attempt.provider, shop: attempt.shop, date: attempt.date };
-    log.warn("paid-outcome-unknown", where);
-    const shop = cfg.shops.find((s) => s.provider === attempt.provider && s.shop === attempt.shop);
-    const place = `**${shop?.name || attempt.shop}** (${PROVIDERS[attempt.provider].label}) on **${humanDate(attempt.date, attempt.timezone)} · ${fmtClock(attempt.seconds)}**`;
-    await sendLifecycle(lifecycle(
-      "Automatic booking paused — payment outcome unknown",
-      `${place}: a previous paid checkout may have created a reservation or payment. Automatic booking for this shop/date is paused.\n**Next:** check the reservation and the card charge with the provider, then delete only this entry from the \`unknown\` array in \`${path.join(cfg.dir, "state.json")}\`.`,
-      COLORS.action,
+/** Any checkout claim turns checkout off for this config; say so, and what clears it. */
+async function warnCheckoutClaim() {
+  const held = claim.read();
+  if (!held) return;
+  log.warn("checkout-claimed", { claim: claim.file, ...held });
+  const shop = cfg.shops.find((s) => s.provider === held.provider && s.shop === held.shop);
+  // A hand-edited or truncated claim carries no fields; the path names it.
+  const seating = held.date
+    ? ` for **${shop?.name || held.shop}** (${PROVIDERS[held.provider]?.label || held.provider}) on **${humanDate(held.date, held.timezone)} · ${held.time}**`
+    : "";
+  const file = `\`${claim.file}\``;
+  if (claim.running(held)) {
+    // A live checkout (3-D Secure can take minutes) settles its own claim.
+    return sendLifecycle(lifecycle(
+      "Automatic checkout waiting — a checkout is running",
+      `A checkout${seating} is running (pid ${held.pid}). Automatic checkout here stays off while it holds ${file}.`,
+      COLORS.info,
     ));
   }
+  if (held.status === "booked" || held.status === "held") {
+    return sendLifecycle(lifecycle(
+      "Automatic checkout off",
+      `A previous checkout${seating} ${held.status === "booked" ? "booked" : "made a hold"}, so ${file} keeps automatic checkout off for this config. Delete it to turn checkout back on.`,
+      COLORS.warn,
+    ));
+  }
+  await sendLifecycle(lifecycle(
+    paused,
+    `A checkout${seating} started ${held.startedAt ? `<t:${Math.floor(Date.parse(held.startedAt) / 1000)}:R> ` : ""}has no known outcome (${held.status || "unreadable"}) and may have created a reservation or payment. Automatic checkout is off for this config.\n**Next:** check your bookings with the provider, then delete ${file}.`,
+    COLORS.action,
+  ));
 }
 
 /** The title and body of a one-shot check that found nothing new. */
@@ -558,11 +611,14 @@ function nothingFound(result) {
 }
 
 async function main() {
-  // The kernel mutex precedes state reads and every externally visible effect.
-  // A one-shot dry run remains read-only and lock-free.
+  // Checkout exclusivity comes from the claim file, not from a process lock:
+  // one process at a time holds it, and it survives a crash.
   try {
     const file = path.join(cfg.dir, "state.json");
-    state = openState(!once || !dryRun ? await acquireLock(file, path.join(cfg.dir, "seatgoblin.pid")) : canonicalStateFile(file));
+    // A dry run reads the claim to report a paused checkout but takes none,
+    // except when converting a state file from before claims existed.
+    claim = openCheckoutClaim(file);
+    state = openState(canonicalStateFile(file), claim, log);
     // Observations of a source that is no longer configured must not outlive
     // it: its stale baseline would alert the whole inventory once it returns.
     const observed = cfg.shops.map((shop) => PROVIDERS[shop.provider].statePrefix?.(shop)).filter(Boolean);
@@ -586,7 +642,7 @@ async function main() {
     dryRun,
   });
 
-  await warnUnknownPaidAttempts();
+  await warnCheckoutClaim();
 
   if (!once && !skipStartupTest) {
     // Offer shops carry their own pickup dates, so they have no date targets to count.
@@ -601,9 +657,11 @@ async function main() {
       : `: ${cfg.shops.map((shop) => shop.name).join(", ")}`;
     // Whether money can move this run is the first thing to know about it.
     const booking = cfg.shops.filter(bookingEnabled);
-    const checkout = booking.length
-      ? `\nAuto-checkout is **on** for ${booking.map((shop) => `${shop.name}${bookingPay(shop) ? " (pays)" : " (hold only)"}`).join(", ")}.`
-      : "";
+    const held = claim.read();
+    const shops = booking.map((shop) => `${shop.name}${bookingPay(shop) ? " (pays)" : " (hold only)"}`).join(", ");
+    const checkout = !booking.length ? ""
+      : held ? `\nAuto-checkout is **off** while the checkout claim \`${claim.file}\` exists (${held.status || "unreadable"}); configured for ${shops}.`
+        : `\nAuto-checkout is **on** for ${shops}.`;
     const stop = cfg.stopAt ? `\nStops <t:${Math.floor(Date.parse(cfg.stopAt) / 1000)}:R>.` : "";
     await sendLifecycle(lifecycle("Watcher started", `Watching ${[areas, targets].filter(Boolean).join(" and ")}${label}.${checkout}${stop}`, COLORS.info));
   }

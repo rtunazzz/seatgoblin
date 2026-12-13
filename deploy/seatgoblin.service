@@ -1,7 +1,7 @@
 # A user systemd unit (systemctl --user), not a system one.
 #
 # Both paths start in the directory that holds config.json: the watcher keeps
-# state.json, its logs, the lock file, and session files beside that config.
+# state.json, its logs, claims, and session files beside that config.
 #
 #   source checkout:  WorkingDirectory=%h/seatgoblin
 #                     EnvironmentFile=%h/seatgoblin/.env

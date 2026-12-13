@@ -2,13 +2,14 @@ import fs from "node:fs";
 import { writeFileAtomic } from "./auth.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import { MAX_PARTY } from "./targets.mjs";
-import { isCalendarDate, localParts, validTimezone } from "./time.mjs";
+import { fmtClock, isCalendarDate, localParts, validTimezone } from "./time.mjs";
 
 // A slot's seconds count from the start of its date. Hot Pepper writes a late
 // arrival on the business day's clock, so a date runs to 29:59.
 const LAST_SECOND = 29 * 3600 + 59 * 60;
 
 const MODES = new Set(["instant", "waitlist"]);
+// An `unknown` entry of a state file from before claims.mjs.
 const UNKNOWN_FIELDS = ["provider", "shop", "date", "seconds", "mode", "epoch", "party", "timezone", "createdAt"];
 const PENDING_FIELDS = ["keys", "provider", "shop", "name", "date", "seconds", "mode", "epoch", "parties", "timezone", "url", "unknown"];
 const OBSERVATION_FIELDS = ["key", "status", "absentSince", "reopenPending"];
@@ -50,7 +51,7 @@ function parseSlotKey(key) {
   return { shop, date, seconds, party, mode, epoch };
 }
 
-// A pending alert and an unknown payment each name one seating of one shop.
+// A pending alert and an old unknown payment each name one seating of one shop.
 function validateRecord(record, file, where, fields, strings) {
   if (!record || typeof record !== "object" || Array.isArray(record)) invalid(file, `${where} must be an object`);
   for (const field of Object.keys(record)) {
@@ -120,17 +121,21 @@ function validateObservation(record, file, i) {
 
 function validate(raw, file) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) invalid(file, "the root must be an object");
-  for (const name of ["seen", "attempted", "pending", "unknown"]) {
-    if (!Array.isArray(raw[name])) invalid(file, `${name} must be an array`);
+  // The checkout ledger of a state from before claims.mjs; openState converts it.
+  for (const name of ["attempted", "unknown"]) {
+    if (raw[name] !== undefined && !Array.isArray(raw[name])) invalid(file, `${name} must be an array`);
   }
-  for (const name of ["seen", "attempted"]) {
-    raw[name].forEach((key, i) => {
-      if (typeof key !== "string" || !key) invalid(file, `${name}[${i}] must be a non-empty string`);
-      if (!parseSlotKey(key)) invalid(file, `${name}[${i}] is not a supported slot key`);
-    });
-  }
+  (raw.attempted ?? []).forEach((key, i) => {
+    if (!parseSlotKey(key)) invalid(file, `attempted[${i}] is not a supported slot key`);
+  });
+  for (const [i, record] of (raw.unknown ?? []).entries()) validateUnknown(record, file, i);
+  if (!Array.isArray(raw.seen)) invalid(file, "seen must be an array");
+  if (!Array.isArray(raw.pending)) invalid(file, "pending must be an array");
+  raw.seen.forEach((key, i) => {
+    if (typeof key !== "string" || !key) invalid(file, `seen[${i}] must be a non-empty string`);
+    if (!parseSlotKey(key)) invalid(file, `seen[${i}] is not a supported slot key`);
+  });
   for (const [i, record] of raw.pending.entries()) validatePending(record, file, i);
-  for (const [i, record] of raw.unknown.entries()) validateUnknown(record, file, i);
   // A state written before slot observations existed simply has none yet.
   if (raw.observations !== undefined) {
     if (!Array.isArray(raw.observations)) invalid(file, "observations must be an array");
@@ -170,14 +175,39 @@ function keyMatches(key, identity) {
     (parsed.epoch === null || identity.epoch === undefined || parsed.epoch === identity.epoch);
 }
 
-// A pending alert or unknown payment is the attempt at a seating whatever its
-// epoch: the epoch is not part of an attempt's identity.
+// A pending alert is the attempt at a seating whatever its epoch: the epoch is
+// not part of an attempt's identity.
 function sameAttempt(record, slot) {
   return record.provider === slot.shop.provider &&
     record.shop === slot.shop.shop &&
     record.date === slot.date &&
     record.seconds === slot.seconds &&
     (record.mode || null) === (slot.mode || null);
+}
+
+// A state from before checkout claims kept attempted seatings and unknown
+// payments inline. An attempted seating joins `seen`, so it never books again.
+// The earliest unknown payment whose date has not passed becomes the checkout
+// claim; the claim holds one, so the rest are only logged for a human to check.
+function migrateLedger(raw, claim, log) {
+  for (const key of raw.attempted ?? []) raw.seen.push(key);
+  const unknown = (raw.unknown ?? [])
+    .filter((record) => record.date >= localParts(Date.now(), record.timezone).date)
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  for (const [i, record] of unknown.entries()) {
+    const where = { provider: record.provider, shop: record.shop, date: record.date, time: fmtClock(record.seconds) };
+    const taken = i === 0 && claim.take({
+      ...where,
+      epoch: record.epoch,
+      timezone: record.timezone,
+      pay: true,
+      pid: null,
+      startedAt: record.createdAt,
+      status: "unknown",
+    });
+    if (taken) log.warn("state-migrated", { claim: claim.file, ...where });
+    else log.warn("state-migration-unclaimed", { ...where, note: "payment outcome unknown; check this booking too" });
+  }
 }
 
 export function earliestShopDate(shops, now = Date.now()) {
@@ -189,7 +219,8 @@ export function earliestShopDate(shops, now = Date.now()) {
   return earliest;
 }
 
-export function openState(file) {
+/** `claim` and `log` convert a state from before checkout claims (see `migrateLedger`); `log` also reports a skipped merge. */
+export function openState(file, claim, log) {
   let raw = {};
   let text;
   try {
@@ -205,10 +236,38 @@ export function openState(file) {
     }
     validate(raw, file);
   }
+  const old = raw.attempted !== undefined || raw.unknown !== undefined;
+  if (old) migrateLedger(raw, claim, log);
   const seen = new Set(raw.seen);
-  const attempted = new Set(raw.attempted);
-  const unknown = raw.unknown ?? [];
-  const pending = raw.pending ?? [];
+  // A pending alert of a checkout another live process is running belongs to
+  // that process: this one neither loads nor delivers it, and keeps the
+  // owner's copy when it saves.
+  const theirs = (record) => {
+    const held = claim?.read();
+    return Boolean(claim?.running(held)) && held.pid !== process.pid && held.provider === record.provider &&
+      held.shop === record.shop && held.date === record.date && held.time === fmtClock(record.seconds);
+  };
+  const pending = (raw.pending ?? []).filter((record) => !theirs(record));
+  // The date this process last pruned before, so a merge does not bring old keys back.
+  let prunedBefore = "";
+  // Another watcher on this config saves its own `seen`; union it so neither
+  // save loses the other's announcements or attempts. Pending alerts stay with
+  // the process whose attempt they are, and observations are last-writer-wins.
+  // What another process saved, or null when there is nothing readable to merge.
+  const readDisk = () => {
+    let disk;
+    try {
+      disk = JSON.parse(fs.readFileSync(file, "utf8"));
+      validate(disk, file);
+    } catch (err) {
+      if (err.code !== "ENOENT") log?.warn("state-merge-skipped", { file, error: String(err) });
+      return null;
+    }
+    return disk;
+  };
+  const mergeSeen = (disk = readDisk()) => {
+    for (const key of disk?.seen ?? []) if (parseSlotKey(key).date >= prunedBefore) seen.add(key);
+  };
   const values = { ...raw.values };
   // Slot observations by the scope one availability answer speaks for, so each
   // job touches only its own seatings, each parsed once.
@@ -230,24 +289,22 @@ export function openState(file) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(date || "") && date < today) delete values[key];
     }
   };
-  const snapshot = () => ({
+  const snapshot = (kept = []) => ({
     seen: [...seen].sort(),
-    attempted: [...attempted].sort(),
     observations: [...scopes.values()].flatMap((entries) => [...entries.values()].map((entry) => entry.record))
       .sort((a, b) => a.key.localeCompare(b.key)),
-    unknown,
-    pending,
+    pending: [...pending, ...kept],
     values,
   });
   // What the file holds, so an unchanged state is not rewritten every cycle.
-  let saved = text === undefined ? null : JSON.stringify(snapshot());
+  // An old state is rewritten at once, so a claim a human later clears is not migrated again.
+  let saved = text === undefined || old ? null : JSON.stringify(snapshot());
   const matches = (keys, identity) => {
     for (const key of keys) if (keyMatches(key, identity)) return true;
     return false;
   };
-  return {
+  const api = {
     seen,
-    unknown,
     has(key) {
       return seen.has(key);
     },
@@ -315,15 +372,9 @@ export function openState(file) {
     },
     /** Drop observations dated before `today`; nothing else, so a checkpoint never prunes a pending alert. */
     pruneObservations,
-    bookingBlocked(identity) {
-      // An announced seating blocks checkout too, without counting as attempted.
-      return matches(seen, identity) || matches(attempted, identity);
-    },
-    wasAttempted(identity) {
-      return matches(attempted, identity);
-    },
-    attempt(key) {
-      attempted.add(key);
+    /** An announced seating never books again; a claim covers the attempt itself. */
+    announced(identity) {
+      return matches(seen, identity);
     },
     deferNotification(slot) {
       const record = {
@@ -373,51 +424,32 @@ export function openState(file) {
     clearPending(slot) {
       removeWhere(pending, (record) => sameAttempt(record, slot) || record.keys.some((key) => slot.keys.includes(key)));
     },
-    hasUnknown(shop, date) {
-      return unknown.some((record) => record.provider === shop.provider && record.shop === shop.shop && record.date === date);
-    },
-    startUnknown(slot) {
-      if (unknown.some((record) => sameAttempt(record, slot))) return;
-      unknown.push({
-        provider: slot.shop.provider,
-        shop: slot.shop.shop,
-        date: slot.date,
-        seconds: slot.seconds,
-        mode: slot.mode || null,
-        epoch: slot.epoch,
-        party: slot.party,
-        timezone: slot.shop.timezone,
-        createdAt: new Date().toISOString(),
-      });
-    },
+    /** A resolved attempt stops warning on its pending alert. */
     resolveUnknown(slot) {
-      removeWhere(unknown, (record) => sameAttempt(record, slot));
       for (const record of pending) {
         if (sameAttempt(record, slot)) record.unknown = false;
       }
     },
-    /**
-     * Drop keys and slot observations dated before `today`, and unknown payments once their own
-     * shop-local date is past. `today` must be the earliest current date among
-     * the configured shops, so a key is kept while any shop is still on it.
-     * Offer values are not slot keys: each scan expires them in its own shop
-     * timezone.
-     */
-    prune(today, now = Date.now()) {
-      for (const keys of [seen, attempted]) {
-        for (const key of keys) if (parseSlotKey(key).date < today) keys.delete(key);
-      }
+    /** Drop keys and observations dated before `today`. */
+    prune(today) {
+      prunedBefore = today;
+      for (const key of seen) if (parseSlotKey(key).date < today) seen.delete(key);
       pruneObservations(today);
       removeWhere(pending, (record) => parseSlotKey(record.keys[0]).date < today);
-      removeWhere(unknown, (record) => record.date < localParts(now, record.timezone).date);
     },
+    /** Add every key another process saved to `seen`; `save` does this first. */
+    mergeSeen,
     /** Write the state when it differs from what is on disk; a clean state is not rewritten. */
     save() {
-      const data = snapshot();
+      const disk = readDisk();
+      mergeSeen(disk);
+      const data = snapshot((disk?.pending ?? []).filter(theirs));
       const body = JSON.stringify(data);
       if (body === saved) return;
       writeFileAtomic(file, JSON.stringify({ ...data, updatedAt: new Date().toISOString() }, null, 2) + "\n");
       saved = body;
     },
   };
+  if (old) api.save();
+  return api;
 }

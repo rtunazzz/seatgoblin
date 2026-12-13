@@ -176,12 +176,19 @@ function setup(t, shop, session) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [shop] }));
   if (session) fs.writeFileSync(path.join(dir, `${shop.provider}.session.json`), JSON.stringify(session));
+  const claimFile = path.join(fs.realpathSync(dir), "claims", "checkout.json");
   const run = (flags, env = {}) =>
     new Promise((resolve) => {
+      // Each run stands in for the watcher's child: this process holds the
+      // claim and passes it down. The claim tests below opt out.
+      if (!("SEATGOBLIN_CHECKOUT_CLAIM" in env)) {
+        fs.mkdirSync(path.dirname(claimFile), { recursive: true });
+        fs.writeFileSync(claimFile, JSON.stringify({ pid: process.pid, status: "started" }));
+      }
       // A clean env: nothing from the operator's shell can supply a card.
       const child = spawn(process.execPath, ["--no-env-file", "--import", PRELOAD, BOOK, "--config", path.join(dir, "config.json"), ...flags], {
         cwd: dir,
-        env: { PATH: process.env.PATH, FAKE_ORIGIN: fake.origin, ...env },
+        env: { PATH: process.env.PATH, FAKE_ORIGIN: fake.origin, SEATGOBLIN_CHECKOUT_CLAIM: claimFile, ...env },
         stdio: ["ignore", "pipe", "pipe"],
       });
       let output = "";
@@ -189,7 +196,7 @@ function setup(t, shop, session) {
       child.stderr.on("data", (chunk) => (output += chunk));
       child.on("exit", (code) => resolve({ code, output }));
     });
-  return { dir, run };
+  return { dir, run, claimFile };
 }
 
 let fake;
@@ -562,4 +569,72 @@ test("a confirmed reservation exits 0 without logging provider tokens", async (t
   assert.deepEqual(fake.slotsDates, [DATE], "prepare asks availability for the requested date");
   assert.doesNotMatch(pcResult.output, /pc-secret-/);
   assert.doesNotMatch(fs.readFileSync(path.join(pc.dir, "booking.log"), "utf8"), /pc-secret-/);
+});
+
+// A manual run, not the watcher's child: no claim is passed down.
+const manual = { SEATGOBLIN_CHECKOUT_CLAIM: "" };
+const readClaim = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+
+test("a manual --pay run refuses with exit 4 while the checkout claim exists", async (t) => {
+  const { run, claimFile } = setup(t, resy, RESY_SESSION);
+  fs.mkdirSync(path.dirname(claimFile));
+  const held = JSON.stringify({ provider: "resy", shop: "123", status: "unknown" });
+  fs.writeFileSync(claimFile, held);
+
+  const result = await run(resyFlags, manual);
+  assert.equal(result.code, 4, result.output);
+  assert.match(result.output, /another checkout on this config holds .*checkout\.json \(unknown\)/);
+  assert.deepEqual(fake.requests, []);
+  assert.equal(fs.readFileSync(claimFile, "utf8"), held, "the refusal leaves the other checkout's claim alone");
+});
+
+test("a manual --pay run takes the claim and keeps or clears it by its exit", async (t) => {
+  const { run, claimFile } = setup(t, resy, RESY_SESSION);
+
+  // Without --pay nothing can be paid, so no claim is taken.
+  assert.equal((await run(resyFlags.filter((flag) => flag !== "--pay"), manual)).code, 0);
+  assert.equal(fs.existsSync(claimFile), false);
+
+  fake.replies.find = (respond) => respond(200, venue([]));
+  assert.equal((await run(resyFlags, manual)).code, 4);
+  assert.equal(fs.existsSync(claimFile), false, "a known-unpaid exit releases the claim");
+
+  fake.replies = { book: rejected };
+  assert.equal((await run(resyFlags, manual)).code, 1);
+  assert.deepEqual({ ...readClaim(claimFile), pid: 0, startedAt: "" }, {
+    provider: "resy", shop: "123", date: DATE, time: readClaim(claimFile).time, epoch: EPOCH,
+    timezone: readClaim(claimFile).timezone, pay: true, pid: 0, startedAt: "", status: "unknown", exitCode: 1,
+  });
+
+  fs.rmSync(claimFile);
+  fake.replies = {};
+  assert.equal((await run(resyFlags, manual)).code, 0);
+  assert.equal(readClaim(claimFile).status, "booked", "a booking keeps the claim until a human clears it");
+});
+
+test("a passed-down claim is trusted only from the process that holds it", async (t) => {
+  const { run, claimFile } = setup(t, resy, RESY_SESSION);
+  fs.mkdirSync(path.dirname(claimFile));
+  const foreign = JSON.stringify({ pid: 1, status: "started" });
+  fs.writeFileSync(claimFile, foreign);
+  const result = await run(resyFlags, { SEATGOBLIN_CHECKOUT_CLAIM: claimFile });
+  assert.equal(result.code, 4, result.output);
+  assert.deepEqual(fake.requests, []);
+  assert.equal(fs.readFileSync(claimFile, "utf8"), foreign);
+});
+
+test("a --mock rehearsal never takes or settles the live claim", async (t) => {
+  const tc = setup(t, tablecheck, null);
+  openTableCheckSlot();
+  const rehearsal = await tc.run([...tcFlags, "--pay", "--mock", "--no-notify"], manual);
+  assert.equal(rehearsal.code, 1, rehearsal.output);
+  assert.ok(fake.requests.includes("pay"), "the rehearsal ran even with no claim");
+  assert.equal(fs.existsSync(tc.claimFile), false, "an unknown mock outcome leaves no claim");
+
+  // The provider-only refusal comes before any claim.
+  const { run, claimFile } = setup(t, resy, RESY_SESSION);
+  const refused = await run([...resyFlags, "--mock"], manual);
+  assert.equal(refused.code, 1, refused.output);
+  assert.match(refused.output, /--mock is TableCheck-only/);
+  assert.equal(fs.existsSync(claimFile), false);
 });

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { openCheckoutClaim } from "../src/claims.mjs";
 import { earliestShopDate, openState } from "../src/state.mjs";
 import { EMPTY_STATE as EMPTY } from "./helpers/state.mjs";
 
@@ -27,17 +28,6 @@ test("a missing state file is fresh, but malformed JSON is fatal and preserved",
 });
 
 test("state rejects invalid schemas and entries instead of dropping safety records", () => {
-  const validUnknown = {
-    provider: "resy",
-    shop: "123",
-    date: "2026-12-20",
-    seconds: 68400,
-    mode: "instant",
-    epoch: 1,
-    party: 2,
-    timezone: "America/New_York",
-    createdAt: "2026-12-10T00:00:00.000Z",
-  };
   const validObservation = { key: "tablecheck:shop|2026-12-20|68400|2", status: "available", absentSince: null, reopenPending: false };
   const invalid = [
     null,
@@ -54,29 +44,11 @@ test("state rejects invalid schemas and entries instead of dropping safety recor
     { observations: [{ ...validObservation, extra: true }] },
     { observations: [validObservation, validObservation] },
     { seen: {} },
-    { attempted: {} },
-    { unknown: {} },
     { pending: {} },
     { pending: [{}] },
     { seen: ["ok", 1] },
-    { attempted: [{}] },
-    { unknown: [null] },
-    { unknown: [[]] },
     { seen: ["tablecheck:shop|2026-02-29|39600|1"] },
-    { attempted: ["tablecheck:shop|2026-12-20"] },
     { seen: ["tablecheck:shop|2026-12-20|39600|1|instant|extra"] },
-    { unknown: [{ ...validUnknown, shop: 123 }] },
-    { unknown: [{ ...validUnknown, provider: "unknown-provider" }] },
-    { unknown: [{ ...validUnknown, date: "2026-02-29" }] },
-    { unknown: [{ ...validUnknown, seconds: "68400" }] },
-    { unknown: [{ ...validUnknown, seconds: 107941 }] },
-    { unknown: [{ ...validUnknown, epoch: 1.5 }] },
-    { unknown: [{ ...validUnknown, party: 0 }] },
-    { unknown: [{ ...validUnknown, mode: {} }] },
-    { unknown: [{ ...validUnknown, mode: "pending" }] },
-    { unknown: [{ ...validUnknown, createdAt: "not-a-date" }] },
-    { unknown: [{ ...validUnknown, timezone: "not/a-zone" }] },
-    { unknown: [{ ...validUnknown, extra: true }] },
     { updatedAt: null },
     { values: null },
     { values: [] },
@@ -101,6 +73,69 @@ test("state rejects invalid schemas and entries instead of dropping safety recor
   }
 });
 
+test("an old state's earliest unknown payment becomes the checkout claim and attempted keys join seen", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-state-"));
+  const file = path.join(dir, "state.json");
+  const lines = [];
+  const log = { warn: (event, data) => lines.push({ event, ...data }) };
+  const unknown = {
+    provider: "tablecheck", shop: "paid", date: "2099-12-20", seconds: 68400, mode: null, epoch: 4102513200,
+    party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-02T00:00:00.000Z",
+  };
+  const attempted = ["tablecheck:shop|2099-12-20|39600|1", "tablecheck:shop|2099-12-20|39600|2"];
+  fs.writeFileSync(file, JSON.stringify({
+    ...EMPTY,
+    attempted,
+    unknown: [
+      unknown,
+      { ...unknown, shop: "first", createdAt: "2026-12-01T00:00:00.000Z" },
+      { ...unknown, date: "2020-01-01" }, // its date has passed, as the old prune dropped it
+    ],
+  }));
+
+  const state = openState(file, openCheckoutClaim(file), log);
+  assert.deepEqual(lines.map((line) => [line.event, line.shop]), [["state-migrated", "first"], ["state-migration-unclaimed", "paid"]]);
+  const claim = openCheckoutClaim(file);
+  assert.deepEqual(claim.read(), {
+    provider: "tablecheck", shop: "first", date: "2099-12-20", time: "19:00", epoch: 4102513200, timezone: "Asia/Tokyo",
+    pay: true, pid: null, startedAt: "2026-12-01T00:00:00.000Z", status: "unknown",
+  });
+  assert.equal(claim.take({}), false, "checkout stays paused");
+  assert.deepEqual([...state.seen].sort(), attempted, "an attempted seating never books again");
+  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal("attempted" in saved || "unknown" in saved, false, "the arrays are gone from the file");
+
+  // A restart migrates nothing again.
+  lines.length = 0;
+  openState(file, claim, log);
+  assert.deepEqual(lines, []);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a malformed old checkout entry still stops startup", () => {
+  const unknown = {
+    provider: "resy", shop: "paid", date: "2099-12-20", seconds: 68400, mode: null, epoch: 4102513200,
+    party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-01T00:00:00.000Z",
+  };
+  for (const carried of [
+    { attempted: {} },
+    { attempted: ["tablecheck:shop|2099-12-20|39600"] },
+    { unknown: {} },
+    { unknown: [{ provider: "resy" }] },
+    { unknown: [{ ...unknown, party: 0 }] },
+    { attempted: ["tablecheck:shop|2099-12-20|39600|1"], unknown: [{ ...unknown, extra: true }] },
+  ]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-state-"));
+    const file = path.join(dir, "state.json");
+    const text = JSON.stringify({ ...EMPTY, ...carried });
+    fs.writeFileSync(file, text);
+    assert.throws(() => openState(file, openCheckoutClaim(file), { warn() {} }), /state:/, JSON.stringify(carried));
+    assert.equal(fs.readFileSync(file, "utf8"), text);
+    assert.equal(fs.existsSync(path.join(dir, "claims")), false, "nothing migrated from a file that failed");
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("prune uses the date segment, not the shop prefix", () => {
   const digits = "tabelog:13277198|2026-12-20|39600|1";
   const past = "tablecheck:shop|2026-12-01|39600|1";
@@ -115,13 +150,13 @@ test("prune uses the date segment, not the shop prefix", () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("a Hot Pepper slot after midnight survives observe, booking checks, prune, save and reload", () => {
+test("a Hot Pepper slot after midnight survives observe, announced checks, prune, save and reload", () => {
   const late = "hotpepper:J001231778|2026-12-20|88200|2";
   const { file, dir } = stateFile([]);
   const state = openState(file);
   state.observePositive(late);
   state.add(late);
-  assert.equal(state.bookingBlocked({ provider: "tablecheck", shop: "other", date: "2026-12-20", seconds: 39600, party: 2 }), false);
+  assert.equal(state.announced({ provider: "hotpepper", shop: "J001231778", date: "2026-12-20", seconds: 88200, mode: null }), true);
   state.prune("2026-12-19");
   state.save();
   assert.equal(openState(file).has(late), true);
@@ -278,29 +313,21 @@ test("absences are scoped to their provider, shop, date, party, and covered keys
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("attempted and announced persist independently and match seating across party keys", () => {
+test("an announced seating blocks checkout and survives a save", () => {
   const announced = "tablecheck:shop|2026-12-20|39600|1";
   const retry = "tablecheck:shop|2026-12-20|39600|2";
   const identity = { provider: "tablecheck", shop: "shop", date: "2026-12-20", seconds: 39600, mode: null };
   const { file, dir } = stateFile([announced]);
   let state = openState(file);
-  assert.equal(state.bookingBlocked(identity), true, "an announced seating blocks checkout");
-  assert.equal(state.wasAttempted(identity), false, "an announced seating does not prove checkout ran");
-  assert.equal(state.bookingBlocked({ ...identity, seconds: 39601 }), false);
-  assert.equal(state.bookingBlocked({ ...identity, mode: "waitlist" }), false);
+  assert.equal(state.announced(identity), true, "an announced seating blocks checkout");
+  assert.equal(state.announced({ ...identity, seconds: 39601 }), false);
+  assert.equal(state.announced({ ...identity, mode: "waitlist" }), false);
   assert.equal(state.has(announced), true);
-
-  state.attempt(retry);
-  state.save();
-  state = openState(file);
-  assert.equal(state.wasAttempted(identity), true);
-  assert.equal(state.has(retry), false);
 
   state.add(retry);
   state.save();
   state = openState(file);
   assert.equal(state.has(retry), true);
-  assert.equal(state.wasAttempted(identity), true);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -309,17 +336,10 @@ test("a provider-qualified key matches its own provider only", () => {
   const dishcult = { ...tablecheck, provider: "dishcult" };
   const own = "tablecheck:shared|2026-12-20|39600|2";
   const { file, dir } = stateFile([own]);
-  let state = openState(file);
+  const state = openState(file);
   assert.equal(state.has(own), true);
-  assert.equal(state.bookingBlocked(tablecheck), true);
-  assert.equal(state.bookingBlocked(dishcult), false, "another provider's slot is not this seating");
-
-  state.attempt("dishcult:shared|2026-12-20|39600|2");
-  state.save();
-  state = openState(file);
-  assert.equal(state.wasAttempted(dishcult), true);
-  assert.equal(state.wasAttempted(tablecheck), false, "an announced slot is not an attempt");
-  assert.equal(state.bookingBlocked(dishcult), true, "dishcult's own attempt blocks it");
+  assert.equal(state.announced(tablecheck), true);
+  assert.equal(state.announced(dishcult), false, "another provider's slot is not this seating");
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -330,78 +350,52 @@ test("epoch keys distinguish fold instants while a key without an epoch matches 
   const { file, dir } = stateFile([first, second, unqualified]);
   const state = openState(file);
   const identity = { provider: "tablecheck", shop: "shop", date: "2026-11-01", seconds: 5400, mode: "instant" };
-  assert.equal(state.bookingBlocked({ ...identity, epoch: 1793503200 }), true);
-  assert.equal(state.bookingBlocked({ ...identity, epoch: 1793506800 }), true);
-  assert.equal(state.bookingBlocked({ ...identity, epoch: 1793510400 }), true, "a key without an epoch remains a conservative match");
+  assert.equal(state.announced({ ...identity, epoch: 1793503200 }), true);
+  assert.equal(state.announced({ ...identity, epoch: 1793506800 }), true);
+  assert.equal(state.announced({ ...identity, epoch: 1793510400 }), true, "a key without an epoch remains a conservative match");
 
   const epochOnly = stateFile([first]);
   const folded = openState(epochOnly.file);
-  assert.equal(folded.bookingBlocked({ ...identity, epoch: 1793503200 }), true);
-  assert.equal(folded.bookingBlocked({ ...identity, epoch: 1793506800 }), false, "a different qualified instant is not the same seating");
+  assert.equal(folded.announced({ ...identity, epoch: 1793503200 }), true);
+  assert.equal(folded.announced({ ...identity, epoch: 1793506800 }), false, "a different qualified instant is not the same seating");
   fs.rmSync(dir, { recursive: true, force: true });
   fs.rmSync(epochOnly.dir, { recursive: true, force: true });
 });
 
-test("prune expires attempted keys too", () => {
+test("prune expires announced keys and observations", () => {
   const past = "tablecheck:shop|2026-12-01|39600|2";
   const future = "tablecheck:shop|2026-12-20|39600|2";
   const { file, dir } = stateFile([]);
   const state = openState(file);
-  state.attempt(past);
-  state.attempt(future);
+  state.add(past);
+  state.add(future);
   state.observePositive(past);
   state.observePositive(future);
   state.prune("2026-12-09");
   state.save();
 
   const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-  assert.deepEqual(raw.attempted, [future]);
+  assert.deepEqual(raw.seen, [future]);
   assert.deepEqual(raw.observations.map((record) => record.key), [future]);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("Tokyo global time cannot prune New York's current-day seen or attempted keys", () => {
+test("Tokyo global time cannot prune New York's current-day keys", () => {
   const current = "resy:new-york|2026-12-10|68400|2|instant";
   const { file, dir } = stateFile([current]);
   const state = openState(file);
-  state.attempt(current);
   const shops = [{ timezone: "Asia/Tokyo" }, { timezone: "America/New_York" }];
 
   const beforeNewYorkMidnight = Date.parse("2026-12-11T04:59:00Z");
   assert.equal(earliestShopDate(shops, beforeNewYorkMidnight), "2026-12-10");
-  state.prune(earliestShopDate(shops, beforeNewYorkMidnight), beforeNewYorkMidnight);
+  state.prune(earliestShopDate(shops, beforeNewYorkMidnight));
   assert.equal(state.has(current), true);
-  assert.equal(state.bookingBlocked({ provider: "resy", shop: "new-york", date: "2026-12-10", seconds: 68400, mode: "instant" }), true);
+  assert.equal(state.announced({ provider: "resy", shop: "new-york", date: "2026-12-10", seconds: 68400, mode: "instant" }), true);
 
   const afterNewYorkMidnight = Date.parse("2026-12-11T05:00:00Z");
   assert.equal(earliestShopDate(shops, afterNewYorkMidnight), "2026-12-11");
-  state.prune(earliestShopDate(shops, afterNewYorkMidnight), afterNewYorkMidnight);
+  state.prune(earliestShopDate(shops, afterNewYorkMidnight));
   assert.equal(state.has(current), false);
-  fs.rmSync(dir, { recursive: true, force: true });
-});
-
-test("unknown paid attempts block their shop/date and clear only for the resolved attempt", () => {
-  const { file, dir } = stateFile([]);
-  const state = openState(file);
-  const slot = {
-    shop: { provider: "tablecheck", shop: "shop", timezone: "Asia/Tokyo" },
-    date: "2026-12-20",
-    seconds: 39600,
-    mode: null,
-    epoch: 1,
-    party: 1,
-  };
-  state.startUnknown(slot);
-  state.startUnknown({ ...slot, party: 2 });
-  assert.equal(state.unknown.length, 1);
-  assert.equal(state.hasUnknown(slot.shop, slot.date), true);
-  assert.equal(state.hasUnknown(slot.shop, "2026-12-21"), false);
-  assert.equal(state.hasUnknown({ ...slot.shop, shop: "other" }, slot.date), false);
-
-  state.resolveUnknown({ ...slot, seconds: 39601 });
-  assert.equal(state.unknown.length, 1, "a different time cannot resolve the attempt");
-  state.resolveUnknown(slot);
-  assert.equal(state.unknown.length, 0);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -458,24 +452,38 @@ test("pending checkout alerts persist only safe public display fields and clear 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("unknown paid attempts survive until their shop-local booking date is past", () => {
+test("two writers on one state keep each other's seen, but not each other's pending or pruned keys", () => {
   const { file, dir } = stateFile([]);
-  const state = openState(file);
-  state.startUnknown({
-    shop: { provider: "tablecheck", shop: "shop", timezone: "America/Los_Angeles" },
-    date: "2026-12-10",
-    seconds: 39600,
-    mode: null,
-    epoch: 1,
-    party: 1,
+  const lines = [];
+  const a = openState(file, null, { warn: (event, data) => lines.push({ event, ...data }) });
+  const b = openState(file);
+  const pendingSlot = (key) => ({
+    keys: [key], shop: { provider: "tablecheck", shop: "fake-shop", name: "Fake Shop", timezone: "Asia/Tokyo" },
+    date: key.split("|")[1], seconds: Number(key.split("|")[2]), mode: null, epoch: 1793530800, parties: [2], unknown: false,
   });
+  const ka = "tablecheck:fake-shop|2099-12-20|68400|2";
+  const kb = "tablecheck:fake-shop|2099-12-20|72000|2";
+  b.add(kb);
+  b.deferNotification(pendingSlot(kb));
+  b.save();
+  a.add(ka);
+  a.save();
+  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.deepEqual(saved.seen, [ka, kb]);
+  assert.deepEqual(saved.pending, [], "another process's in-flight attempt keeps its own pending alert");
+  assert.deepEqual(a.pendingSlots(), []);
 
-  // It is already December 11 in the global config timezone, but still the
-  // booking date in Los Angeles. Pruning now could re-enable a future slot.
-  state.prune("2026-12-11", Date.parse("2026-12-11T07:59:00Z"));
-  assert.equal(state.unknown.length, 1);
-  state.prune("2026-12-11", Date.parse("2026-12-11T08:00:00Z"));
-  assert.equal(state.unknown.length, 0);
+  // A pruned key stays pruned after another save merges.
+  a.prune("2100-01-01");
+  a.save();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).seen, []);
+
+  // A file broken under a running watcher is logged and overwritten, not thrown on.
+  fs.writeFileSync(file, "{broken");
+  a.add(ka);
+  assert.doesNotThrow(() => a.save());
+  assert.deepEqual(lines.map((line) => line.event), ["state-merge-skipped"]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).seen, [ka]);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

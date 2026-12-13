@@ -51,7 +51,7 @@ One checkout attempt for one slot of a configured shop. See [Auto-checkout]({{ '
 | 1 | Failed, and it may have gone through. Check your reservations. |
 | 2 | Not confirmed: 3-D Secure was not finished, or the provider did not confirm. |
 | 3 | Sign-in missing or expired. Nothing was sent. |
-| 4 | Failed with nothing paid: the slot was gone, a card or detail was missing, or the provider refused outright. |
+| 4 | Failed with nothing paid: the slot was gone, a card or detail was missing, the provider refused outright, or (with `--pay`) another checkout holds the [checkout claim]({{ '/auto-checkout/#one-checkout-per-config' | relative_url }}). |
 
 ## login
 

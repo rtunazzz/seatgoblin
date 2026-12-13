@@ -8,7 +8,7 @@ SeatGoblin runs on your machine and keeps everything there. It holds three kinds
 | Card details | The environment of the checkout process | Never written to disk. Logs keep only the last four digits. |
 | Discord webhook URL | The environment | The config names the variable, not the URL. Never logged. |
 
-`config.json`, `state.json`, `*.log`, `data/` and `.env*` are gitignored. `.env.example` is the only committed template and holds no values.
+`config.json`, `state.json`, `claims/`, `*.log`, `data/` and `.env*` are gitignored. `.env.example` is the only committed template and holds no values.
 
 ## Reporting a vulnerability
 
