@@ -62,7 +62,10 @@ export const availabilityIncomplete = () =>
  */
 export function providerError(err) {
   if (err instanceof OperationError) return err;
-  const transport = err instanceof TypeError || err.name === "TimeoutError" || err.name === "AbortError";
+  // fetch rejects a network failure with a TypeError; URL parsing of a link
+  // the provider sent also throws one, and that is what it read, not the transport.
+  const transport =
+    (err instanceof TypeError && err.code !== "ERR_INVALID_URL") || err.name === "TimeoutError" || err.name === "AbortError";
   return err.status !== undefined || transport ? providerFailure() : providerSchema();
 }
 

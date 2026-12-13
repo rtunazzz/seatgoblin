@@ -13,6 +13,7 @@ const transports = {
   pocketconcierge: ["pocketconcierge-fetch.mjs", "SEATGOBLIN_TEST_POCKETCONCIERGE_LOG"],
   tablecheck: ["tablecheck-fetch.mjs", "SEATGOBLIN_TEST_TABLECHECK_LOG"],
   tabelog: ["tabelog-fetch.mjs", "SEATGOBLIN_TEST_TABELOG_LOG"],
+  hotpepper: ["hotpepper-fetch.mjs", "SEATGOBLIN_TEST_HOTPEPPER_LOG"],
 };
 
 // Runs the real CLI. A transport swaps fetch for that provider's fixtures, so no test reaches the network.

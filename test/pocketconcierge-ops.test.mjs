@@ -793,15 +793,17 @@ read("every option other than --area and --cuisine is rejected when repeated", a
 });
 
 read("a provider without these reads says so, as does a flag the provider does not take", async () => {
+  // Hot Pepper has venue get and availability now; its venue search, and Dish Cult, stay unsupported.
   const reads = [
-    ["venues.search", ["--query", "sushi"]],
-    ["venues.get", ["--id", "245375"]],
-    ["availability.search", ["--id", "245375", "--date", "2026-12-20", "--party", "2"]],
+    ["venues.search", ["--query", "sushi"], "hotpepper"],
+    ["venues.search", ["--query", "sushi"], "dishcult"],
+    ["venues.get", ["--id", "245375"], "dishcult"],
+    ["availability.search", ["--id", "245375", "--date", "2026-12-20", "--party", "2"], "dishcult"],
   ];
-  for (const [operation, args] of reads) {
-    const result = await run([...operation.split("."), "--provider", "hotpepper", ...args], { mock: "pocketconcierge", log: logFile });
+  for (const [operation, args, provider] of reads) {
+    const result = await run([...operation.split("."), "--provider", provider, ...args], { mock: "pocketconcierge", log: logFile });
     expectCliError(result, 3, "UNSUPPORTED_CAPABILITY");
-    assert.deepEqual(result.body.error.details, { provider: "hotpepper", capability: operation });
+    assert.deepEqual(result.body.error.details, { provider, capability: operation });
   }
   for (const [operation, args, option] of [
     ["venues.get", ["--slug", "245375"], "--slug"],
