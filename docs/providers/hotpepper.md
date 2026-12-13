@@ -39,7 +39,7 @@ The alert links to the reservation page. Booking needs a Recruit ID; create it i
 
 ## Limits
 
-Each cycle reads the shop's day calendar once per party size and month. A date marked day off or phone-only costs nothing more. Every other date costs one request per arrival time inside the target's `after`/`before` window, so a shop with 25 times costs 25 requests per open date unless you narrow the window or set `times`. Requests are 1.5 seconds apart, and a 429 pauses Hot Pepper for at least ten minutes.
+Each cycle reads the shop's day calendar once per party size and month. A date marked day off or phone-only costs nothing more. Every other date costs one request per arrival time inside the target's `after`/`before` window that has not passed yet, so a shop with 25 times costs 25 requests per open date unless you narrow the window or set `times`. Requests are 1.5 seconds apart, and a 429 pauses Hot Pepper for at least ten minutes. After midnight a shop keeps yesterday's date while one of its late arrivals is still ahead, so its targets count one date more toward the [366-check limit]({{ '/configuration/#date-targets' | relative_url }}).
 
 ## Endpoints
 

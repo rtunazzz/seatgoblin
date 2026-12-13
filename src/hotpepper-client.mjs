@@ -212,13 +212,18 @@ function reservePage(url, shop) {
  * checked like any other, but its answer is `partial`: the calendar did not
  * vouch for the day, so an empty one is not an empty day.
  */
-export async function availability(shop, target, { context = createContext() } = {}) {
+export async function availability(shop, target, { context = createContext(), now = Date.now() } = {}) {
   const mark = (await monthDays(shop, target.date.slice(0, 7).replaceAll("-", ""), context)).get(target.date.slice(8));
   if (CLOSED.has(mark)) return { status: "disabled", slots: [] };
 
+  // An arrival already passed cannot be booked, so it is never asked about; a
+  // date kept past midnight for its late arrivals costs no stock request once they pass.
+  const times = (await shopTimes(shop)).filter((time) =>
+    inWindow(target, parseClock(time)) && slotTime(target.date, time, shop.timezone).epoch * 1000 > now);
+  if (!times.length) return { status: "ok", coverage: "filtered", slots: [] };
+
   const slots = [];
-  for (const time of await shopTimes(shop)) {
-    if (!inWindow(target, parseClock(time))) continue;
+  for (const time of times) {
 
     const seats = parseSeats(
       await get(

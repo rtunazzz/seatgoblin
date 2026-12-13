@@ -5,6 +5,9 @@ import { availability, createContext, parseCalendar, parseShop, parseSeats, pars
 import { availabilityJobs } from "../src/jobs.mjs";
 import { against } from "./helpers/http.mjs";
 
+// Before every date the fixtures ask about, so no arrival has passed.
+const BEFORE = Date.parse("2026-12-01T00:00:00Z");
+
 test("parseShop normalizes a shop id or URL, requires a course, and takes optional times", () => {
   const shop = parseShop({ shop: "J001266228", course: "d04", times: ["19:00", "18:00", "18:00"] });
   assert.equal(shop.shop, "J001266228");
@@ -78,13 +81,16 @@ test("Hot Pepper dynamic times cover the supported late range conservatively, th
   assert.deepEqual(hotPepperTargets(shop, Date.parse("2026-12-21T20:59:00Z")), [{ date: "2026-12-22" }]);
 });
 
-test("provider-owned expansion preserves the 366-check budget and leaves other providers at local midnight", () => {
+test("a retained late date counts toward the 366-check budget; other providers move at local midnight", () => {
   const base = { shop: "J001231778", course: "d04", timezone: "Asia/Tokyo", partySize: 1, partySizes: [1], targets: [{ days: 366 }] };
   const now = Date.parse("2026-12-21T15:01:00Z");
   assert.throws(
     () => availabilityJobs([{ ...base, provider: "hotpepper", times: ["28:30"] }], now),
     /targets make 367 checks per cycle/,
   );
+  const late = availabilityJobs([{ ...base, targets: [{ days: 365 }], provider: "hotpepper", times: ["28:30"] }], now);
+  assert.equal(late.length, 366);
+  assert.equal(late[0].target.date, "2026-12-21");
   const jobs = availabilityJobs([{ ...base, provider: "tablecheck", times: [] }], now);
   assert.equal(jobs.length, 366);
   assert.equal(jobs.some(({ target }) => target.date === "2026-12-21"), false);
@@ -228,7 +234,7 @@ test("a closed or phone-only day is disabled without a per-time request", async 
     async () => {
       // One watcher cycle checks its dates at once and shares one calendar read.
       const out = await Promise.all(
-        dates.map((date) => availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date }, { context })),
+        dates.map((date) => availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date }, { context, now: BEFORE })),
       );
       return out.map((entry, i) => [dates[i], entry.status, entry.slots.length]);
     },
@@ -245,7 +251,7 @@ test("a closed or phone-only day is disabled without a per-time request", async 
 
   // The next cycle reads the calendar afresh.
   const next = await against(calendar, () =>
-    availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date: "2026-12-10" }, { context: createContext() }));
+    availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date: "2026-12-10" }, { context: createContext(), now: BEFORE }));
   assert.deepEqual(counts(next.calls), { calendar: 1, stock: 0 });
 });
 
@@ -253,7 +259,7 @@ test("a rate-limited arrival-times page defers Hot Pepper", async () => {
   const shop = { ...parseShop({ shop: "J000000004", course: "d04" }), partySize: 2, timezone: "Asia/Tokyo" };
   const { result, calls } = await against(
     (url) => (url.includes(CALENDAR_PATH) ? calendar() : new Response("slow down", { status: 429 })),
-    () => availability(shop, { date: "2026-12-20" }, { context: createContext() }).catch((err) => err),
+    () => availability(shop, { date: "2026-12-20" }, { context: createContext(), now: BEFORE }).catch((err) => err),
   );
   assert.ok(calls.some((url) => url.endsWith("/strJ000000004/yoyaku/")));
   assert.equal(result.retryAfterMs, 600_000);
@@ -266,7 +272,7 @@ test("a failed calendar is shared by the rest of its cycle", async () => {
     () => new Response("throttled", { status: 429 }),
     async () => {
       for (const date of ["2026-12-10", "2026-12-11", "2026-12-20"]) {
-        await assert.rejects(availability(shop, { date }, { context }), /429/);
+        await assert.rejects(availability(shop, { date }, { context, now: BEFORE }), /429/);
       }
     },
   );
@@ -283,7 +289,7 @@ test("a day that may hold seats keeps its per-time requests, from one calendar r
       const context = createContext();
       // One date at a time: the later ones must reuse what the first one cached.
       for (const date of dates) {
-        out.push(await availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date, before: "19:00" }, { context }));
+        out.push(await availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date, before: "19:00" }, { context, now: BEFORE }));
       }
       return out;
     },
@@ -317,7 +323,7 @@ test("an unreadable calendar fails the date instead of guessing or falling back 
   for (const [respond, error] of cases) {
     const { calls } = await against(respond, () =>
       assert.rejects(
-        availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date: "2026-12-20" }),
+        availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date: "2026-12-20" }, { now: BEFORE }),
         error,
       ),
     );
@@ -334,10 +340,26 @@ test("an unmarked day in a titled month is checked, partial, and alerts with the
   ]) {
     const { result, calls } = await against(
       (req) => (req.includes(CALENDAR_PATH) ? calendar() : respond()),
-      () => availability(shop, { date: "2026-12-09" }),
+      () => availability(shop, { date: "2026-12-09" }, { now: BEFORE }),
     );
     assert.equal(result.coverage, "partial");
     assert.deepEqual(result.slots.map((slot) => slot.url), [url]);
     assert.deepEqual(counts(calls), { calendar: 1, stock: 1 });
   }
+});
+
+test("an arrival already passed is never asked about, so a kept late date costs nothing once its arrivals pass", async () => {
+  const shop = { ...parseShop({ shop: "J000000002", course: "d04", times: ["18:00", "28:30"] }), partySize: 2, timezone: "Asia/Tokyo" };
+  // 2026-12-10 01:00 in Tokyo: 18:00 on the 9th has passed, 28:30 (04:30 on the 10th) has not.
+  const { calls } = await against(
+    (req) => (req.includes(CALENDAR_PATH) ? calendar() : seats()),
+    () => availability(shop, { date: "2026-12-09" }, { now: Date.parse("2026-12-09T16:00:00Z") }),
+  );
+  assert.deepEqual(counts(calls), { calendar: 1, stock: 1 });
+  const after = await against(
+    (req) => (req.includes(CALENDAR_PATH) ? calendar() : seats()),
+    () => availability(shop, { date: "2026-12-09" }, { now: Date.parse("2026-12-09T20:00:00Z") }),
+  );
+  assert.deepEqual(after.result, { status: "ok", coverage: "filtered", slots: [] });
+  assert.equal(counts(after.calls).stock, 0);
 });
