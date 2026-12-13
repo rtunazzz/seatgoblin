@@ -308,6 +308,19 @@ test("a total failure keeps the exponential backoff floor above a shorter Retry-
   );
 });
 
+test("an ok answer without a slot list fails the check instead of proving every seat gone", async () => {
+  const loader = preloadFile(`
+    import { PROVIDERS } from ${JSON.stringify(path.join(root, "src/providers.mjs"))};
+    PROVIDERS.tablecheck = { ...PROVIDERS.tablecheck, availability: async () => ({ status: "ok" }) };
+  `);
+  const cfg = config([legacyShop]);
+  try {
+    await assert.rejects(execute("src/watch.mjs", cfg.file, loader), (err) => err.code === 1 && /"event":"fatal"/.test(err.stdout));
+  } finally {
+    fs.rmSync(cfg.dir, { recursive: true, force: true });
+  }
+});
+
 test("discover saves partial off-grid results from the real command surface", async () => {
   const body = JSON.parse(fs.readFileSync(path.join(root, "test/fixtures/tablecheck-v2-capture-alternates.json"), "utf8"));
   const cfg = config([hubShop([{ date: "2026-12-12", after: "15:15", before: "15:50" }])]);

@@ -191,7 +191,7 @@ async function check() {
     }
 
     const present = new Set();
-    for (const slot of result.value.slots || []) {
+    for (const slot of result.value.slots) {
       const seconds = Number.isFinite(slot.seconds)
         ? slot.seconds
         : localParts(slot.epoch * 1000, shop.timezone).seconds;
