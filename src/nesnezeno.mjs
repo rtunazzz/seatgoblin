@@ -1,6 +1,6 @@
 // Nesnězeno/Munch discounted food offers. Anonymous, read-only inventory; pickup
 // intervals are continuous windows, never restaurant-table availability.
-import { httpError, retryAfterMs } from "./http.mjs";
+import { checkStatus, httpError, retryAfterMs } from "./http.mjs";
 import { epochAt, isCalendarDate, parseClock } from "./time.mjs";
 
 const API = "https://api.service.munch.eco/v1";
@@ -104,11 +104,8 @@ async function fetchPages(path, params, { fetchImpl, now }) {
       headers: { accept: "application/json", "accept-encoding": "br", "language-code": "cs" },
       signal: AbortSignal.timeout(20_000),
     });
-    if (!res.ok) {
-      const err = httpError("Nesnězeno", res);
-      if (res.status === 429 || res.status === 503) err.retryAfterMs = retryAfterMs(res, 0, now);
-      throw err;
-    }
+    if (res.status === 503) throw Object.assign(httpError("Nesnězeno", res), { retryAfterMs: retryAfterMs(res, 0, now) });
+    checkStatus(res, "Nesnězeno");
     const body = await res.json().catch(() => null);
     if (!Array.isArray(body?.data) || !Number.isInteger(body.meta?.total_found) || body.meta.total_found < 0) {
       throw new Error("unexpected Nesnězeno product response");

@@ -317,6 +317,24 @@ test("a session lets the Japanese vacancy call fill a date the English path left
   }
 });
 
+test("a rate-limited warm-up defers Tabelog like a rate-limited calendar", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sg-tabelog-"));
+  const shop = { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/10/", shop: "warm-limited", partySize: 1 };
+  try {
+    // The calendar is blocked, so the read warms the restaurant page, which is rate limited.
+    const { result } = await against(
+      (url) => new Response("no", { status: url.includes("initial_vacancy") ? 403 : 429 }),
+      () => availability(shop, { date: "2026-12-30" }).catch((err) => err),
+    );
+    assert.equal(result.retryAfterMs, 600_000);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a shop without a config directory keeps no cookie, and a refusal is not re-warmed", async () => {
   const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/9/", shop: "anonymous", partySize: 1 };
   // Both date lists are refused, and the refusal carries a cookie.

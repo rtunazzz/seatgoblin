@@ -130,9 +130,14 @@ test("429 preserves Retry-After and does not mutate baselines", async () => {
       now,
       fetchImpl: async () => json({ error: "limited" }, 429, { "retry-after": "2.5" }),
     }),
-    (err) => err.message === "Nesnězeno HTTP 429" && err.retryAfterMs === 2500,
+    (err) => err.status === 429 && err.retryAfterMs === 2500,
   );
   assert.equal(saved.getValue("nesnezeno:50.0755,14.4378|baseline"), undefined);
+  // Without Retry-After a 429 still defers, by a minute.
+  await assert.rejects(
+    availability(shop, null, { state: saved, now, fetchImpl: async () => json({ error: "limited" }, 429) }),
+    (err) => err.retryAfterMs === 60_000,
+  );
 });
 
 test("shop identity requires explicit coordinates, not a hand-maintained city catalog", () => {

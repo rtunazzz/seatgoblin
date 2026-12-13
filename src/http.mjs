@@ -28,10 +28,15 @@ export function httpError(label, res) {
   return Object.assign(new Error(`${label} HTTP ${res.status}`), { status: res.status });
 }
 
-/** The parsed body of a successful response; a 429, another failed status, or a non-JSON body throws. */
-export async function readJson(res, label, floorMs = 0) {
+/** Throw for a 429 (as `rateLimitError`) or another failed status. */
+export function checkStatus(res, label, floorMs = 0) {
   if (res.status === 429) throw rateLimitError(label, res, floorMs);
   if (!res.ok) throw httpError(label, res);
+}
+
+/** The parsed body of a successful response; a 429, another failed status, or a non-JSON body throws. */
+export async function readJson(res, label, floorMs = 0) {
+  checkStatus(res, label, floorMs);
   const text = await res.text();
   try {
     return JSON.parse(text);

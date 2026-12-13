@@ -2,7 +2,7 @@
 // paced calendar and vacancy reads. Anonymous and read-only: never signs in,
 // never books. Shared by the provider and the catalogue.
 import { absorbCookies, cookieHeader, loadSession } from "./auth.mjs";
-import { createPacer, httpError, memoCycle, readJson, USER_AGENT, XHR_ACCEPT } from "./http.mjs";
+import { checkStatus, createPacer, memoCycle, readJson, USER_AGENT, XHR_ACCEPT } from "./http.mjs";
 import { slotTime } from "./time.mjs";
 
 // Every listed restaurant is in Japan.
@@ -132,7 +132,7 @@ async function warm(shop) {
   resetJar(shop);
   const res = await request(shop, shop.url, { accept: HTML_ACCEPT });
   await res.text();
-  if (!res.ok) throw httpError("Tabelog restaurant page", res);
+  checkStatus(res, "Tabelog restaurant page", RATE_LIMITED_MS);
 }
 
 async function withWarmup(shop, run, { dropOnBlock = true } = {}) {

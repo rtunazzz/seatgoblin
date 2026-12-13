@@ -125,6 +125,16 @@ test("a closed or phone-only day is disabled without a per-time request", async 
   assert.deepEqual(counts(next.calls), { calendar: 1, stock: 0 });
 });
 
+test("a rate-limited arrival-times page defers Hot Pepper", async () => {
+  const shop = { ...parseShop({ shop: "J000000004", course: "d04" }), partySize: 2, timezone: "Asia/Tokyo" };
+  const { result, calls } = await against(
+    (url) => (url.includes(CALENDAR_PATH) ? calendar() : new Response("slow down", { status: 429 })),
+    () => availability(shop, { date: "2026-12-20" }, { context: createContext() }).catch((err) => err),
+  );
+  assert.ok(calls.some((url) => url.endsWith("/strJ000000004/yoyaku/")));
+  assert.equal(result.retryAfterMs, 600_000);
+});
+
 test("a failed calendar is shared by the rest of its cycle", async () => {
   const shop = { ...parseShop({ shop: "J000000003", course: "d04", times: ["18:00"] }), partySize: 2, timezone: "Asia/Tokyo" };
   const context = createContext();
