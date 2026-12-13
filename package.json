@@ -71,11 +71,18 @@
     "resdiary-availability",
     "restaurantweek",
     "restaurantweek-monitor",
+    "zenchef",
+    "zenchef-monitor",
+    "formitable",
+    "resengo",
+    "guestplan",
+    "guestplan-monitor",
     "nesnezeno",
     "munch",
     "food-offers",
     "prague",
     "czech",
+    "netherlands",
     "japan"
   ],
   "repository": {

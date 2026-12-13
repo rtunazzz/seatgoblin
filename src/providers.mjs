@@ -9,9 +9,22 @@ import * as hotpepper from "./hotpepper.mjs";
 import * as resy from "./resy.mjs";
 import * as dishcult from "./dishcult.mjs";
 import * as restaurantweek from "./restaurantweek.mjs";
+import * as zenchef from "./zenchef.mjs";
+import * as guestplan from "./guestplan.mjs";
 import * as nesnezeno from "./nesnezeno.mjs";
 
-export const PROVIDERS = { tablecheck, tabelog, pocketconcierge, hotpepper, resy, dishcult, restaurantweek, nesnezeno };
+export const PROVIDERS = {
+  tablecheck,
+  tabelog,
+  pocketconcierge,
+  hotpepper,
+  resy,
+  dishcult,
+  restaurantweek,
+  zenchef,
+  guestplan,
+  nesnezeno,
+};
 
 /** The provider a shop URL belongs to, or null when it is not a URL we know. */
 export function detectProvider(value) {
