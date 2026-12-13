@@ -37,6 +37,13 @@ test("parseSeats returns every seat card with an absolute reserve link", () => {
   ]);
 });
 
+test("parseSeats decodes the seat name and the reserve link", () => {
+  const html = card("カウンター&amp;テーブル", "/strJ001266228/yoyaku/reserve/20261226_1900_rpn2_cnod04_rsi1/?a=1&amp;b=2");
+  assert.deepEqual(parseSeats(html), [
+    { seat: "カウンター&テーブル", url: "https://www.hotpepper.jp/strJ001266228/yoyaku/reserve/20261226_1900_rpn2_cnod04_rsi1/?a=1&b=2" },
+  ]);
+});
+
 test("parseSeats reads the explicit no-seats marker", () => {
   const html = `<div class="reserveSearchResultNone"><p class="seatListNotFoundTitle icnAlert">ご指定の条件でご予約できるお席が見つかりませんでした。</p></div>`;
   assert.deepEqual(parseSeats(html), []);

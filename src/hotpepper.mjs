@@ -3,6 +3,7 @@
 // remaining dates cost one GET per arrival time from the course calendar widget.
 // Arrival times come from the shop page's RTM select unless the config pins
 // them. No account, no booking: the reserve link needs a login.
+import { decodeEntities } from "./html.mjs";
 import { checkStatus, createPacer, memoAsync, rateLimitError, USER_AGENT } from "./http.mjs";
 import { inWindow, parseClock, slotTime, validClock } from "./time.mjs";
 
@@ -157,7 +158,7 @@ export function parseSeats(html) {
   const cards = [...html.matchAll(/<li>[\s\S]*?<\/li>/g)].map((m) => m[0]).flatMap((card) => {
     const href = /href="([^"]*\/yoyaku\/reserve\/[^"]+)"/.exec(card)?.[1];
     const seat = /class="seatTypeName">\s*([^<]+?)\s*</.exec(card)?.[1];
-    return href && seat ? [{ seat, url: new URL(href, BASE).href }] : [];
+    return href && seat ? [{ seat: decodeEntities(seat), url: new URL(decodeEntities(href), BASE).href }] : [];
   });
 
   if (cards.length) return cards;
