@@ -13,3 +13,4 @@ export const BOOK = command("seatgoblin-cli book", "src/book.mjs");
 export const LOGIN = command("seatgoblin-cli login", "tools/login.mjs");
 export const OPS = command("seatgoblin-cli ops", "tools/ops.mjs");
 export const DISCOVER = command("seatgoblin-cli discover", "tools/discover.mjs");
+export const SETUP = command("seatgoblin-cli setup", "tools/setup.mjs");

@@ -38,6 +38,15 @@ Open `config.json` and replace the shop with the booking page you keep refreshin
 
 The URL tells SeatGoblin which platform it is. This entry watches Friday and Saturday evenings for the next 30 days, for two people. [Configuration]({{ '/configuration/' | relative_url }}) covers every shared field. Each [provider page]({{ '/providers/' | relative_url }}) says what its `shop` takes.
 
+To draft that shop entry from a URL instead:
+
+```bash
+bun tools/setup.mjs "https://www.tablecheck.com/en/shops/your-shop-slug/reserve" \
+  --days 30 --party 2 --after 18:00 --timezone Asia/Tokyo
+```
+
+Copy `data.draft` from the JSON result into `shops`. Setup validates the entry but does not write a config, sign in, or book. Its [`needs` and `limitations`]({{ '/cli/#setup' | relative_url }}) say what still needs attention.
+
 ## Try it
 
 ```bash

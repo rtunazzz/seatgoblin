@@ -234,7 +234,10 @@ export function loadConfig(file) {
   } catch (err) {
     fail(`${full} is not valid JSON (${err.message})`);
   }
+  return validateConfig(raw, path.dirname(full));
+}
 
+export function validateConfig(raw, dir) {
   const global = {
     locale: raw.locale || DEFAULTS.locale,
     timezone: raw.timezone,
@@ -248,7 +251,7 @@ export function loadConfig(file) {
     },
     notify: { ...DEFAULTS.notify, ...raw.notify },
     stopAt: raw.stopAt,
-    dir: path.dirname(full),
+    dir,
   };
 
   if (global.timezone) validateTimezone(global.timezone, "timezone");
