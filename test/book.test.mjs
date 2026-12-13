@@ -96,7 +96,7 @@ async function startFake() {
           const data = {
             slots: { availabilitySearch: [PC_SEAT] },
             secret: { secretAvailabilitySearch: [] },
-            cards: { creditCardSearch: [] },
+            cards: { creditCardSearch: [{ id: 9, cardBrand: "visa", cardLast4: "4242", defaultCard: true }] },
             terms: { venue: { reservationTerms: "Free cancellation" } },
             create: { reservationCreate: { reservation: { id: 5 } } },
           };
@@ -472,6 +472,22 @@ test("local validation just before dispatch exits 4 without sending the booking"
   const noCard = await run(resyFlags);
   assert.equal(noCard.code, 4, noCard.output);
   assert.deepEqual(fake.requests, ["find", "details", "find", "details"]);
+});
+
+test("Pocket Concierge without a default card exits 4 without sending the booking", async (t) => {
+  const { run } = setup(t, pocketconcierge, PC_SESSION);
+  fake.replies.cards = (respond) => respond(200, { data: { creditCardSearch: [{ id: 3, cardBrand: "visa", cardLast4: "1111", defaultCard: false }] } });
+  const result = await run(pcFlags);
+  assert.equal(result.code, 4, result.output);
+  assert.deepEqual(fake.requests, ["slots", "cards", "terms"]);
+});
+
+test("a manual run confirms only with --pay, whatever booking.pay or AUTO_PAY say", async (t) => {
+  const { run } = setup(t, { ...pocketconcierge, booking: { enabled: true, pay: true } }, PC_SESSION);
+  const result = await run(pcFlags.filter((flag) => flag !== "--pay"), { AUTO_PAY: "1" });
+  assert.equal(result.code, 0, result.output);
+  assert.doesNotMatch(result.output, /"event":"booked"/);
+  assert.deepEqual(fake.requests, ["slots", "cards", "terms"]);
 });
 
 test("a session rejected by the confirm call exits 1: the booking may have gone through", async (t) => {

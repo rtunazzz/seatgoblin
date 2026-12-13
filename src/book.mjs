@@ -27,7 +27,7 @@ is enabled; run it by hand to rehearse a checkout.
   --party <n>       party size (default: the shop's first)
   --mode <mode>     instant or waitlist (Pocket Concierge; waitlist is refused)
   --course <id>     TableCheck menu item id (default: booking.courseId)
-  --pay             pay / confirm (also booking.pay or AUTO_PAY=1); otherwise hold only
+  --pay             pay / confirm; otherwise hold only
   --mock            TableCheck only: test card and customer, payment fails, nothing charged
   --no-notify       do not post to Discord
   -h, --help        show this help
@@ -61,7 +61,8 @@ const date = args.date;
 const epoch = Number(args.epoch);
 const mode = args.mode || null;
 const courseId = args.course || shop.booking.courseId || process.env.COURSE_ID || null;
-const pay = args.pay || shop.booking.pay || process.env.AUTO_PAY === "1";
+// The watcher passes --pay when booking.pay or AUTO_PAY allows it; a manual run must say so itself.
+const pay = args.pay;
 const mock = args.mock || process.env.MOCK_CARD === "1";
 const noNotify = args["no-notify"] || process.env.NO_NOTIFY === "1";
 
@@ -218,7 +219,7 @@ async function runTableCheck() {
   if (!pay) {
     await notify(
       "Hold made, not paid",
-      "A hold exists for about 5 minutes, but its review page only opens in this session. Enable booking.pay (or pass --pay) to complete a checkout.",
+      "A hold exists for about 5 minutes, but its review page only opens in this session. Pass --pay to complete a checkout.",
       COLORS.warn,
     );
     return;
@@ -339,7 +340,7 @@ async function runProvider() {
   log.info("prepared", { shop: shop.shop, provider: shop.provider, summary });
 
   if (!pay) {
-    await notify("Ready, not confirmed", [detail, "Nothing was booked. Enable booking.pay (or pass --pay) to confirm."].filter(Boolean).join("\n\n"), COLORS.warn);
+    await notify("Ready, not confirmed", [detail, "Nothing was booked. Pass --pay to confirm."].filter(Boolean).join("\n\n"), COLORS.warn);
     return;
   }
 

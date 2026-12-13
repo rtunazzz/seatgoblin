@@ -388,6 +388,17 @@ test("a .env beside the config never reaches the checkout", async (t) => {
   assert.equal(fs.existsSync(path.join(dir, "checkouts.env")), false, "the checkout read the .env in its directory");
 });
 
+test("only a paying shop passes --pay to its checkout", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const hold = setup(t, { booking });
+  await startWatcher(hold.dir, hub).exited;
+  assert.doesNotMatch(hold.dispatched()[0], /--pay/);
+  const paid = setup(t, { booking: paidBooking });
+  await startWatcher(paid.dir, hub).exited;
+  assert.match(paid.dispatched()[0], / --pay$/);
+});
+
 test("a missing session exits 3 and still links the slot", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());

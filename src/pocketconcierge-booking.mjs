@@ -120,7 +120,7 @@ function matchSession(sessions, slot) {
 }
 
 function pickCard(cards) {
-  return cards?.find((card) => card.defaultCard) || cards?.[0] || null;
+  return cards?.find((card) => card.defaultCard) || null;
 }
 
 /** Pure input builder; kept separate so the shape is testable without a login. */
@@ -172,7 +172,7 @@ export async function prepare(shop, slot, { session, dir }) {
       party: shop.partySize,
       course: course.name || null,
       price: course.fixedPrice ?? course.costPerGuest ?? null,
-      card: card ? `${card.cardBrand || "card"} ****${card.cardLast4}` : "none on file",
+      card: card ? `${card.cardBrand || "card"} ****${card.cardLast4}` : "no default card",
       cancelPolicy: terms?.reservationTerms || null,
     },
     input: buildReservationInput({ seat, shop, card, partySize: shop.partySize }),
@@ -180,6 +180,9 @@ export async function prepare(shop, slot, { session, dir }) {
 }
 
 export async function confirm(shop, prepared, { session, dir }) {
+  if (!prepared.input.creditCardId) {
+    throw Object.assign(new Error("Pocket Concierge has no default card on file; set one on the site"), { code: "PRE_CONFIRM" });
+  }
   const data = await graphql(CREATE, { input: prepared.input }, { session, dir });
   const reservation = data?.reservationCreate?.reservation;
   if (!reservation?.id) throw new Error("Pocket Concierge did not return a reservation id");
