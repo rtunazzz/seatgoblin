@@ -269,7 +269,6 @@ function startWatcher(dir, hub, options = {}) {
 }
 
 // Read a child the proof starts as the offline proof reads one.
-const proofResult = readChild;
 
 // Start a process the way the watcher is started (its preload and env),
 // running `file` in place of the watcher. With `dir`, it is started as
@@ -280,7 +279,7 @@ function startLikeWatcher(hub, file, env, { dir } = {}) {
   const command = dir ? ["--no-env-file", file] : [...args.slice(0, 2), file];
   const extra = dir ? { FAKE_CHECKOUT_PID: path.join(dir, "checkout.pid"), FAKE_CHECKOUT_LOG: path.join(dir, "checkouts") } : {};
   const child = spawn(process.execPath, command, { ...(dir ? { cwd: dir } : {}), env: { ...variables, ...extra, ...env }, stdio: ["ignore", "pipe", "pipe"] });
-  return { child, exited: proofResult(child) };
+  return { child, exited: readChild(child) };
 }
 
 // Before any watcher starts: the preload holds in the watcher and in the

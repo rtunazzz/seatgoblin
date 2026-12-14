@@ -113,7 +113,6 @@ function startChild(script, configFile, loader, flags = ["--once", "--dry-run"],
 }
 
 // Read a child the proof starts as the offline proof reads one.
-const proofResult = readChild;
 
 // A child as the tests run it, through the same launcher.
 async function execute(script, configFile, loader, flags, env) {
@@ -150,10 +149,10 @@ const parseLines = (stdout) => stdout.trim().split("\n").map(JSON.parse);
   try {
     await guardSuite(
       loaders.flatMap(([name, loader, fetched]) => [
-        [`${name}, through --import`, (file, env) => proofResult(startChild(file, null, loader, [], env)), { fetched, cwd: root }],
+        [`${name}, through --import`, (file, env) => readChild(startChild(file, null, loader, [], env)), { fetched, cwd: root }],
         [
           `${name}, through the checkout's BUN_OPTIONS`,
-          (file, env) => proofResult(startChild(file, null, loader, [], env, { checkout: true, dir: cfg.dir })),
+          (file, env) => readChild(startChild(file, null, loader, [], env, { checkout: true, dir: cfg.dir })),
           { fetched, cwd: cfg.dir },
         ],
       ]),
