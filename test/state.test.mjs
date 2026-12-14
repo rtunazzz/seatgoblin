@@ -622,7 +622,7 @@ test("only the process that leases a pending alert delivers it, and an expired l
   // A lease is pending again once it is older than any delivery, even while
   // its pid is alive: that pid may be a reused one, or this very process.
   a.deferNotification(pendingSlot(key));
-  const old = new Date(Date.now() - 6 * 60_000);
+  const old = new Date(Date.now() - 16 * 60_000);
   for (const name of fs.readdirSync(path.join(dir, "claims", "alerts"))) fs.utimesSync(path.join(dir, "claims", "alerts", name), old, old);
   const held = a.leasePending(slot);
   assert.equal(b.pendingSlots().length, 0, "a fresh lease of an old alert is in flight");

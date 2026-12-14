@@ -198,11 +198,12 @@ function writeAlert(dir, record) {
 }
 
 // A delivering process renames an alert to `<file>.<pid>` first, so only one
-// process posts it. A lease older than any delivery (three tries of 15 s plus
-// capped rate-limit waits) belongs to a process that died, or that never
-// handed it back; its pid may be reused, even by a restarted watcher.
+// process posts it. A lease older than any delivery (a batch of posts per
+// target, each three tries of 15 s plus capped rate-limit waits) belongs to a
+// process that died, or that never handed it back; its pid may be reused, even
+// by a restarted watcher.
 const LEASED = /^(.+\.json)(?:\.(\d+))?$/;
-const LEASE_MS = 5 * 60_000;
+const LEASE_MS = 15 * 60_000;
 
 /**
  * Every pending alert with its file. Only this module writes them, atomically,
