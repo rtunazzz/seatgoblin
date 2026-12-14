@@ -5,6 +5,7 @@
 // definite nothing-was-paid exit deletes it; anything else waits for a human.
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "./auth.mjs";
 
 const MAX_CHECKOUT_MS = 20 * 60 * 1000;
 
@@ -33,13 +34,23 @@ export function canonicalStateFile(file) {
   return path.join(canonicalStateFile(path.dirname(absolute)), path.basename(absolute));
 }
 
-// 3 and 4 are definitely unpaid and release the claim; 0 keeps it as `booked`
-// (or `held` for a hold-only run); anything else, a signal (null) included,
-// keeps it as `unknown`.
+// 3 and 4 are definitely unpaid and release the claim; 0 keeps it as `booked`,
+// or `held` when a run without pay stopped before paying (a hold or a preview);
+// anything else, a signal (null) included, keeps it as `unknown`.
 function settleStatus(code, pay) {
   if (code === 3 || code === 4) return null;
   if (code === 0) return pay ? "booked" : "held";
   return "unknown";
+}
+
+function alive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** The checkout claim of the config whose state file is `stateFile`. */
@@ -82,6 +93,16 @@ export function openCheckoutClaim(stateFile) {
         return {};
       }
     },
+    /**
+     * Record the checkout child under the claim this process took, so a watcher
+     * killed without its child still reads as running. Atomic, because the
+     * child reads the claim while this writes it.
+     */
+    attach(childPid) {
+      const held = this.read();
+      if (!ours(held)) return;
+      writeFileAtomic(file, JSON.stringify({ ...held, childPid }, null, 2) + "\n");
+    },
     /** Settle the claim this process took by its checkout's exit code; any other claim is left alone. */
     settle(code, pay) {
       const held = this.read();
@@ -89,26 +110,21 @@ export function openCheckoutClaim(stateFile) {
       owned = null;
       const status = settleStatus(code, pay);
       if (!status) return fs.rmSync(file, { force: true });
-      fs.writeFileSync(file, JSON.stringify({ ...held, status, exitCode: code }, null, 2) + "\n", { mode: 0o600 });
+      writeFileAtomic(file, JSON.stringify({ ...held, status, exitCode: code }, null, 2) + "\n");
     },
     /** Drop the claim this process took before any checkout started. */
     release() {
       if (ours(this.read())) fs.rmSync(file, { force: true });
       owned = null;
     },
-    /** True when the claim is a checkout still running in a live process. */
+    /** True when the claim is a checkout still running: its watcher or its child is alive. */
     running(held, now = Date.now()) {
-      if (held?.status !== "started" || !Number.isSafeInteger(held.pid) || held.pid <= 0) return false;
-      // No checkout outlives the 10-minute 3-D Secure wait, so an older claim's pid
-      // is a reused one (after a crash or reboot), not the checkout. A pid we may
-      // not signal (EPERM) is another user's process, never ours.
+      if (held?.status !== "started") return false;
+      // No checkout outlives the 10-minute 3-D Secure wait, so an older claim's
+      // pids are reused ones (after a crash or reboot), not the checkout. A pid
+      // we may not signal (EPERM) is another user's process, never ours.
       if (!(now - Date.parse(held.startedAt) < MAX_CHECKOUT_MS)) return false;
-      try {
-        process.kill(held.pid, 0);
-        return true;
-      } catch {
-        return false;
-      }
+      return [held.pid, held.childPid].some(alive);
     },
   };
 }

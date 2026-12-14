@@ -35,7 +35,7 @@ On a matching slot, the watcher posts "Booking now" and runs one checkout. It ne
 One checkout per process. Whatever the result, the watcher goes back to alerts only, so a bad card cannot make a string of holds. A restart arms checkout again only when the [checkout claim](#one-checkout-per-config) is gone.
 
 - **Booked.** The confirmation posts in bright green with the reservation, price, card's last four digits and cancellation policy. The watcher then [exits]({{ '/running/#systemd' | relative_url }}).
-- **Hold or preview only** (no `pay`). The held seat stays quiet; other new slots alert as usual.
+- **Hold or preview only** (no `pay`). The seat stays quiet; other new slots alert as usual.
 - **Anything else.** The slot alerts with its booking link and a warning that checkout did not confirm it.
 
 A seating the watcher tried or already alerted you to is never checked out, at any party size, even across restarts: checkout only acts on tables that are new to it.
@@ -47,16 +47,16 @@ Every watcher on a config, and every `book --pay` run on it, shares one checkout
 How the checkout ends decides what happens to the file:
 
 - **Nothing was paid or sent** (exit 3 or 4): the file is deleted and the next match may check out.
-- **Booked, or held by a hold-only run** (exit 0): the file stays, marked `booked` or `held`. Nothing on this config checks out again until you delete it.
+- **Booked, or stopped before paying** (exit 0): the file stays, marked `booked`, or `held` for a run without `pay` that stopped at its hold or preview. Nothing on this config checks out again until you delete it.
 - **Anything else** (exit 1 or 2, a stop, a crash): the file stays, and every start posts "Automatic checkout paused — outcome unknown" with its path. Check the provider's reservations and your card, then delete the file.
 
-While the checkout that took the file is still running (3-D Secure can take minutes), a start reports it as running instead; leave the file alone.
+While the checkout that took the file is still running (3-D Secure can take minutes), a start reports it as running instead; leave the file alone. The file names both the watcher and its checkout process, so a checkout that outlived a killed watcher still reports as running.
 
 The file is never removed on its own, and a process dying does not release it.
 
 ## Alerts that must not be lost
 
-The watcher records each checkout attempt and its alert before the checkout runs. If Discord is down or the process dies, the alert is sent on the next run without a second checkout. A watcher with such an alert waiting and no webhook set refuses to check out again.
+The watcher records each checkout attempt before the checkout runs, and writes its alert to `claims/alerts/`, one file per seating, deleted once delivered. If Discord is down or the process dies, the alert goes out on the next check of any watcher on the config, without a second checkout. One watcher posts it: each renames the file to its own before posting, and only the one whose rename succeeds sends it. A watcher stopped mid-post hands the file back; one killed outright holds it for 5 minutes. The watcher whose checkout is still running keeps its own. While the checkout claim names that seating and its checkout could pay but neither booked nor stopped before paying, the alert warns that the payment outcome is unknown. A watcher with such an alert waiting and no webhook set refuses to check out again.
 
 These records hold only what the alert shows and the public booking page. Never tokens, cookies, review URLs or card data; no checkout page URL (review, completion, 3-D Secure challenge) is ever posted or logged.
 

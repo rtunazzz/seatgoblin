@@ -280,6 +280,23 @@ async function check() {
   return { found: merged, failures, disabled, incomplete, unsupported, empty: false };
 }
 
+// The alert files this process is posting. A stop mid-post hands them back, so
+// the next watcher need not wait for the lease to expire.
+const delivering = new Set();
+function settleLease(leased, delivered) {
+  delivering.delete(leased);
+  state.settlePending(leased, delivered);
+}
+process.on("exit", () => {
+  for (const leased of delivering) {
+    try {
+      state.settlePending(leased, false);
+    } catch {
+      // The lease expires on its own.
+    }
+  }
+});
+
 // Slots and offers keep their own embeds and buttons. A delivered slot is
 // announced (clearing its pending alert); a delivered offer commits its
 // observation. A rejected delivery leaves both retryable.
@@ -301,15 +318,38 @@ async function notifyFound(found) {
     return 0;
   }
 
-  const slots = found.filter(isSlot);
+  // A pending alert goes out from the one process that leases its file; a
+  // checkout alert another process took or delivered is skipped here.
+  const leases = new Map();
+  try {
+    for (const slot of found.filter(isSlot)) {
+      const leased = state.leasePending(slot);
+      if (leased) {
+        delivering.add(leased);
+        leases.set(slot, leased);
+      } else {
+        log.info("alert-skipped", { shop: slot.shop.shop, date: slot.date, time: fmtClock(slot.seconds), reason: "another watcher delivers it" });
+      }
+    }
+    if (leases.size) {
+      const groups = groupSlots([...leases.keys()]);
+      const embeds = await Promise.all(groups.map(async (group) => slotEmbed(group, await shopImage(group[0].shop))));
+      await sendEmbeds(webhook, embeds, { buttons: slotButtons(groups) });
+    }
+  } catch (err) {
+    for (const leased of leases.values()) settleLease(leased, false);
+    throw err;
+  }
+  const slots = [...leases.keys()];
   if (slots.length) {
-    const groups = groupSlots(slots);
-    const embeds = await Promise.all(groups.map(async (group) => slotEmbed(group, await shopImage(group[0].shop))));
-    await sendEmbeds(webhook, embeds, { buttons: slotButtons(groups) });
+    for (const leased of leases.values()) settleLease(leased, true);
     // Only the current positives that presented a reopening acknowledge it;
     // a retried pending key merged into the same alert does not.
     for (const slot of slots) for (const key of slot.reopenedKeys) state.acknowledgeReopening(key);
-    markAnnounced(slots);
+    // Only the leases above are this delivery's; another alert of the same
+    // seating may be one this process never posted.
+    for (const slot of slots) for (const key of slot.keys) state.add(key);
+    saveState();
     for (const slot of slots) log.info("notified", { kind: "slot", shop: slot.shop.shop, date: slot.date, time: fmtClock(slot.seconds) });
   }
   const offers = found.filter((item) => !isSlot(item));
@@ -327,11 +367,10 @@ function saveState() {
   state.save();
 }
 
-function markAnnounced(found) {
-  for (const slot of found) {
-    for (const key of slot.keys) state.add(key);
-    state.clearPending(slot);
-  }
+/** A checkout that ended at exit 0 drops its own alert without posting it. */
+function markAnnounced(slot) {
+  for (const key of slot.keys) state.add(key);
+  state.clearPending(slot);
   saveState();
 }
 
@@ -355,21 +394,32 @@ function markAttempted(slot) {
     pausedLogged = true;
     return false;
   }
-  // The claim orders checkouts across processes: one that held it before may
-  // have tried this seating since this process last read the state.
-  state.mergeSeen();
-  if (state.announced(slotIdentity(slot.shop, slot.date, slot.seconds, slot.mode, slot.epochKey ? slot.epoch : undefined))) {
-    claim.release();
+  // No checkout starts until the attempt is on record. A failure to record it
+  // drops the claim, so it never reads as a checkout that started.
+  try {
+    // The claim orders checkouts across processes: one that held it before may
+    // have tried this seating since this process last read the state.
+    state.mergeSeen();
+    if (state.announced(slotIdentity(slot.shop, slot.date, slot.seconds, slot.mode, slot.epochKey ? slot.epoch : undefined))) {
+      claim.release();
+      slot.bookingBlocked = true;
+      return false;
+    }
+    // A tried seating is announced at once, so no other watcher on this config tries it.
+    for (const key of slot.keys) state.add(key);
+    slot.attempted = true;
     slot.bookingBlocked = true;
-    return false;
+    state.deferNotification(slot);
+    saveState();
+  } catch (err) {
+    // Undo the attempt, so the slot alerts as new rather than as a checkout
+    // that was not confirmed.
+    claim.release();
+    for (const key of slot.keys) state.seen.delete(key);
+    slot.attempted = false;
+    state.clearPending(slot);
+    throw err;
   }
-  // A tried seating is announced at once, so no other watcher on this config tries it.
-  for (const key of slot.keys) state.add(key);
-  slot.attempted = true;
-  slot.bookingBlocked = true;
-  slot.unknown = paid;
-  state.deferNotification(slot);
-  saveState();
   return true;
 }
 
@@ -416,6 +466,13 @@ function runBooking(slot) {
       log.error("booking-spawn-failed", { shop: shop.shop, error: String(err) });
       done(null);
     });
+    // The claim names the child too, so a watcher killed without it still
+    // reads as running. A failed write only loses that; the handlers settle.
+    try {
+      if (child.pid) claim.attach(child.pid);
+    } catch (err) {
+      log.error("claim-attach-failed", { claim: claim.file, error: String(err) });
+    }
   });
 }
 
@@ -503,11 +560,14 @@ async function handleFound(found) {
 
   const code = await runBooking(slot);
   log.info("booking-result", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch, code });
+  // 0 booked or stopped before paying; 3 (before any provider write) and 4
+  // (known unpaid) are established without a payment. Anything else from a
+  // paying checkout may have paid: a session rejected by the confirm call
+  // itself is still 1, because that request may have gone through.
+  slot.unknown = bookingPay(slot.shop) && ![0, 3, 4].includes(code);
 
   if (code === 0) {
-    state.resolveUnknown(slot);
-    slot.unknown = false;
-    markAnnounced([slot]);
+    markAnnounced(slot);
     if (bookingPay(slot.shop)) {
       log.info("booked", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch });
       // This exit ends the run, so the batch's offers cannot wait for a later
@@ -516,15 +576,6 @@ async function handleFound(found) {
       await notifyFound(found.filter((item) => !isSlot(item))).catch((err) => log.error("notify-failed", { error: String(err) }));
       process.exit(0);
     }
-  }
-
-  if (code === 3 || code === 4) {
-    // Both codes are established without a payment: 3 before any provider
-    // write, 4 as a known-unpaid outcome. A session rejected by the confirm
-    // call itself is still 1, because that request may have gone through.
-    state.resolveUnknown(slot);
-    slot.unknown = false;
-    saveState();
   }
 
   // One attempt per process: a bad card must not create a string of holds.
@@ -582,14 +633,14 @@ async function warnCheckoutClaim() {
     // A live checkout (3-D Secure can take minutes) settles its own claim.
     return sendLifecycle(lifecycle(
       "Automatic checkout waiting — a checkout is running",
-      `A checkout${seating} is running (pid ${held.pid}). Automatic checkout here stays off while it holds ${file}.`,
+      `A checkout${seating} is running (pid ${held.childPid ?? held.pid}). Automatic checkout here stays off while it holds ${file}.`,
       COLORS.info,
     ));
   }
   if (held.status === "booked" || held.status === "held") {
     return sendLifecycle(lifecycle(
       "Automatic checkout off",
-      `A previous checkout${seating} ${held.status === "booked" ? "booked" : "made a hold"}, so ${file} keeps automatic checkout off for this config. Delete it to turn checkout back on.`,
+      `A previous checkout${seating} ${held.status === "booked" ? "booked" : "stopped before paying (hold or preview)"}, so ${file} keeps automatic checkout off for this config. Delete it to turn checkout back on.`,
       COLORS.warn,
     ));
   }
@@ -707,8 +758,13 @@ async function main() {
       const hint = retryHint(err.failures || []);
       backoff = Math.min(Math.max(hint || 60_000, backoff ? backoff * 2 : 60_000), MAX_BACKOFF);
       log.warn("check-failed", { error: String(err), backoffMs: backoff });
-      if (!dryRun) await notifyFound(state.pendingSlots());
       failed = err;
+      // A retry that fails too, an unreadable alert included, fails only this check.
+      try {
+        if (!dryRun) await notifyFound(state.pendingSlots());
+      } catch (retry) {
+        log.error("pending-retry-failed", { error: String(retry) });
+      }
     }
 
     const next = nextPollDelay(cfg, Date.now());

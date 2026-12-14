@@ -12,7 +12,8 @@ import { slotKey } from "../src/gate.mjs";
 import { openCheckoutClaim } from "../src/claims.mjs";
 import { COLORS } from "../src/notify.mjs";
 import { epochAt, humanDate, localParts, parseClock } from "../src/time.mjs";
-import { EMPTY_STATE, writeState } from "./helpers/state.mjs";
+import { readAlerts } from "../src/state.mjs";
+import { EMPTY_STATE, openTestState, writeAlerts, writeState } from "./helpers/state.mjs";
 import { preloadFile } from "./helpers/preload.mjs";
 import { guardSuite, OFFLINE, readChild } from "./helpers/offline.mjs";
 
@@ -99,10 +100,11 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
   const posts = [];
   // `reply` is switched by a test: an error status, or `null` to leave the
   // request hanging so the watcher is stuck inside a delivery. `rewind` puts the
-  // clock header on every reply. `delayMs` holds each timetable reply, and
+  // clock header on every reply. `delayMs` holds each timetable reply,
+  // `postDelayMs` each webhook reply, and
   // `fail`, `disabled` and `malformed` name the (date, party) checks to answer
   // with an error, a disabled shop, or an unreadable timetable.
-  const hub = { reply: 204, rewind: null, delayMs: 0, fail: null, disabled: null, malformed: null, inFlight: 0, maxInFlight: 0 };
+  const hub = { reply: 204, rewind: null, delayMs: 0, postDelayMs: 0, fail: null, disabled: null, malformed: null, inFlight: 0, maxInFlight: 0 };
   const server = http.createServer((req, res) => {
     if (req.method === "POST") {
       let body = "";
@@ -111,7 +113,9 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
         posts.push(JSON.parse(body));
         if (hub.reply === null) return;
         if (hub.rewind) res.setHeader("x-fake-rewind", hub.rewind);
-        res.writeHead(hub.reply).end();
+        const reply = hub.reply;
+        if (hub.postDelayMs) setTimeout(() => res.writeHead(reply).end(), hub.postDelayMs);
+        else res.writeHead(reply).end();
       });
       return;
     }
@@ -207,7 +211,7 @@ function setup(t, { partySize = 2, booking, targets = [{ date }], shops } = {}) 
     seen: () => state().seen,
     // The config's checkout claim, or null when no checkout holds it.
     claim: () => openCheckoutClaim(path.join(dir, "state.json")).read(),
-    pending: () => state().pending,
+    pending: () => readAlerts(path.join(dir, "state.json")),
     // The observation of one party's 19:00 seating, by default party 2.
     observation: (party = 2, time = "19:00") => (state().observations ?? []).find((record) => record.key === key(party, time)),
     state,
@@ -419,8 +423,8 @@ test("a malformed state refuses startup, preserves the file, and blocks checkout
     [JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|baseline": 1 } }), /values\["area\|baseline"\] is not a supported observation/],
     [JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|channels": "3" } }), /values\["area\|channels"\] is not a supported observation/],
     [JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|2026-12-20|offer": -1 } }), /is not a supported observation/],
-    // A file an older watcher wrote: no pending, values or updatedAt.
-    [JSON.stringify({ seen: [key(2, "19:00")] }), /pending must be an array/],
+    // A file an older watcher wrote: no values or updatedAt.
+    [JSON.stringify({ seen: [key(2, "19:00")] }), /updatedAt must be a string/],
   ];
 
   for (const [text, error] of broken) {
@@ -782,12 +786,15 @@ for (const signal of ["SIGTERM", "SIGKILL"]) {
     const { dir, claim, checkouts } = setup(t, { booking: paidBooking });
 
     const run = startWatcher(dir, hub, { checkout: "hang" });
-    await hangingCheckout(t, dir);
+    const checkoutPid = await hangingCheckout(t, dir);
     run.child.kill(signal);
     const first = await run.exited;
     assert.equal(first.code, signal === "SIGKILL" ? null : 143, first.output);
     // SIGTERM ends the child and settles the claim; SIGKILL leaves it as the checkout started it.
     assert.equal(claim()?.status, signal === "SIGKILL" ? "started" : "unknown");
+    // A SIGKILL leaves the checkout running on its own; this one dies too.
+    if (signal === "SIGKILL") process.kill(checkoutPid, "SIGKILL");
+    await waitFor(() => dead(checkoutPid), "the checkout to die");
 
     open = ["20:00"];
     hub.posts.length = 0;
@@ -955,9 +962,9 @@ function setupMixed(t, booking, pending = [], targets = [{ date }]) {
   fs.writeFileSync(configFile, JSON.stringify(config));
   writeState(ctx.dir, {
     seen: [],
-    pending,
     values: { "nesnezeno:50.0755,14.4378|baseline": true, [OFFER_KEY]: 1 },
   });
+  writeAlerts(ctx.dir, pending);
   return ctx;
 }
 
@@ -973,7 +980,6 @@ const pendingAlert = {
   parties: [2],
   timezone: "Asia/Tokyo",
   url: LINK,
-  unknown: false,
 };
 
 test("a mixed batch delivers a pending checkout alert, a fresh failed checkout, and the offer", async (t) => {
@@ -1125,7 +1131,7 @@ test("a disappeared shop's pending alert is delivered before another shop's paid
     return [];
   });
   t.after(() => hub.close());
-  const { dir, state, claim, checkouts } = setup(t, { booking: paidBooking });
+  const { dir, state, pending, claim, checkouts } = setup(t, { booking: paidBooking });
 
   hub.reply = 404;
   // A known-unpaid exit releases the claim, so B may check out once A is alerted.
@@ -1133,7 +1139,7 @@ test("a disappeared shop's pending alert is delivered before another shop's paid
   assert.equal(first.code, 1, first.output);
   assert.equal(checkouts(), 1);
   assert.equal(claim(), null);
-  assert.equal(state().pending.length, 1);
+  assert.equal(pending().length, 1);
 
   // A's slot is gone and B can now pay, but A's durable alert still comes first.
   firstRun = false;
@@ -1147,7 +1153,7 @@ test("a disappeared shop's pending alert is delivered before another shop's paid
   assert.equal(checkouts(), 1, "failed pending delivery prevents B's paid dispatch");
   assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`, "Watcher crashed"]);
   assertUnknownAlert(hub.posts[0]);
-  assert.equal(state().pending.length, 1);
+  assert.equal(pending().length, 1);
   assert.equal(claim(), null);
 
   hub.reply = 204;
@@ -1157,7 +1163,7 @@ test("a disappeared shop's pending alert is delivered before another shop's paid
   assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`, "Booking now — Other Shop"]);
   assertUnknownAlert(hub.posts[0]);
   assert.equal(checkouts(), 2, "B checks out only after A's alert succeeds");
-  assert.deepEqual(state().pending, []);
+  assert.deepEqual(pending(), []);
   assert.equal(claim().status, "booked");
   assert.ok(state().seen.includes(key(2, "19:00")));
   assert.ok(state().seen.includes(slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 2)));
@@ -1167,7 +1173,7 @@ test("a disappeared shop's pending alert is delivered before another shop's paid
   assert.equal(quiet.code, 0, quiet.output);
   assert.deepEqual(hub.titles(), [off, noMatch], "A's successful delivery is not duplicated");
   assert.equal(checkouts(), 2);
-  assert.deepEqual(state().pending, []);
+  assert.deepEqual(pending(), []);
 });
 
 test("a changed-party pending retry merges its seating and still checks out fresh B", async (t) => {
@@ -1179,7 +1185,7 @@ test("a changed-party pending retry merges its seating and still checks out fres
     return [];
   });
   t.after(() => hub.close());
-  const { dir, state, claim, checkouts } = setup(t, { partySize: [1, 2], booking: paidBooking });
+  const { dir, state, pending, claim, checkouts } = setup(t, { partySize: [1, 2], booking: paidBooking });
   const configFile = path.join(dir, "config.json");
   const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
   config.shops.push({ shop: other, name: "Other Shop", targets: [{ date }] });
@@ -1191,7 +1197,7 @@ test("a changed-party pending retry merges its seating and still checks out fres
   assert.equal(first.code, 1, first.output);
   assert.equal(checkouts(), 1);
   assert.deepEqual(state().seen, [key(1, "19:00")], "a tried seating is announced when it is claimed");
-  assert.equal(state().pending.length, 1);
+  assert.equal(pending().length, 1);
   assert.equal(claim(), null);
 
   // Only A's party 2 is visible now. Its party-1 pending alert must merge into
@@ -1204,7 +1210,7 @@ test("a changed-party pending retry merges its seating and still checks out fres
   assert.equal(checkouts(), 2, "fresh B checks out after A's pending alert");
   assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 1 or 2`, "Booking now — Other Shop"]);
   assertUnknownAlert(hub.posts[0]);
-  assert.deepEqual(state().pending, []);
+  assert.deepEqual(pending(), []);
   assert.deepEqual(state().seen, [
     key(1, "19:00"), key(2, "19:00"),
     slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 1), slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 2),
@@ -1216,7 +1222,7 @@ test("a changed-party pending retry merges its seating and still checks out fres
   assert.equal(quiet.code, 0, quiet.output);
   assert.equal(checkouts(), 2);
   assert.deepEqual(hub.titles(), [off, noMatch], "neither party variant of A is announced twice");
-  assert.deepEqual(state().pending, []);
+  assert.deepEqual(pending(), []);
 });
 
 test("a missing webhook fails a persisted pending retry without dispatching fresh paid B", async (t) => {
@@ -1228,7 +1234,7 @@ test("a missing webhook fails a persisted pending retry without dispatching fres
     return [];
   });
   t.after(() => hub.close());
-  const { dir, state, claim, checkouts } = setup(t, { booking: paidBooking });
+  const { dir, state, pending, claim, checkouts } = setup(t, { booking: paidBooking });
   const configFile = path.join(dir, "config.json");
   const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
   config.shops.push({ shop: other, name: "Other Shop", targets: [{ date }] });
@@ -1239,7 +1245,7 @@ test("a missing webhook fails a persisted pending retry without dispatching fres
   const first = await startWatcher(dir, hub, { checkout: "4" }).exited;
   assert.equal(first.code, 1, first.output);
   assert.equal(checkouts(), 1);
-  assert.equal(state().pending.length, 1);
+  assert.equal(pending().length, 1);
   assert.equal(claim(), null);
 
   firstRun = false;
@@ -1249,7 +1255,7 @@ test("a missing webhook fails a persisted pending retry without dispatching fres
   assert.match(retry.output, /pending.*DISCORD_WEBHOOK_URL|DISCORD_WEBHOOK_URL.*pending/);
   assert.equal(checkouts(), 1, "B cannot check out while A's delivery has no transport");
   assert.deepEqual(state().seen, [key(2, "19:00")], "a tried seating is announced when it is claimed");
-  assert.equal(state().pending.length, 1);
+  assert.equal(pending().length, 1);
   assert.equal(claim(), null);
   assert.deepEqual(hub.posts, []);
 });
@@ -1280,15 +1286,28 @@ test("SIGTERM during a failed checkout's alert leaves it eligible for alert retr
 test("SIGKILL during a checkout leaves its claims and never duplicates checkout", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
-  const { dir, seen, claim, checkouts } = setup(t, { partySize: [1, 2], booking: paidBooking });
+  const { dir, seen, claim, pending, checkouts } = setup(t, { partySize: [1, 2], booking: paidBooking });
 
   const run = startWatcher(dir, hub, { checkout: "hang" });
-  await hangingCheckout(t, dir);
+  const checkoutPid = await hangingCheckout(t, dir);
+  await waitFor(() => claim()?.childPid === checkoutPid, "the claim to name the checkout child");
   run.child.kill("SIGKILL");
   assert.equal((await run.exited).code, null, "the watcher survived SIGKILL");
   assert.deepEqual(seen(), [key(1, "19:00"), key(2, "19:00")], "a tried seating is announced when it is claimed");
   assert.equal(claim()?.status, "started", "the paid attempt outlives the process that made it");
 
+  // The orphaned checkout still runs: a start reports it as running, without
+  // delete advice, and leaves its alert to it.
+  hub.posts.length = 0;
+  const orphaned = await startWatcher(dir, hub).exited;
+  assert.equal(orphaned.code, 0, orphaned.output);
+  assert.deepEqual(hub.titles(), [running, noMatch]);
+  assert.match(hub.posts[0].embeds[0].description, new RegExp(`is running \\(pid ${checkoutPid}\\)`));
+  assert.doesNotMatch(hub.posts[0].embeds[0].description, /delete/i);
+  assert.equal(pending().length, 1);
+
+  process.kill(checkoutPid, "SIGKILL");
+  await waitFor(() => dead(checkoutPid), "the orphaned checkout to die");
   hub.posts.length = 0;
   const restarted = await startWatcher(dir, hub).exited;
   assert.equal(restarted.code, 0, restarted.output);
@@ -1296,7 +1315,131 @@ test("SIGKILL during a checkout leaves its claims and never duplicates checkout"
   assert.deepEqual(hub.titles(), [paused, `Fake Shop — ${day} · 19:00 · party of 1 or 2`]);
   assertPaidUnknownAlert(hub.posts[1]);
   assert.deepEqual(seen(), [key(1, "19:00"), key(2, "19:00")]);
+  assert.deepEqual(pending(), []);
   assert.equal(checkouts(), 1, "the restarted watcher did not charge again");
+});
+
+test("a dead checkout's alert goes out once from two sibling watchers that started while it ran", { timeout: 30_000 }, async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, claim, pending, checkouts } = setup(t, { booking: paidBooking });
+
+  const holder = startWatcher(dir, hub, { checkout: "hang" });
+  t.after(() => holder.child.kill("SIGKILL"));
+  const checkoutPid = await hangingCheckout(t, dir);
+  await waitFor(() => claim()?.childPid === checkoutPid, "the claim to name the checkout child");
+  assert.equal(pending().length, 1);
+
+  // Both siblings start while the checkout runs; their checks are held until
+  // the holder and its checkout are dead, then race to deliver its alert.
+  hub.posts.length = 0;
+  hub.delayMs = 5000;
+  const siblings = [startWatcher(dir, hub), startWatcher(dir, hub)];
+  for (const sibling of siblings) t.after(() => sibling.child.kill("SIGKILL"));
+  await waitFor(() => hub.checks(SHOP).length === 3, "both siblings' checks");
+  hub.delayMs = 0;
+  assert.deepEqual(hub.titles(), [running, running]);
+  holder.child.kill("SIGKILL");
+  process.kill(checkoutPid, "SIGKILL");
+  await waitFor(() => dead(checkoutPid) && dead(holder.child.pid), "the holder and its checkout to die");
+
+  for (const sibling of siblings) {
+    const { code, output } = await sibling.exited;
+    assert.equal(code, 0, output);
+  }
+  const alert = `Fake Shop — ${day} · 19:00 · party of 2`;
+  const posts = hub.posts.filter((post) => post.embeds[0].title === alert);
+  assert.equal(posts.length, 1, "exactly one sibling delivered it");
+  assertPaidUnknownAlert(posts[0]);
+  assert.deepEqual(pending(), []);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "claims", "alerts")), [], "no lease is left behind");
+  assert.equal(checkouts(), 1, "no sibling checked out");
+  assert.equal(claim().status, "started", "the claim waits for a human");
+});
+
+test("a delivery deletes only the alerts it leased, not one another watcher handed back meanwhile", { timeout: 30_000 }, async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, pending } = setup(t, { partySize: [1, 2] });
+  writeState(dir, { seen: [key(1, "19:00")] });
+  writeAlerts(dir, [{ ...pendingAlert, keys: [key(1, "19:00")], parties: [1] }]);
+  // Another watcher leases party 1's checkout alert for delivery.
+  const other = openTestState(path.join(dir, "state.json"));
+  const leased = other.leasePending({ ...other.pendingSlots()[0] });
+  assert.equal(leased.length, 1);
+
+  // This watcher posts party 2 of the same seating as a fresh alert; while
+  // that post is in flight, the other delivery fails and hands its lease back.
+  hub.postDelayMs = 1500;
+  const run = startWatcher(dir, hub);
+  await waitFor(() => hub.titles().includes(seatTitle("Fake Shop", 2)), "the fresh alert");
+  other.settlePending(leased, false);
+  const { code, output } = await run.exited;
+  assert.equal(code, 0, output);
+  assert.equal(pending().length, 1, "the handed-back checkout alert is still pending");
+  assert.deepEqual(pending()[0].keys, [key(1, "19:00")]);
+});
+
+// A watcher whose first check is held until `during` has run.
+async function heldCheck(t, dir, hub, during, options = {}) {
+  hub.delayMs = 3000;
+  const run = startWatcher(dir, hub, { once: false, ...options });
+  t.after(() => run.child.kill("SIGKILL"));
+  await waitFor(() => hub.checks(SHOP).length === 1, "the held check");
+  hub.delayMs = 0;
+  during();
+  await waitFor(() => run.output().includes('"event":"check-failed"'), "the check to fail");
+  await waitFor(() => hub.titles().includes("Check failed"), "the failed check's post");
+  assert.equal(run.child.exitCode, null, `the watcher keeps running\n${run.output()}`);
+  return run;
+}
+
+test("a state broken under a running watcher fails its check and is never overwritten", { timeout: 30_000 }, async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, checkouts } = setup(t, { booking: paidBooking });
+  const file = path.join(dir, "state.json");
+  const broken = '{"seen":[';
+  const run = await heldCheck(t, dir, hub, () => fs.writeFileSync(file, broken));
+  assert.match(run.output(), /check-failed.*invalid JSON/);
+  assert.equal(fs.readFileSync(file, "utf8"), broken);
+  assert.equal(checkouts(), 0);
+});
+
+test("an unparseable pending alert fails the check, not the watcher", { timeout: 30_000 }, async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, checkouts } = setup(t, { booking: paidBooking });
+  const alert = path.join(dir, "claims", "alerts", "x.json");
+  const run = await heldCheck(t, dir, hub, () => {
+    fs.mkdirSync(path.dirname(alert), { recursive: true });
+    fs.writeFileSync(alert, "{broken");
+  });
+  assert.match(run.output(), /pending-retry-failed/);
+  assert.equal(fs.readFileSync(alert, "utf8"), "{broken");
+  assert.equal(checkouts(), 0, "no checkout while an alert cannot be read");
+});
+
+test("a failure to record the attempt releases the claim before any checkout", { timeout: 30_000 }, async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen, claim, checkouts } = setup(t, { booking: paidBooking });
+  // The alert directory refuses writes, so the attempt cannot be recorded.
+  const alerts = path.join(dir, "claims", "alerts");
+  fs.mkdirSync(alerts, { recursive: true });
+  // It stays empty, so the scratch directory still removes it.
+  fs.chmodSync(alerts, 0o500);
+  const run = startWatcher(dir, hub, { once: false });
+  t.after(() => run.child.kill("SIGKILL"));
+  await waitFor(() => run.output().includes('"event":"check-failed"'), "the check to fail");
+  assert.equal(claim(), null, "no claim reads as a checkout that started");
+  assert.equal(checkouts(), 0);
+  assert.equal(run.child.exitCode, null);
+  assert.deepEqual(fs.readdirSync(alerts), [], "no alert of an attempt that never ran");
+  assert.deepEqual(seen(), [], "the seating was never recorded as tried");
+  // Undone, the slot alerts as new, never as a checkout that was not confirmed.
+  await waitFor(() => run.output().includes("pending-retry-failed") || hub.titles().includes("Check failed"), "the failed check's retry");
+  for (const post of hub.posts) for (const item of post.embeds) assert.doesNotMatch(item.description ?? "", /Checkout not confirmed|Payment outcome unknown/);
 });
 
 test("a stopped checkout that ignores the signal is killed after the grace period", { timeout: 30_000 }, async (t) => {
@@ -1390,7 +1533,7 @@ test("an armed one-shot run beside an in-flight checkout alerts but checks out n
   // The running checkout is reported without delete advice, and its pending
   // warning is the holder's to deliver: the second run neither posts nor drops it.
   assert.deepEqual(hub.titles(), [running, `Fake Shop — ${day} · 20:00 · party of 2`]);
-  assert.match(hub.posts[0].embeds[0].description, new RegExp(`is running \\(pid ${holder.child.pid}\\)`));
+  assert.match(hub.posts[0].embeds[0].description, new RegExp(`is running \\(pid ${checkoutPid}\\)`), "the checkout child, which the claim names");
   assert.doesNotMatch(hub.posts[0].embeds[0].description, /delete/i);
   assert.match(hub.posts[0].embeds[0].description, /checkout\.json/);
   assert.equal(pending().length, 1);
@@ -1470,7 +1613,7 @@ test("a booked or held claim turns checkout off in the startup post", async (t) 
   run.child.kill("SIGINT");
   assert.equal((await run.exited).code, 130);
   assert.deepEqual(hub.titles(), [off, "Watcher started"]);
-  assert.match(hub.posts[0].embeds[0].description, /made a hold, so `[^`]*claims\/checkout\.json` keeps automatic checkout off .* Delete it/);
+  assert.match(hub.posts[0].embeds[0].description, /stopped before paying \(hold or preview\), so `[^`]*claims\/checkout\.json` keeps automatic checkout off .* Delete it/);
   assert.match(hub.posts[1].embeds[0].description, /Auto-checkout is \*\*off\*\* while the checkout claim `[^`]*claims\/checkout\.json` exists \(held\)/);
   assert.equal(checkouts(), 0);
 });
@@ -1619,7 +1762,7 @@ test("dangling relative and absolute state symlink chains share one claim ledger
   assert.equal(restart.code, 0, restart.output);
   assert.equal(checkouts(), 1, "the restart reads the claim through the other link");
   const persisted = JSON.parse(fs.readFileSync(shared, "utf8"));
-  assert.deepEqual(persisted.pending, []);
+  assert.deepEqual(readAlerts(path.join(dir, "two/state.json")), [], "the alert went through the links' one directory");
   assert.equal(persisted.seen.length, 1);
   assert.equal(fs.lstatSync(path.join(dir, "one/state.json")).isSymbolicLink(), true);
   assert.equal(fs.lstatSync(path.join(dir, "two/state.json")).isSymbolicLink(), true);
@@ -1993,9 +2136,9 @@ test("a failed reopening delivery retries without resetting its observation", as
 // for `parties` still undelivered.
 function seedGoneWithPendingWarning(dir, parties) {
   const keys = parties.map((party) => key(party, "19:00"));
+  writeAlerts(dir, [{ ...pendingAlert, keys: [keys[0]], parties: [parties[0]] }]);
   writeState(dir, {
     seen: keys,
-    pending: [{ ...pendingAlert, keys: [keys[0]], parties: [parties[0]] }],
     observations: keys.map((k) => ({ key: k, status: "gone", absentSince: Date.now(), reopenPending: false })),
   });
 }

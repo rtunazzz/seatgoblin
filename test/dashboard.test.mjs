@@ -36,14 +36,16 @@ function config(name = "Demo") {
   }, ".");
 }
 
+const ALERT = {
+  keys: [KEY], provider: "tablecheck", shop: "demo", name: "Demo", date: DATE,
+  seconds: SECONDS, mode: null, epoch: EPOCH, parties: [2], timezone: "Asia/Tokyo",
+  url: "https://example.com/review-canary",
+};
+const UNKNOWN_CLAIM = { provider: "tablecheck", shop: "demo", date: DATE, time: "19:00", pay: true, status: "unknown" };
+
 function state(overrides = {}) {
   return {
     seen: [KEY],
-    pending: [{
-      keys: [KEY], provider: "tablecheck", shop: "demo", name: "Demo", date: DATE,
-      seconds: SECONDS, mode: null, epoch: EPOCH, parties: [2], timezone: "Asia/Tokyo",
-      url: "https://example.com/review-canary", unknown: true,
-    }],
     observations: [{ key: KEY, status: "available", absentSince: null, reopenPending: false }],
     values: {},
     updatedAt: "2000-01-01T00:00:00.000Z",
@@ -70,6 +72,8 @@ test("dashboard projection applies saved-key filters and seen, attempted and pen
         { key: outside, status: "gone", absentSince: NOW, reopenPending: false },
       ],
     }),
+    alerts: [ALERT],
+    claim: UNKNOWN_CLAIM,
     events: [event("booking-attempt", 0, { shop: "demo", date: DATE, epoch: EPOCH })],
     now: NOW,
   });
@@ -78,7 +82,9 @@ test("dashboard projection applies saved-key filters and seen, attempted and pen
     ["19:00", true, true, true],
   ]);
   assert.equal(model.pending.length, 1);
-  assert.equal(model.pending[0].unknown, true);
+  assert.equal(model.pending[0].unknown, true, "the claim on its seating may have paid");
+  const resolved = projectDashboard({ config: config(), state: state(), alerts: [ALERT], now: NOW });
+  assert.equal(resolved.pending[0].unknown, false, "without the claim it is an ordinary alert");
   assert.equal(model.shops[0].booking, "Enabled; hold only");
   const html = renderDashboard(model);
   assert.match(html, /Seen · Attempted · Pending alert/);
@@ -222,12 +228,17 @@ test("unreadable state or log renders unavailable placeholders, never empty asse
   const stateBroken = renderDashboard(projectDashboard({ config: config(), stateError: true, events: [event("check", 0)], now: NOW }));
   assert.match(stateBroken, /state\.json is unreadable or invalid/);
   assert.match(stateBroken, /Unavailable: state\.json could not be read\.<\/p>/);
-  assert.doesNotMatch(stateBroken, /No currently watched|No pending alerts are saved/);
+  assert.doesNotMatch(stateBroken, /No currently watched/);
+  // Pending alerts are files of their own, read apart from the state.
+  assert.match(stateBroken, /No pending alerts are saved/);
+  const alertsBroken = renderDashboard(projectDashboard({ config: config(), state: state(), alertsError: true, events: [event("check", 0)], now: NOW }));
+  assert.match(alertsBroken, /Unavailable: claims\/alerts\/ could not be read\.<\/p>/);
+  assert.doesNotMatch(alertsBroken, /No pending alerts are saved/);
   // The log is still readable, so its lists stay authoritative.
   assert.match(stateBroken, /No delivered alerts were found/);
   assert.match(stateBroken, /No booking events were found/);
 
-  const logBroken = renderDashboard(projectDashboard({ config: config(), state: state(), logError: true, events: [event("check", 0)], now: NOW }));
+  const logBroken = renderDashboard(projectDashboard({ config: config(), state: state(), alerts: [ALERT], logError: true, events: [event("check", 0)], now: NOW }));
   assert.match(logBroken, /<strong>Unknown<\/strong>/);
   assert.match(logBroken, /watcher\.log could not be read\./);
   assert.match(logBroken, /Unavailable: watcher\.log could not be read\.<\/p>/);
@@ -235,7 +246,7 @@ test("unreadable state or log renders unavailable placeholders, never empty asse
   // State is still readable, so its slots and pending alerts are still shown.
   assert.match(logBroken, /Pending alert/);
 
-  const both = renderDashboard(projectDashboard({ config: config(), stateError: true, logError: true, now: NOW }));
+  const both = renderDashboard(projectDashboard({ config: config(), stateError: true, alertsError: true, logError: true, now: NOW }));
   assert.equal(both.match(/Unavailable: /g).length, 4);
   assert.doesNotMatch(both, /No currently watched|No pending alerts are saved|No delivered alerts were found|No booking events were found/);
 });
@@ -248,12 +259,12 @@ test("dangling state and log symlinks are unavailable, not absent", (t) => {
   assert.equal(model.stateError, true);
   assert.equal(model.stateMissing, false);
   assert.equal(model.slots, null);
-  assert.equal(model.pending, null);
+  assert.deepEqual(model.pending, [], "no alert directory is no pending alert");
   assert.equal(model.alerts, null);
   assert.equal(model.bookings, null);
   const html = renderDashboard(model);
-  assert.equal(html.match(/Unavailable: /g).length, 4);
-  assert.doesNotMatch(html, /state\.json does not exist yet|No currently watched|No pending alerts are saved|No delivered alerts were found|No booking events were found/);
+  assert.equal(html.match(/Unavailable: /g).length, 3);
+  assert.doesNotMatch(html, /state\.json does not exist yet|No currently watched|No delivered alerts were found|No booking events were found/);
 });
 
 function launchDashboard(cwd) {
@@ -305,7 +316,7 @@ function request(origin, { method = "GET", host, route = "/" } = {}) {
 }
 
 function snapshots(dir) {
-  return Object.fromEntries(["config.json", "state.json", "claims/checkout.json", "watcher.log", ".env", "tablecheck.session.json", "booking.log"].map((file) => {
+  return Object.fromEntries(["config.json", "state.json", "claims/checkout.json", "claims/alerts/demo.json", "watcher.log", ".env", "tablecheck.session.json", "booking.log"].map((file) => {
     const full = path.join(dir, file);
     const stat = fs.lstatSync(full);
     return [file, { bytes: stat.isDirectory() ? null : fs.readFileSync(full), mtimeMs: stat.mtimeMs }];
@@ -339,6 +350,8 @@ test("real dashboard CLI serves loopback GET only and never changes its inputs",
     shops: [{ ...SHOP, name: "CLI <Demo>", targets: [{ date: DATE, after: "18:00", before: "20:00" }] }],
   }));
   fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify(state()));
+  fs.mkdirSync(path.join(dir, "claims/alerts"));
+  fs.writeFileSync(path.join(dir, "claims/alerts/demo.json"), JSON.stringify(ALERT));
   fs.writeFileSync(path.join(dir, "claims/checkout.json"), JSON.stringify({
     provider: "tablecheck", shop: "demo", date: DATE, time: "19:00", startedAt: iso(-1000), status: "unknown", pid: 999999,
   }));
@@ -390,6 +403,7 @@ test("real dashboard CLI serves loopback GET only and never changes its inputs",
 
   fs.writeFileSync(path.join(dir, "state.json"), "{malformed");
   fs.writeFileSync(path.join(dir, "claims/checkout.json"), "{also malformed");
+  fs.writeFileSync(path.join(dir, "claims/alerts/demo.json"), "{malformed alert");
   fs.writeFileSync(path.join(dir, "watcher.log"), '{"event":"check","error":"secret"}\nnot json\n');
   const malformedBefore = snapshots(dir);
   const malformed = await request(origin);
@@ -401,6 +415,7 @@ test("real dashboard CLI serves loopback GET only and never changes its inputs",
   assert.doesNotMatch(malformedHTML, /secret|not json/);
   // Malformed state: its lists are unavailable, never asserted empty; the log is still readable.
   assert.match(malformedHTML, /Unavailable: state\.json could not be read\./);
+  assert.match(malformedHTML, /Unavailable: claims\/alerts\/ could not be read\./);
   assert.doesNotMatch(malformedHTML, /No currently watched|No pending alerts are saved/);
   assert.match(malformedHTML, /No delivered alerts were found in the bounded log tail/);
   assert.match(malformedHTML, /malformed supported log lines were ignored/);

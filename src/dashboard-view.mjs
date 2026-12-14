@@ -5,7 +5,7 @@ import { loadConfig } from "./config.mjs";
 import { bookingEnabled, bookingPay, wanted } from "./gate.mjs";
 import { availabilityJobs } from "./jobs.mjs";
 import { PROVIDERS } from "./providers.mjs";
-import { parseSlotKey, parseState } from "./state.mjs";
+import { claimUnknown, parseSlotKey, parseState, readAlerts } from "./state.mjs";
 import { epochAt, fmtClock } from "./time.mjs";
 
 const LOG_TAIL_BYTES = 256 * 1024;
@@ -184,7 +184,7 @@ function claimMatches(claim, parsed, time) {
     `${claim.provider}:${claim.shop}` === parsed.shop && claim.date === parsed.date && claim.time === time;
 }
 
-function projectSlots(config, state, jobs, events, claim, now) {
+function projectSlots(config, state, alerts, jobs, events, claim, now) {
   if (!state) return { slots: [], filterCaveat: false };
   const byScope = new Map();
   for (const job of jobs) {
@@ -192,7 +192,7 @@ function projectSlots(config, state, jobs, events, claim, now) {
   }
   const seen = new Set([...(state.seen || []), ...(state.attempted || [])]);
   const legacyAttempts = new Set(state.attempted || []);
-  const pending = new Set((state.pending || []).flatMap((record) => record.keys));
+  const pending = new Set((alerts || []).flatMap((record) => record.keys));
   const attempts = events.filter((event) => event.event === "booking-attempt" && event.shop && event.date && event.epoch !== undefined);
   const slots = [];
   let filterCaveat = false;
@@ -226,8 +226,8 @@ function projectSlots(config, state, jobs, events, claim, now) {
   return { slots, filterCaveat };
 }
 
-function projectPending(config, state) {
-  return (state?.pending || []).map((record) => {
+function projectPending(config, alerts, claim) {
+  return alerts.map((record) => {
     const shop = config.shops.find((item) => item.provider === record.provider && item.shop === record.shop);
     return {
       name: shop?.name || record.name,
@@ -236,7 +236,7 @@ function projectPending(config, state) {
       date: record.date,
       time: fmtClock(record.seconds),
       parties: record.parties,
-      unknown: record.unknown,
+      unknown: claimUnknown(claim, record),
     };
   });
 }
@@ -282,7 +282,7 @@ function projectClaim(config, claim, running, error) {
   const labels = {
     started: live ? "Checkout appears to be running" : "Started; outcome not settled",
     booked: "Booked; automatic checkout remains paused",
-    held: "Hold completed; automatic checkout remains paused",
+    held: "Stopped before paying (hold or preview); automatic checkout remains paused",
     unknown: "Outcome unknown; automatic checkout remains paused",
     unreadable: "Unreadable claim; treat checkout as paused",
   };
@@ -304,28 +304,30 @@ function projectClaim(config, claim, running, error) {
 }
 
 /** The complete display projection, with no file or network access. A list whose input is unavailable is null, never empty. */
-export function projectDashboard({ config, state = null, claim = null, claimRunning = false, claimError = false, events = [], stateError = false, logError = false, logMalformed = 0, now = Date.now() }) {
+export function projectDashboard({ config, state = null, alerts = [], alertsError = false, claim = null, claimRunning = false, claimError = false, events = [], stateError = false, logError = false, logMalformed = 0, now = Date.now() }) {
   const jobs = availabilityJobs(config.shops, now);
   const health = shopHealth(config, events);
-  const slotProjection = stateError ? { slots: null, filterCaveat: false } : projectSlots(config, state, jobs, events, claim, now);
+  // An older state not yet converted by a watcher still holds its own pending alerts.
+  const pending = alertsError ? null : [...alerts, ...(state?.pending || [])];
+  const slotProjection = stateError ? { slots: null, filterCaveat: false } : projectSlots(config, state, pending, jobs, events, claim, now);
   return {
     generatedAt: new Date(now).toISOString(),
     watcher: logError ? { label: "Unknown", detail: "watcher.log could not be read.", at: null, dryRun: false } : watcherStatus(config, events, now),
     shops: projectShops(config, jobs, health),
     ...slotProjection,
-    pending: stateError ? null : projectPending(config, state),
+    pending: pending && projectPending(config, pending, claim),
     alerts: logError ? null : projectAlerts(events),
     bookings: logError ? null : projectBookings(events),
     claim: projectClaim(config, claim, claimRunning, claimError),
     stateUpdatedAt: timestamp(state?.updatedAt),
     stateError,
     stateMissing: !state && !stateError,
-    legacyState: Boolean(state && (state.attempted !== undefined || state.unknown !== undefined)),
+    legacyState: Boolean(state && (state.attempted !== undefined || state.unknown !== undefined || state.pending !== undefined)),
     logMalformed,
   };
 }
 
-/** Read exactly the config, state, checkout claim and bounded watcher log tail. */
+/** Read exactly the config, state, pending alerts, checkout claim and bounded watcher log tail. */
 export function readDashboard(configFile, now = Date.now()) {
   const config = loadConfig(configFile);
   const stateFile = path.join(config.dir, "state.json");
@@ -335,6 +337,14 @@ export function readDashboard(configFile, now = Date.now()) {
     state = parseState(fs.readFileSync(stateFile, "utf8"), "state.json");
   } catch (err) {
     stateError = err.code !== "ENOENT" || entryExists(stateFile);
+  }
+
+  let alerts = [];
+  let alertsError = false;
+  try {
+    alerts = readAlerts(stateFile);
+  } catch {
+    alertsError = true;
   }
 
   let claim = null;
@@ -354,7 +364,7 @@ export function readDashboard(configFile, now = Date.now()) {
   const log = readLogTail(path.join(config.dir, "watcher.log"));
   const parsed = parseWatcherLog(log.text);
   return projectDashboard({
-    config, state, claim, claimRunning, claimError, events: parsed.events,
+    config, state, alerts, alertsError, claim, claimRunning, claimError, events: parsed.events,
     stateError, logError: log.error, logMalformed: parsed.malformed, now,
   });
 }
@@ -389,7 +399,7 @@ function slotsHTML(slots) {
 }
 
 function pendingHTML(pending) {
-  if (pending === null) return unavailableHTML("state.json");
+  if (pending === null) return unavailableHTML("claims/alerts/");
   return listHTML(pending.map((item) => `${escapeHTML(item.name)} — ${escapeHTML(item.date)} ${escapeHTML(item.time)}; party ${escapeHTML(item.parties.join(", "))}${item.unknown ? "; checkout outcome unknown" : ""}<small>${escapeHTML(item.provider)} · ${escapeHTML(item.shop)}</small>`), "No pending alerts are saved.");
 }
 
@@ -422,7 +432,7 @@ export function renderDashboard(model) {
 <header><h1>SeatGoblin dashboard</h1><p>Read-only local view · rendered ${timeHTML(model.generatedAt)} · refreshes every 30 seconds</p></header>
 <section><h2>Watcher freshness</h2><div class="status"><strong>${escapeHTML(model.watcher.label)}</strong><p>${escapeHTML(model.watcher.detail)}</p><p>Relevant event: ${timeHTML(model.watcher.at)}</p></div>${model.logMalformed ? `<p>${escapeHTML(model.logMalformed)} malformed supported log lines were ignored.</p>` : ""}<p>Freshness comes from watcher checks, never <code>state.updatedAt</code>. A stale or absent log means unknown.</p></section>
 <section><h2>Shops and targets</h2><div class="grid">${shopsHTML(model.shops)}</div><p>Health is the last reported transition in this run, not live provider health. Failure streaks and next-poll times are not available.</p></section>
-<section><h2>Last-observed available slots</h2>${model.stateError ? '<p class="notice">state.json is unreadable or invalid. Saved slots and pending alerts are unavailable; the dashboard does not repair the file.</p>' : model.stateMissing ? '<p class="empty">state.json does not exist yet.</p>' : `<p>State saved: ${timeHTML(model.stateUpdatedAt)}. These are saved observations, not proof of current availability.</p>`}${model.legacyState ? '<p class="notice">This is an older state format. The dashboard does not migrate it or create a claim.</p>' : ""}${slotsHTML(model.slots)}${model.filterCaveat ? '<p>Meal and price are not stored in observation keys, so those filters cannot be reapplied here. Date, time, party, waitlist and notice filters are applied.</p>' : ""}</section>
+<section><h2>Last-observed available slots</h2>${model.stateError ? '<p class="notice">state.json is unreadable or invalid. Saved slots are unavailable; the dashboard does not repair the file.</p>' : model.stateMissing ? '<p class="empty">state.json does not exist yet.</p>' : `<p>State saved: ${timeHTML(model.stateUpdatedAt)}. These are saved observations, not proof of current availability.</p>`}${model.legacyState ? '<p class="notice">This is an older state format. The dashboard does not migrate it or create a claim.</p>' : ""}${slotsHTML(model.slots)}${model.filterCaveat ? '<p>Meal and price are not stored in observation keys, so those filters cannot be reapplied here. Date, time, party, waitlist and notice filters are applied.</p>' : ""}</section>
 <section><h2>Pending alerts</h2>${pendingHTML(model.pending)}</section>
 <section><h2>Recent delivered alerts</h2>${alertsHTML(model.alerts)}</section>
 <section><h2>Checkout claim</h2>${claimHTML(model.claim)}</section>
