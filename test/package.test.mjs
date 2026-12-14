@@ -303,7 +303,11 @@ test("the packed package installs offline and its bins keep state in the working
   await t.test("seatgoblin-cli runs each subcommand under its installed name", async () => {
     const help = await run(other, "seatgoblin-cli", ["--help"]);
     assert.equal(help.code, 0, help.stderr);
-    for (const name of ["book", "login", "ops", "discover"]) assert.match(help.stdout, new RegExp(`^  ${name} `, "m"));
+    for (const name of ["book", "login", "ops", "discover", "dashboard"]) assert.match(help.stdout, new RegExp(`^  ${name} `, "m"));
+    const dashboardHelp = await run(other, "seatgoblin-cli", ["dashboard", "--help"]);
+    assert.equal(dashboardHelp.code, 0, dashboardHelp.stderr);
+    assert.match(dashboardHelp.stdout, /^usage: seatgoblin-cli dashboard /);
+    assert.match(dashboardHelp.stdout, /--port <n>/);
     const discoverHelp = await run(other, "seatgoblin-cli", ["discover", "--help"]);
     assert.equal(discoverHelp.code, 0, discoverHelp.stderr);
     for (const flag of ["--url", "--save", "--json"]) assert.ok(discoverHelp.stdout.includes(flag), flag);

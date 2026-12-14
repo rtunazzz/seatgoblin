@@ -33,7 +33,7 @@ function integerField(value, min, max) {
 }
 
 // `provider:shop|date|seconds|party[|mode][|epoch]`, the only key grammar.
-function parseSlotKey(key) {
+export function parseSlotKey(key) {
   if (typeof key !== "string") return null;
   const fields = key.split("|");
   if (fields.length < 4 || fields.length > 6) return null;
@@ -227,6 +227,18 @@ export function earliestShopDate(shops, now = Date.now()) {
 }
 
 /** `claim` and `log` convert a state from before checkout claims (see `migrateLedger`); `log` also reports a skipped merge. */
+/** Parse and validate a state snapshot without opening a claim or changing any files. */
+export function parseState(text, file) {
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch (err) {
+    invalid(file, `invalid JSON (${err.message})`);
+  }
+  validate(raw, file);
+  return raw;
+}
+
 export function openState(file, claim, log) {
   let raw = {};
   let text;
@@ -235,14 +247,7 @@ export function openState(file, claim, log) {
   } catch (err) {
     if (err.code !== "ENOENT") throw new Error(`state: cannot read ${file}: ${err.message}`);
   }
-  if (text !== undefined) {
-    try {
-      raw = JSON.parse(text);
-    } catch (err) {
-      invalid(file, `invalid JSON (${err.message})`);
-    }
-    validate(raw, file);
-  }
+  if (text !== undefined) raw = parseState(text, file);
   const old = raw.attempted !== undefined || raw.unknown !== undefined;
   if (old) migrateLedger(raw, claim, log);
   const seen = new Set(raw.seen);

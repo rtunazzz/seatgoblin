@@ -13,6 +13,7 @@ permalink: /cli/
 | `seatgoblin-cli book` | `bun src/book.mjs` | One checkout for one slot. |
 | `seatgoblin-cli login` | `bun tools/login.mjs` | Save or remove a provider sign-in. |
 | `seatgoblin-cli discover` | `bun tools/discover.mjs` | Probe a TableCheck shop. |
+| `seatgoblin-cli dashboard` | `bun tools/cli.mjs dashboard` | Serve the read-only local dashboard. |
 | `seatgoblin-cli setup` | `bun tools/setup.mjs` | Turn a provider URL into a validated draft shop. |
 | `seatgoblin-cli ops` | `bun tools/ops.mjs` | Read-only provider queries as JSON. |
 
@@ -29,6 +30,10 @@ Every command takes `--help`. Those that read a config default to `config.json` 
 | `--log <file>` | Log file name in the config directory. Default `watcher.log`. |
 
 A long-running watcher without a webhook exits at start, unless `--dry-run` is set.
+
+## dashboard
+
+`seatgoblin-cli dashboard --config config.json --port 8787` opens a read-only loopback view of watcher freshness, shops, saved slots, alerts, and checkout claims. It prints the actual URL; `--port 0` chooses a free port. See [Dashboard]({{ '/dashboard/' | relative_url }}) for its data sources, freshness rules, security boundaries, and limitations.
 
 ## book
 

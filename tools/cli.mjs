@@ -8,6 +8,7 @@ const COMMANDS = {
   login: ["./login.mjs", "save a signed-in provider session"],
   ops: ["./ops.mjs", "read-only provider queries as JSON"],
   discover: ["./discover.mjs", "probe a TableCheck shop's times, courses, and questions"],
+  dashboard: ["../src/dashboard.mjs", "serve the read-only local operations dashboard"],
   setup: ["./setup.mjs", "turn a provider URL into a validated draft shop"],
 };
 
