@@ -24,12 +24,12 @@ Every command takes `--help`. Those that read a config default to `config.json` 
 | Flag | Meaning |
 |---|---|
 | `--config <file>` | The config. Default `config.json`. |
-| `--once` | Check once and exit. Posts "No matching slots right now" (or "No new offers", "No new slots or offers" with offer areas) when nothing is new, so it doubles as a webhook test. Never posts "Watcher started". |
+| `--once` | Check once and exit. Posts "No matching slots right now" (or "No new offers", "No new slots or offers" with offer areas) when nothing is new, so it doubles as a notification test; it exits 1 when any target fails. Never posts "Watcher started". |
 | `--dry-run` | Log what would alert. Never posts, books, or writes state. |
 | `--no-test` | Skip the "Watcher started" post. |
 | `--log <file>` | Log file name in the config directory. Default `watcher.log`. |
 
-A long-running watcher without a webhook exits at start, unless `--dry-run` is set.
+A long-running watcher without a [notification target]({{ '/configuration/#notifications' | relative_url }}) exits at start, unless `--dry-run` is set.
 
 ## dashboard
 
@@ -49,7 +49,7 @@ One checkout attempt for one slot of a configured shop. See [Auto-checkout]({{ '
 | `--course <id>` | The course to book. Default: `booking.courseId`, then the shop's `course`. |
 | `--pay` | Confirm and pay. Without it the checkout stops before confirming, whatever `booking.pay` or `AUTO_PAY` say. |
 | `--mock` | TableCheck, with `--pay`: a test card and customer. The hold is real; payment fails and nothing is charged. |
-| `--no-notify` | Post nothing to Discord. |
+| `--no-notify` | Post nothing to any notification target. |
 
 | Exit | Meaning |
 |---|---|
@@ -163,7 +163,9 @@ A malformed or truncated provider answer is always an error, never an empty resu
 
 | Variable | Read by | Meaning |
 |---|---|---|
-| `DISCORD_WEBHOOK_URL` | all | The webhook. The name is set by `notify.discordWebhookEnv`. |
+| `DISCORD_WEBHOOK_URL` | all | The Discord webhook; the name is set by `notify.discordWebhookEnv`. See [Notifications]({{ '/configuration/#notifications' | relative_url }}). |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | all | The Telegram target; set both. See [Notifications]({{ '/configuration/#notifications' | relative_url }}). |
+| `NTFY_URL` | all | The ntfy publish URL, topic included. See [Notifications]({{ '/configuration/#notifications' | relative_url }}). |
 | `LOG_LEVEL` | all | `debug`, `info` (default), `warn` or `error`. |
 | `AUTO_BOOK=1` | watcher | `booking.enabled` for every shop. |
 | `AUTO_PAY=1` | watcher | `booking.pay` for every shop: the watcher runs its checkout with `--pay`. |

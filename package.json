@@ -2,7 +2,7 @@
   "name": "seatgoblin",
   "version": "0.1.0",
   "type": "module",
-  "description": "Restaurant reservation monitor and sniper, plus Nesnězeno offer alerts, with Discord notifications.",
+  "description": "Restaurant reservation monitor and sniper, plus Nesnězeno offer alerts, with Discord, Telegram and ntfy notifications.",
   "engines": {
     "bun": ">=1.4.1"
   },

@@ -1,49 +1,54 @@
-// Discord webhook notifier. Batches embeds into Discord's per-message limits:
-// 10 embeds and 6000 characters of embed text.
+// Notification targets: Discord, Telegram and ntfy.
+//
+// A message is the object embed() returns, plus an optional `{ label, url }`
+// link button (linkButton in embeds.mjs). The title is plain text. Description,
+// field and footer text use one closed inline grammar: **bold**, ~~strike~~,
+// `code`, [label](url) and <t:EPOCH:R> (a relative time). Discord renders it
+// as-is; Telegram and ntfy tokenise it with MARKUP.
+//
+// Discord batches embeds into its per-message limits: 10 embeds and 6000
+// characters of embed text. Telegram and ntfy send one message per embed.
 const MAX_EMBEDS = 10;
 const MAX_CHARS = 6000;
 const ICON_URL = "https://raw.githubusercontent.com/rtunazzz/seatgoblin/main/assets/icon.png";
 
-async function post(webhook, payload, { attempts = 3, timeoutMs = 15000 } = {}) {
-  // A webhook that no application owns drops link buttons unless asked to keep them.
-  if (payload.components) {
-    // Name the problem without the value: the webhook URL holds its token.
-    if (!URL.canParse(webhook)) throw new Error("discord post failed: invalid webhook URL");
-    const url = new URL(webhook);
-    url.searchParams.set("with_components", "true");
-    webhook = url.href;
-  }
+export const COLORS = {
+  booked: 0x39ff14, // bright green: confirmed reservation
+  slot: 0x57f287, // green: a new table or offer
+  info: 0x5865f2, // blue: lifecycle and checkout progress
+  warn: 0xfee75c, // yellow: degraded or uncertain (waitlist, unconfirmed, check failed)
+  action: 0xff9900, // orange: needs you now (3-D Secure, sign-in, unknown payment)
+  error: 0xed4245, // red: failure
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Every target's URL holds its credential, so an error names the target and a
+// status or system code, never an error message or the URL.
+async function post(name, url, init, { attempts = 3, timeoutMs = 15000 } = {}) {
   let lastError;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
-      const res = await fetch(webhook, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (res.ok) return true;
-
+      const res = await fetch(url, { method: "POST", ...init, signal: AbortSignal.timeout(timeoutMs) });
+      if (res.ok) return;
+      lastError = `HTTP ${res.status}`;
       if (res.status === 429) {
-        let wait = Number(res.headers.get("retry-after")) || 1;
-        try {
-          wait = (await res.json()).retry_after ?? wait;
-        } catch {}
-        lastError = `rate limited (${wait}s)`;
-        await new Promise((r) => setTimeout(r, Math.min(wait * 1000 + 250, 30000)));
+        // Discord answers retry_after, Telegram parameters.retry_after, ntfy the header.
+        const body = await res.json().catch(() => ({}));
+        const wait = (body?.retry_after ?? body?.parameters?.retry_after ?? Number(res.headers.get("retry-after"))) || 1;
+        if (attempt < attempts) await sleep(Math.min(wait * 1000 + 250, 30000));
         continue;
       }
-
-      lastError = `HTTP ${res.status}`;
       if (res.status < 500) break;
     } catch (err) {
-      // The message can quote the webhook URL; the name and a system code cannot.
       lastError = typeof err.code === "string" ? `${err.name} ${err.code}` : err.name;
     }
-    await new Promise((r) => setTimeout(r, 2000 * attempt));
+    if (attempt < attempts) await sleep(2000 * attempt);
   }
-  throw new Error(`discord post failed: ${lastError}`);
+  throw new Error(`${name} post failed: ${lastError}`);
 }
+
+const json = (body) => ({ headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 // Never cuts a surrogate pair in half: a lone surrogate is invalid in the payload.
 export function clip(text, max) {
@@ -77,7 +82,7 @@ const embedChars = (e) =>
  * button for `embeds[i]` (or null); each message carries the buttons of its own
  * embeds, five to a row.
  */
-export async function sendEmbeds(webhook, embeds, { username = "SeatGoblin", buttons = [] } = {}) {
+const discord = (webhook) => async (embeds, { buttons = [] }) => {
   for (let i = 0; i < embeds.length; ) {
     let end = i + 1;
     let chars = embedChars(embeds[i]);
@@ -87,21 +92,194 @@ export async function sendEmbeds(webhook, embeds, { username = "SeatGoblin", but
     const links = buttons.slice(i, end).filter(Boolean);
     const components = [];
     for (let r = 0; r < links.length; r += 5) components.push({ type: 1, components: links.slice(r, r + 5) });
-    await post(webhook, {
-      username,
+    let url = webhook;
+    // A webhook that no application owns drops link buttons unless asked to keep them.
+    if (components.length) {
+      if (!URL.canParse(webhook)) throw new Error("discord post failed: invalid webhook URL");
+      const parsed = new URL(webhook);
+      parsed.searchParams.set("with_components", "true");
+      url = parsed.href;
+    }
+    await post("discord", url, json({
+      username: "SeatGoblin",
       allowed_mentions: { parse: [] },
       embeds: embeds.slice(i, end),
       ...(components.length ? { components } : {}),
-    });
+    }));
     i = end;
+  }
+};
+
+// Links were checked where they were built; a sink only refuses a non-web one.
+const link = (url) => (/^https?:\/\//.test(url ?? "") && url.length <= 2048 ? url : null);
+
+const MARKUP = /<t:(\d+):R>|\[([^\]\n]*)]\(([^)\s]*)\)|\*\*(.+?)\*\*|~~(.+?)~~|`([^`\n]+)`/g;
+
+const UNITS = [["day", 86400], ["hour", 3600], ["minute", 60], ["second", 1]];
+
+/** "in 3 days", as Discord shows <t:EPOCH:R>, at send time. */
+export function relativeTime(epoch, now = Date.now()) {
+  const seconds = epoch - now / 1000;
+  const [unit, size] = UNITS.find(([, n]) => Math.abs(seconds) >= n) ?? UNITS.at(-1);
+  return new Intl.RelativeTimeFormat("en").format(Math.round(seconds / size), unit);
+}
+
+const escapeHtml = (text) =>
+  String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+
+// Telegram HTML (escaped before any tag wraps it) or plain text for ntfy,
+// whose message is not Markdown: a link there keeps only its label.
+function render(text, html) {
+  const literal = html ? escapeHtml : String;
+  const tag = (name, inner) => (html ? `<${name}>${escapeHtml(inner)}</${name}>` : inner);
+  let out = "";
+  let at = 0;
+  for (const match of text.matchAll(MARKUP)) {
+    const [token, epoch, label, href, bold, strike, code] = match;
+    out += literal(text.slice(at, match.index));
+    if (epoch !== undefined) out += literal(relativeTime(Number(epoch)));
+    else if (label !== undefined) out += html && link(href) ? `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>` : literal(label);
+    else if (bold !== undefined) out += tag("b", bold);
+    else if (strike !== undefined) out += tag("s", strike);
+    else out += tag("code", code);
+    at = match.index + token.length;
+  }
+  return out + literal(text.slice(at));
+}
+
+// The description cut to at most `keep` characters: back to a line end, which
+// no markup token spans, or clipped when its first line is already too long.
+function cut(text, keep) {
+  const line = text.lastIndexOf("\n", keep - 2);
+  if (line > 0) return `${text.slice(0, line)}\n…`;
+  return keep > 1 ? clip(text, keep) : undefined;
+}
+
+/** Drops trailing fields, then cuts the description, until `size(message)` is at most `max`. */
+export function fit(message, max, size) {
+  let out = message;
+  while (out.fields?.length && size(out) > max) out = { ...out, fields: out.fields.slice(0, -1) };
+  // Rendering can grow (escaping) or shrink (markup), so cut in proportion and measure again.
+  for (let now; out.description && (now = size(out)) > max; ) {
+    const keep = Math.min(out.description.length - 1, Math.floor((out.description.length * max) / now));
+    out = { ...out, description: cut(out.description, keep) };
+  }
+  return out;
+}
+
+function telegramText(e) {
+  const title = escapeHtml(e.title);
+  const url = link(e.url);
+  return [
+    `<b>${url ? `<a href="${escapeHtml(url)}">${title}</a>` : title}</b>`,
+    e.description && render(e.description, true),
+    ...(e.fields ?? []).map((f) => `<b>${render(f.name, true)}</b>\n${render(f.value, true)}`),
+    e.footer?.text && render(e.footer.text, true),
+  ].filter(Boolean).join("\n\n");
+}
+
+const telegram = (token, chatId) => async (embeds, { buttons = [] }) => {
+  for (const [i, e] of embeds.entries()) {
+    const url = link(buttons[i]?.url);
+    await post("telegram", `https://api.telegram.org/bot${token}/sendMessage`, json({
+      chat_id: chatId,
+      text: telegramText(fit(e, 4096, (m) => telegramText(m).length)),
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+      ...(url ? { reply_markup: { inline_keyboard: [[{ text: buttons[i].label, url }]] } } : {}),
+    }));
+  }
+};
+
+// ntfy priority (1–5) and tag by what the colour means.
+const NTFY = {
+  [COLORS.action]: [5, "rotating_light"],
+  [COLORS.slot]: [4, "bell"],
+  [COLORS.error]: [4, "x"],
+  [COLORS.warn]: [3, "warning"],
+  [COLORS.booked]: [3, "white_check_mark"],
+  [COLORS.info]: [2, "information_source"],
+};
+
+const ntfyText = (e) => [
+  e.description && render(e.description, false),
+  ...(e.fields ?? []).map((f) => `${render(f.name, false)}: ${render(f.value, false)}`),
+  e.footer?.text && render(e.footer.text, false),
+].filter(Boolean).join("\n\n");
+
+// A JSON publish goes to the server root with the topic in the body.
+const ntfy = (root, topic) => async (embeds, { buttons = [] }) => {
+  for (const [i, e] of embeds.entries()) {
+    const [priority, tag] = NTFY[e.color] ?? NTFY[COLORS.error];
+    const click = link(e.url);
+    const action = link(buttons[i]?.url);
+    await post("ntfy", root, json({
+      topic,
+      title: e.title,
+      message: ntfyText(fit(e, 4096, (m) => Buffer.byteLength(ntfyText(m)))),
+      priority,
+      tags: [tag],
+      ...(click ? { click } : {}),
+      ...(action ? { actions: [{ action: "view", label: buttons[i].label, url: action }] } : {}),
+    }));
+  }
+};
+
+/**
+ * The configured targets as `[{ name, send }]`, from the environment only.
+ * Errors name the variable, never its value.
+ */
+export function notifyTargets(cfg, env = process.env) {
+  const targets = [];
+  const webhook = env[cfg.notify.discordWebhookEnv];
+  if (webhook) targets.push({ name: "discord", send: discord(webhook) });
+
+  const { TELEGRAM_BOT_TOKEN: token, TELEGRAM_CHAT_ID: chatId, NTFY_URL: ntfyUrl } = env;
+  if (!token !== !chatId) throw new Error("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set together");
+  if (token) targets.push({ name: "telegram", send: telegram(token, chatId) });
+
+  if (ntfyUrl) {
+    const url = URL.canParse(ntfyUrl) ? new URL(ntfyUrl) : null;
+    const topic = url?.pathname.split("/").at(-1);
+    if (!/^https?:$/.test(url?.protocol) || !topic) throw new Error("NTFY_URL must be an http(s) publish URL ending in its topic");
+    url.pathname = url.pathname.slice(0, -topic.length);
+    targets.push({ name: "ntfy", send: ntfy(url.href, topic) });
+  }
+  return targets;
+}
+
+// Sends still running after one target accepted their batch, and how many
+// target sends have failed since settled() last asked.
+const running = new Set();
+let failed = 0;
+
+/**
+ * Sends to every target in parallel and resolves as soon as one accepts, so a
+ * slow target never holds up the caller; the others finish in the background
+ * and log `notify-target-failed`. Throws only when every target failed.
+ */
+export async function sendEmbeds(targets, embeds, { buttons = [], log } = {}) {
+  const sends = targets.map((target) => target.send(embeds, { buttons }));
+  const done = Promise.allSettled(sends).then((results) => {
+    running.delete(done);
+    const failures = results.flatMap((r, i) => (r.status === "rejected" ? [{ name: targets[i].name, error: r.reason.message }] : []));
+    if (failures.length === targets.length) return;
+    failed += failures.length;
+    for (const { name, error } of failures) log?.warn("notify-target-failed", { target: name, error });
+  });
+  running.add(done);
+  try {
+    await Promise.any(sends);
+  } catch (err) {
+    await done;
+    throw new Error(err.errors.map((e) => e.message).join("; ") || "no notification target");
   }
 }
 
-export const COLORS = {
-  booked: 0x39ff14, // bright green: confirmed reservation
-  slot: 0x57f287, // green: a new table or offer
-  info: 0x5865f2, // blue: lifecycle and checkout progress
-  warn: 0xfee75c, // yellow: degraded or uncertain (waitlist, unconfirmed, check failed)
-  action: 0xff9900, // orange: needs you now (3-D Secure, sign-in, unknown payment)
-  error: 0xed4245, // red: failure
-};
+/** Waits for every send still running; resolves to the target failures since the last call. */
+export async function settled() {
+  await Promise.all(running);
+  const count = failed;
+  failed = 0;
+  return count;
+}

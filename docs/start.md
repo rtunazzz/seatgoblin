@@ -1,7 +1,7 @@
 ---
 layout: docs
 title: Getting started
-description: "Install SeatGoblin, write a first config, and get your first Discord alert."
+description: "Install SeatGoblin, write a first config, and get your first alert."
 permalink: /start/
 ---
 
@@ -10,7 +10,7 @@ permalink: /start/
 ## You need
 
 - [Bun](https://bun.sh) 1.4.1 or newer, on any platform it supports. A small VPS or a Raspberry Pi is enough.
-- A Discord webhook: Server Settings → Integrations → Webhooks → New Webhook. Treat the URL like a password.
+- A Discord webhook: Server Settings → Integrations → Webhooks → New Webhook. Treat the URL like a password. Telegram and ntfy work too; see [Notifications]({{ '/configuration/#notifications' | relative_url }}).
 
 ## Install
 
@@ -71,7 +71,7 @@ export DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/...'
 bun src/watch.mjs
 ```
 
-A "Watcher started" post should arrive within seconds. If it does not, the webhook is wrong, not the shop.
+A "Watcher started" post should arrive within seconds. If it does not, the notification target is wrong, not the shop.
 
 To keep it running through crashes and reboots, use the systemd unit in [Running it]({{ '/running/' | relative_url }}).
 

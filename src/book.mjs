@@ -2,10 +2,10 @@
 // (plus a visible browser only for 3-D Secure); other providers answer through
 // the `booking` hooks their provider module exports. One attempt per process.
 import path from "node:path";
-import { cliArgs, loadConfigOrExit, pickShop } from "./cli.mjs";
+import { cliArgs, loadConfigOrExit, pickShop, targetsOrExit } from "./cli.mjs";
 import { openCheckoutClaim } from "./claims.mjs";
 import { createLogger } from "./log.mjs";
-import { sendEmbeds, COLORS } from "./notify.mjs";
+import { sendEmbeds, settled, COLORS } from "./notify.mjs";
 import { USER_AGENT } from "./http.mjs";
 import { createHold, expireHold, payHold, paymentOutcome } from "./checkout.mjs";
 import { PROVIDERS } from "./providers.mjs";
@@ -30,7 +30,7 @@ is enabled; run it by hand to rehearse a checkout.
   --course <id>     TableCheck menu item id (default: booking.courseId)
   --pay             pay / confirm; otherwise hold only
   --mock            TableCheck only: test card and customer, payment fails, nothing charged
-  --no-notify       do not post to Discord
+  --no-notify       do not post to any notification target
   -h, --help        show this help
 
 Exit codes: 0 booked or hold made, 2 not confirmed, 3 sign-in needed,
@@ -52,7 +52,6 @@ const args = cliArgs({
 
 const cfg = loadConfigOrExit(args.config);
 const log = createLogger(path.join(cfg.dir, "booking.log"));
-const webhook = process.env[cfg.notify.discordWebhookEnv] || "";
 
 const shop = pickShop(cfg, args.shop, args.provider);
 shop.partySize = Number(args.party) || shop.partySize;
@@ -66,6 +65,8 @@ const courseId = args.course || shop.booking.courseId || process.env.COURSE_ID |
 const pay = args.pay;
 const mock = args.mock || process.env.MOCK_CARD === "1";
 const noNotify = args["no-notify"] || process.env.NO_NOTIFY === "1";
+// Not parsed under --no-notify: a bad variable must not turn into exit 1, "may have gone through".
+const targets = noNotify ? [] : targetsOrExit(cfg);
 
 const slot = {
   date,
@@ -95,11 +96,11 @@ const card = mock
     };
 
 async function notifyBooked({ summary = {}, result = {} } = {}) {
-  if (noNotify || !webhook) return;
+  if (!targets.length) return;
   try {
     const image = await shopImage(shop);
     const payload = bookingEmbed({ shop, slot, summary, result, image });
-    await sendEmbeds(webhook, [payload], { buttons: [bookingButton(payload.url)] });
+    await sendEmbeds(targets, [payload], { buttons: [bookingButton(payload.url)], log });
   } catch (err) {
     log.error("booked-notify-failed", { error: String(err) });
   }
@@ -107,10 +108,17 @@ async function notifyBooked({ summary = {}, result = {} } = {}) {
 
 // Every checkout notice names the shop and seating it is about.
 async function notify(title, description, color) {
-  if (noNotify || !webhook) return;
+  if (!targets.length) return;
   const payload = noticeEmbed({ shop, date, time: slot.time, party: shop.partySize, epoch, title, description, color });
-  await sendEmbeds(webhook, [payload]).catch((err) => log.error("notify-failed", { error: String(err) }));
+  await sendEmbeds(targets, [payload], { log }).catch((err) => log.error("notify-failed", { error: String(err) }));
 }
+
+// An exit after a notice lets every target finish first; a notice itself
+// waits only for the first, so it never delays the checkout.
+const done = async (code) => {
+  await settled();
+  process.exit(code);
+};
 
 const loginCommand = () => `\`${LOGIN} --provider ${shop.provider} --config ${path.resolve(args.config)}\``;
 
@@ -213,11 +221,11 @@ async function runTableCheck() {
     if (err.code === "SLOT_GONE") {
       log.info("slot-gone", { date, epoch });
       await notify("Slot already gone", "Someone else took it before the hold. Nothing was charged.", COLORS.warn);
-      process.exit(4);
+      await done(4);
     }
     log.error("create-failed", { error: String(err) });
     await notify("Checkout failed", errorText(err), COLORS.error);
-    process.exit(1);
+    await done(1);
   }
 
   log.info("hold-created");
@@ -244,7 +252,7 @@ async function runTableCheck() {
     await notify("Payment failed", errorText(err), COLORS.error);
     // Card validation throws before gateway/token/payment dispatch, so it is
     // known-unpaid. Other payHold failures may follow a mutating request.
-    process.exit(err.code === "CARD_VALIDATION" ? 4 : 1);
+    await done(err.code === "CARD_VALIDATION" ? 4 : 1);
   }
 
   let via;
@@ -260,7 +268,7 @@ async function runTableCheck() {
       summary: { date, time: slot.time, party: shop.partySize, course: courseId || null },
       result,
     });
-    process.exit(0);
+    await done(0);
   }
 
   if (via) {
@@ -271,13 +279,13 @@ async function runTableCheck() {
       `${result.reason || "The challenge was not completed in the browser."} The hold was released.`,
       COLORS.warn,
     );
-    process.exit(result.definite ? 4 : 2);
+    await done(result.definite ? 4 : 2);
   }
 
   log.info("payment-failed", { status: result.status, reason: result.reason || null });
   await expireHold(hold);
   await notify("Payment failed", result.reason || "The gateway did not confirm the booking.", COLORS.error);
-  process.exit(result.definite ? 4 : 1);
+  await done(result.definite ? 4 : 1);
 }
 
 async function runProvider() {
@@ -288,7 +296,7 @@ async function runProvider() {
     log.error("auth-missing", { provider: shop.provider });
     await notify("Sign-in needed", message, COLORS.action);
     console.error(`Error: ${message.replaceAll("`", "")}`);
-    process.exit(3);
+    await done(3);
   }
 
   log.info("start", {
@@ -309,7 +317,7 @@ async function runProvider() {
     log.error("prepare-failed", { error: String(err), code: err.code || null });
     if (err.auth) {
       await notify("Sign-in expired", `${api.label} rejected the saved session, so nothing was booked. Sign in again:\n${loginCommand()}`, COLORS.action);
-      process.exit(3);
+      await done(3);
     }
     if (err.code === "WAITLIST") {
       await notify("Waitlist seat skipped", `${errorText(err)} Join the waitlist on the site if you want it.`, COLORS.warn);
@@ -317,7 +325,7 @@ async function runProvider() {
       await notify("Checkout failed", `${errorText(err)}\nNothing was booked or charged.`, COLORS.error);
     }
     // Provider prepare is read-only, so every non-auth failure is definite.
-    process.exit(4);
+    await done(4);
   }
 
   const summary = prepared.summary || {};
@@ -346,18 +354,18 @@ async function runProvider() {
     await notify("Booking failed", `${errorText(err)}\n${outcome}`, COLORS.error);
     // Only local validation before dispatch is definite. In particular, an
     // auth rejection from reservationCreate or /3/book has an unknown outcome.
-    process.exit(err.code === "PRE_CONFIRM" ? 4 : 1);
+    await done(err.code === "PRE_CONFIRM" ? 4 : 1);
   }
 
   if (result.status === "booked") {
     log.info("booked", { reservation: result.reservation || null });
     await notifyBooked({ summary, result });
-    process.exit(0);
+    await done(0);
   }
 
   log.info("booking-incomplete", { status: result.status, reason: result.reason || null });
   await notify("Booking not confirmed", `${result.reason || "The provider did not confirm the booking."}\nCheck your ${api.label} reservations.`, COLORS.warn);
-  process.exit(2);
+  await done(2);
 }
 
 // A paying run checks out under the config's claim, the same one the watcher
@@ -401,7 +409,7 @@ async function main() {
   return runProvider();
 }
 
-main().catch((err) => {
+main().catch(async (err) => {
   console.error(`Error: ${err.message}`);
-  process.exit(1);
+  await done(1);
 });

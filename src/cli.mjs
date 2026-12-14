@@ -1,6 +1,7 @@
 // Start-up shared by the command-line entry points: flags, config, and shop.
 import { parseArgs } from "node:util";
 import { loadConfig } from "./config.mjs";
+import { notifyTargets } from "./notify.mjs";
 
 function exit(message) {
   console.error(`Error: ${message}`);
@@ -29,6 +30,15 @@ export function cliArgs(options, usage) {
 export function loadConfigOrExit(file) {
   try {
     return loadConfig(file);
+  } catch (err) {
+    exit(err.message);
+  }
+}
+
+/** The config's notification targets; a malformed target variable exits. */
+export function targetsOrExit(cfg) {
+  try {
+    return notifyTargets(cfg);
   } catch (err) {
     exit(err.message);
   }

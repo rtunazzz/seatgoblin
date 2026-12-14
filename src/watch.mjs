@@ -2,7 +2,7 @@
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { cliArgs, loadConfigOrExit } from "./cli.mjs";
+import { cliArgs, loadConfigOrExit, targetsOrExit } from "./cli.mjs";
 import { createLogger } from "./log.mjs";
 import { canonicalStateFile, openCheckoutClaim } from "./claims.mjs";
 import { earliestShopDate, openState } from "./state.mjs";
@@ -23,7 +23,7 @@ import { errorText, groupSlots, noticeEmbed, offerButton, offerEmbed, slotButton
 import { availabilityJobs } from "./jobs.mjs";
 import { observeScan, commitObservations } from "./observations.mjs";
 import { shopImage } from "./shopimage.mjs";
-import { sendEmbeds, embed, COLORS } from "./notify.mjs";
+import { sendEmbeds, settled, embed, COLORS } from "./notify.mjs";
 import { nextPollDelay } from "./schedule.mjs";
 import { epochAt, localParts, fmtClock, humanDate } from "./time.mjs";
 import { isRolling, shopTargets } from "./targets.mjs";
@@ -34,7 +34,8 @@ const DIR = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `
 usage: ${WATCH} [--config config.json] [--once] [--dry-run] [--no-test] [--log watcher.log]
 
-Watches every shop in the config and posts new slots and offers to Discord.
+Watches every shop in the config and posts new slots and offers to every
+notification target: Discord, Telegram and ntfy.
 
   --config <file>  config JSON (default: config.json in the current directory)
   --once           one check, then exit; posts "No matching slots" when nothing is new
@@ -44,8 +45,9 @@ Watches every shop in the config and posts new slots and offers to Discord.
   --log <file>     log file name inside the config directory (default: watcher.log)
   -h, --help       show this help
 
-The webhook URL is read from the env var named by notify.discordWebhookEnv
-(default DISCORD_WEBHOOK_URL). Try a config with: --once --dry-run`;
+Targets are read from the env: the Discord webhook from the variable named by
+notify.discordWebhookEnv (default DISCORD_WEBHOOK_URL), TELEGRAM_BOT_TOKEN with
+TELEGRAM_CHAT_ID, and NTFY_URL. Try a config with: --once --dry-run`;
 
 const args = cliArgs({
   config: { type: "string", default: "config.json" },
@@ -62,7 +64,11 @@ const log = createLogger(path.join(cfg.dir, args.log));
 let state;
 // The config's checkout claim, opened once at startup.
 let claim;
-const webhook = process.env[cfg.notify.discordWebhookEnv] || "";
+const targets = targetsOrExit(cfg);
+const missingTargets = `no notification target is set (${cfg.notify.discordWebhookEnv}, TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID, or NTFY_URL)`;
+// A lifecycle post no target accepted: --once, the notification smoke test,
+// exits 1 for it as for a target that failed.
+let lifecycleFailed = false;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // How many availability requests may be in flight at once, across every shop.
 // A large config is worked through over a longer cycle instead of arriving at
@@ -313,8 +319,8 @@ async function notifyFound(found) {
     commitObservations(state, found);
     return 0;
   }
-  if (!webhook) {
-    log.error("notify-skipped", { reason: `${cfg.notify.discordWebhookEnv} is not set` });
+  if (!targets.length) {
+    log.error("notify-skipped", { reason: missingTargets });
     return 0;
   }
 
@@ -334,7 +340,7 @@ async function notifyFound(found) {
     if (leases.size) {
       const groups = groupSlots([...leases.keys()]);
       const embeds = await Promise.all(groups.map(async (group) => slotEmbed(group, await shopImage(group[0].shop))));
-      await sendEmbeds(webhook, embeds, { buttons: slotButtons(groups) });
+      await sendEmbeds(targets, embeds, { buttons: slotButtons(groups), log });
     }
   } catch (err) {
     for (const leased of leases.values()) settleLease(leased, false);
@@ -354,13 +360,18 @@ async function notifyFound(found) {
   }
   const offers = found.filter((item) => !isSlot(item));
   if (offers.length) {
-    await sendEmbeds(webhook, offers.map(offerEmbed), { buttons: offers.map(offerButton) });
+    await sendEmbeds(targets, offers.map(offerEmbed), { buttons: offers.map(offerButton), log });
     commitObservations(state, offers);
     saveState();
     for (const offer of offers) log.info("notified", { kind: offer.kind, shop: offer.shop.shop, offer: offer.name, stock: offer.stock });
   }
   return found.length;
 }
+
+// Exits once every notification still in flight has settled. A stop waits
+// at most `graceMs`: a hung target must not hold up the signal.
+const exitAfterSends = (code, graceMs = Infinity) =>
+  Promise.race([settled(), ...(graceMs < Infinity ? [sleep(graceMs)] : [])]).then(() => process.exit(code));
 
 function saveState() {
   state.prune(earliestShopDate(cfg.shops, Date.now()));
@@ -480,11 +491,11 @@ function runBooking(slot) {
 function shutdown(signal, code) {
   if (stopping) return stopping.kill("SIGKILL");
   const active = checkout;
-  if (!active) return process.exit(code);
+  if (!active) return exitAfterSends(code, STOP_GRACE_MS);
   const slot = { shop: active.slot.shop.shop, date: active.slot.date, epoch: active.slot.epoch };
   stopping = active.child;
   log.warn("booking-interrupted", slot);
-  active.child.once("exit", () => process.exit(code));
+  active.child.once("exit", () => exitAfterSends(code, STOP_GRACE_MS));
   active.child.kill(signal);
   setTimeout(() => {
     log.warn("booking-killed", slot);
@@ -522,8 +533,8 @@ async function handleFound(found) {
   if (!found.length) return;
 
   const pending = state.pendingSlots();
-  if (!dryRun && pending.length && !webhook) {
-    throw new Error(`cannot deliver pending checkout alerts: ${cfg.notify.discordWebhookEnv} is not set`);
+  if (!dryRun && pending.length && !targets.length) {
+    throw new Error(`cannot deliver pending checkout alerts: ${missingTargets}`);
   }
 
   const slot = pickBookingSlot(found);
@@ -574,7 +585,7 @@ async function handleFound(found) {
       // cycle. A failed delivery leaves them uncommitted to alert again; the
       // booking is already on record and must still exit as a success.
       await notifyFound(found.filter((item) => !isSlot(item))).catch((err) => log.error("notify-failed", { error: String(err) }));
-      process.exit(0);
+      await exitAfterSends(0);
     }
   }
 
@@ -605,8 +616,8 @@ function seatingNotice(slot, notice) {
 }
 
 async function postLifecycle(payload) {
-  if (dryRun || !webhook) return;
-  await sendEmbeds(webhook, [payload]);
+  if (dryRun || !targets.length) return;
+  await sendEmbeds(targets, [payload], { log });
 }
 
 // A lifecycle post never stops the watcher; a failed one is only logged.
@@ -614,6 +625,7 @@ async function sendLifecycle(payload) {
   try {
     await postLifecycle(payload);
   } catch (err) {
+    lifecycleFailed = true;
     log.error("lifecycle-failed", { title: payload.title, error: String(err) });
   }
 }
@@ -679,8 +691,8 @@ async function main() {
     process.exit(1);
   }
 
-  if (!dryRun && !webhook && !once) {
-    log.error("fatal", { reason: `${cfg.notify.discordWebhookEnv} is not set; export it, or use --dry-run` });
+  if (!dryRun && !targets.length && !once) {
+    log.error("fatal", { reason: `${missingTargets}; export one, or use --dry-run` });
     process.exit(1);
   }
 
@@ -700,7 +712,7 @@ async function main() {
     const offers = cfg.shops.filter((shop) => PROVIDERS[shop.provider].dateless).length;
     const dates = watched.reduce((n, count) => n + count, 0);
     const areas = offers ? plural(offers, "offer area", true) : null;
-    const targets = offers < cfg.shops.length
+    const dateTargets = offers < cfg.shops.length
       ? `${plural(cfg.shops.length - offers, "shop", true)} across ${plural(dates, "date target", true)}`
       : null;
     const label = cfg.shops.length === 1
@@ -714,7 +726,7 @@ async function main() {
       : held ? `\nAuto-checkout is **off** while the checkout claim \`${claim.file}\` exists (${held.status || "unreadable"}); configured for ${shops}.`
         : `\nAuto-checkout is **on** for ${shops}.`;
     const stop = cfg.stopAt ? `\nStops <t:${Math.floor(Date.parse(cfg.stopAt) / 1000)}:R>.` : "";
-    await sendLifecycle(lifecycle("Watcher started", `Watching ${[areas, targets].filter(Boolean).join(" and ")}${label}.${checkout}${stop}`, COLORS.info));
+    await sendLifecycle(lifecycle("Watcher started", `Watching ${[areas, dateTargets].filter(Boolean).join(" and ")}${label}.${checkout}${stop}`, COLORS.info));
   }
 
   if (once) {
@@ -728,8 +740,12 @@ async function main() {
     // A failed alert survives even when checkout consumed the visible slot.
     const found = dryRun ? result.found : withPendingSlots(result.found);
     await handleFound(found);
-    // --once is the webhook smoke test, so a failed post fails the run.
+    // --once is the notification smoke test, so a failed post fails the run.
     if (!found.length) await postLifecycle(lifecycle(...nothingFound(result), COLORS.info));
+    if ((await settled()) || lifecycleFailed) {
+      log.error("stop", { reason: "once", error: "a notification target failed" });
+      process.exit(1);
+    }
     log.info("stop", { reason: "once" });
     return;
   }
@@ -787,10 +803,10 @@ async function main() {
 async function fatal(err, event) {
   log.error(event, { error: String(err), stack: err?.stack });
   await sendLifecycle(lifecycle("Watcher crashed", `${errorText(err)}\nDetails are in \`${path.join(cfg.dir, args.log)}\`.`, COLORS.error));
-  process.exit(1);
+  await exitAfterSends(1);
 }
 
-// A throw outside the polling loop must still reach the webhook: a watcher
+// A throw outside the polling loop must still reach the targets: a watcher
 // that dies silently at 08:50 looks exactly like "no seats today".
 process.on("uncaughtException", (err) => void fatal(err, "uncaught-exception"));
 process.on("unhandledRejection", (reason) => void fatal(reason, "unhandled-rejection"));

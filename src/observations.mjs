@@ -22,7 +22,7 @@ export function observeScan(state, result, { eligible = () => true, today } = {}
   for (const [key, value] of Object.entries(result.values)) state.setValue(key, value);
   state.setValue(result.baselineKey, true);
 
-  // A failed webhook must not turn an unseen change into the new baseline.
+  // A failed delivery must not turn an unseen change into the new baseline.
   for (const item of found) {
     if (item.previous === undefined) state.deleteValue(item.stateKey);
     else state.setValue(item.stateKey, item.previous);

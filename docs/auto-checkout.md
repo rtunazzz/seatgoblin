@@ -26,7 +26,7 @@ Put it on a shop, or at the top level for every shop that can book. `AUTO_BOOK=1
 | `courseId` | The course to book. Default: the shop's `course`. |
 | `country`, `postalCode` | TableCheck billing fields, when the form asks. `CARD_COUNTRY` and `CARD_POSTAL_CODE` win. |
 
-Checkout posts to the same webhook as alerts; without it set, a checkout posts nothing. The "Watcher started" post names every shop with checkout on, and whether it pays.
+Checkout posts to the same notification targets as alerts; with none set, a checkout posts nothing. The "Watcher started" post names every shop with checkout on, and whether it pays.
 
 ## What the watcher does
 
@@ -56,7 +56,7 @@ The file is never removed on its own, and a process dying does not release it.
 
 ## Alerts that must not be lost
 
-The watcher records each checkout attempt before the checkout runs, and writes its alert to `claims/alerts/`, one file per seating, deleted once delivered. If Discord is down or the process dies, the alert goes out on the next check of any watcher on the config, without a second checkout. One watcher posts it: each renames the file to its own before posting, and only the one whose rename succeeds sends it. A watcher stopped mid-post hands the file back; one killed outright holds it for 5 minutes. The watcher whose checkout is still running keeps its own. While the checkout claim names that seating and its checkout could pay but neither booked nor stopped before paying, the alert warns that the payment outcome is unknown. A watcher with such an alert waiting and no webhook set refuses to check out again.
+The watcher records each checkout attempt before the checkout runs, and writes its alert to `claims/alerts/`, one file per seating, deleted once delivered. If it is not delivered (see [Notifications]({{ '/configuration/#notifications' | relative_url }})) or the process dies, the alert goes out on the next check of any watcher on the config, without a second checkout. One watcher posts it: each renames the file to its own before posting, and only the one whose rename succeeds sends it. A watcher stopped mid-post hands the file back; one killed outright holds it for 15 minutes. The watcher whose checkout is still running keeps its own. While the checkout claim names that seating and its checkout could pay but neither booked nor stopped before paying, the alert warns that the payment outcome is unknown. A watcher with such an alert waiting and no notification target set refuses to check out again.
 
 These records hold only what the alert shows and the public booking page. Never tokens, cookies, review URLs or card data; no checkout page URL (review, completion, 3-D Secure challenge) is ever posted or logged.
 

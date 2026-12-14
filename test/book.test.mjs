@@ -84,14 +84,18 @@ const REVIEW_PAGE = `<form id="resreview-form"><input type="hidden" name="authen
 async function startFake() {
   const requests = [];
   const webhooks = [];
+  // When each webhook post arrived, in milliseconds.
+  const arrivals = [];
   // `reply(path)` is switched by a test to choose each route's answer.
-  const fake = { replies: {}, slotsDates: [], paymentText: "Your reservation is not yet booked.", paymentReview: false, paymentForm: false, payment3ds: false };
+  // `telegramDelayMs` makes Telegram answer 500 after that long, or 200 at once.
+  const fake = { replies: {}, slotsDates: [], paymentText: "Your reservation is not yet booked.", paymentReview: false, paymentForm: false, payment3ds: false, telegramDelayMs: 0 };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://fake");
     if (url.pathname === "/webhook") {
       let body = "";
       return req.on("data", (chunk) => (body += chunk)).on("end", () => {
         webhooks.push(body);
+        arrivals.push(Date.now());
         res.writeHead(204).end();
       });
     }
@@ -104,6 +108,9 @@ async function startFake() {
       const reply = fake.replies[name];
       return reply ? reply(respond, req) : ok();
     };
+    if (url.pathname.endsWith("/sendMessage")) {
+      return void setTimeout(() => res.writeHead(fake.telegramDelayMs ? 500 : 200).end("{}"), fake.telegramDelayMs);
+    }
     if (url.pathname === "/4/find") return route("find", () => respond(200, venue([RESY_SLOT])));
     if (url.pathname === "/3/details") return route("details", () => respond(200, DETAILS));
     if (url.pathname === "/3/book") return route("book", () => respond(200, { resy_token: "resy-secret-token", reservation_id: 1 }));
@@ -187,6 +194,7 @@ async function startFake() {
     origin: `http://127.0.0.1:${server.address().port}`,
     requests,
     webhooks,
+    arrivals,
     close: () => new Promise((resolve) => server.close(resolve)),
   });
 }
@@ -643,6 +651,28 @@ test("no checkout URL reaches the webhook, the booking log, or the output", asyn
     }
     if (scenario.env?.FAKE_3DS_FAIL) assert.match(fake.webhooks.join("\n"), /the browser could not open or read the challenge page/);
   }
+});
+
+test("a slow target never delays the 3-D Secure poll; the exit waits for it", async (t) => {
+  fake.webhooks.length = 0;
+  fake.arrivals.length = 0;
+  Object.assign(fake, { paymentReview: false, paymentForm: false, payment3ds: true, telegramDelayMs: 2500 });
+  t.after(() => Object.assign(fake, { payment3ds: false, telegramDelayMs: 0 }));
+  const { run } = setup(t, tablecheck, null);
+  openTableCheckSlot();
+  const started = Date.now();
+  const result = await run([...tcFlags, "--pay", "--mock"], {
+    DISCORD_WEBHOOK_URL: `${fake.origin}/webhook`,
+    TELEGRAM_BOT_TOKEN: "1:fake",
+    TELEGRAM_CHAT_ID: "1",
+    FAKE_3DS_TEXT: "Your reservation is confirmed.",
+  });
+  assert.equal(result.code, 0, result.output);
+  // The 3-D Secure notice, then the booking: Telegram takes 3 × 2.5 s to fail each.
+  assert.equal(fake.webhooks.length, 2, result.output);
+  assert.ok(fake.arrivals[1] - started < 6000, `the poll waited on Telegram: ${fake.arrivals[1] - started} ms`);
+  assert.ok(Date.now() - started >= 7500, "the exit waited for Telegram to settle");
+  assert.equal(result.output.match(/"event":"notify-target-failed"/g)?.length, 2, result.output);
 });
 
 test("a manual --pay run refuses with exit 4 while the checkout claim exists", async (t) => {
