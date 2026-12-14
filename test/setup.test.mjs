@@ -257,6 +257,13 @@ test("opaque provider fields are validated and never silently ignored", async (t
       /is not a tablecheck setup option/,
     );
   }
+  // A URL that names no venue does not let --venue-id pick one for another provider.
+  error(
+    await launch(["setup", "https://www.tablecheck.com/en/japan", ...dated, "--venue-id", "other-slug"], log.env),
+    2,
+    "INVALID_ARGUMENT",
+    /--venue-id is not a tablecheck setup option/,
+  );
   error(
     await launch(["setup", "https://shop.nesnezeno.eco/?latitude=50.0755&longitude=14.4378", ...dated], log.env),
     2,

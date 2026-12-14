@@ -102,7 +102,7 @@ Turns a booking-page URL into one draft `shops[]` entry and validates it exactly
 
 Setup is offline by default: it reads no config and makes no request. It never invents a venue timezone from a URL. A provider without a home timezone gets a `needs` entry when neither the command nor a probe supplied one; set the shop or global timezone before relying on local dates. An explicit `--probe` uses the provider's anonymous `venues get` operation to enrich only the canonical name, URL and timezone. Unsupported probes fail cleanly, and `probe.enriched`, `probe.missing` and `limitations` describe a partial answer.
 
-Stdout is one JSON object and a newline, with diagnostics on stderr. A success carries the entry in `data.draft`, plus `data.needs` and `data.limitations`. The draft holds only the fields the command or the probe supplied, so a config's global `partySize`, `locale` and `timezone` still apply to it:
+Stdout is one JSON object and a newline, with diagnostics on stderr. A success carries the entry in `data.draft`, plus `data.needs` and `data.limitations`; this one is from `--days 30 --party 2 --timezone Asia/Tokyo`. The draft holds only the fields the command or the probe supplied, so a config's global `partySize`, `locale` and `timezone` still apply to it:
 
 ```json
 {"version":1,"ok":true,"operation":"setup","data":{"draft":{"provider":"tablecheck","shop":"https://www.tablecheck.com/en/shops/your-shop-slug/reserve","timezone":"Asia/Tokyo","partySize":2,"targets":[{"days":30}]},"needs":[],"limitations":[]}}

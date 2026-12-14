@@ -15,10 +15,10 @@ Offline unless --probe is given.
   --from <date>       first date of an inclusive range (requires --to)
   --to <date>         last date of an inclusive range (requires --from)
   --days <n>          rolling window of N days
-  --party <n>         party size (default: 1)
+  --party <n>         party size (default: the config's)
   --after <HH:MM>     include slots at or after this local time
   --before <HH:MM>    exclude slots at or after this local time
-  --name <name>       display name (default: provider id, or probe name)
+  --name <name>       display name (default: the probe's name, if probed)
   --timezone <zone>   venue IANA timezone; never guessed from a URL
   --course <id>       Hot Pepper (required) or Pocket Concierge (optional) course
   --times <HH:MM>     Hot Pepper arrival time; repeat to select several
@@ -68,15 +68,6 @@ function validate(raw, error = (err) => invalid(err.message)) {
   }
 }
 
-function identifies(provider, raw) {
-  try {
-    PROVIDERS[provider].parseShop(raw);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 // Provider responses are projected to three bounded fields, never copied into
 // the result wholesale. An absent field leaves the offline value in place.
 function probedText(value, field, maxLength) {
@@ -94,9 +85,8 @@ async function draft(args) {
   }
   if (args["access-key"] !== undefined) raw.accessKey = args["access-key"];
   if (args.party !== undefined) raw.partySize = Number(args.party);
-  // --venue-id stands in for a URL that does not name the venue, as Guestplan's widget URL does not.
-  if (args["venue-id"] !== undefined && identifies(provider, { ...raw, shop: url })) {
-    throw invalid(`--venue-id is not a ${provider} setup option: the URL names the venue`);
+  if (args["venue-id"] !== undefined && !PROVIDERS[provider].features.venueId) {
+    throw invalid(`--venue-id is not a ${provider} setup option`);
   }
 
   const hasTarget = ["date", "from", "to", "days", "after", "before"].some((key) => args[key] !== undefined);
@@ -142,8 +132,6 @@ async function draft(args) {
     limitations = answer.limitations || [];
   }
 
-  // The draft carries only what the command or the probe supplied, so a
-  // config's global partySize, locale and timezone still apply to it.
   const needs = [];
   if (!PROVIDERS[provider].timezone && raw.timezone === undefined) {
     needs.push({
