@@ -133,6 +133,20 @@ test("a saved session rides along on the availability requests", async (t) => {
   }, { SID: "abc123" });
 });
 
+test("a corrupt session fails every check until it is repaired", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url) =>
+    json(String(url).includes("initial_vacancy") ? { date_with_status: { dateList: [] } } : { members: 1, selection: {} }));
+  await withSession(async (dir) => {
+    const file = path.join(dir, "tabelog.session.json");
+    fs.writeFileSync(file, "{not json sg-secret-cookie");
+    const shop = { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/9/", shop: "corrupt-session", partySize: 1 };
+    const named = (err) => err.message.includes(file) && !err.message.includes("sg-secret-cookie");
+    for (let i = 0; i < 2; i++) await assert.rejects(() => availability(shop, { date: "2026-12-20" }), named);
+    fs.rmSync(file);
+    await availability(shop, { date: "2026-12-20" });
+  }, null);
+});
+
 test("a rejected session is dropped instead of blocking the watch", async (t) => {
   const seen = [];
   t.mock.method(globalThis, "fetch", async (url, opts = {}) => {

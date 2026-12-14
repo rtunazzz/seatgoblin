@@ -21,13 +21,24 @@ export function sessionFile(dir, provider) {
   return path.join(dir, `${provider}.session.json`);
 }
 
+/** The saved session, or null when none exists. An unreadable or corrupt file throws, naming the file but never its contents. */
 export function loadSession(dir, provider) {
+  const file = sessionFile(dir, provider);
+  let text;
   try {
-    const raw = JSON.parse(fs.readFileSync(sessionFile(dir, provider), "utf8"));
-    return raw && typeof raw === "object" ? raw : null;
-  } catch {
-    return null;
+    text = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw new Error(`cannot read session file ${file}: ${err.code || "read error"}`);
   }
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error(`session file ${file} is not valid JSON`);
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`session file ${file} is not a JSON object`);
+  return raw;
 }
 
 export function saveSession(dir, provider, data) {

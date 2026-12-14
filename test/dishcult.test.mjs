@@ -159,6 +159,18 @@ test("a venue with no online service is disabled and costs no availability reque
   assert.deepEqual(calls, [`${API}/noservice/Setup?date=2026-12-12&channelCode=ONLINE`]);
 });
 
+test("an empty setup read is asked again on the next check, a populated one is kept", async () => {
+  let answers = [{ ...SETUP, Services: [] }, SETUP];
+  const respond = (url) => (url.includes("/Setup?") ? json(answers.shift() ?? SETUP) : json(EMPTY));
+  const { result } = await against(respond, async () => [
+    (await availability(shop("Retry"), { date: "2026-12-12" })).status,
+    (await availability(shop("Retry"), { date: "2026-12-12" })).status,
+  ]);
+  assert.deepEqual(result, ["disabled", "ok"]);
+  const { calls } = await against(respond, () => availability(shop("Retry"), { date: "2026-12-12" }));
+  assert.equal(calls.filter((url) => url.includes("/Setup?")).length, 0);
+});
+
 test("a closed day is an empty answer, not an error", async () => {
   const { result } = await against(
     (url) => (url.includes("/Setup?") ? json(SETUP) : json(EMPTY)),

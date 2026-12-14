@@ -91,8 +91,8 @@ function resetJar(shop) {
 /** Seed the saved session once per run; warmups keep whatever Cloudflare sets. */
 function prepare(shop) {
   if (!shop.dir || prepared.has(shop.dir)) return;
-  prepared.add(shop.dir);
   resetJar(shop);
+  prepared.add(shop.dir);
 }
 
 export function requestHeaders(accept, referer) {
