@@ -5,7 +5,7 @@ label: Nesnězeno
 checkout: false
 summary: "Discounted surplus food in Czechia (Munch). Alerts on new and restocked offers near a point, not tables."
 title: "Nesnězeno discounted-offer monitor"
-description: "Get Discord alerts for new and restocked Nesnězeno (Munch) offers around a location."
+description: "Get alerts for new and restocked Nesnězeno (Munch) offers around a location."
 permalink: /providers/nesnezeno/
 ---
 

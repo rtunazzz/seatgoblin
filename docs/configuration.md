@@ -107,7 +107,19 @@ When every check in a cycle fails, the watcher posts "Check failed" and backs of
 
 ## Notifications
 
-`notify.discordWebhookEnv` names the environment variable that holds the webhook URL. It defaults to `DISCORD_WEBHOOK_URL`. The URL itself never goes in the config.
+Alerts and notices go to every target that is set. Targets come from the environment only; no secret or URL goes in the config.
+
+| Target | Variables |
+|---|---|
+| Discord | The webhook URL, in the variable `notify.discordWebhookEnv` names (default `DISCORD_WEBHOOK_URL`). |
+| Telegram | `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, both or neither. |
+| ntfy | `NTFY_URL`: the full publish URL, topic included, such as `https://ntfy.sh/my-secret-topic`. |
+
+A malformed Telegram pair or `NTFY_URL` stops the command at start, naming the variable. A long-running watcher needs at least one target.
+
+Targets are sent to in parallel, and an alert counts as delivered as soon as one target accepts it, so a slow target never delays a checkout. The others finish in the background; one that fails is logged as `notify-target-failed` and does not get that alert again. Only when every target fails does the alert stay pending for the next try, which can repeat it on a target that took part of it. See [`--once`]({{ '/cli/#seatgoblin' | relative_url }}) for how a failed target ends a test run. Each post is tried up to three times; a "too many requests" answer is retried after the wait it asks for, at most 30 seconds.
+
+Discord gets several alerts per message. Telegram and ntfy get one message per alert: the title links to the alert's page (ntfy opens it on tap), the book link becomes a button, `<t:…>` times read as "in 3 days", and bold, strikethrough and code keep their style on Telegram and are plain text on ntfy. A message over 4096 characters (Telegram) or bytes (ntfy) loses its last fields first, then the end of its description. ntfy's priority follows the colour: urgent for orange, high for green alerts and red, default for yellow and bright green, low for blue.
 
 New tables at one restaurant in one check become one alert, listing the times per date. Each alert has a link to book. Times are the restaurant's local time.
 

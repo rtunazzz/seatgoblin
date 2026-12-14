@@ -5,7 +5,7 @@
 <h1 align="center">SeatGoblin</h1>
 
 <p align="center">
-  A restaurant availability monitor. It watches booking platforms and posts to Discord the moment a table opens.
+  A restaurant availability monitor. It watches booking platforms and posts to Discord, Telegram or ntfy the moment a table opens.
 </p>
 
 <p align="center">
@@ -17,14 +17,14 @@
   <img width="100%" src="https://raw.githubusercontent.com/rtunazzz/seatgoblin/main/assets/social.png" alt="SeatGoblin: restaurant availability, watched">
 </p>
 
-You tell SeatGoblin which restaurants, dates, times and party sizes you want. It polls the same availability the booking page reads, harder around the morning release window, and sends a Discord alert with a link to book when a table opens. It remembers what it sent, so restarts stay quiet, and it tells you again when a table that was gone comes back. One process watches any mix of platforms. On some of them it can also book the table for you.
+You tell SeatGoblin which restaurants, dates, times and party sizes you want. It polls the same availability the booking page reads, harder around the morning release window, and sends an alert with a link to book when a table opens. It remembers what it sent, so restarts stay quiet, and it tells you again when a table that was gone comes back. One process watches any mix of platforms. On some of them it can also book the table for you.
 
 **Documentation: <https://rtunazzz.github.io/seatgoblin/>**
 
 ## Requirements
 
 - [Bun](https://bun.sh) 1.4.1 or newer, on any platform it supports. No other dependencies.
-- A Discord webhook.
+- A Discord webhook, a Telegram bot, or an ntfy topic.
 
 ## Install
 
@@ -57,7 +57,7 @@ export DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/...'
 bun src/watch.mjs
 ```
 
-Installed, the last command is `seatgoblin`. A "Watcher started" post confirms the webhook works.
+Installed, the last command is `seatgoblin`. A "Watcher started" post confirms the target works. Telegram and ntfy: [Notifications](https://rtunazzz.github.io/seatgoblin/configuration/#notifications).
 
 ## Read next
 

@@ -1,6 +1,6 @@
 # SeatGoblin — project notes
 
-SeatGoblin watches restaurant booking platforms and posts new tables (and Nesnězeno offers) to Discord, with optional checkout on some providers. User documentation is the Pages site in `docs/`.
+SeatGoblin watches restaurant booking platforms and posts new tables (and Nesnězeno offers) to Discord, Telegram or ntfy, with optional checkout on some providers. User documentation is the Pages site in `docs/`.
 
 ## Commands
 
@@ -45,7 +45,7 @@ Use a scratch config under `~/.cache/` for live probes.
 - Keep Tabelog's pacing floor and request budget as `docs/providers/tabelog.md` describes them.
 - Keep the per-shop check cap and the global concurrency limit (`docs/configuration.md`, Date targets), enforced at load and at each check; per-shop pacing and backoff beyond that belong to #6.
 - A link in a notification comes only from a provider's public builder (`shopUrl`, a slot or offer `url`, `reservationsUrl`); a checkout hold or result never supplies a URL to a message or a log, and only the `3ds` outcome carries one.
-- Never log or commit full card numbers, webhook URLs, session cookies, or `.env` files. The booking log only records the last four digits.
+- Never log or commit full card numbers, webhook or ntfy URLs, Telegram bot tokens, session cookies, or `.env` files. The booking log only records the last four digits.
 - Pocket Concierge booking uses the default card on file; never call addCard, setDefaultCard, or setup-intent. Refuse waitlist seats.
 - Resy booking needs `x-resy-auth-token`; the client key is a public app identifier, not a credential.
 - Never reintroduce a process lock: it is released on death, exactly when "we may have paid" must survive. Checkout exclusivity is the one checkout claim per config; only a definitely-unpaid exit deletes it, never a prune.
@@ -57,7 +57,7 @@ Use a scratch config under `~/.cache/` for live probes.
 ## Testing
 
 - Unit-test parsing, brand detection, payment classification, the GMO seal, and date target expansion (`test/`). The captured GMO request seal is a fixture and must keep matching.
-- Live probes are manual and opt-in; never add live provider calls to `bun test`. `test/watch.test.mjs` runs the real watcher against a local webhook and a stub checkout child; `test/book.test.mjs` runs the checkout CLI against fake providers.
+- Live probes are manual and opt-in; never add live provider calls to `bun test`. `test/watch.test.mjs` runs the real watcher against a local hub that answers all three notification targets and a stub checkout child; `test/book.test.mjs` runs the checkout CLI against fake providers.
 - A child process gets its fakes from a preload file (`--import <file>`, or `BUN_OPTIONS=--preload=<file>` for the processes it starts); Bun silently skips a `data:` URL there. `test/helpers/preload.mjs` writes one.
 - Every suite that starts a child proves its preload ran before it declares a test (`guardSuite` in `test/helpers/offline.mjs`, `guardCliSuite` for the ops suites; Bun runs a suite's tests after a failed `test.before`, so the call belongs at the module's top level): the probe it starts as the suite starts its children, in each directory they start in, must be answered by a loopback hub and refused a socket, or the suite declares no test. A child's preload ends in `OFFLINE`, which refuses what its transport does not answer, and a child is started on a clean env, so an operator's `BUN_OPTIONS` cannot reach it. Run the suites with `bun test`; another runtime skips the preload and fails the guard.
 - `test/package.test.mjs` packs the package, installs the tarball against a loopback registry, and runs the installed bins; every bin run is gated on proving the offline preload holds.

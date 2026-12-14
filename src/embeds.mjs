@@ -1,6 +1,7 @@
-// Discord payloads. One place for every alert, confirmation and checkout notice
-// so they cannot drift apart: the title says where and when, the description
-// leads with what happened, and the colour (COLORS) says what it means.
+// Notification messages, rendered per target by notify.mjs. One place for every
+// alert, confirmation and checkout notice so they cannot drift apart: the title
+// says where and when, the description leads with what happened, and the
+// colour (COLORS) says what it means.
 import { clip, embed, COLORS } from "./notify.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import { epochAt, fmtClock, humanDate, isCalendarDate, validClock } from "./time.mjs";

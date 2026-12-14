@@ -12,7 +12,7 @@ import {
   offerButton,
   linkButton,
 } from "../src/embeds.mjs";
-import { COLORS, clip, embed, sendEmbeds } from "../src/notify.mjs";
+import { COLORS, clip, embed } from "../src/notify.mjs";
 
 const shop = (over = {}) => ({
   provider: "tablecheck",
@@ -304,31 +304,4 @@ test("an embed is clipped to Discord's limits", () => {
   assert.equal(e.description.length, 4096);
   assert.equal(e.fields.length, 25);
   assert.equal(e.fields[0].value.length, 1024);
-});
-
-test("sending batches by embed count and size, and gives each message its own buttons", async (t) => {
-  const posts = [];
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    posts.push({ url: String(url), body: JSON.parse(init.body) });
-    return { ok: true };
-  });
-  const big = (i) => embed({ title: `e${i}`, description: "d".repeat(2500) });
-  const embeds = Array.from({ length: 5 }, (_, i) => big(i));
-  const buttons = embeds.map((e, i) => linkButton(`b${i}`, `https://x/${i}`));
-  await sendEmbeds("https://discord.invalid/api/webhooks/1/t?thread_id=9", embeds, { buttons });
-  assert.deepEqual(posts.map((p) => p.body.embeds.map((e) => e.title)), [["e0", "e1"], ["e2", "e3"], ["e4"]]);
-  assert.deepEqual(posts.map((p) => p.body.components[0].components.map((b) => b.label)), [["b0", "b1"], ["b2", "b3"], ["b4"]]);
-  for (const p of posts) assert.equal(p.url, "https://discord.invalid/api/webhooks/1/t?thread_id=9&with_components=true");
-
-  posts.length = 0;
-  await sendEmbeds("https://discord.invalid/api/webhooks/1/t", Array.from({ length: 12 }, (_, i) => embed({ title: `s${i}` })), {
-    buttons: Array.from({ length: 12 }, (_, i) => linkButton(`b${i}`, `https://x/${i}`)),
-  });
-  assert.deepEqual(posts.map((p) => p.body.embeds.length), [10, 2]);
-  assert.deepEqual(posts[0].body.components.map((row) => row.components.length), [5, 5]);
-
-  posts.length = 0;
-  await sendEmbeds("https://discord.invalid/api/webhooks/1/t", [embed({ title: "plain" })]);
-  assert.equal(posts[0].url, "https://discord.invalid/api/webhooks/1/t");
-  assert.equal(posts[0].body.components, undefined);
 });

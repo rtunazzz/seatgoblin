@@ -98,22 +98,27 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
   // Every timetable request, as the shop and date it asked about.
   const queries = [];
   const posts = [];
+  // Every notification post, as the target it reached and the status answered.
+  const deliveries = [];
   // `reply` is switched by a test: an error status, or `null` to leave the
-  // request hanging so the watcher is stuck inside a delivery. `rewind` puts the
+  // request hanging so the watcher is stuck inside a delivery; `targetReplies`
+  // overrides it for one target (discord, telegram or ntfy). `rewind` puts the
   // clock header on every reply. `delayMs` holds each timetable reply,
-  // `postDelayMs` each webhook reply, and
+  // `postDelayMs` each notification reply, and
   // `fail`, `disabled` and `malformed` name the (date, party) checks to answer
   // with an error, a disabled shop, or an unreadable timetable.
-  const hub = { reply: 204, rewind: null, delayMs: 0, postDelayMs: 0, fail: null, disabled: null, malformed: null, inFlight: 0, maxInFlight: 0 };
+  const hub = { reply: 204, targetReplies: {}, rewind: null, delayMs: 0, postDelayMs: 0, fail: null, disabled: null, malformed: null, inFlight: 0, maxInFlight: 0 };
   const server = http.createServer((req, res) => {
     if (req.method === "POST") {
       let body = "";
       req.on("data", (chunk) => (body += chunk));
       req.on("end", () => {
-        posts.push(JSON.parse(body));
-        if (hub.reply === null) return;
+        const kind = req.url.includes("/sendMessage") ? "telegram" : req.url.startsWith("/ntfy") ? "ntfy" : "discord";
+        const reply = kind in hub.targetReplies ? hub.targetReplies[kind] : hub.reply;
+        deliveries.push({ kind, body: JSON.parse(body), status: reply });
+        if (kind === "discord") posts.push(JSON.parse(body));
+        if (reply === null) return;
         if (hub.rewind) res.setHeader("x-fake-rewind", hub.rewind);
-        const reply = hub.reply;
         if (hub.postDelayMs) setTimeout(() => res.writeHead(reply).end(), hub.postDelayMs);
         else res.writeHead(reply).end();
       });
@@ -156,7 +161,7 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
     if (req.url.includes("/v2/shops/")) {
       const slug = decodeURIComponent(req.url.split("/v2/shops/")[1].split(/[?/]/)[0]);
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ shops: [{ slug, booking_page_mode: "legacy" }] }));
+      res.end(JSON.stringify({ shops: [{ slug, bookingNoticespage_mode: "legacy" }] }));
       return;
     }
     // Dish Cult: the Setup read once per process, then one AvailabilitySearch per date.
@@ -183,6 +188,7 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
   return Object.assign(hub, {
     origin: `http://127.0.0.1:${server.address().port}`,
     posts,
+    deliveries,
     titles: () => posts.map((post) => post.embeds[0].title),
     // Every embed of every post, since one delivery carries several alerts.
     alerts: () => posts.flatMap((post) => post.embeds.map((item) => item.title)),
@@ -231,7 +237,7 @@ function setup(t, { partySize = 2, booking, targets = [{ date }], shops } = {}) 
 // into the checkout it starts. The watcher keeps this process's working
 // directory, as the real one does: only the checkout runs in the config
 // directory, beside its .env.
-function watcherCommand(hub, { checkout = "4", now = null, webhook = true } = {}) {
+function watcherCommand(hub, { checkout = "4", now = null, webhook = true, targets = webhook ? ["discord"] : [] } = {}) {
   return {
     args: ["--import", PRELOAD, WATCH],
     env: {
@@ -240,7 +246,9 @@ function watcherCommand(hub, { checkout = "4", now = null, webhook = true } = {}
       FAKE_ORIGIN: hub.origin,
       FAKE_CHECKOUT_EXIT: checkout,
       ...(now ? { FAKE_NOW: now } : {}),
-      ...(webhook ? { DISCORD_WEBHOOK_URL: `${hub.origin}/webhook` } : {}),
+      ...(targets.includes("discord") ? { DISCORD_WEBHOOK_URL: `${hub.origin}/webhook` } : {}),
+      ...(targets.includes("telegram") ? { TELEGRAM_BOT_TOKEN: "123:fake-telegram-token", TELEGRAM_CHAT_ID: "-10042" } : {}),
+      ...(targets.includes("ntfy") ? { NTFY_URL: `${hub.origin}/ntfy/secret-topic` } : {}),
     },
   };
 }
@@ -982,6 +990,112 @@ const pendingAlert = {
   url: LINK,
 };
 
+const ALL_TARGETS = ["discord", "telegram", "ntfy"];
+const alertTitle = `Fake Shop — ${day} · 19:00 · party of 2`;
+// The deliveries of the 19:00 alert, by target.
+const alertsTo = (hub, kind) => hub.deliveries.filter((item) => item.kind === kind && JSON.stringify(item.body).includes(alertTitle));
+
+test("every configured target receives an alert", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen } = setup(t);
+  const run = await startWatcher(dir, hub, { targets: ALL_TARGETS }).exited;
+  assert.equal(run.code, 0, run.output);
+  for (const kind of ALL_TARGETS) assert.equal(alertsTo(hub, kind).length, 1, kind);
+  const [telegram] = alertsTo(hub, "telegram");
+  assert.match(telegram.body.text, /<b>New table<\/b> · in \d+ (hours?|days?)\n/);
+  assert.equal(telegram.body.reply_markup.inline_keyboard[0][0].url, LINK);
+  assert.equal(alertsTo(hub, "ntfy")[0].body.topic, "secret-topic");
+  assert.deepEqual(seen(), [key(2, "19:00")]);
+});
+
+test("a long-running watcher starts with Telegram or ntfy alone", async (t) => {
+  for (const kind of ["telegram", "ntfy"]) {
+    const hub = await startHub([]);
+    t.after(() => hub.close());
+    const { dir } = setup(t);
+    const watcher = startWatcher(dir, hub, { targets: [kind], once: false });
+    t.after(() => watcher.child.kill("SIGKILL"));
+    while (!hub.deliveries.length) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(hub.deliveries[0].kind, kind);
+    assert.match(JSON.stringify(hub.deliveries[0].body), /Watcher started/);
+    watcher.child.kill("SIGTERM");
+    await watcher.exited;
+  }
+});
+
+test("with a secondary target down the pending alert is delivered once, and --once exits 1", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen, pending, checkouts } = setup(t, { booking });
+  writeAlerts(dir, [pendingAlert]);
+
+  hub.targetReplies.telegram = 400;
+  const first = await startWatcher(dir, hub, { targets: ALL_TARGETS }).exited;
+  assert.equal(first.code, 1, first.output);
+  assert.match(first.output, /"event":"notify-target-failed".*"target":"telegram".*HTTP 400/);
+  assert.doesNotMatch(first.output, /fake-telegram-token|secret-topic|10042/);
+  assert.deepEqual(pending(), []);
+  assert.deepEqual(seen(), [key(2, "19:00")], "the seating is recorded once");
+  assert.equal(alertsTo(hub, "discord").length, 1);
+  assert.equal(alertsTo(hub, "ntfy").length, 1);
+
+  delete hub.targetReplies.telegram;
+  const retry = await startWatcher(dir, hub, { targets: ALL_TARGETS }).exited;
+  assert.equal(retry.code, 0, retry.output);
+  assert.equal(alertsTo(hub, "discord").length, 1, "Discord gets no duplicate");
+  assert.deepEqual(seen(), [key(2, "19:00")]);
+  assert.equal(checkouts(), 0);
+});
+
+test("checkout starts without waiting for a target that hangs", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, checkouts } = setup(t, { booking });
+  hub.targetReplies.telegram = null;
+  const started = Date.now();
+  const watcher = startWatcher(dir, hub, { targets: ALL_TARGETS });
+  t.after(() => watcher.child.kill("SIGKILL"));
+  while (!checkouts()) {
+    assert.ok(Date.now() - started < 10_000, `checkout waited on the hung target: ${watcher.output()}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const bookingNotices = hub.deliveries.filter((item) => JSON.stringify(item.body).includes(attempting));
+  assert.deepEqual(bookingNotices.map((item) => item.kind).sort(), ALL_TARGETS.slice().sort());
+  assert.equal(bookingNotices.find((item) => item.kind === "telegram").status, null, "Telegram never answered");
+});
+
+test("a slow secondary target does not hold the alert lease", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, pending, seen } = setup(t);
+  writeAlerts(dir, [pendingAlert]);
+  hub.targetReplies.telegram = null;
+  const watcher = startWatcher(dir, hub, { targets: ALL_TARGETS });
+  t.after(() => watcher.child.kill("SIGKILL"));
+  const started = Date.now();
+  while (pending().length) {
+    assert.ok(Date.now() - started < 10_000, `the lease waited on the hung target: ${watcher.output()}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(watcher.child.exitCode, null, "the watcher is still waiting on Telegram");
+  assert.deepEqual(seen(), [key(2, "19:00")]);
+  assert.equal(alertsTo(hub, "discord").length, 1);
+});
+
+test("with every target down the alert stays pending", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen, pending } = setup(t, { booking });
+  writeAlerts(dir, [pendingAlert]);
+  hub.reply = 400;
+  const run = await startWatcher(dir, hub, { targets: ALL_TARGETS }).exited;
+  assert.equal(run.code, 1, run.output);
+  assert.equal(pending().length, 1);
+  assert.deepEqual(seen(), []);
+  for (const kind of ALL_TARGETS) assert.equal(alertsTo(hub, kind).length, 1, kind);
+});
+
 test("a mixed batch delivers a pending checkout alert, a fresh failed checkout, and the offer", async (t) => {
   const hub = await startHub(["19:00", "20:00"], { offers: [PRODUCT] });
   t.after(() => hub.close());
@@ -1252,7 +1366,7 @@ test("a missing webhook fails a persisted pending retry without dispatching fres
   hub.posts.length = 0;
   const retry = await startWatcher(dir, hub, { checkout: "0", webhook: false }).exited;
   assert.equal(retry.code, 1, retry.output);
-  assert.match(retry.output, /pending.*DISCORD_WEBHOOK_URL|DISCORD_WEBHOOK_URL.*pending/);
+  assert.match(retry.output, /pending.*no notification target is set \(DISCORD_WEBHOOK_URL, TELEGRAM_BOT_TOKEN \+ TELEGRAM_CHAT_ID, or NTFY_URL\)/);
   assert.equal(checkouts(), 1, "B cannot check out while A's delivery has no transport");
   assert.deepEqual(state().seen, [key(2, "19:00")], "a tried seating is announced when it is claimed");
   assert.equal(pending().length, 1);
