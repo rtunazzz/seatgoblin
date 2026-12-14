@@ -47,9 +47,6 @@ function startCli(args, { provider = "", cwd = root, log = null, env = {}, scrip
   });
 }
 
-// Read a child as the offline proof reads one.
-const read = readChild;
-
 // Before any command starts: the preload holds with no transport and through
 // each provider's, from each directory a command runs in, or no command runs.
 // A transport answers a request it does not know with its own status, so the
@@ -59,7 +56,7 @@ const read = readChild;
 export async function guardCliSuite() {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-ops-proof-"));
   try {
-    const start = (provider, cwd) => (file, env) => read(startCli([], { provider, cwd, env, script: file }));
+    const start = (provider, cwd) => (file, env) => readChild(startCli([], { provider, cwd, env, script: file }));
     const status = (provider) => ({ fetched: new RegExp(`^answered with status ${transports[provider][2]}, not by the hub$`) });
     await guardSuite([
       [`no transport, from the checkout`, start("", root), { cwd: root }],
@@ -80,7 +77,7 @@ export async function guardCliSuite() {
 
 // Runs the real CLI. A transport swaps fetch for that provider's fixtures, so no test reaches the network.
 export function run(args, { mock = null, log = null, cwd = root } = {}) {
-  return read(startCli(args, { provider: mock ?? "", cwd, log })).then((child) => {
+  return readChild(startCli(args, { provider: mock ?? "", cwd, log })).then((child) => {
     try {
       assert.equal(child.stderr, "");
       assert.match(child.stdout, /^\{.*\}\n$/s);
