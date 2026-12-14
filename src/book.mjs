@@ -125,6 +125,10 @@ async function complete3ds(hold, target, { timeoutMs = 10 * 60 * 1000 } = {}) {
   let browser;
   try {
     browser = await chromium.launch({ headless: false });
+  } catch (err) {
+    return { status: "3ds", reason: `could not open a browser: ${String(err)}` };
+  }
+  try {
     const context = await browser.newContext({ userAgent: USER_AGENT });
     const cookies = hold.session.jar.playwrightCookies();
     if (cookies.length) await context.addCookies(cookies);
@@ -159,11 +163,12 @@ async function complete3ds(hold, target, { timeoutMs = 10 * 60 * 1000 } = {}) {
       // Negative or contradictory text can be an intermediate page. Keep
       // polling unless the gateway gives explicit, known-unpaid evidence.
     }
-    return { status: "3ds-timeout", url: page.url() };
-  } catch (err) {
-    return { status: "3ds", reason: `could not open a browser: ${String(err)}` };
+    return { status: "3ds-timeout" };
+  } catch {
+    // A Playwright page error quotes the payment-bound challenge URL.
+    return { status: "3ds", reason: "the browser could not open or read the challenge page" };
   } finally {
-    await browser?.close().catch(() => {});
+    await browser.close().catch(() => {});
   }
 }
 
@@ -215,7 +220,7 @@ async function runTableCheck() {
     process.exit(1);
   }
 
-  log.info("hold-created", { url: hold.reviewUrl });
+  log.info("hold-created");
 
   if (!pay) {
     await notify(
@@ -244,13 +249,13 @@ async function runTableCheck() {
 
   let via;
   if (result.status === "3ds") {
-    log.info("3ds-required", { url: result.url || null, reason: result.reason || null });
+    log.info("3ds-required", { reason: result.reason || null });
     via = "3ds-browser";
     result = await complete3ds(hold, result);
   }
 
   if (result.status === "booked") {
-    log.info("booked", { ...(via && { via }), url: result.url });
+    log.info("booked", { ...(via && { via }) });
     await notifyBooked({
       summary: { date, time: slot.time, party: shop.partySize, course: courseId || null },
       result,
@@ -269,13 +274,9 @@ async function runTableCheck() {
     process.exit(result.definite ? 4 : 2);
   }
 
-  log.info("payment-failed", { status: result.status, reason: result.reason || null, url: result.url || null });
+  log.info("payment-failed", { status: result.status, reason: result.reason || null });
   await expireHold(hold);
-  await notify(
-    "Payment failed",
-    `${result.reason || "The gateway did not confirm the booking."}\n${result.url || ""}`.trim(),
-    COLORS.error,
-  );
+  await notify("Payment failed", result.reason || "The gateway did not confirm the booking.", COLORS.error);
   process.exit(result.definite ? 4 : 1);
 }
 
@@ -349,7 +350,7 @@ async function runProvider() {
   }
 
   if (result.status === "booked") {
-    log.info("booked", { url: result.url, reservation: result.reservation || null });
+    log.info("booked", { reservation: result.reservation || null });
     await notifyBooked({ summary, result });
     process.exit(0);
   }

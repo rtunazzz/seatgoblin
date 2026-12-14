@@ -183,7 +183,7 @@ export async function confirm(shop, prepared, { session, dir }) {
   const data = await graphql(CREATE, { input: prepared.input }, { session, dir });
   const reservation = data?.reservationCreate?.reservation;
   if (!reservation?.id) throw new Error("Pocket Concierge did not return a reservation id");
-  return { status: "booked", url: shop.url, reservation };
+  return { status: "booked", reservation };
 }
 
 // Pocket Concierge seats expire on their own (secretSeatExpiration), so there is no release.

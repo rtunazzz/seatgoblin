@@ -44,6 +44,7 @@ Use a scratch config under `~/.cache/` for live probes.
 - Session files hold cookies/tokens only, never passwords, and are written 0600. They stay out of git.
 - Keep Tabelog's pacing floor and request budget as `docs/providers/tabelog.md` describes them.
 - Keep the per-shop check cap and the global concurrency limit (`docs/configuration.md`, Date targets), enforced at load and at each check; per-shop pacing and backoff beyond that belong to #6.
+- A link in a notification comes only from a provider's public builder (`shopUrl`, a slot or offer `url`, `reservationsUrl`); a checkout hold or result never supplies a URL to a message or a log, and only the `3ds` outcome carries one.
 - Never log or commit full card numbers, webhook URLs, session cookies, or `.env` files. The booking log only records the last four digits.
 - Pocket Concierge booking uses the default card on file; never call addCard, setDefaultCard, or setup-intent. Refuse waitlist seats.
 - Resy booking needs `x-resy-auth-token`; the client key is a public app identifier, not a credential.

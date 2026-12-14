@@ -101,7 +101,7 @@ function assertBooked(url, text) {
 }
 
 function assertDefinite(url, text, reason) {
-  assert.deepEqual(paymentOutcome({ url, text }), { status: "failed", definite: true, reason, url });
+  assert.deepEqual(paymentOutcome({ url, text }), { status: "failed", definite: true, reason });
 }
 
 test("explicit negative and incomplete reservation status dominates every URL and payment result", () => {

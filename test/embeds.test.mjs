@@ -12,7 +12,7 @@ import {
   offerButton,
   linkButton,
 } from "../src/embeds.mjs";
-import { COLORS, embed, sendEmbeds } from "../src/notify.mjs";
+import { COLORS, clip, embed, sendEmbeds } from "../src/notify.mjs";
 
 const shop = (over = {}) => ({
   provider: "tablecheck",
@@ -234,11 +234,17 @@ test("a booking falls back to the provider's reservation list", () => {
   assert.equal(bookingButton(e.url).label, "Your reservations");
 });
 
-test("a booking without a url has no button", () => {
-  const e = bookingEmbed({ shop: shop(), slot: slot(), summary: {}, result: {} });
-  assert.equal(e.url, undefined);
-  assert.equal(bookingButton(e.url), null);
-  assert.equal(bookingButton("https://example.test/x").label, "View reservation");
+test("a booking links the public shop page, never the checkout's own URL", () => {
+  const e = bookingEmbed({ shop: shop(), slot: slot(), summary: {}, result: { url: "https://www.tablecheck.com/en/shops/ginza-x/reserve/complete?token=secret" } });
+  assert.equal(e.url, "https://www.tablecheck.com/en/shops/ginza-x/reserve");
+  assert.equal(bookingButton(e.url).label, "View reservation");
+  assert.equal(bookingButton(null), null);
+});
+
+test("clip never leaves half an emoji at the cut", () => {
+  assert.equal(clip("ab😀cd", 4), "ab…");
+  assert.equal(clip("ab😀cd", 5), "ab😀…");
+  assert.equal(clip("ab😀", 4), "ab😀");
 });
 
 test("a checkout notice leads with the event and the shop, then the seating", () => {

@@ -392,13 +392,13 @@ function classifyOutcome({ url, text }) {
 
   // Explicit negative status and contradictory evidence never establish either
   // a booking or a known-unpaid outcome, including on a completion URL.
-  if (negative || (confirmed && failure !== undefined)) return { outcome: { status: "unconfirmed", url }, explicit };
+  if (negative || (confirmed && failure !== undefined)) return { outcome: { status: "unconfirmed" }, explicit };
   if (failure !== undefined) {
-    return { outcome: { status: "failed", definite: true, reason: PAYMENT_FAILURE.get(failure), url }, explicit };
+    return { outcome: { status: "failed", definite: true, reason: PAYMENT_FAILURE.get(failure) }, explicit };
   }
   if (looks3ds(url, normalized) && !isTableCheck(url)) return { outcome: { status: "3ds", url }, explicit };
-  if (confirmed) return { outcome: { status: "booked", url }, explicit };
-  return { outcome: { status: "unconfirmed", url }, explicit };
+  if (confirmed) return { outcome: { status: "booked" }, explicit };
+  return { outcome: { status: "unconfirmed" }, explicit };
 }
 
 export function paymentOutcome(input) {
@@ -409,7 +409,7 @@ function classifyPage(page, url) {
   const { outcome, explicit } = classifyOutcome({ url, text: stripTags(page.text) });
   if (explicit || outcome.status !== "unconfirmed") return outcome;
   if (/id="resreview-form"/.test(page.text)) {
-    return { status: "failed", reason: "still on the review page", url };
+    return { status: "failed", reason: "still on the review page" };
   }
   return outcome;
 }

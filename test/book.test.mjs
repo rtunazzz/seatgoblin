@@ -15,16 +15,25 @@ import { preloadFile } from "./helpers/preload.mjs";
 import { guardSuite, OFFLINE, readChild } from "./helpers/offline.mjs";
 
 const BOOK = fileURLToPath(new URL("../src/book.mjs", import.meta.url));
+// Planted in every session-bound checkout URL the fake storefront hands out
+// (review, complete, 3-D Secure challenge); it must never reach a sink.
+const CANARY = "sg-url-canary-7f3a";
+const REVIEW_URL = `/en/shops/fake-shop/reserve/review?token=${CANARY}`;
+const COMPLETE_URL = `/en/shops/fake-shop/reserve/complete?token=${CANARY}`;
+const ACS_URL = `https://acs.example.com/challenge?token=${CANARY}`;
 // Preloaded into the CLI: every request goes to the fake server below. With
-// FAKE_3DS_TEXT, `import("playwright")` gets a page that reads that text.
+// FAKE_3DS_TEXT, `import("playwright")` gets a page that reads that text; with
+// FAKE_3DS_FAIL, its navigation fails quoting the URL, as Playwright's does.
 // OFFLINE first: it refuses every socket to another host, and the fake below
 // wraps the fetch it captured.
 const BROWSER = preloadFile(`
 let reads = 0;
 const page = {
-  goto: async () => {},
+  goto: async (target) => {
+    if (process.env.FAKE_3DS_FAIL) throw new Error("page.goto: Timeout 60000ms exceeded navigating to " + target);
+  },
   setContent: async () => {},
-  url: () => "https://www.tablecheck.com/en/shops/fake-shop/reserve/review",
+  url: () => "https://www.tablecheck.com${COMPLETE_URL}",
   isClosed: () => reads > 1,
   evaluate: async () => { reads++; return process.env.FAKE_3DS_TEXT; },
 };
@@ -39,7 +48,7 @@ const origin = process.env.FAKE_ORIGIN;
 if (!origin) throw new Error("FAKE_ORIGIN is not set; refusing to reach a live provider");
 globalThis.fetch = (url, options) => realFetch(String(url).replace(/^https?:\/\/[^/]+/, origin), options);
 
-if (process.env.FAKE_3DS_TEXT) {
+if (process.env.FAKE_3DS_TEXT || process.env.FAKE_3DS_FAIL) {
   const { chromium } = await import(${JSON.stringify(BROWSER)});
   Bun.plugin({ name: "fake-playwright", setup: (build) => build.module("playwright", () => ({ exports: { chromium }, loader: "object" })) });
   const realSetTimeout = globalThis.setTimeout;
@@ -74,10 +83,18 @@ const REVIEW_PAGE = `<form id="resreview-form"><input type="hidden" name="authen
 
 async function startFake() {
   const requests = [];
+  const webhooks = [];
   // `reply(path)` is switched by a test to choose each route's answer.
   const fake = { replies: {}, slotsDates: [], paymentText: "Your reservation is not yet booked.", paymentReview: false, paymentForm: false, payment3ds: false };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://fake");
+    if (url.pathname === "/webhook") {
+      let body = "";
+      return req.on("data", (chunk) => (body += chunk)).on("end", () => {
+        webhooks.push(body);
+        res.writeHead(204).end();
+      });
+    }
     const respond = (status, body) => {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
@@ -110,7 +127,7 @@ async function startFake() {
     }
     if (url.pathname.endsWith("/reserve/create") && req.method === "POST") {
       requests.push("create-hold");
-      res.writeHead(302, { location: "/en/shops/fake-shop/reserve/review" });
+      res.writeHead(302, { location: REVIEW_URL });
       return res.end();
     }
     if (url.pathname.endsWith("/reserve/review") && req.method === "GET") {
@@ -121,14 +138,14 @@ async function startFake() {
     if (url.pathname.endsWith("/reserve/review") && req.method === "PUT") {
       requests.push("pay");
       if (fake.payment3ds) {
-        res.writeHead(302, { location: "https://acs.example.com/challenge" });
+        res.writeHead(302, { location: ACS_URL });
         return res.end();
       }
       if (fake.paymentReview) {
         res.writeHead(200, { "content-type": "text/html" });
         return res.end(`<html><body>${fake.paymentForm ? REVIEW_PAGE : ""}${fake.paymentText}</body></html>`);
       }
-      res.writeHead(302, { location: "/en/shops/fake-shop/reserve/complete" });
+      res.writeHead(302, { location: COMPLETE_URL });
       return res.end();
     }
     if (url.pathname.endsWith("/reserve/complete")) {
@@ -169,6 +186,7 @@ async function startFake() {
   return Object.assign(fake, {
     origin: `http://127.0.0.1:${server.address().port}`,
     requests,
+    webhooks,
     close: () => new Promise((resolve) => server.close(resolve)),
   });
 }
@@ -224,6 +242,7 @@ test.after(() => fake.close());
 }
 test.beforeEach(() => {
   fake.requests.length = 0;
+  fake.webhooks.length = 0;
   fake.slotsDates.length = 0;
   fake.replies = {};
   fake.paymentText = "Your reservation is not yet booked.";
@@ -594,6 +613,37 @@ test("a confirmed reservation exits 0 without logging provider tokens", async (t
 // A manual run, not the watcher's child: no claim is passed down.
 const manual = { SEATGOBLIN_CHECKOUT_CLAIM: "" };
 const readClaim = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+
+test("no checkout URL reaches the webhook, the booking log, or the output", async (t) => {
+  const scenarios = [
+    { name: "unconfirmed on the complete page", code: 1, page: "complete" },
+    { name: "still on the review page", code: 1, page: "review", reason: "still on the review page", setup: () => Object.assign(fake, { paymentText: "Review your reservation.", paymentReview: true, paymentForm: true }) },
+    { name: "payment declined", code: 4, page: "complete", reason: "payment declined or expired", setup: () => (fake.paymentText = "Your payment was declined.") },
+    { name: "booked", code: 0, page: "complete", setup: () => (fake.paymentText = "Your reservation is confirmed.") },
+    { name: "booked after 3-D Secure", code: 0, page: "pay", payment3ds: true, env: { FAKE_3DS_TEXT: "Your reservation is confirmed." } },
+    { name: "3-D Secure not completed", code: 2, page: "pay", payment3ds: true, env: { FAKE_3DS_TEXT: "Your reservation is not yet booked." } },
+    { name: "3-D Secure page failed to open", code: 2, page: "pay", payment3ds: true, env: { FAKE_3DS_FAIL: "1" } },
+  ];
+  for (const scenario of scenarios) {
+    fake.requests.length = 0;
+    fake.webhooks.length = 0;
+    Object.assign(fake, { paymentText: "Your reservation is not yet booked.", paymentReview: false, paymentForm: false, payment3ds: !!scenario.payment3ds });
+    scenario.setup?.();
+    const { dir, run } = setup(t, tablecheck, null);
+    openTableCheckSlot();
+    const result = await run([...tcFlags, "--pay", "--mock"], { DISCORD_WEBHOOK_URL: `${fake.origin}/webhook`, ...scenario.env });
+    assert.equal(result.code, scenario.code, `${scenario.name}: ${result.output}`);
+    // The canary is live: the checkout held a URL carrying it.
+    assert.ok(fake.requests.includes(scenario.page), `${scenario.name}: reached ${scenario.page}`);
+    assert.ok(fake.webhooks.length, `${scenario.name}: notified`);
+    const log = fs.readFileSync(path.join(dir, "booking.log"), "utf8");
+    if (scenario.reason) assert.match(log, new RegExp(scenario.reason), `${scenario.name}: outcome`);
+    for (const [sink, text] of [["webhook", fake.webhooks.join("\n")], ["booking.log", log], ["output", result.output]]) {
+      assert.doesNotMatch(text, new RegExp(CANARY), `${scenario.name}: ${sink}`);
+    }
+    if (scenario.env?.FAKE_3DS_FAIL) assert.match(fake.webhooks.join("\n"), /the browser could not open or read the challenge page/);
+  }
+});
 
 test("a manual --pay run refuses with exit 4 while the checkout claim exists", async (t) => {
   const { run, claimFile } = setup(t, resy, RESY_SESSION);
