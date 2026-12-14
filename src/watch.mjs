@@ -61,7 +61,8 @@ const { once, "dry-run": dryRun, "no-test": skipStartupTest } = args;
 const configPath = args.config;
 const cfg = loadConfigOrExit(configPath);
 
-const log = createLogger(path.join(cfg.dir, args.log));
+// The dashboard's status comes from these, so no level hides them.
+const log = createLogger(path.join(cfg.dir, args.log), { always: ["start", "check", "check-failed", "sleep", "stop"] });
 let state;
 // The config's checkout claim, opened once at startup.
 let claim;
