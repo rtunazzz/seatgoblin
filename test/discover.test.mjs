@@ -45,9 +45,6 @@ function launch(args, { cwd = root, preload = offline, env = {} } = {}) {
   });
 }
 
-// Read a child the proof starts as the offline proof reads one.
-const proofResult = readChild;
-
 // Before any command starts: the preload holds through both transports a
 // child is given, in the directories its commands start in, or no test here
 // runs. Most commands here start in a scratch working directory, and one
@@ -59,7 +56,7 @@ const proofResult = readChild;
   const cwd = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "seatgoblin-discover-proof-"));
   const transport = (preload, fetched, dir) => [
     `${path.basename(preload)}'s --import, from ${dir === root ? "the checkout" : "a working directory"}`,
-    (file, env) => proofResult(startCli([], { preload, env, script: file, cwd: dir })),
+    (file, env) => readChild(startCli([], { preload, env, script: file, cwd: dir })),
     { fetched, cwd: dir },
   ];
   try {

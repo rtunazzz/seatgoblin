@@ -20,11 +20,8 @@ function start(script, args, cwd, env = {}) {
   return spawn(process.execPath, ["--no-env-file", "--import", PRELOAD, script, ...args], { cwd, env: { PATH: process.env.PATH, ...env }, stdio: ["ignore", "pipe", "pipe"] });
 }
 
-// Read a child: its exit code and output.
-const read = readChild;
-
 function run(args, cwd) {
-  return read(start(args[0], args.slice(1), cwd));
+  return readChild(start(args[0], args.slice(1), cwd));
 }
 
 // Before any command starts: the preload holds from the checkout, where most
@@ -37,7 +34,7 @@ function run(args, cwd) {
     await guardSuite(
       [["the --import, from the checkout", root], ["the --import, from a working directory", cwd]].map(([where, dir]) => [
         where,
-        (file, env) => read(start(file, [], dir, env)),
+        (file, env) => readChild(start(file, [], dir, env)),
         { cwd: dir },
       ]),
     );

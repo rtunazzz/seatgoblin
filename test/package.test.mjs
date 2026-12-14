@@ -8,13 +8,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { slotKey } from "../src/gate.mjs";
 import { epochAt } from "../src/time.mjs";
-import { assertBun, guardSuite, linkedProbe, OFFLINE, serveHub } from "./helpers/offline.mjs";
+import { assertBun, guardSuite, OFFLINE, readChild, serveHub } from "./helpers/offline.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
@@ -36,17 +35,19 @@ function files(dir, prefix = "") {
 // A child with captured output. `exited` resolves once its stdio is closed.
 function launch(command, args, { cwd, env }) {
   const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.setEncoding("utf8");
-  child.stderr.setEncoding("utf8");
-  child.stdout.on("data", (chunk) => (stdout += chunk));
-  child.stderr.on("data", (chunk) => (stderr += chunk));
-  const exited = new Promise((resolve, reject) => {
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout, stderr }));
-  });
-  return { child, exited };
+  return { child, exited: readChild(child) };
+}
+
+// The probe reached the way an installer reaches a bin: linked under a name in
+// `dir` and carrying the bins' shebang, so Bun reads a preload only from BUN_OPTIONS.
+function linkedProbe(file, dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  const script = path.join(dir, "probe-script.mjs");
+  fs.writeFileSync(script, `#!/usr/bin/env -S bun --no-env-file\n${fs.readFileSync(file, "utf8")}`, { mode: 0o755 });
+  const link = path.join(dir, "probe-bin");
+  fs.rmSync(link, { force: true });
+  fs.symlinkSync("probe-script.mjs", link);
+  return link;
 }
 
 async function until(read) {
