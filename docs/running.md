@@ -35,7 +35,7 @@ The commands start with `#!/usr/bin/env -S bun --no-env-file`, which needs GNU c
 
 ## Files next to the config
 
-The [local dashboard]({{ '/dashboard/' | relative_url }}) presents a read-only view of the config, state, checkout claim, and watcher log without opening sessions or checkout logs.
+The [local dashboard]({{ '/dashboard/' | relative_url }}) shows what the watcher recorded.
 
 Watcher files live in the directory that holds `config.json`, never inside the install. A config-free `discover --url --save` report instead goes to `./data/`:
 

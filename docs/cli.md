@@ -33,7 +33,13 @@ A long-running watcher without a [notification target]({{ '/configuration/#notif
 
 ## dashboard
 
-`seatgoblin-cli dashboard --config config.json --port 8787` opens a read-only loopback view of watcher freshness, shops, saved slots, alerts, and checkout claims. It prints the actual URL; `--port 0` chooses a free port. See [Dashboard]({{ '/dashboard/' | relative_url }}) for its data sources, freshness rules, security boundaries, and limitations.
+Serves the [dashboard]({{ '/dashboard/' | relative_url }}).
+
+| Flag | Meaning |
+|---|---|
+| `--config <file>` | The config. Default `config.json`. |
+| `--log <file>` | The watcher's log file name in the config directory. Default `watcher.log`. |
+| `--port <n>` | Port, 0–65535. Default `8787`; `0` picks a free port. |
 
 ## book
 
@@ -166,7 +172,7 @@ A malformed or truncated provider answer is always an error, never an empty resu
 | `DISCORD_WEBHOOK_URL` | all | The Discord webhook; the name is set by `notify.discordWebhookEnv`. See [Notifications]({{ '/configuration/#notifications' | relative_url }}). |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | all | The Telegram target; set both. See [Notifications]({{ '/configuration/#notifications' | relative_url }}). |
 | `NTFY_URL` | all | The ntfy publish URL, topic included. See [Notifications]({{ '/configuration/#notifications' | relative_url }}). |
-| `LOG_LEVEL` | all | `debug`, `info` (default), `warn` or `error`. |
+| `LOG_LEVEL` | all | `debug`, `info` (default), `warn` or `error`. The watcher's `start`, `check`, `check-failed`, `sleep` and `stop` events are written at every level. |
 | `AUTO_BOOK=1` | watcher | `booking.enabled` for every shop. |
 | `AUTO_PAY=1` | watcher | `booking.pay` for every shop: the watcher runs its checkout with `--pay`. |
 | `MOCK_CARD=1`, `NO_NOTIFY=1` | book | Same as `--mock` and `--no-notify`. |

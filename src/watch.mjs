@@ -8,13 +8,14 @@ import { canonicalStateFile, openCheckoutClaim } from "./claims.mjs";
 import { earliestShopDate, openState } from "./state.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import {
-  bookingEnabled,
   bookingPay,
+  checkoutMode,
   isSlot,
   mergePartySlots,
   passesFilters,
   pickBookingSlot,
   sameSeating,
+  shopId,
   slotIdentity,
   slotKey,
   wanted,
@@ -78,7 +79,12 @@ let disabledWarned = false;
 const diagnosticWarned = new Set();
 // The public page a provider resolved a shop to, when it differs from the configured one.
 const resolvedUrls = new Map();
-const shopRef = (shop) => `${shop.provider}:${shop.shop}`;
+// What checkout does for each shop this run, keyed by `shopId`: the config
+// and env are read once, and the dashboard reads this from the start and
+// sleep events instead of guessing.
+const CHECKOUT_MODES = Object.fromEntries(cfg.shops.map((shop) => [shopId(shop), checkoutMode(shop)]));
+// The seating a log event names.
+const seating = (slot) => ({ provider: slot.shop.provider, shop: slot.shop.shop, date: slot.date, time: fmtClock(slot.seconds), epoch: slot.epoch });
 
 const plural = (n, word, bold = false) => `${bold ? `**${n}**` : n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -98,12 +104,12 @@ const failingShops = new Map();
 function trackShops(jobs, due, results) {
   const rounds = new Map();
   due.forEach(({ shop }, i) => {
-    const round = rounds.get(shopRef(shop)) ?? { shop, error: null };
+    const round = rounds.get(shopId(shop)) ?? { shop, error: null };
     if (results[i].status === "rejected") round.error ??= results[i].reason;
-    rounds.set(shopRef(shop), round);
+    rounds.set(shopId(shop), round);
   });
   // A shop with nothing left to ask has no streak to carry.
-  const asked = new Set(jobs.map(({ shop }) => shopRef(shop)));
+  const asked = new Set(jobs.map(({ shop }) => shopId(shop)));
   for (const ref of failingShops.keys()) if (!asked.has(ref)) failingShops.delete(ref);
   const failing = [];
   const recovered = [];
@@ -122,8 +128,8 @@ function trackShops(jobs, due, results) {
 
 async function reportShops({ failing, recovered }) {
   const name = (shop) => `**${shop.name}** (${PROVIDERS[shop.provider].label})`;
-  for (const { shop, error } of failing) log.warn("shop-failing", { shop: shop.shop, rounds: FAILING_ROUNDS, error: String(error) });
-  for (const shop of recovered) log.info("shop-recovered", { shop: shop.shop });
+  for (const { shop, error } of failing) log.warn("shop-failing", { provider: shop.provider, shop: shop.shop, rounds: FAILING_ROUNDS, error: String(error) });
+  for (const shop of recovered) log.info("shop-recovered", { provider: shop.provider, shop: shop.shop });
   if (failing.length) {
     const lines = failing.map(({ shop, error }) => `${name(shop)}: ${errorText(error)}`);
     await sendLifecycle(lifecycle("Shop checks failing", `${lines.join("\n")}\nFailed ${FAILING_ROUNDS} checks in a row; the other shops keep polling.`, COLORS.warn));
@@ -170,9 +176,9 @@ async function check() {
     }
     if (result.value.url) {
       shop.url = result.value.url;
-      resolvedUrls.set(shopRef(shop), result.value.url);
+      resolvedUrls.set(shopId(shop), result.value.url);
     }
-    if (bookingEnabled(shop) && result.value.bookingSupported === false) {
+    if (checkoutMode(shop) !== "off" && result.value.bookingSupported === false) {
       diagnostics.push({ shop: shop.shop, code: "checkout-unsupported", message: "this shop is monitor-only; disable booking for it" });
     }
     for (const message of result.value.diagnostics || []) {
@@ -311,7 +317,7 @@ async function notifyFound(found) {
   if (dryRun) {
     for (const item of found) {
       if (isSlot(item)) {
-        log.info("slot", { shop: item.shop.shop, date: item.date, time: fmtClock(item.seconds), party: item.parties, dryRun: true });
+        log.info("slot", { ...seating(item), party: item.parties, dryRun: true });
       } else {
         log.info("offer", { shop: item.shop.shop, vendor: item.vendor, offer: item.name, date: item.pickupDate, window: item.pickupWindow, stock: item.stock, price: item.price, change: item.change, dryRun: true });
       }
@@ -334,7 +340,7 @@ async function notifyFound(found) {
         delivering.add(leased);
         leases.set(slot, leased);
       } else {
-        log.info("alert-skipped", { shop: slot.shop.shop, date: slot.date, time: fmtClock(slot.seconds), reason: "another watcher delivers it" });
+        log.info("alert-skipped", { ...seating(slot), reason: "another watcher delivers it" });
       }
     }
     if (leases.size) {
@@ -356,14 +362,14 @@ async function notifyFound(found) {
     // seating may be one this process never posted.
     for (const slot of slots) for (const key of slot.keys) state.add(key);
     saveState();
-    for (const slot of slots) log.info("notified", { kind: "slot", shop: slot.shop.shop, date: slot.date, time: fmtClock(slot.seconds) });
+    for (const slot of slots) log.info("notified", { kind: "slot", ...seating(slot) });
   }
   const offers = found.filter((item) => !isSlot(item));
   if (offers.length) {
     await sendEmbeds(targets, offers.map(offerEmbed), { buttons: offers.map(offerButton), log });
     commitObservations(state, offers);
     saveState();
-    for (const offer of offers) log.info("notified", { kind: offer.kind, shop: offer.shop.shop, offer: offer.name, stock: offer.stock });
+    for (const offer of offers) log.info("notified", { kind: offer.kind, provider: offer.shop.provider, shop: offer.shop.shop, offer: offer.name, stock: offer.stock });
   }
   return found.length;
 }
@@ -474,7 +480,7 @@ function runBooking(slot) {
     };
     child.on("exit", (code) => done(code));
     child.on("error", (err) => {
-      log.error("booking-spawn-failed", { shop: shop.shop, error: String(err) });
+      log.error("booking-spawn-failed", { ...seating(slot), error: String(err) });
       done(null);
     });
     // The claim names the child too, so a watcher killed without it still
@@ -490,12 +496,16 @@ function runBooking(slot) {
 // A stop ends the checkout before the watcher exits, so none outlives it.
 function shutdown(signal, code) {
   if (stopping) return stopping.kill("SIGKILL");
+  const stop = () => {
+    log.info("stop", { reason: signal });
+    return exitAfterSends(code, STOP_GRACE_MS);
+  };
   const active = checkout;
-  if (!active) return exitAfterSends(code, STOP_GRACE_MS);
-  const slot = { shop: active.slot.shop.shop, date: active.slot.date, epoch: active.slot.epoch };
+  if (!active) return stop();
+  const slot = seating(active.slot);
   stopping = active.child;
   log.warn("booking-interrupted", slot);
-  active.child.once("exit", () => exitAfterSends(code, STOP_GRACE_MS));
+  active.child.once("exit", stop);
   active.child.kill(signal);
   setTimeout(() => {
     log.warn("booking-killed", slot);
@@ -567,10 +577,10 @@ async function handleFound(found) {
     color: COLORS.info,
   }));
 
-  log.info("booking-attempt", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch });
+  log.info("booking-attempt", seating(slot));
 
   const code = await runBooking(slot);
-  log.info("booking-result", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch, code });
+  log.info("booking-result", { ...seating(slot), code });
   // 0 booked or stopped before paying; 3 (before any provider write) and 4
   // (known unpaid) are established without a payment. Anything else from a
   // paying checkout may have paid: a session rejected by the confirm call
@@ -580,11 +590,12 @@ async function handleFound(found) {
   if (code === 0) {
     markAnnounced(slot);
     if (bookingPay(slot.shop)) {
-      log.info("booked", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch });
+      log.info("booked", seating(slot));
       // This exit ends the run, so the batch's offers cannot wait for a later
       // cycle. A failed delivery leaves them uncommitted to alert again; the
       // booking is already on record and must still exit as a success.
       await notifyFound(found.filter((item) => !isSlot(item))).catch((err) => log.error("notify-failed", { error: String(err) }));
+      log.info("stop", { reason: "booked" });
       await exitAfterSends(0);
     }
   }
@@ -593,10 +604,10 @@ async function handleFound(found) {
   bookingBlocked = true;
 
   if (code === 0) {
-    log.info("booking-prepared", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch });
+    log.info("booking-prepared", seating(slot));
     found = found.filter((item) => item !== slot);
   } else {
-    log.info("booking-attempt-failed", { shop: slot.shop.shop, date: slot.date, epoch: slot.epoch });
+    log.info("booking-attempt-failed", seating(slot));
   }
 
   await notifyFound(found);
@@ -605,7 +616,7 @@ async function handleFound(found) {
 /** A watcher event; a single-shop watch links its shop. */
 function lifecycle(title, description, color) {
   const only = cfg.shops.length === 1 ? cfg.shops[0] : null;
-  const url = only ? resolvedUrls.get(shopRef(only)) ?? PROVIDERS[only.provider].shopUrl(only) : undefined;
+  const url = only ? resolvedUrls.get(shopId(only)) ?? PROVIDERS[only.provider].shopUrl(only) : undefined;
   return embed({ title, description, color, url });
 }
 
@@ -703,6 +714,7 @@ async function main() {
     stopAt: cfg.stopAt || null,
     once,
     dryRun,
+    checkout: CHECKOUT_MODES,
   });
 
   await warnCheckoutClaim();
@@ -719,9 +731,9 @@ async function main() {
       ? ` (${cfg.shops[0].name})`
       : `: ${cfg.shops.map((shop) => shop.name).join(", ")}`;
     // Whether money can move this run is the first thing to know about it.
-    const booking = cfg.shops.filter(bookingEnabled);
+    const booking = cfg.shops.filter((shop) => CHECKOUT_MODES[shopId(shop)] !== "off");
     const held = claim.read();
-    const shops = booking.map((shop) => `${shop.name}${bookingPay(shop) ? " (pays)" : " (hold only)"}`).join(", ");
+    const shops = booking.map((shop) => `${shop.name}${CHECKOUT_MODES[shopId(shop)] === "pay" ? " (pays)" : " (hold only)"}`).join(", ");
     const checkout = !booking.length ? ""
       : held ? `\nAuto-checkout is **off** while the checkout claim \`${claim.file}\` exists (${held.status || "unreadable"}); configured for ${shops}.`
         : `\nAuto-checkout is **on** for ${shops}.`;
@@ -792,7 +804,7 @@ async function main() {
     }
     if (delay <= 0) break;
 
-    log.debug("sleep", { seconds: Math.round(delay / 1000) });
+    log.info("sleep", { until: new Date(Date.now() + delay).toISOString(), dryRun, checkout: CHECKOUT_MODES });
     await sleep(delay);
   }
 

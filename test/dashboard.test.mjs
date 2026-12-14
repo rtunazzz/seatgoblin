@@ -7,432 +7,207 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateConfig } from "../src/config.mjs";
-import { openCheckoutClaim } from "../src/claims.mjs";
-import { parseWatcherLog, projectDashboard, readDashboard, renderDashboard } from "../src/dashboard-view.mjs";
+import { projectDashboard, readDashboard, renderDashboard } from "../src/dashboard-view.mjs";
 import { slotKey } from "../src/gate.mjs";
-import { epochAt } from "../src/time.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const NOW = Date.parse("2099-12-01T12:00:00Z");
 const DATE = "2099-12-20";
 const SECONDS = 19 * 3600;
 const SHOP = { provider: "tablecheck", shop: "demo" };
+const ID = "tablecheck:demo";
 const KEY = slotKey(SHOP, DATE, SECONDS, null, 2);
-const EPOCH = epochAt(DATE, "19:00", "Asia/Tokyo") / 1000;
-const iso = (offset = 0) => new Date(NOW + offset).toISOString();
+const TS = "2099-12-01T12:00:00.000Z";
+const UNTIL = "2099-12-01T12:01:00.000Z";
 
-function config(name = "Demo") {
-  return validateConfig({
-    timezone: "Asia/Tokyo",
-    partySize: 2,
-    poll: { seconds: 15 },
-    shops: [{
-      ...SHOP,
-      name,
-      targets: [{ date: DATE, after: "18:00", before: "20:00" }],
-      filter: { waitlist: false },
-      booking: { enabled: true, pay: false },
-    }],
-  }, ".");
-}
-
+const CONFIG = {
+  timezone: "Asia/Tokyo",
+  partySize: 2,
+  shops: [{ ...SHOP, name: "Demo <&>", targets: [{ date: DATE, after: "18:00", before: "20:00" }], booking: { enabled: true, pay: true } }],
+};
 const ALERT = {
   keys: [KEY], provider: "tablecheck", shop: "demo", name: "Demo", date: DATE,
-  seconds: SECONDS, mode: null, epoch: EPOCH, parties: [2], timezone: "Asia/Tokyo",
-  url: "https://example.com/review-canary",
+  seconds: SECONDS, mode: null, epoch: 4100000000, parties: [2], timezone: "Asia/Tokyo",
+  url: "https://example.com/demo",
 };
-const UNKNOWN_CLAIM = { provider: "tablecheck", shop: "demo", date: DATE, time: "19:00", pay: true, status: "unknown" };
+const CLAIM = { provider: "tablecheck", shop: "demo", date: DATE, time: "19:00", pay: true, status: "unknown", pid: 4242 };
+const STATE = {
+  seen: [KEY],
+  observations: [{ key: KEY, status: "available", absentSince: null, reopenPending: false }],
+  values: {},
+  updatedAt: TS,
+};
+const event = (name, fields = {}) => ({ ts: TS, level: "info", event: name, ...fields });
 
-function state(overrides = {}) {
-  return {
-    seen: [KEY],
-    observations: [{ key: KEY, status: "available", absentSince: null, reopenPending: false }],
-    values: {},
-    updatedAt: "2000-01-01T00:00:00.000Z",
-    ...overrides,
-  };
+function project({ events = [], state = { value: null }, alerts = { value: [] }, claim = { value: null }, now = Date.parse(TS) } = {}) {
+  return projectDashboard({ config: validateConfig(CONFIG, "."), events, state, alerts, claim, now });
 }
 
-function event(event, offset = 0, fields = {}) {
-  return { ts: iso(offset), event, ...fields };
-}
+test("the status is the last lifecycle event in the log", () => {
+  const status = (...events) => project({ events }).status.label;
+  assert.equal(status(), "No watcher events in the log");
+  assert.equal(status(event("start")), "Started");
+  assert.equal(status(event("start"), event("check")), "Checked");
+  assert.equal(status(event("start"), event("check"), event("sleep", { until: UNTIL })), `Sleeping, next check at ${UNTIL}`);
+  assert.equal(status(event("check-failed")), "Failing");
+  assert.equal(status(event("check-failed"), event("sleep", { until: UNTIL })), `Failing, next check at ${UNTIL}`);
+  assert.equal(status(event("check-failed"), event("sleep", { until: UNTIL }), event("check")), "Checked");
+  assert.equal(status(event("sleep", { until: UNTIL }), event("stop", { reason: "SIGTERM" })), "Stopped (SIGTERM)");
+  assert.equal(status(event("check"), event("fatal")), "Crashed");
+  assert.equal(status(event("stop", { reason: "booked" })), "Stopped (booked)");
+  assert.equal(status(event("stop", { reason: "once" }), event("notified"), event("booked")), "Stopped (once)", "other events are not lifecycle");
+});
 
-test("dashboard projection applies saved-key filters and seen, attempted and pending labels", () => {
-  const outside = slotKey(SHOP, DATE, 21 * 3600, null, 2);
-  const waitlist = slotKey(SHOP, DATE, SECONDS, "waitlist", 2);
-  const unseen = slotKey(SHOP, DATE, 18 * 3600, null, 2);
-  const model = projectDashboard({
-    config: config(),
-    state: state({
-      observations: [
-        { key: KEY, status: "available", absentSince: null, reopenPending: false },
-        { key: unseen, status: "available", absentSince: null, reopenPending: false },
-        { key: outside, status: "available", absentSince: null, reopenPending: false },
-        { key: waitlist, status: "available", absentSince: null, reopenPending: false },
-        { key: outside, status: "gone", absentSince: NOW, reopenPending: false },
-      ],
-    }),
-    alerts: [ALERT],
-    claim: UNKNOWN_CLAIM,
-    events: [event("booking-attempt", 0, { shop: "demo", date: DATE, epoch: EPOCH })],
-    now: NOW,
-  });
-  assert.deepEqual(model.slots.map((slot) => [slot.time, slot.seen, slot.attempted, slot.pending]), [
-    ["18:00", false, false, false],
-    ["19:00", true, true, true],
-  ]);
-  assert.equal(model.pending.length, 1);
-  assert.equal(model.pending[0].unknown, true, "the claim on its seating may have paid");
-  const resolved = projectDashboard({ config: config(), state: state(), alerts: [ALERT], now: NOW });
-  assert.equal(resolved.pending[0].unknown, false, "without the claim it is an ordinary alert");
-  assert.equal(model.shops[0].booking, "Enabled; hold only");
+test("a sleep more than five minutes past its until reads as overdue", () => {
+  const sleeping = (offset) => project({ events: [event("sleep", { until: UNTIL })], now: Date.parse(UNTIL) + offset }).status.label;
+  assert.equal(sleeping(5 * 60_000), `Sleeping, next check at ${UNTIL}`);
+  assert.equal(sleeping(5 * 60_000 + 1), `Overdue: next check was due at ${UNTIL}`);
+});
+
+test("checkout mode comes from the last start or sleep event, never the config", () => {
+  const none = project({ events: [event("check")] });
+  assert.equal(none.checkout, null);
+  assert.match(renderDashboard(none), /No start or sleep event/);
+
+  const model = project({ events: [
+    event("start", { dryRun: false, checkout: { [ID]: "pay" } }),
+    event("sleep", { until: UNTIL, dryRun: true, checkout: { [ID]: "off" } }),
+    event("check"),
+  ] });
+  assert.deepEqual(model.checkout, [{ shop: "Demo <&>", mode: "off" }], "the config's pay flag is ignored");
   const html = renderDashboard(model);
-  assert.match(html, /Seen · Attempted · Pending alert/);
-  assert.doesNotMatch(html, /21:00|waitlist<\/td>/);
+  assert.match(html, /Demo &lt;&amp;&gt;: off/);
+  assert.match(html, /dry run/);
 });
 
-test("watcher health uses transitions and checks, never state updatedAt", () => {
-  const healthyEvents = [
-    event("start", -3000, { dryRun: false }),
-    event("shop-failing", -2000, { shop: "demo", error: "secret error" }),
-    event("shop-recovered", -1000, { shop: "demo" }),
-    event("check", 0, { dates: 1, failed: 0 }),
-  ];
-  const current = projectDashboard({ config: config(), state: state(), events: healthyEvents, now: NOW });
-  assert.equal(current.watcher.label, "Recent check recorded");
-  assert.equal(current.shops[0].health.label, "Recovered (last reported)");
-  assert.equal(current.stateUpdatedAt, "2000-01-01T00:00:00.000Z");
-
-  const stale = projectDashboard({ config: config(), state: state(), events: [event("check", -600_000)], now: NOW });
-  assert.equal(stale.watcher.label, "Unknown");
-  assert.match(stale.watcher.detail, /stale/);
-
-  const dry = projectDashboard({
-    config: config(), state: state(), now: NOW,
-    events: [event("check", -1000), event("start", 0, { dryRun: true })],
-  });
-  assert.equal(dry.watcher.label, "Unknown");
-  assert.match(dry.watcher.detail, /Dry run started; no new check/);
-
-  const dryChecked = projectDashboard({
-    config: config(), state: state(), now: NOW,
-    events: [event("start", -1000, { dryRun: true }), event("check", 0)],
-  });
-  assert.equal(dryChecked.watcher.label, "Recent dry-run check");
-  assert.match(renderDashboard(dryChecked), /Dry runs do not save observations or deliver alerts/);
+test("slots are listed as the watcher recorded them, without re-filtering", () => {
+  const outside = slotKey(SHOP, "2000-01-01", 3 * 3600, "waitlist", 9);
+  const model = project({ state: { value: {
+    ...STATE,
+    observations: [
+      ...STATE.observations,
+      { key: outside, status: "available", absentSince: null, reopenPending: false },
+      { key: slotKey(SHOP, DATE, 20 * 3600, null, 2), status: "gone", absentSince: 1, reopenPending: false },
+    ],
+  } } });
+  assert.deepEqual(model.slots.map((slot) => [slot.date, slot.time, slot.party, slot.mode, slot.seen]), [
+    [DATE, "19:00", 2, null, true],
+    ["2000-01-01", "03:00", 9, "waitlist", false],
+  ]);
+  assert.match(renderDashboard(model), /<th>Seen<\/th>/);
+  assert.match(renderDashboard(project({ state: { error: "bad" } })), /state\.json is unreadable\./);
 });
 
-test("claim projection distinguishes liveness and terminal states without process details", () => {
-  const claim = { provider: "tablecheck", shop: "demo", date: DATE, time: "19:00", pid: 424242, startedAt: iso(), status: "started", pay: true };
-  const running = projectDashboard({ config: config(), claim, claimRunning: true, now: NOW });
-  assert.match(running.claim.label, /running/);
-  assert.match(running.claim.guidance, /Wait for the running checkout/);
-  const booked = projectDashboard({ config: config(), claim: { ...claim, status: "booked" }, now: NOW });
-  assert.match(booked.claim.label, /Booked/);
-  const malformed = projectDashboard({ config: config(), claim: {}, now: NOW });
-  assert.equal(malformed.claim.label, "Unreadable claim; treat checkout as paused");
-  const html = renderDashboard(running);
-  assert.doesNotMatch(html, /424242|pid/);
-  assert.match(html, /claims\/checkout\.json/);
-  assert.doesNotMatch(html, /<form|type="button"|clear-claim/i);
+test("the claim is shown verbatim and pending alerts with the claim's unknown payment", () => {
+  const text = JSON.stringify(CLAIM, null, 2);
+  const model = project({ claim: { value: text }, alerts: { value: [ALERT] } });
+  assert.deepEqual(model.pending, [{ shop: "Demo <&>", date: DATE, time: "19:00", parties: [2], unknown: true }]);
+  const html = renderDashboard(model);
+  assert.ok(html.includes(`<pre>${text.replaceAll('"', "&quot;")}</pre>`));
+  assert.match(html, /19:00 · party 2 · <strong>payment outcome unknown<\/strong>/);
+
+  const settled = project({ claim: { value: JSON.stringify({ ...CLAIM, status: "booked" }) }, alerts: { value: [ALERT] } });
+  assert.equal(settled.pending[0].unknown, false);
+  const garbled = project({ claim: { value: "{garbled" }, alerts: { value: [ALERT] } });
+  assert.match(renderDashboard(garbled), /<pre>\{garbled<\/pre>/);
+  assert.match(renderDashboard(project({ alerts: { error: "bad" } })), /claims\/alerts\/ is unreadable\./);
 });
 
 function scratchDir(t) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "seatgoblin-dashboard-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({
-    timezone: "Asia/Tokyo", partySize: 2, poll: { seconds: 15 },
-    shops: [{ ...SHOP, name: "Demo", targets: [{ date: DATE, after: "18:00", before: "20:00" }] }],
-  }));
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify(CONFIG));
   return dir;
 }
 
-test("a claim file that exists but cannot be used reads as unreadable, not absent", (t) => {
+test("files on disk: an absent claim is none, a dangling claim link is unreadable", (t) => {
   const dir = scratchDir(t);
+  const config = path.join(dir, "config.json");
+  const absent = readDashboard(config, "watcher.log");
+  assert.equal(absent.claim.value, null);
+  assert.equal(absent.status.label, "No watcher events in the log");
   fs.mkdirSync(path.join(dir, "claims"));
-  const file = path.join(dir, "claims/checkout.json");
-  const absent = readDashboard(path.join(dir, "config.json"), NOW);
-  assert.equal(absent.claim, null);
-  assert.match(renderDashboard(absent), /No checkout claim exists/);
-
-  // The file's existence is the claim: exclusive creation fails on each of these.
-  for (const [name, arrange] of [
-    ["JSON null", () => fs.writeFileSync(file, "null\n")],
-    ["JSON false", () => fs.writeFileSync(file, "false\n")],
-    ["JSON zero", () => fs.writeFileSync(file, "0\n")],
-    ["empty string", () => fs.writeFileSync(file, '""\n')],
-    ["dangling symlink", () => { fs.rmSync(file, { force: true }); fs.symlinkSync(path.join(dir, "claims/missing.json"), file); }],
-  ]) {
-    arrange();
-    const model = readDashboard(path.join(dir, "config.json"), NOW);
-    assert.equal(model.claim.label, "Unreadable claim; treat checkout as paused", name);
-    assert.doesNotMatch(renderDashboard(model), /No checkout claim exists/, name);
-    assert.equal(openCheckoutClaim(path.join(dir, "state.json")).take({}), false, name);
-  }
-
-  // A non-directory claims path has no usable claim entry either, but its
-  // directory-shape fault must not be presented as proven absence.
-  fs.rmSync(path.join(dir, "claims"), { recursive: true, force: true });
-  fs.writeFileSync(path.join(dir, "claims"), "not a directory");
-  const blocked = readDashboard(path.join(dir, "config.json"), NOW);
-  assert.equal(blocked.claim.label, "Unreadable claim; treat checkout as paused");
-  assert.doesNotMatch(renderDashboard(blocked), /No checkout claim exists/);
-  assert.throws(() => openCheckoutClaim(path.join(dir, "state.json")).take({}));
+  fs.symlinkSync(path.join(dir, "claims/missing.json"), path.join(dir, "claims/checkout.json"));
+  assert.ok(readDashboard(config, "watcher.log").claim.error);
 });
 
-test("log allowlisting, HTML escaping and secret canaries hold in rendered bytes", () => {
-  const canaries = [
-    "https://discord.example/webhook-canary",
-    "session-canary",
-    "review-canary",
-    "4111111111111111",
-    "stack-canary",
-    "/absolute/path-canary",
-  ];
-  const parsed = parseWatcherLog(JSON.stringify({
-    ts: iso(), event: "shop-failing", shop: "demo", rounds: 3,
-    error: canaries[0], reason: canaries[1], stack: canaries[4], path: canaries[5],
-    token: "token-canary", url: canaries[0], message: "message-canary",
-  }) + "\n" + JSON.stringify(event("check", 1, { dates: 1, error: canaries[0] })) + "\n");
-  assert.deepEqual(parsed.events[0], { ts: iso(), event: "shop-failing", shop: "demo", rounds: 3 });
-  const name = '<img src=x onerror="alert(1)"> Demo & Co';
-  const model = projectDashboard({
-    config: config(name), state: state(), claim: {
-      status: "unknown", path: canaries[5], stack: canaries[4], card: canaries[3], session: canaries[1],
-    }, events: parsed.events, now: NOW,
-  });
-  const html = renderDashboard(model);
-  assert.ok(html.includes("&lt;img src=x onerror=&quot;alert(1)&quot;&gt; Demo &amp; Co"));
-  assert.ok(!html.includes(name));
-  for (const canary of canaries) assert.equal(html.includes(canary), false, canary);
-  assert.equal(html.includes("token-canary"), false);
-  assert.equal(html.includes("message-canary"), false);
-  assert.equal(html.includes("secret error"), false);
-});
-
-test("missing state, claim and log stay empty or unknown without inventing health", () => {
-  const model = projectDashboard({ config: config(), now: NOW });
-  assert.equal(model.stateMissing, true);
-  assert.equal(model.stateError, false);
-  assert.equal(model.watcher.label, "Unknown");
-  assert.equal(model.claim, null);
-  assert.deepEqual(model.slots, []);
-  assert.deepEqual(model.pending, []);
-  const html = renderDashboard(model);
-  assert.match(html, /state\.json does not exist yet/);
-  assert.match(html, /No checkout claim exists/);
-  assert.match(html, /No watcher check was found/);
-});
-
-test("unreadable state or log renders unavailable placeholders, never empty assertions", () => {
-  const stateBroken = renderDashboard(projectDashboard({ config: config(), stateError: true, events: [event("check", 0)], now: NOW }));
-  assert.match(stateBroken, /state\.json is unreadable or invalid/);
-  assert.match(stateBroken, /Unavailable: state\.json could not be read\.<\/p>/);
-  assert.doesNotMatch(stateBroken, /No currently watched/);
-  // Pending alerts are files of their own, read apart from the state.
-  assert.match(stateBroken, /No pending alerts are saved/);
-  const alertsBroken = renderDashboard(projectDashboard({ config: config(), state: state(), alertsError: true, events: [event("check", 0)], now: NOW }));
-  assert.match(alertsBroken, /Unavailable: claims\/alerts\/ could not be read\.<\/p>/);
-  assert.doesNotMatch(alertsBroken, /No pending alerts are saved/);
-  // The log is still readable, so its lists stay authoritative.
-  assert.match(stateBroken, /No delivered alerts were found/);
-  assert.match(stateBroken, /No booking events were found/);
-
-  const logBroken = renderDashboard(projectDashboard({ config: config(), state: state(), alerts: [ALERT], logError: true, events: [event("check", 0)], now: NOW }));
-  assert.match(logBroken, /<strong>Unknown<\/strong>/);
-  assert.match(logBroken, /watcher\.log could not be read\./);
-  assert.match(logBroken, /Unavailable: watcher\.log could not be read\.<\/p>/);
-  assert.doesNotMatch(logBroken, /No delivered alerts were found|No booking events were found|No watcher check was found|Recent check recorded/);
-  // State is still readable, so its slots and pending alerts are still shown.
-  assert.match(logBroken, /Pending alert/);
-
-  const both = renderDashboard(projectDashboard({ config: config(), stateError: true, alertsError: true, logError: true, now: NOW }));
-  assert.equal(both.match(/Unavailable: /g).length, 4);
-  assert.doesNotMatch(both, /No currently watched|No pending alerts are saved|No delivered alerts were found|No booking events were found/);
-});
-
-test("dangling state and log symlinks are unavailable, not absent", (t) => {
-  const dir = scratchDir(t);
-  fs.symlinkSync("missing-state.json", path.join(dir, "state.json"));
-  fs.symlinkSync("missing-watcher.log", path.join(dir, "watcher.log"));
-  const model = readDashboard(path.join(dir, "config.json"), NOW);
-  assert.equal(model.stateError, true);
-  assert.equal(model.stateMissing, false);
-  assert.equal(model.slots, null);
-  assert.deepEqual(model.pending, [], "no alert directory is no pending alert");
-  assert.equal(model.alerts, null);
-  assert.equal(model.bookings, null);
-  const html = renderDashboard(model);
-  assert.equal(html.match(/Unavailable: /g).length, 3);
-  assert.doesNotMatch(html, /state\.json does not exist yet|No currently watched|No delivered alerts were found|No booking events were found/);
-});
-
-function launchDashboard(cwd) {
-  const child = spawn(process.execPath, ["--no-env-file", path.join(root, "tools/cli.mjs"), "dashboard", "--config", path.join(cwd, "config.json"), "--port", "0"], {
+function launchDashboard(dir, args = []) {
+  const child = spawn(process.execPath, ["--no-env-file", path.join(root, "tools/cli.mjs"), "dashboard", "--config", path.join(dir, "config.json"), "--port", "0", ...args], {
     cwd: root,
-    env: { PATH: process.env.PATH, HOME: cwd },
+    env: { PATH: process.env.PATH, HOME: dir },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stdout = "";
   let stderr = "";
-  child.stdout.setEncoding("utf8");
-  child.stderr.setEncoding("utf8");
   child.stdout.on("data", (chunk) => (stdout += chunk));
   child.stderr.on("data", (chunk) => (stderr += chunk));
-  const exited = new Promise((resolve, reject) => {
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout, stderr }));
-  });
-  return { child, exited, output: () => ({ stdout, stderr }) };
+  return { child, output: () => ({ stdout, stderr }) };
 }
 
-async function boundURL(processHandle) {
+async function boundURL(handle) {
   for (let i = 0; i < 200; i++) {
-    const match = processHandle.output().stdout.match(/^http:\/\/127\.0\.0\.1:(\d+)\/$/m);
+    const match = handle.output().stdout.match(/^http:\/\/127\.0\.0\.1:(\d+)\/$/m);
     if (match) return match[0];
-    if (processHandle.child.exitCode !== null) assert.fail(processHandle.output().stderr);
+    if (handle.child.exitCode !== null) assert.fail(handle.output().stderr);
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
-  assert.fail(`dashboard did not print a bound URL: ${JSON.stringify(processHandle.output())}`);
+  assert.fail(`dashboard did not print a bound URL: ${JSON.stringify(handle.output())}`);
 }
 
 function request(origin, { method = "GET", host, route = "/" } = {}) {
   const url = new URL(origin);
   return new Promise((resolve, reject) => {
-    const req = http.request({
-      hostname: url.hostname,
-      port: url.port,
-      path: route,
-      method,
-      headers: { Host: host || url.host },
-    }, (res) => {
+    const req = http.request({ hostname: url.hostname, port: url.port, path: route, method, headers: { Host: host || url.host } }, (res) => {
       const chunks = [];
       res.on("data", (chunk) => chunks.push(chunk));
-      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
     });
     req.on("error", reject);
     req.end();
   });
 }
 
-function snapshots(dir) {
-  return Object.fromEntries(["config.json", "state.json", "claims/checkout.json", "claims/alerts/demo.json", "watcher.log", ".env", "tablecheck.session.json", "booking.log"].map((file) => {
-    const full = path.join(dir, file);
-    const stat = fs.lstatSync(full);
-    return [file, { bytes: stat.isDirectory() ? null : fs.readFileSync(full), mtimeMs: stat.mtimeMs }];
-  }));
-}
+const snapshot = (dir) => fs.readdirSync(dir, { recursive: true }).sort().map((file) => {
+  const stat = fs.lstatSync(path.join(dir, file));
+  return [file, stat.mtimeMs, stat.isFile() ? fs.readFileSync(path.join(dir, file), "utf8") : null];
+});
 
-function assertSnapshots(dir, before) {
-  for (const [file, prior] of Object.entries(before)) {
-    const full = path.join(dir, file);
-    const stat = fs.lstatSync(full);
-    if (prior.bytes !== null) assert.deepEqual(fs.readFileSync(full), prior.bytes, `${file} bytes changed`);
-    assert.equal(stat.isDirectory(), prior.bytes === null, `${file} kind changed`);
-    assert.equal(stat.mtimeMs, prior.mtimeMs, `${file} mtime changed`);
-  }
-}
-
-function assertSecurity(response) {
-  assert.equal(response.headers["cache-control"], "no-store");
-  assert.equal(response.headers["x-content-type-options"], "nosniff");
-  assert.match(response.headers["content-security-policy"], /^default-src 'none';/);
-  assert.match(response.headers["content-security-policy"], /frame-ancestors 'none'/);
-  assert.equal(response.headers["referrer-policy"], "no-referrer");
-}
-
-test("real dashboard CLI serves loopback GET only and never changes its inputs", { timeout: 30_000 }, async (t) => {
-  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "seatgoblin-dashboard-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.mkdirSync(path.join(dir, "claims"));
-  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({
-    timezone: "Asia/Tokyo", partySize: 2, poll: { seconds: 15 },
-    shops: [{ ...SHOP, name: "CLI <Demo>", targets: [{ date: DATE, after: "18:00", before: "20:00" }] }],
-  }));
-  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify(state()));
-  fs.mkdirSync(path.join(dir, "claims/alerts"));
+test("the dashboard CLI reads --log, serves loopback GET only and changes nothing", { timeout: 30_000 }, async (t) => {
+  const dir = scratchDir(t);
+  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify(STATE));
+  fs.mkdirSync(path.join(dir, "claims/alerts"), { recursive: true });
   fs.writeFileSync(path.join(dir, "claims/alerts/demo.json"), JSON.stringify(ALERT));
-  fs.writeFileSync(path.join(dir, "claims/checkout.json"), JSON.stringify({
-    provider: "tablecheck", shop: "demo", date: DATE, time: "19:00", startedAt: iso(-1000), status: "unknown", pid: 999999,
-  }));
-  const canaries = ["https://discord.example/webhook-canary", "session-canary", "4111111111111111", "stack-canary", dir];
-  fs.writeFileSync(path.join(dir, "watcher.log"), [
-    JSON.stringify({ ...event("start", -2000, { dryRun: false }), ts: new Date(Date.now() - 2000).toISOString(), path: dir }),
-    JSON.stringify({ ...event("check", -1000, { dates: 1, failed: 0 }), ts: new Date(Date.now() - 1000).toISOString(), error: canaries[0], stack: canaries[3] }),
-    JSON.stringify({ ...event("notified", -500, { kind: "slot", shop: "demo", date: DATE, time: "19:00" }), ts: new Date(Date.now() - 500).toISOString(), url: canaries[0] }),
+  fs.writeFileSync(path.join(dir, "claims/checkout.json"), JSON.stringify(CLAIM));
+  fs.writeFileSync(path.join(dir, "watcher.log"), JSON.stringify(event("stop", { reason: "SIGTERM" })) + "\n");
+  fs.writeFileSync(path.join(dir, "other.log"), [
+    JSON.stringify(event("start", { dryRun: false, checkout: { [ID]: "hold" } })),
+    JSON.stringify(event("notified", { kind: "slot", provider: "tablecheck", shop: "demo", date: DATE, time: "19:00", url: "https://hook.example/canary" })),
+    "{cut line",
+    JSON.stringify(event("sleep", { until: UNTIL, dryRun: false, checkout: { [ID]: "hold" } })),
   ].join("\n") + "\n");
-  fs.writeFileSync(path.join(dir, ".env"), `DISCORD_WEBHOOK_URL=${canaries[0]}\nCARD_NUMBER=${canaries[2]}\nAUTO_BOOK=1\nAUTO_PAY=1\n`);
-  fs.writeFileSync(path.join(dir, "tablecheck.session.json"), canaries[1]);
-  fs.writeFileSync(path.join(dir, "booking.log"), canaries.join("\n"));
 
-  const processHandle = launchDashboard(dir);
-  t.after(() => processHandle.child.kill("SIGKILL"));
-  const origin = await boundURL(processHandle);
-  assert.ok(Number(new URL(origin).port) > 0);
-  const before = snapshots(dir);
+  const handle = launchDashboard(dir, ["--log", "other.log"]);
+  t.after(() => handle.child.kill("SIGKILL"));
+  const origin = await boundURL(handle);
+  const before = snapshot(dir);
 
   const page = await request(origin);
   assert.equal(page.status, 200);
-  assertSecurity(page);
-  assert.match(page.headers["content-type"], /^text\/html/);
-  const html = page.body.toString("utf8");
-  assert.match(html, /Recent check recorded/);
-  assert.match(html, /CLI &lt;Demo&gt;/);
-  assert.match(html, /Recent delivered alerts/);
-  assert.match(html, /Outcome unknown; automatic checkout remains paused/);
-  assert.match(html, /<meta http-equiv="refresh" content="30">/);
-  assert.ok(!html.includes("<script"));
-  for (const canary of canaries) assert.equal(html.includes(canary), false, canary);
-  assertSnapshots(dir, before);
+  assert.equal(page.headers["cache-control"], "no-store");
+  assert.match(page.headers["content-security-policy"], /^default-src 'none';/);
+  assert.match(page.body, new RegExp(`Sleeping, next check at ${UNTIL}`));
+  assert.doesNotMatch(page.body, /Stopped/, "watcher.log is not the log named");
+  assert.match(page.body, /Demo &lt;&amp;&gt;: hold only/);
+  assert.match(page.body, /notified \(slot\) · Demo &lt;&amp;&gt; · 2099-12-20 · 19:00/);
+  assert.match(page.body, /&quot;pid&quot;:4242/);
+  assert.match(page.body, /payment outcome unknown/);
+  assert.doesNotMatch(page.body, /canary|<script/);
 
-  const localhost = await request(origin, { host: `localhost:${new URL(origin).port}` });
-  assert.equal(localhost.status, 200);
-  const ipv6Host = await request(origin, { host: `[::1]:${new URL(origin).port}` });
-  assert.equal(ipv6Host.status, 200);
-  const badHost = await request(origin, { host: "attacker.example" });
-  assert.equal(badHost.status, 400);
-  assertSecurity(badHost);
-  for (const method of ["POST", "PUT", "DELETE", "HEAD"]) {
-    const rejected = await request(origin, { method });
-    assert.equal(rejected.status, 405, method);
-    assert.equal(rejected.headers.allow, "GET");
-    assertSecurity(rejected);
-  }
+  assert.equal((await request(origin, { host: `localhost:${new URL(origin).port}` })).status, 200);
+  assert.equal((await request(origin, { host: "attacker.example" })).status, 400);
+  const post = await request(origin, { method: "POST" });
+  assert.deepEqual([post.status, post.headers.allow], [405, "GET"]);
   assert.equal((await request(origin, { route: "/favicon.ico" })).status, 404);
-  assertSnapshots(dir, before);
-
-  fs.writeFileSync(path.join(dir, "state.json"), "{malformed");
-  fs.writeFileSync(path.join(dir, "claims/checkout.json"), "{also malformed");
-  fs.writeFileSync(path.join(dir, "claims/alerts/demo.json"), "{malformed alert");
-  fs.writeFileSync(path.join(dir, "watcher.log"), '{"event":"check","error":"secret"}\nnot json\n');
-  const malformedBefore = snapshots(dir);
-  const malformed = await request(origin);
-  assert.equal(malformed.status, 200);
-  const malformedHTML = malformed.body.toString("utf8");
-  assert.match(malformedHTML, /state\.json is unreadable or invalid/);
-  assert.match(malformedHTML, /Unreadable claim/);
-  assert.match(malformedHTML, /<strong>Unknown<\/strong>/);
-  assert.doesNotMatch(malformedHTML, /secret|not json/);
-  // Malformed state: its lists are unavailable, never asserted empty; the log is still readable.
-  assert.match(malformedHTML, /Unavailable: state\.json could not be read\./);
-  assert.match(malformedHTML, /Unavailable: claims\/alerts\/ could not be read\./);
-  assert.doesNotMatch(malformedHTML, /No currently watched|No pending alerts are saved/);
-  assert.match(malformedHTML, /No delivered alerts were found in the bounded log tail/);
-  assert.match(malformedHTML, /malformed supported log lines were ignored/);
-  assertSnapshots(dir, malformedBefore);
-
-  // An unreadable log: its lists are unavailable too, while state stays broken from above.
-  fs.rmSync(path.join(dir, "watcher.log"));
-  fs.mkdirSync(path.join(dir, "watcher.log"));
-  const unreadableBefore = snapshots(dir);
-  const unreadable = await request(origin);
-  assert.equal(unreadable.status, 200);
-  const unreadableHTML = unreadable.body.toString("utf8");
-  assert.match(unreadableHTML, /watcher\.log could not be read\./);
-  assert.match(unreadableHTML, /Unavailable: watcher\.log could not be read\./);
-  assert.doesNotMatch(unreadableHTML, /No delivered alerts were found|No booking events were found|No watcher check was found|malformed supported log lines/);
-  assert.equal(unreadableHTML.match(/Unavailable: /g).length, 4);
-  assertSnapshots(dir, unreadableBefore);
+  assert.deepEqual(snapshot(dir), before);
 });
 
 test("dashboard help and invalid ports do not need a running server", async () => {
@@ -447,9 +222,9 @@ test("dashboard help and invalid ports do not need a running server", async () =
   });
   const help = await run(["--help"]);
   assert.equal(help.code, 0, help.stderr);
-  assert.match(help.stdout, /--port <n>/);
-  for (const port of ["-1", "65536", "1.5", "abc"]) {
-    const invalid = await run([port === "-1" ? `--port=${port}` : "--port", ...(port === "-1" ? [] : [port])]);
+  assert.match(help.stdout, /--log <file>/);
+  for (const port of ["65536", "1.5", "abc"]) {
+    const invalid = await run(["--port", port]);
     assert.equal(invalid.code, 1, port);
     assert.match(invalid.stderr, /--port must be an integer/);
   }

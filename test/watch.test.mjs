@@ -256,10 +256,10 @@ function watcherCommand(hub, { checkout = "4", now = null, webhook = true, targe
 // The stub checkout fails without paying unless a test says otherwise, so the
 // checkout claim is released and only the seatings gate the next run.
 function startWatcher(dir, hub, options = {}) {
-  const { once = true, dry = false, config = "config.json" } = options;
+  const { once = true, dry = false, config = "config.json", extraEnv = {} } = options;
   const { args, env } = watcherCommand(hub, options);
   const child = spawn(process.execPath, [...args, "--config", path.isAbsolute(config) ? config : path.join(dir, config), ...(once ? ["--once"] : []), ...(dry ? ["--dry-run"] : [])], {
-    env: { ...env, FAKE_CHECKOUT_PID: path.join(dir, "checkout.pid"), FAKE_CHECKOUT_LOG: path.join(dir, "checkouts") },
+    env: { ...env, ...extraEnv, FAKE_CHECKOUT_PID: path.join(dir, "checkout.pid"), FAKE_CHECKOUT_LOG: path.join(dir, "checkouts") },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -657,6 +657,8 @@ test("a booking keeps the claim, so nothing on the config checks out again until
   assert.equal(first.code, 0, first.output);
   assert.deepEqual(seen(), [key(2, "19:00")]);
   assert.equal(claim().status, "booked");
+  const stop = logEvents(dir).at(-1);
+  assert.deepEqual([stop.event, stop.reason], ["stop", "booked"], "a booked exit is logged as a stop");
 
   // Even a manual restart must not produce a later open-slot alert or pay again.
   hub.posts.length = 0;
@@ -1905,6 +1907,30 @@ test("systemd retains the failure backstop without restarting paid, stopAt, or i
 
 // 15:30 UTC on the 11th is already the 12th in Tokyo and still the 11th in Los Angeles.
 const straddle = "2026-12-11T15:30:00Z";
+
+const logEvents = (dir) => fs.existsSync(path.join(dir, "watcher.log"))
+  ? fs.readFileSync(path.join(dir, "watcher.log"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+
+test("AUTO_BOOK turns checkout on in the start post and in the start and sleep events, which LOG_LEVEL=error keeps; a signal logs stop", async (t) => {
+  const hub = await startHub([]);
+  t.after(() => hub.close());
+  const { dir } = setup(t);
+
+  const run = startWatcher(dir, hub, { once: false, extraEnv: { AUTO_BOOK: "1", LOG_LEVEL: "error" } });
+  t.after(() => run.child.kill("SIGKILL"));
+  const sleep = await waitFor(() => logEvents(dir).find((event) => event.event === "sleep"), "the sleep heartbeat");
+  const start = logEvents(dir).find((event) => event.event === "start");
+  const checkout = { [`tablecheck:${SHOP}`]: "hold" };
+  assert.deepEqual([start.dryRun, start.checkout], [false, checkout]);
+  assert.deepEqual([sleep.level, sleep.dryRun, sleep.checkout], ["info", false, checkout]);
+  assert.ok(Date.parse(sleep.until) > Date.parse(sleep.ts), "the heartbeat names the next check");
+  assert.match(hub.posts[0].embeds[0].description, /Auto-checkout is \*\*on\*\* for Fake Shop \(hold only\)\./);
+
+  run.child.kill("SIGINT");
+  assert.equal((await run.exited).code, 130);
+  const stop = logEvents(dir).at(-1);
+  assert.deepEqual([stop.event, stop.reason], ["stop", "SIGINT"]);
+});
 
 test("a rolling window follows each shop's own calendar day", async (t) => {
   const hub = await startHub(["19:00"], { on: "2026-12-12" });
