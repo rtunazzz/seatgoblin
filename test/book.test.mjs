@@ -12,10 +12,13 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { epochAt } from "../src/time.mjs";
 import { preloadFile } from "./helpers/preload.mjs";
+import { guardSuite, OFFLINE, readChild } from "./helpers/offline.mjs";
 
 const BOOK = fileURLToPath(new URL("../src/book.mjs", import.meta.url));
 // Preloaded into the CLI: every request goes to the fake server below. With
 // FAKE_3DS_TEXT, `import("playwright")` gets a page that reads that text.
+// OFFLINE first: it refuses every socket to another host, and the fake below
+// wraps the fetch it captured.
 const BROWSER = preloadFile(`
 let reads = 0;
 const page = {
@@ -30,7 +33,7 @@ export const chromium = { launch: async () => ({
   close: async () => {},
 }) };
 `);
-const PRELOAD = preloadFile(String.raw`
+const FAKES = String.raw`
 const realFetch = globalThis.fetch;
 const origin = process.env.FAKE_ORIGIN;
 if (!origin) throw new Error("FAKE_ORIGIN is not set; refusing to reach a live provider");
@@ -42,7 +45,8 @@ if (process.env.FAKE_3DS_TEXT) {
   const realSetTimeout = globalThis.setTimeout;
   globalThis.setTimeout = (callback, delay = 0, ...args) => realSetTimeout(callback, Math.min(Number(delay) || 0, 5), ...args);
 }
-`);
+`;
+const PRELOAD = preloadFile(FAKES + "\n" + OFFLINE);
 
 const DATE = "2027-01-10";
 const EPOCH = epochAt(DATE, "19:00", "Asia/Tokyo") / 1000;
@@ -171,6 +175,17 @@ async function startFake() {
 
 const rejected = (respond) => respond(401, {});
 
+// How the checkout CLI is started: a clean env (nothing from the operator's
+// shell can supply a card), from the config's directory. With `script`, that
+// runs in place of the CLI for the proof.
+function startBook(dir, origin, script, flags, env) {
+  return spawn(process.execPath, ["--no-env-file", "--import", PRELOAD, script, "--config", path.join(dir, "config.json"), ...flags], {
+    cwd: dir,
+    env: { PATH: process.env.PATH, FAKE_ORIGIN: origin, SEATGOBLIN_CHECKOUT_CLAIM: path.join(fs.realpathSync(dir), "claims", "checkout.json"), ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
 function setup(t, shop, session) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sg-book-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -185,12 +200,7 @@ function setup(t, shop, session) {
         fs.mkdirSync(path.dirname(claimFile), { recursive: true });
         fs.writeFileSync(claimFile, JSON.stringify({ pid: process.pid, status: "started" }));
       }
-      // A clean env: nothing from the operator's shell can supply a card.
-      const child = spawn(process.execPath, ["--no-env-file", "--import", PRELOAD, BOOK, "--config", path.join(dir, "config.json"), ...flags], {
-        cwd: dir,
-        env: { PATH: process.env.PATH, FAKE_ORIGIN: fake.origin, SEATGOBLIN_CHECKOUT_CLAIM: claimFile, ...env },
-        stdio: ["ignore", "pipe", "pipe"],
-      });
+      const child = startBook(dir, fake.origin, BOOK, flags, env);
       let output = "";
       child.stdout.on("data", (chunk) => (output += chunk));
       child.stderr.on("data", (chunk) => (output += chunk));
@@ -199,9 +209,19 @@ function setup(t, shop, session) {
   return { dir, run, claimFile };
 }
 
-let fake;
-test.before(async () => (fake = await startFake()));
+const fake = await startFake();
 test.after(() => fake.close());
+
+// Before any checkout starts: the preload holds in the checkout CLI, in the
+// directory it runs in, or no test here runs.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sg-book-proof-"));
+  try {
+    await guardSuite([["the checkout CLI's --import", (file, env) => readChild(startBook(dir, fake.origin, file, [], env)), { cwd: dir }]]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
 test.beforeEach(() => {
   fake.requests.length = 0;
   fake.slotsDates.length = 0;

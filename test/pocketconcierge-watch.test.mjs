@@ -3,14 +3,26 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
+import { guardSuite, readChild, withOffline } from "./helpers/offline.mjs";
 
-const run = promisify(execFile);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // 09:00 in Asia/Tokyo, before the instant of every slot of each group of fixtures.
 const NOW = { january: Date.parse("2027-01-10T00:00:00.000Z"), december: Date.parse("2026-12-10T00:00:00.000Z") };
+
+// The preload of every child: the frozen clock and the transport the CLI suite
+// use, with OFFLINE refusing every socket to another host. All in one file,
+// because a child is given one --import.
+const PRELOAD = withOffline(path.join(root, "test/helpers/clock.mjs"), path.join(root, "test/helpers/pocketconcierge-fetch.mjs"));
+
+
+// How the watcher is started: from the checkout, on a clean env. With `script`,
+// that runs in place of the watcher and without a config, as the proof needs.
+function startWatcher(script, configFile, env) {
+  const args = ["--import", PRELOAD, script, ...(configFile ? ["--config", configFile, "--once", "--dry-run"] : [])];
+  return spawn(process.execPath, args, { cwd: root, env: { PATH: process.env.PATH, DISCORD_WEBHOOK_URL: "", ...env }, stdio: ["ignore", "pipe", "pipe"] });
+}
 
 // The real watcher for one Pocket Concierge venue and date: a single dry run
 // under the frozen clock, on the request fixtures the CLI suite uses.
@@ -24,18 +36,15 @@ async function watch(date, { partySize = 2, now = NOW.january } = {}) {
     JSON.stringify({ shops: [{ provider: "pocketconcierge", shop: "245375", partySize, targets: [{ date }] }] }),
   );
   try {
-    const child = await run(
-      process.execPath,
-      [
-        "--import", path.join(root, "test/helpers/clock.mjs"),
-        "--import", path.join(root, "test/helpers/pocketconcierge-fetch.mjs"),
-        "src/watch.mjs", "--config", configFile, "--once", "--dry-run",
-      ],
-      {
-        cwd: root,
-        env: { ...process.env, DISCORD_WEBHOOK_URL: "", SEATGOBLIN_TEST_NOW: String(now), SEATGOBLIN_TEST_POCKETCONCIERGE_LOG: logFile },
-      },
-    ).catch((err) => err);
+    const child = await new Promise((resolve, reject) => {
+      const started = startWatcher(path.join(root, "src/watch.mjs"), configFile, { SEATGOBLIN_TEST_NOW: String(now), SEATGOBLIN_TEST_POCKETCONCIERGE_LOG: logFile });
+      let stdout = "";
+      let stderr = "";
+      started.stdout.on("data", (chunk) => (stdout += chunk));
+      started.stderr.on("data", (chunk) => (stderr += chunk));
+      started.on("error", reject);
+      started.on("close", (code) => resolve({ code, stdout, stderr }));
+    }).catch((err) => err);
     assert.equal(child.stderr, "");
     const lines = child.stdout.trim().split("\n").map(JSON.parse);
     return { code: child.code ?? 0, stdout: child.stdout, lines, calls: JSON.parse(fs.readFileSync(logFile, "utf8")) };
@@ -45,6 +54,14 @@ async function watch(date, { partySize = 2, now = NOW.january } = {}) {
 }
 
 const events = (result, name) => result.lines.filter((line) => line.event === name);
+
+// Before any watcher starts: the preload holds in it, or no test here runs.
+// This transport refuses what it does not know by answering 404, so the
+// fetch leg is the probe answered with that status, which without the
+// transport fails in the resolver; the socket leg is OFFLINE's own refusal.
+await guardSuite([
+  ["the watcher's --import", (file, env) => readChild(startWatcher(file, null, env)), { fetched: /^answered with status 404, not by the hub$/, cwd: root }],
+]);
 
 test("the watcher reads a long fraction inside its own second and day", async () => {
   // The fixture holds 12:30:00.9999 and 12:30:00.9999999999999999, then

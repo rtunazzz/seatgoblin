@@ -14,22 +14,25 @@ import { COLORS } from "../src/notify.mjs";
 import { epochAt, humanDate, localParts, parseClock } from "../src/time.mjs";
 import { EMPTY_STATE, writeState } from "./helpers/state.mjs";
 import { preloadFile } from "./helpers/preload.mjs";
+import { guardSuite, OFFLINE, readChild } from "./helpers/offline.mjs";
 
 const WATCH = fileURLToPath(new URL("../src/watch.mjs", import.meta.url));
+// The watcher keeps this process's working directory, as the real one does.
+const root = path.resolve(path.dirname(WATCH), "..");
 const SERVICE = fileURLToPath(new URL("../deploy/seatgoblin.service", import.meta.url));
 const PRODUCT = JSON.parse(fs.readFileSync(fileURLToPath(new URL("./fixtures/nesnezeno-products.json", import.meta.url)), "utf8")).data[0];
-// Preloaded into the watcher and into the checkout it spawns. Every request
-// goes to the hub below, and book.mjs is replaced by a stub that counts its
-// runs, reports its pid and exits as the test asks: no provider is called, no
-// hold is created. FAKE_NOW moves the clock to a fixed instant, so a date
-// rollover is reproduced instead of waited for. An x-fake-rewind header on a
-// hub reply steps the clock back, as a system clock adjustment would. Each
-// checkout records the flags it was given.
-const PRELOAD = preloadFile(String.raw`
+// Preloaded into the watcher and into the checkout it spawns. OFFLINE holds
+// every request on loopback and refuses every socket to another host; what
+// follows turns every request to the hub below and replaces book.mjs with a
+// stub that counts its runs, reports its pid and exits as the test asks: no
+// provider is called, no hold is created. FAKE_NOW moves the clock to a fixed
+// instant, so a date rollover is reproduced instead of waited for. An
+// x-fake-rewind header on a hub reply steps the clock back, as a system clock
+// adjustment would. Each checkout records the flags it was given.
+const FAKES = String.raw`
 import fs from "node:fs";
 
 const origin = process.env.FAKE_ORIGIN;
-if (!origin) throw new Error("FAKE_ORIGIN is not set; refusing to reach a live provider");
 
 // The clock keeps running from the given instant: sleeps and timeouts still elapse.
 const RealDate = Date;
@@ -75,7 +78,10 @@ if (process.argv[1]?.endsWith("/book.mjs")) {
   }
   process.exit(Number(exit));
 }
-`);
+`;
+// OFFLINE first: it captures the real fetch and refuses foreign sockets, and
+// FAKES wraps the fetch it captured.
+const PRELOAD = preloadFile(FAKES + "\n" + OFFLINE);
 
 const SHOP = "fake-shop";
 const LINK = `https://www.tablecheck.com/en/shops/${SHOP}/reserve`;
@@ -216,31 +222,75 @@ function setup(t, { partySize = 2, booking, targets = [{ date }], shops } = {}) 
   };
 }
 
+// How the watcher is started: its flags and a clean env (nothing from the
+// operator's shell can switch payment on). BUN_OPTIONS carries the preload
+// into the checkout it starts. The watcher keeps this process's working
+// directory, as the real one does: only the checkout runs in the config
+// directory, beside its .env.
+function watcherCommand(hub, { checkout = "4", now = null, webhook = true } = {}) {
+  return {
+    args: ["--import", PRELOAD, WATCH],
+    env: {
+      PATH: process.env.PATH,
+      BUN_OPTIONS: `--preload=${PRELOAD}`,
+      FAKE_ORIGIN: hub.origin,
+      FAKE_CHECKOUT_EXIT: checkout,
+      ...(now ? { FAKE_NOW: now } : {}),
+      ...(webhook ? { DISCORD_WEBHOOK_URL: `${hub.origin}/webhook` } : {}),
+    },
+  };
+}
+
 // The stub checkout fails without paying unless a test says otherwise, so the
 // checkout claim is released and only the seatings gate the next run.
-function startWatcher(dir, hub, { checkout = "4", once = true, webhook = true, dry = false, now = null, config = "config.json" } = {}) {
-  const child = spawn(
-    process.execPath,
-    ["--import", PRELOAD, WATCH, "--config", path.isAbsolute(config) ? config : path.join(dir, config), ...(once ? ["--once"] : []), ...(dry ? ["--dry-run"] : [])],
-    {
-      // A clean env: nothing from the operator's shell can switch payment on.
-      env: {
-        PATH: process.env.PATH,
-        BUN_OPTIONS: `--preload=${PRELOAD}`,
-        FAKE_ORIGIN: hub.origin,
-        FAKE_CHECKOUT_PID: path.join(dir, "checkout.pid"),
-        FAKE_CHECKOUT_LOG: path.join(dir, "checkouts"),
-        FAKE_CHECKOUT_EXIT: checkout,
-        ...(now ? { FAKE_NOW: now } : {}),
-        ...(webhook ? { DISCORD_WEBHOOK_URL: `${hub.origin}/webhook` } : {}),
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
+function startWatcher(dir, hub, options = {}) {
+  const { once = true, dry = false, config = "config.json" } = options;
+  const { args, env } = watcherCommand(hub, options);
+  const child = spawn(process.execPath, [...args, "--config", path.isAbsolute(config) ? config : path.join(dir, config), ...(once ? ["--once"] : []), ...(dry ? ["--dry-run"] : [])], {
+    env: { ...env, FAKE_CHECKOUT_PID: path.join(dir, "checkout.pid"), FAKE_CHECKOUT_LOG: path.join(dir, "checkouts") },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   let output = "";
   child.stdout.on("data", (chunk) => (output += chunk));
   child.stderr.on("data", (chunk) => (output += chunk));
   return { child, output: () => output, exited: new Promise((resolve) => child.on("exit", (code) => resolve({ code, output }))) };
+}
+
+// Read a child the proof starts as the offline proof reads one.
+const proofResult = readChild;
+
+// Start a process the way the watcher is started (its preload and env),
+// running `file` in place of the watcher. With `dir`, it is started as
+// src/watch.mjs starts its checkout instead: no --import of its own, in the
+// config directory, with what the watcher hands down.
+function startLikeWatcher(hub, file, env, { dir } = {}) {
+  const { args, env: variables } = watcherCommand(hub);
+  const command = dir ? ["--no-env-file", file] : [...args.slice(0, 2), file];
+  const extra = dir ? { FAKE_CHECKOUT_PID: path.join(dir, "checkout.pid"), FAKE_CHECKOUT_LOG: path.join(dir, "checkouts") } : {};
+  const child = spawn(process.execPath, command, { ...(dir ? { cwd: dir } : {}), env: { ...variables, ...extra, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  return { child, exited: proofResult(child) };
+}
+
+// Before any watcher starts: the preload holds in the watcher and in the
+// checkout it starts, or no test here runs. Both are started exactly as the
+// tests start them, so a runtime that skipped the preload fails here, loudly,
+// instead of reading a live timetable. The watcher keeps this process's
+// working directory; only the checkout runs in the config directory.
+{
+  const hub = await startHub();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sg-watch-proof-"));
+  try {
+    await guardSuite([
+      // The watcher: --import in the test's own child.
+      ["the watcher's --import", (file, env) => startLikeWatcher(hub, file, env).exited, { cwd: root }],
+      // The checkout it starts: no --import of its own, only what the watcher
+      // hands down, from the config directory it runs in.
+      ["the checkout's BUN_OPTIONS", (file, env) => startLikeWatcher(hub, file, env, { dir }).exited, { cwd: dir }],
+    ]);
+  } finally {
+    await hub.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 async function waitFor(read, description) {

@@ -2,13 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { run, expectError, mockLog, calls } from "./helpers/cli.mjs";
+import { calls, expectError, guardCliSuite, mockLog, run } from "./helpers/cli.mjs";
 
 const mock = "tablecheck";
 const fixture = (name) => JSON.parse(fs.readFileSync(new URL(`./fixtures/tablecheck-${name}.json`, import.meta.url), "utf8"));
 const page1 = fixture("search-page1");
 const page2 = fixture("search-page2");
 const venue = fixture("venue").shops[0];
+// Before any command starts: the preload holds through every way this suite
+// starts one, or no command here runs.
+await guardCliSuite();
+
 const HUB = "/v2/hub/availability_calendar_v2";
 const availability = (slug, extra = []) => ["availability", "search", "--provider", "tablecheck", "--slug", slug, "--date", "2026-12-20", "--party", "2", ...extra];
 const params = (call) => Object.fromEntries(call.query);

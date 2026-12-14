@@ -5,12 +5,16 @@ import os from "node:os";
 import path from "node:path";
 import { operations } from "../src/pocketconcierge.mjs";
 import { fmtClock, localParts } from "../src/time.mjs";
-import { run, expectError as expectCliError } from "./helpers/cli.mjs";
+import { expectError as expectCliError, guardCliSuite, run } from "./helpers/cli.mjs";
 
 // Every read is the real CLI as a subprocess. Its fixture transport logs each request here.
 const dir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "seatgoblin-pc-ops-"));
 const logFile = path.join(dir, "calls.json");
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+// Before any command starts: the preload holds through every way this suite
+// starts one, or no command here runs.
+await guardCliSuite();
 
 const HASH = "8ea3591df5281066fe4f6cfc386479db9e249e74a6f8baae9fefaea6683195bf";
 const VENUE_URL = "https://www.pocket-concierge.jp/restaurants/245375";

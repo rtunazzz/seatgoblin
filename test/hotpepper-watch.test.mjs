@@ -7,9 +7,13 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { preloadFile } from "./helpers/preload.mjs";
+import { guardSuite, OFFLINE, readChild } from "./helpers/offline.mjs";
 
 const WATCH = fileURLToPath(new URL("../src/watch.mjs", import.meta.url));
-const PRELOAD = preloadFile(String.raw`
+const root = path.resolve(path.dirname(WATCH), "..");
+// The fake replaces fetch; OFFLINE, after it in the preload, refuses every
+// socket to another host and leaves the fake's fetch in place.
+const FAKES = String.raw`
 const origin = process.env.FAKE_HOTPEPPER_ORIGIN;
 if (!origin) throw new Error("FAKE_HOTPEPPER_ORIGIN is not set; refusing to reach a live provider");
 let now = Date.parse(process.env.FAKE_NOW);
@@ -26,7 +30,8 @@ globalThis.fetch = async (input, options) => {
   if (url.origin !== "https://www.hotpepper.jp") throw new Error("refusing unexpected request to " + url.origin);
   return realFetch(origin + url.pathname + url.search, options);
 };
-`);
+`;
+const PRELOAD = preloadFile(FAKES + "\n" + OFFLINE);
 
 const NONE = `<div class="reserveSearchResultNone"><p class="seatListNotFoundTitle">なし</p></div>`;
 const card = (href) => `<li><span class="seatTypeName">カウンター</span><a href="${href}">予約する</a></li>`;
@@ -71,16 +76,25 @@ function config(t, shop) {
   return file;
 }
 
-function watch(file, hub, now) {
-  const child = spawn(process.execPath, ["--import", PRELOAD, WATCH, "--config", file, "--once"], {
+// How the watcher is started. With `script`, it runs in place of the watcher
+// and without a config, as the proof needs.
+function startWatcher(config, hub, now, { script = WATCH, env = {} } = {}) {
+  return spawn(process.execPath, ["--import", PRELOAD, script, ...(script === WATCH ? ["--config", config, "--once"] : [])], {
     env: {
       PATH: process.env.PATH,
+      // The fake's hub.
       FAKE_HOTPEPPER_ORIGIN: hub.origin,
+      FAKE_ORIGIN: hub.origin,
       FAKE_NOW: now,
       DISCORD_WEBHOOK_URL: `${hub.origin}/webhook`,
+      ...env,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
+}
+
+function watch(file, hub, now) {
+  const child = startWatcher(file, hub, now);
   let output = "";
   child.stdout.on("data", (chunk) => (output += chunk));
   child.stderr.on("data", (chunk) => (output += chunk));
@@ -88,6 +102,17 @@ function watch(file, hub, now) {
     child.on("error", reject);
     child.on("close", (code) => resolve({ code, output }));
   });
+}
+
+// Before any watcher starts: the preload holds in it, or no test here runs.
+// The fake replaces fetch and refuses what it does not know, so the fetch leg
+// is that refusal (without the fake, the resolver fails the probe's host);
+// the socket leg is OFFLINE's own refusal.
+{
+  const hub = { origin: "http://127.0.0.1:9" };
+  await guardSuite([
+    ["the watcher's --import", (file, env) => readChild(startWatcher(null, hub, "2026-12-20T03:00:00Z", { script: file, env })), { fetched: /^refusing unexpected request to http:\/\/probe\.invalid:/, cwd: root }],
+  ]);
 }
 
 test("the real watcher alerts a previous business date's 28:30 after midnight, then stops requesting it", async (t) => {

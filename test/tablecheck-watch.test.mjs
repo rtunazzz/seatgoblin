@@ -3,13 +3,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { writeState } from "./helpers/state.mjs";
 import { preloadFile } from "./helpers/preload.mjs";
+import { guardSuite, OFFLINE, readChild } from "./helpers/offline.mjs";
 
-const run = promisify(execFile);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const metadata = {
   shops: [{ _id: "6841078bf5708312021a19fa", slug: "fixture-hub", booking_page_mode: "v2", time_zone: "Asia/Tokyo" }],
@@ -64,8 +63,25 @@ function mockLoader({ metadataStatus = 200, hubReplies = [{ body: calendar }], l
       throw new Error('unexpected live fetch: ' + url);
     };
   `;
-  return preloadFile(source);
+  // OFFLINE refuses every socket to another host and leaves the transport's
+  // fetch in place.
+  return preloadFile(OFFLINE + "\n" + source);
 }
+
+// A transport that answers no fetch at all: the provider's availability is
+// replaced in the registry, so the watcher reads it without a request. OFFLINE
+// beneath it still refuses every socket to another host, and keeps every
+// fetch, were one made, on a loopback hub or refuses it.
+function patchLoader(patch) {
+  return preloadFile(OFFLINE + "\n" + patch);
+}
+
+// The registry patch of the "ok answer without a slot list" test, kept apart
+// from its test so the proof can start a child with it.
+const NO_SLOTS = `
+  import { PROVIDERS } from ${JSON.stringify(path.join(root, "src/providers.mjs"))};
+  PROVIDERS.tablecheck = { ...PROVIDERS.tablecheck, availability: async () => ({ status: "ok" }) };
+`;
 
 function config(shops, extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-hub-tool-"));
@@ -82,16 +98,70 @@ const hubShop = (targets, booking = false) => ({
 });
 const window = (date) => ({ date, after: "18:10", before: "18:20" });
 
-async function execute(script, configFile, loader, flags = ["--once", "--dry-run"], env = {}) {
-  return run(
+// How a child of this suite is started: the frozen clock and the transport
+// through --import, and the transport alone through BUN_OPTIONS, which is
+// all a checkout child started by the watcher receives. With `script`, that
+// runs in place of the one the test names; `checkout` starts it as the
+// watcher starts a checkout, without the --import flags and in the directory
+// the config is in (`dir`).
+function startChild(script, configFile, loader, flags = ["--once", "--dry-run"], env = {}, { checkout = false, dir = root } = {}) {
+  return spawn(
     process.execPath,
-    ["--import", path.join(root, "test/helpers/clock.mjs"), "--import", loader, script, "--config", configFile, ...flags],
-    // BUN_OPTIONS carries the loader into a checkout child, so one is always the stub.
-    { cwd: root, env: { PATH: process.env.PATH, BUN_OPTIONS: `--preload=${loader}`, DISCORD_WEBHOOK_URL: "", SEATGOBLIN_TEST_NOW: String(START), ...env } },
+    [...(checkout ? ["--no-env-file"] : ["--import", path.join(root, "test/helpers/clock.mjs"), "--import", loader]), script, ...(configFile ? ["--config", configFile] : []), ...flags],
+    { cwd: dir, env: { PATH: process.env.PATH, BUN_OPTIONS: `--preload=${loader}`, DISCORD_WEBHOOK_URL: "", SEATGOBLIN_TEST_NOW: String(START), ...env }, stdio: ["ignore", "pipe", "pipe"] },
   );
 }
 
+// Read a child the proof starts as the offline proof reads one.
+const proofResult = readChild;
+
+// A child as the tests run it, through the same launcher.
+async function execute(script, configFile, loader, flags, env) {
+  const child = startChild(script, configFile, loader, flags, env);
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => (stdout += chunk));
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  const code = await new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", resolve);
+  });
+  if (code !== 0) throw Object.assign(new Error(`Command failed: exit ${code}`), { code, stdout, stderr });
+  return { stdout, stderr };
+}
+
 const parseLines = (stdout) => stdout.trim().split("\n").map(JSON.parse);
+
+// Before any child starts: each preload this suite gives a child holds
+// through both ways one is started, or no test here runs. The transport
+// replaces fetch and refuses what it does not know, so its fetch leg is that
+// refusal; the registry patch replaces nothing, so OFFLINE's own fetch
+// wrapper answers from the hub. The socket leg is OFFLINE's own either way:
+// without OFFLINE beneath a preload, it fails here. Every child here starts
+// in the checkout, except a checkout child, which starts beside its config.
+{
+  // The checkout runs beside the config it is given, as the watcher starts it.
+  const cfg = config([]);
+  const mock = /^unexpected live fetch: http:\/\/probe\.invalid:/;
+  const loaders = [
+    ["the transport", mockLoader(), mock],
+    ["the registry patch", patchLoader(NO_SLOTS)],
+  ];
+  try {
+    await guardSuite(
+      loaders.flatMap(([name, loader, fetched]) => [
+        [`${name}, through --import`, (file, env) => proofResult(startChild(file, null, loader, [], env)), { fetched, cwd: root }],
+        [
+          `${name}, through the checkout's BUN_OPTIONS`,
+          (file, env) => proofResult(startChild(file, null, loader, [], env, { checkout: true, dir: cfg.dir })),
+          { fetched, cwd: cfg.dir },
+        ],
+      ]),
+    );
+  } finally {
+    fs.rmSync(cfg.dir, { recursive: true, force: true });
+  }
+}
 
 test("watch dry-run preserves off-grid positives and reports partial coverage and checkout once per shop", async () => {
   const body = structuredClone(calendar);
@@ -309,10 +379,7 @@ test("a total failure keeps the exponential backoff floor above a shorter Retry-
 });
 
 test("an ok answer without a slot list fails the check instead of proving every seat gone", async () => {
-  const loader = preloadFile(`
-    import { PROVIDERS } from ${JSON.stringify(path.join(root, "src/providers.mjs"))};
-    PROVIDERS.tablecheck = { ...PROVIDERS.tablecheck, availability: async () => ({ status: "ok" }) };
-  `);
+  const loader = patchLoader(NO_SLOTS);
   const cfg = config([legacyShop]);
   try {
     await assert.rejects(execute("src/watch.mjs", cfg.file, loader), (err) => err.code === 1 && /"event":"fatal"/.test(err.stdout));

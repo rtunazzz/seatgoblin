@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { guardSuite, readChild, withOffline } from "./helpers/offline.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cli = path.join(root, "tools/cli.mjs");
@@ -13,12 +14,25 @@ const fixtures = path.join(root, "test/helpers/discover-fetch.mjs");
 const URL = "https://www.tablecheck.com/ja/shops/Ginza-X/reserve";
 const DATE = "2027-01-15";
 
-function launch(args, { cwd = root, preload = offline, env = {} } = {}) {
-  const child = spawn(process.execPath, ["--no-env-file", "--import", preload, cli, "discover", ...args], {
+// Each transport, with OFFLINE after it, as the one --import a child is given.
+const TRANSPORTS = new Map([
+  [offline, withOffline(offline)],
+  [fixtures, withOffline(fixtures)],
+]);
+
+// How the CLI is started: from `cwd`, on a clean env (nothing of the
+// operator's shell, such as a BUN_OPTIONS, reaches it) plus what a test names.
+// With `script`, that runs in place of the CLI and without a command.
+function startCli(args, { cwd = root, preload = offline, env = {}, script = cli } = {}) {
+  return spawn(process.execPath, ["--no-env-file", "--import", TRANSPORTS.get(preload), script, ...(script === cli ? ["discover", ...args] : [])], {
     cwd,
-    env: { ...process.env, ...env },
+    env: { PATH: process.env.PATH, ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
+}
+
+function launch(args, { cwd = root, preload = offline, env = {} } = {}) {
+  const child = startCli(args, { cwd, preload, env });
   let stdout = "";
   let stderr = "";
   child.stdout.setEncoding("utf8");
@@ -29,6 +43,34 @@ function launch(args, { cwd = root, preload = offline, env = {} } = {}) {
     child.on("error", reject);
     child.on("close", (code) => resolve({ code, stdout, stderr }));
   });
+}
+
+// Read a child the proof starts as the offline proof reads one.
+const proofResult = readChild;
+
+// Before any command starts: the preload holds through both transports a
+// child is given, in the directories its commands start in, or no test here
+// runs. Most commands here start in a scratch working directory, and one
+// starts in the checkout. setup-offline refuses by throwing what a refused
+// connection looks like; the fixtures refuse by answering an error status.
+// Either is proof the transport ran: without it, the probe's fetch fails in
+// the resolver. The socket leg is OFFLINE's own refusal.
+{
+  const cwd = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "seatgoblin-discover-proof-"));
+  const transport = (preload, fetched, dir) => [
+    `${path.basename(preload)}'s --import, from ${dir === root ? "the checkout" : "a working directory"}`,
+    (file, env) => proofResult(startCli([], { preload, env, script: file, cwd: dir })),
+    { fetched, cwd: dir },
+  ];
+  try {
+    await guardSuite([
+      transport(offline, /^private setup network detail$/, cwd),
+      transport(fixtures, /^unexpected discovery request: \/offline-probe$/, cwd),
+      transport(fixtures, /^unexpected discovery request: \/offline-probe$/, root),
+    ]);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
 }
 
 function scratch(t) {

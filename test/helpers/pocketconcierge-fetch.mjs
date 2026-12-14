@@ -288,14 +288,16 @@ globalThis.fetch = async (input, options = {}) => {
   const url = new URL(input);
   const method = options.method || "GET";
   const body = options.body ? JSON.parse(options.body) : {};
+  // A request without headers, as the offline probe sends one, is still refused below, not crashed on here.
+  const headers = options.headers || {};
   logRequest(logFile, {
     method,
     path: url.pathname,
     operation: /^query (\w+)/.exec(body.query)?.[1],
     mutation: /^\s*mutation\b/.test(body.query),
-    headerNames: Object.keys(options.headers).sort(),
-    authOrigin: options.headers["x-auth-origin"],
-    language: options.headers["accept-language"],
+    headerNames: Object.keys(headers).sort(),
+    authOrigin: headers["x-auth-origin"],
+    language: headers["accept-language"],
     variables: body.variables,
   });
 
