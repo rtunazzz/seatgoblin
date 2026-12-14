@@ -13,6 +13,7 @@ import * as restaurantweek from "./restaurantweek.mjs";
 import * as zenchef from "./zenchef.mjs";
 import * as guestplan from "./guestplan.mjs";
 import * as nesnezeno from "./nesnezeno.mjs";
+import { invalid } from "./operations-contract.mjs";
 
 export const PROVIDERS = {
   tablecheck,
@@ -36,4 +37,20 @@ export function detectProvider(value) {
     return null;
   }
   return Object.keys(PROVIDERS).find((name) => PROVIDERS[name].hosts.test(url.hostname)) || null;
+}
+
+/** A pasted provider URL and its provider; anything else is an invalid argument. */
+export function providerUrl(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw invalid("expected an absolute http(s) provider URL");
+  }
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+    throw invalid("expected an absolute http(s) provider URL without credentials");
+  }
+  const provider = detectProvider(url.href);
+  if (!provider) throw invalid(`URL host "${url.hostname}" is not a known provider`);
+  return { provider, url: url.href };
 }

@@ -203,6 +203,14 @@ test("exact, range and rolling targets keep explicit options and reject missing 
   assert.deepEqual(withoutZone.needs.map((need) => need.field), ["timezone"]);
   assert.doesNotThrow(() => validateConfig({ shops: [withoutZone.draft] }, root));
 
+  // Only supplied fields: a config's global partySize and locale still reach the pasted entry.
+  const bare = "https://www.tablecheck.com/shops/ginza-x/reserve";
+  const supplied = success(await launch(["setup", bare, ...dated], log.env));
+  assert.deepEqual(supplied.draft, { provider: "tablecheck", shop: bare, targets: [{ date: "2027-01-15" }] });
+  const pasted = validateConfig({ partySize: 4, locale: "ja", shops: [supplied.draft] }, root).shops[0];
+  assert.equal(pasted.partySize, 4);
+  assert.equal(pasted.locale, "ja");
+
   for (const [args, message] of [
     [[], /targets must be a non-empty array/],
     [["--date", "2027-02-30"], /must be a real date/],
@@ -233,7 +241,8 @@ test("opaque provider fields are validated and never silently ignored", async (t
       log.env,
     ),
   );
-  assert.deepEqual(pinned.draft.times, ["18:30", "19:00"]);
+  assert.deepEqual(pinned.draft.times, ["19:00", "18:30", "19:00"]);
+  assert.deepEqual(validateConfig({ shops: [pinned.draft] }, root).shops[0].times, ["18:30", "19:00"]);
 
   const pocket = success(
     await launch(["setup", "https://www.pocket-concierge.jp/restaurants/245672", ...dated, "--course", "182401"], log.env),
@@ -248,6 +257,13 @@ test("opaque provider fields are validated and never silently ignored", async (t
       /is not a tablecheck setup option/,
     );
   }
+  // A URL that names no venue does not let --venue-id pick one for another provider.
+  error(
+    await launch(["setup", "https://www.tablecheck.com/en/japan", ...dated, "--venue-id", "other-slug"], log.env),
+    2,
+    "INVALID_ARGUMENT",
+    /--venue-id is not a tablecheck setup option/,
+  );
   error(
     await launch(["setup", "https://shop.nesnezeno.eco/?latitude=50.0755&longitude=14.4378", ...dated], log.env),
     2,

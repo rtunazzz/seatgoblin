@@ -1,24 +1,24 @@
 import { parseArgs } from "node:util";
 import { validateConfig } from "../src/config.mjs";
-import { PROVIDERS, detectProvider } from "../src/providers.mjs";
+import { PROVIDERS, detectProvider, providerUrl } from "../src/providers.mjs";
 import { execute } from "../src/operations.mjs";
-import { EXIT, OperationError, failure, invalid, providerSchema, success } from "../src/operations-contract.mjs";
+import { invalid, providerSchema, reportFailure, success } from "../src/operations-contract.mjs";
 import { validTimezone } from "../src/time.mjs";
 import { SETUP } from "../src/commands.mjs";
 
 const USAGE = `usage: ${SETUP} <url> (--date YYYY-MM-DD | --from YYYY-MM-DD --to YYYY-MM-DD | --days N) [options]
 
-Build one validated shops[] entry from a provider URL. Prints JSON; writes no files.
-Offline unless --probe is given. Setup never signs in, books, or saves a config.
+Build one validated shops[] entry from a provider URL. Prints JSON.
+Offline unless --probe is given.
 
   --date <date>       watch one exact date
   --from <date>       first date of an inclusive range (requires --to)
   --to <date>         last date of an inclusive range (requires --from)
   --days <n>          rolling window of N days
-  --party <n>         party size (default: 1)
+  --party <n>         party size (default: the config's)
   --after <HH:MM>     include slots at or after this local time
   --before <HH:MM>    exclude slots at or after this local time
-  --name <name>       display name (default: provider id, or probe name)
+  --name <name>       display name (default: the probe's name, if probed)
   --timezone <zone>   venue IANA timezone; never guessed from a URL
   --course <id>       Hot Pepper (required) or Pocket Concierge (optional) course
   --times <HH:MM>     Hot Pepper arrival time; repeat to select several
@@ -60,27 +60,12 @@ function parse(argv) {
   return { ...parsed.values, url: parsed.positionals[0] };
 }
 
-function validate(raw) {
+function validate(raw, error = (err) => invalid(err.message)) {
   try {
     return validateConfig({ shops: [raw] }, process.cwd()).shops[0];
   } catch (err) {
-    throw invalid(err.message);
+    throw error(err);
   }
-}
-
-function providerUrl(value) {
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    throw invalid("expected an absolute http(s) provider URL");
-  }
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
-    throw invalid("expected an absolute http(s) provider URL without credentials");
-  }
-  const provider = detectProvider(url.href);
-  if (!provider) throw invalid(`URL host "${url.hostname}" is not a known provider`);
-  return { provider, url: url.href };
 }
 
 // Provider responses are projected to three bounded fields, never copied into
@@ -94,23 +79,15 @@ function probedText(value, field, maxLength) {
 
 async function draft(args) {
   const { provider, url } = providerUrl(args.url);
-  for (const [option, providers] of Object.entries({
-    course: ["hotpepper", "pocketconcierge"],
-    times: ["hotpepper"],
-    "access-key": ["guestplan"],
-    "venue-id": ["guestplan"],
-  })) {
-    if (args[option] !== undefined && !providers.includes(provider)) {
-      throw invalid(`--${option} is not a ${provider} setup option`);
-    }
-  }
-
   const raw = { provider, shop: args["venue-id"] ?? url };
   for (const key of ["name", "timezone", "course", "times"]) {
     if (args[key] !== undefined) raw[key] = args[key];
   }
   if (args["access-key"] !== undefined) raw.accessKey = args["access-key"];
   if (args.party !== undefined) raw.partySize = Number(args.party);
+  if (args["venue-id"] !== undefined && !PROVIDERS[provider].features.venueId) {
+    throw invalid(`--venue-id is not a ${provider} setup option`);
+  }
 
   const hasTarget = ["date", "from", "to", "days", "after", "before"].some((key) => args[key] !== undefined);
   if (hasTarget) {
@@ -124,7 +101,12 @@ async function draft(args) {
     raw.targets = [];
   }
 
-  let normalized = validate(raw);
+  const shop = validate(raw);
+  // A provider's parseShop keeps only the fields it reads, so one it dropped is an option it does not take.
+  for (const [option, key] of [["course", "course"], ["times", "times"], ["access-key", "accessKey"]]) {
+    if (args[option] !== undefined && shop[key] === undefined) throw invalid(`--${option} is not a ${provider} setup option`);
+  }
+
   let probe;
   let limitations = [];
   if (args.probe) {
@@ -142,11 +124,7 @@ async function draft(args) {
     }
     if (values.name && args.name === undefined) raw.name = values.name;
     if (values.timezone && args.timezone === undefined) raw.timezone = values.timezone;
-    try {
-      normalized = validateConfig({ shops: [raw] }, process.cwd()).shops[0];
-    } catch {
-      throw providerSchema();
-    }
+    validate(raw, providerSchema);
     probe = {
       enriched: Object.keys(values).filter((key) => values[key] !== null),
       missing: Object.keys(values).filter((key) => values[key] === null),
@@ -154,16 +132,8 @@ async function draft(args) {
     limitations = answer.limitations || [];
   }
 
-  // Strip watcher runtime state and derived runtime fields that do not belong
-  // in a shops[] entry. Keep the pasted/probed URL so every provider's draft can be
-  // validated again, including Resy slugs and Nesnězeno coordinates.
-  const { dir, partySizes, filter, booking, ...entry } = normalized;
-  entry.shop = raw.shop;
   const needs = [];
   if (!PROVIDERS[provider].timezone && raw.timezone === undefined) {
-    // The watcher has a legacy Asia/Tokyo fallback; setup must not present that
-    // fallback as a venue fact learned from the URL.
-    delete entry.timezone;
     needs.push({
       field: "timezone",
       message: "Set the venue's IANA timezone, or a global timezone in config; otherwise watch uses its configured fallback.",
@@ -171,7 +141,7 @@ async function draft(args) {
   }
 
   return {
-    draft: entry,
+    draft: raw,
     needs,
     limitations,
     ...(probe && { probe }),
@@ -189,7 +159,5 @@ try {
   const data = await draft(args);
   process.stdout.write(`${JSON.stringify(success("setup", data))}\n`);
 } catch (err) {
-  process.stdout.write(`${JSON.stringify(failure("setup", err))}\n`);
-  process.exitCode = err instanceof OperationError ? err.exit : EXIT.INTERNAL;
-  if (!(err instanceof OperationError)) process.stderr.write("internal error\n");
+  reportFailure("setup", err);
 }

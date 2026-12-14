@@ -7,7 +7,8 @@ import { slotTime } from "./time.mjs";
 
 export const label = "Guestplan";
 export const hosts = /(^|\.)guestplan\.com$/i;
-export const features = {};
+// Its widget URL does not name the venue, so setup takes `--venue-id`.
+export const features = { venueId: true };
 // Guestplan is Dutch and Belgian first; a venue elsewhere needs its own timezone.
 export const timezone = "Europe/Amsterdam";
 

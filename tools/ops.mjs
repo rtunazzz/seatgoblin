@@ -1,5 +1,5 @@
 import { execute, hasOperation, optionsFor, repeats } from "../src/operations.mjs";
-import { EXIT, OperationError, failure, invalid, success } from "../src/operations-contract.mjs";
+import { invalid, reportFailure, success } from "../src/operations-contract.mjs";
 import { OPS } from "../src/commands.mjs";
 
 function parse(argv) {
@@ -52,8 +52,5 @@ try {
   const data = await execute(operation, parsed.options);
   process.stdout.write(`${JSON.stringify(success(operation, data))}\n`);
 } catch (err) {
-  const result = failure(operation, err);
-  process.stdout.write(`${JSON.stringify(result)}\n`);
-  process.exitCode = err instanceof OperationError ? err.exit : EXIT.INTERNAL;
-  if (!(err instanceof OperationError)) process.stderr.write("internal error\n");
+  reportFailure(operation, err);
 }

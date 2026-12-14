@@ -83,7 +83,7 @@ Probes a TableCheck shop over HTTP: open times with their epochs, courses, and r
 
 `--url` needs no config and keeps the URL's locale and canonical shop slug. It requires `--date` and `--party`, accepts only TableCheck shop URLs, and cannot be combined with `--config`, `--shop` or another provider. A v2 shop supplies its own timezone from metadata; `--timezone <iana>` instead requires an explicit matching zone. URL discovery writes nothing by default. `--save` saves the complete raw report to `data/discover-<shop>-<date>.json` under the current directory.
 
-Configured discovery accepts `--config`, `--shop` and `--provider tablecheck`; date and party default to the shop's first watched date and party size. It keeps the existing behavior of saving the full report beside the config in `data/`.
+Configured discovery accepts `--config`, `--shop` and `--provider tablecheck`; date and party default to the shop's first watched date and party size. It always saves the full report beside the config, in `data/discover-<shop>-<date>.json`.
 
 Without `--json`, the command prints its human-readable summary. With `--json`, stdout is exactly one JSON object and a newline, using the same envelope and exit codes as [ops output]({{ '/cli/#ops' | relative_url }}). `data` contains the complete report, including parsed `slots` and `courses` alongside the raw timetable and menu-item responses, plus `saved` when a file was requested. Validation and provider failures use the matching JSON error envelope; diagnostics stay on stderr.
 
@@ -98,17 +98,17 @@ bun tools/setup.mjs "https://www.tablecheck.com/en/shops/your-shop-slug/reserve"
   --days 30 --probe
 ```
 
-Turns a booking-page URL into one draft `shops[]` entry and validates it exactly as the watcher does. Select exactly one target shape: `--date`, `--from` with `--to`, or `--days`. `--after` and `--before` narrow any shape. Nesnězeno takes no target flags. `--party`, `--name` and `--timezone` set those shop fields. Provider-required opaque values have matching options such as `--course`, repeatable `--times`, `--access-key`, and `--venue-id`; the [provider pages]({{ '/providers/' | relative_url }}) explain where to find them and which are required.
+Turns a booking-page URL into one draft `shops[]` entry and validates it as a standalone shop: settings from the rest of your config, such as a global `partySize`, are not checked. Select exactly one target shape: `--date`, `--from` with `--to`, or `--days`. `--after` and `--before` narrow any shape. Nesnězeno takes no target flags. `--party`, `--name` and `--timezone` set those shop fields. Provider-required opaque values have matching options such as `--course`, repeatable `--times`, `--access-key`, and `--venue-id`; the [provider pages]({{ '/providers/' | relative_url }}) explain where to find them and which are required.
 
 Setup is offline by default: it reads no config and makes no request. It never invents a venue timezone from a URL. A provider without a home timezone gets a `needs` entry when neither the command nor a probe supplied one; set the shop or global timezone before relying on local dates. An explicit `--probe` uses the provider's anonymous `venues get` operation to enrich only the canonical name, URL and timezone. Unsupported probes fail cleanly, and `probe.enriched`, `probe.missing` and `limitations` describe a partial answer.
 
-Stdout is one JSON object and a newline, with diagnostics on stderr. A success carries the entry in `data.draft`, plus `data.needs` and `data.limitations`:
+Stdout is one JSON object and a newline, with diagnostics on stderr. A success carries the entry in `data.draft`, plus `data.needs` and `data.limitations`; this one is from `--days 30 --party 2 --timezone Asia/Tokyo`. The draft holds only the fields the command or the probe supplied, so a config's global `partySize`, `locale` and `timezone` still apply to it:
 
 ```json
-{"version":1,"ok":true,"operation":"setup","data":{"draft":{"provider":"tablecheck","shop":"https://www.tablecheck.com/en/shops/your-shop-slug/reserve","locale":"en","name":"your-shop-slug","timezone":"Asia/Tokyo","partySize":2,"targets":[{"days":30}]},"needs":[],"limitations":[]}}
+{"version":1,"ok":true,"operation":"setup","data":{"draft":{"provider":"tablecheck","shop":"https://www.tablecheck.com/en/shops/your-shop-slug/reserve","timezone":"Asia/Tokyo","partySize":2,"targets":[{"days":30}]},"needs":[],"limitations":[]}}
 ```
 
-Copy `data.draft` into `shops` yourself. Setup has no write option, changes no config, state or session, and never books. Validation and option errors use the same JSON envelope and exit codes as [ops output]({{ '/cli/#ops' | relative_url }}); unknown URL hosts are errors rather than TableCheck shops.
+Copy `data.draft` into `shops` yourself. Setup has no write option, changes no config, state or session, and never signs in or books. Validation and option errors use the same JSON envelope and exit codes as [ops output]({{ '/cli/#ops' | relative_url }}); unknown URL hosts are errors rather than TableCheck shops.
 
 ## ops
 
