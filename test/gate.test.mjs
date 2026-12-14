@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { slotKey, mergePartySlots, wanted, passesFilters, bookingEnabled, bookingPay, pickBookingSlot } from "../src/gate.mjs";
+import { slotKey, mergePartySlots, wanted, passesFilters, bookingEnabled, bookingPay, checkoutMode, pickBookingSlot } from "../src/gate.mjs";
 
 const shop = (over = {}) => ({
   provider: "tablecheck",
@@ -137,6 +137,14 @@ test("payment requires the shop flag or AUTO_PAY", () => {
   assert.equal(bookingPay(shop(), {}), false);
   assert.equal(bookingPay(shop({ booking: { enabled: true, pay: true } }), {}), true);
   assert.equal(bookingPay(shop(), { AUTO_PAY: "1" }), true);
+});
+
+test("checkoutMode is off, hold or pay as the gate decides, env included", () => {
+  assert.equal(checkoutMode(shop(), {}), "off");
+  assert.equal(checkoutMode(shop(), { AUTO_PAY: "1" }), "off", "paying needs checkout on");
+  assert.equal(checkoutMode(shop(), { AUTO_BOOK: "1" }), "hold");
+  assert.equal(checkoutMode(shop(), { AUTO_BOOK: "1", AUTO_PAY: "1" }), "pay");
+  assert.equal(checkoutMode({ provider: "tabelog", booking: { enabled: true, pay: true } }, {}), "off");
 });
 
 test("pickBookingSlot skips waitlist seats", () => {

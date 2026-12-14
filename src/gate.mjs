@@ -7,12 +7,15 @@ import { PROVIDERS } from "./providers.mjs";
 /** A dated slot, as opposed to a dateless observation such as an offer. */
 export const isSlot = (item) => (item.kind || "slot") === "slot";
 
+/** `provider:shop`: one configured shop, whichever providers share its id. */
+export const shopId = (shop) => `${shop.provider}:${shop.shop}`;
+
 /**
  * The alert identity of one party size at one slot, `provider:shop|date|time|party`,
  * so two platforms sharing a shop id never suppress each other's alerts.
  */
 export function slotKey(shop, date, seconds, mode, party, epoch) {
-  return `${shop.provider}:${shop.shop}|${date}|${seconds}|${party}${mode ? `|${mode}` : ""}${epoch === undefined ? "" : `|${epoch}`}`;
+  return `${shopId(shop)}|${date}|${seconds}|${party}${mode ? `|${mode}` : ""}${epoch === undefined ? "" : `|${epoch}`}`;
 }
 
 /** The same seating of the same shop, whatever the party size. */
@@ -77,6 +80,11 @@ export function bookingEnabled(shop, env = process.env) {
 
 export function bookingPay(shop, env = process.env) {
   return shop.booking.pay || env.AUTO_PAY === "1";
+}
+
+/** What checkout does for `shop`: "off", "hold" (stops before paying) or "pay". */
+export function checkoutMode(shop, env = process.env) {
+  return !bookingEnabled(shop, env) ? "off" : bookingPay(shop, env) ? "pay" : "hold";
 }
 
 /** The first slot allowed to attempt checkout: a supported, unblocked slot and provider, not a waitlist. */
