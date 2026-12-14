@@ -6,19 +6,33 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateConfig } from "../src/config.mjs";
+import { guardSuite, readChild, withOffline } from "./helpers/offline.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cli = path.join(root, "tools/cli.mjs");
 const offline = path.join(root, "test/helpers/setup-offline.mjs");
 const tablecheckMock = path.join(root, "test/helpers/tablecheck-fetch.mjs");
 const hotpepperMock = path.join(root, "test/helpers/hotpepper-fetch.mjs");
+// Each transport, with OFFLINE after it, as the one --import a child is given.
+const TRANSPORTS = new Map([
+  [offline, withOffline(offline)],
+  [tablecheckMock, withOffline(tablecheckMock)],
+  [hotpepperMock, withOffline(hotpepperMock)],
+]);
 
-function launch(args, { cwd = root, preload = offline, env = {}, ...extraEnv } = {}) {
-  const child = spawn(process.execPath, ["--no-env-file", "--import", preload, cli, ...args], {
+// How the CLI is started: from `cwd`, on a clean env (nothing of the
+// operator's shell, such as a BUN_OPTIONS, reaches it) plus what a test names.
+// With `script`, that runs in place of the CLI and without a command.
+function startCli(args, { cwd = root, preload = offline, env = {}, script = cli } = {}) {
+  return spawn(process.execPath, ["--no-env-file", "--import", TRANSPORTS.get(preload), script, ...(script === cli ? args : [])], {
     cwd,
-    env: { ...process.env, ...extraEnv, ...env },
+    env: { PATH: process.env.PATH, ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
+}
+
+function launch(args, { cwd = root, preload = offline, env = {}, ...extraEnv } = {}) {
+  const child = startCli(args, { cwd, preload, env: { ...extraEnv, ...env } });
   let stdout = "";
   let stderr = "";
   child.stdout.setEncoding("utf8");
@@ -41,6 +55,35 @@ function launch(args, { cwd = root, preload = offline, env = {}, ...extraEnv } =
       }
     });
   });
+}
+
+// Read a child the proof starts as the offline proof reads one.
+const proofResult = readChild;
+
+// Before any command starts: the preload holds through every transport a
+// child can be given, in the directories its commands start in, or no test
+// here runs. Each is proof the transport ran: without one, the probe's fetch
+// fails in the resolver. setup-offline refuses by throwing what a refused
+// connection looks like. The two fixtures answer a request they do not know
+// with status 599 instead. The socket leg is OFFLINE's own refusal.
+{
+  const cwd = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "seatgoblin-setup-proof-"));
+  const transport = (preload, fetched, dir) => [
+    `${path.basename(preload)}'s --import, from ${dir === root ? "the checkout" : "a working directory"}`,
+    (file, env) => proofResult(startCli([], { preload, env, script: file, cwd: dir })),
+    { fetched, cwd: dir },
+  ];
+  try {
+    await guardSuite([
+      transport(offline, /^private setup network detail$/, root),
+      transport(tablecheckMock, /^answered with status 599, not by the hub$/, root),
+      transport(hotpepperMock, /^answered with status 599, not by the hub$/, root),
+      // The test with a config, a state and a session beside its command runs it in a working directory.
+      transport(tablecheckMock, /^answered with status 599, not by the hub$/, cwd),
+    ]);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
 }
 
 function scratch(t) {
@@ -299,7 +342,7 @@ test("setup writes no config, state, claim or session files and needs no config 
   assert.deepEqual(fs.readdirSync(cwd).sort(), ["claims", "config.json", "state.json", "tabelog.session.json"]);
   assert.deepEqual(log.calls(), []);
 
-  const help = spawn(process.execPath, ["--no-env-file", cli, "setup", "--bogus", "--help"], { cwd, stdio: ["ignore", "pipe", "pipe"] });
+  const help = spawn(process.execPath, ["--no-env-file", cli, "setup", "--bogus", "--help"], { cwd, env: { PATH: process.env.PATH }, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";
   help.stdout.on("data", (chunk) => (stdout += chunk));

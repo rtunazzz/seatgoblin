@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { EMPTY_STATE, writeState } from "./helpers/state.mjs";
 import { preloadFile } from "./helpers/preload.mjs";
+import { guardSuite, OFFLINE } from "./helpers/offline.mjs";
 
 const run = promisify(execFile);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -25,7 +26,8 @@ function config(shop) {
   return { dir, file };
 }
 
-// `row` is the discovered product and `now` the pinned clock.
+// `row` is the discovered product and `now` the pinned clock. OFFLINE refuses
+// every socket to another host and leaves the transport's fetch in place.
 function loader(provider, { row = product, now = scannedAt } = {}) {
   const source = `
     Date.now = () => ${now};
@@ -41,7 +43,7 @@ function loader(provider, { row = product, now = scannedAt } = {}) {
       throw new Error('unexpected live fetch: ' + url);
     };
   `;
-  return preloadFile(source);
+  return preloadFile(OFFLINE + "\n" + source);
 }
 
 // Every run is offline: the loader answers the scan, and there is no webhook.
@@ -49,12 +51,28 @@ function loader(provider, { row = product, now = scannedAt } = {}) {
 async function watch(cfg, provider, { dry = true, row = product, now = scannedAt, book = true } = {}) {
   const { stdout } = await run(process.execPath, ["--import", loader(provider, { row, now }), "src/watch.mjs", "--config", cfg.file, "--once", ...(dry ? ["--dry-run"] : [])], {
     cwd: root,
-    env: { ...process.env, DISCORD_WEBHOOK_URL: "", AUTO_BOOK: book ? "1" : "", AUTO_PAY: book ? "1" : "" },
+    env: { PATH: process.env.PATH, DISCORD_WEBHOOK_URL: "", AUTO_BOOK: book ? "1" : "", AUTO_PAY: book ? "1" : "" },
   });
   return stdout.trim().split("\n").map(JSON.parse);
 }
 
 const readValues = (file) => JSON.parse(fs.readFileSync(file, "utf8")).values;
+
+// Before any watcher starts: the preload holds in it, or no test here runs.
+// The transport replaces fetch and refuses what it does not know, so the
+// fetch leg is that refusal (without the transport, the resolver fails the
+// probe's host); the socket leg is OFFLINE's own refusal.
+await guardSuite([
+  [
+    "the watcher's --import",
+    (file, env) =>
+      run(process.execPath, ["--import", loader("nesnezeno"), file], { cwd: root, env: { PATH: process.env.PATH, DISCORD_WEBHOOK_URL: "", ...env } }).then(
+        (child) => ({ code: 0, stdout: child.stdout, stderr: child.stderr }),
+        (err) => ({ code: err.code ?? 1, stdout: err.stdout ?? "", stderr: err.stderr ?? String(err) }),
+      ),
+    { fetched: /^unexpected live fetch: http:\/\/probe\.invalid:/, cwd: root },
+  ],
+]);
 
 test("real Nesnezeno dry-run baselines without creating state or repeating geo jobs per party", async () => {
   const cfg = config({ provider: "nesnezeno", shop: "50.0755,14.4378", partySize: [1, 2, 3], targets: [] });

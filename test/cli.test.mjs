@@ -5,21 +5,45 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { preloadFile } from "./helpers/preload.mjs";
+import { guardSuite, OFFLINE, readChild } from "./helpers/offline.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// What each child is given: OFFLINE alone, as none of these commands reaches a
+// provider; it refuses every socket to another host and every fetch.
+const PRELOAD = preloadFile(OFFLINE);
+
+// How a command is started: from `cwd`, on a clean env (nothing of the
+// operator's shell, such as a BUN_OPTIONS, reaches it) plus what the proof
+// names. With no arguments, `script` runs in place of the command.
+function start(script, args, cwd, env = {}) {
+  return spawn(process.execPath, ["--no-env-file", "--import", PRELOAD, script, ...args], { cwd, env: { PATH: process.env.PATH, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+}
+
+// Read a child: its exit code and output.
+const read = readChild;
 
 function run(args, cwd) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--no-env-file", ...args], { cwd, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.stderr.on("data", (chunk) => (stderr += chunk));
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout, stderr }));
-  });
+  return read(start(args[0], args.slice(1), cwd));
+}
+
+// Before any command starts: the preload holds from the checkout, where most
+// commands here start, and from a working directory holding a broken config,
+// where the help test's do. With no transport, OFFLINE's own fetch wrapper
+// answers the probe from the hub.
+{
+  const cwd = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "seatgoblin-cli-proof-"));
+  try {
+    await guardSuite(
+      [["the --import, from the checkout", root], ["the --import, from a working directory", cwd]].map(([where, dir]) => [
+        where,
+        (file, env) => read(start(file, [], dir, env)),
+        { cwd: dir },
+      ]),
+    );
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
 }
 
 test("help wins over other flag errors without loading a config", async (t) => {

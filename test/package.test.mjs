@@ -14,74 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { slotKey } from "../src/gate.mjs";
 import { epochAt } from "../src/time.mjs";
-
-// Written into the scratch directory and preloaded into every installed bin,
-// and every process a bin starts, through BUN_OPTIONS. Nothing leaves the
-// machine: every fetch goes to the fake hub, and a socket to another host is
-// refused.
-const OFFLINE = String.raw`
-import net from "node:net";
-
-const origin = process.env.FAKE_ORIGIN;
-if (!origin) throw new Error("FAKE_ORIGIN is not set; refusing to reach a live provider");
-const refused = (where) => new Error("offline: refused " + where);
-const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"]);
-
-const realFetch = globalThis.fetch;
-globalThis.fetch = async (url, options) => {
-  const target = new URL(String(url));
-  return realFetch(origin + target.pathname + target.search, options);
-};
-
-// Every other client connects through net.Socket: http, https, tls, and net.
-// The first argument is the connection's options, or the normalized
-// [options, listener] that the runtime's own clients pass. The refusal is
-// thrown, where a destroyed socket would emit an error nobody listens for yet.
-const realConnect = net.Socket.prototype.connect;
-net.Socket.prototype.connect = function (...args) {
-  const [first, second] = args;
-  const options = Array.isArray(first) ? first[0] : first;
-  const host = options && typeof options === "object" ? options.host : typeof second === "string" ? second : undefined;
-  if (!LOOPBACK.has(host || "localhost")) throw refused(host);
-  return realConnect.apply(this, args);
-};
-`;
-
-// Started in place of a bin, from its directory and runtime, before any bin.
-// Both targets are 127.0.0.2, which is loopback too: where the preload is
-// missing, the kernel refuses the connection instead of the request leaving
-// the machine, and neither check passes.
-const PROBE = String.raw`
-import http from "node:http";
-
-const attempt = async (run) => {
-  try {
-    return await run();
-  } catch (err) {
-    return err.message;
-  }
-};
-
-const { port } = new URL(process.env.FAKE_ORIGIN);
-process.stdout.write(
-  JSON.stringify({
-    // Only the hub answers with this header, and it listens on 127.0.0.1 alone.
-    fetch: await attempt(async () => {
-      const response = await fetch("http://127.0.0.2:" + port + "/offline-probe");
-      if (response.headers.get("x-offline-probe") !== "hub") throw new Error("answered, but not by the hub");
-      return "hub";
-    }),
-    socket: await attempt(
-      () =>
-        new Promise((resolve, reject) => {
-          const request = http.request({ host: "127.0.0.2", port });
-          request.on("error", reject);
-          request.end();
-        }),
-    ),
-  }),
-);
-`;
+import { assertBun, guardSuite, linkedProbe, OFFLINE, serveHub } from "./helpers/offline.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
@@ -97,22 +30,6 @@ function files(dir, prefix = "") {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const name = prefix + entry.name;
     return entry.isDirectory() ? files(path.join(dir, entry.name), `${name}/`) : [name];
-  });
-}
-
-// A loopback server that remembers what it was asked.
-function serve(handler) {
-  const requests = [];
-  const server = http.createServer((req, res) => {
-    const chunks = [];
-    req.on("data", (chunk) => chunks.push(chunk));
-    req.on("end", () => {
-      requests.push({ method: req.method, url: req.url, body: Buffer.concat(chunks).toString() });
-      handler(req, res);
-    });
-  });
-  return new Promise((resolve) => {
-    server.listen(0, "127.0.0.1", () => resolve({ origin: `http://127.0.0.1:${server.address().port}`, requests, close: () => server.close() }));
   });
 }
 
@@ -159,6 +76,9 @@ test("the package is a bin-only CLI with no required dependency", () => {
 });
 
 test("the packed package installs offline and its bins keep state in the working directory", { timeout: 300_000 }, async (t) => {
+  // Before any child, Git and Bun's own included: another runtime would skip
+  // the preload the bins below are given, so it must not get that far.
+  assertBun();
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-package-"));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   // Bun reads its own config from HOME, and nothing of the operator's reaches a child.
@@ -166,10 +86,8 @@ test("the packed package installs offline and its bins keep state in the working
   fs.mkdirSync(home);
   const installer = { PATH: process.env.PATH, HOME: home };
   const offline = path.join(scratch, "offline.mjs");
-  const probeFile = path.join(scratch, "offline-probe.mjs");
   fs.writeFileSync(offline, OFFLINE);
-  fs.writeFileSync(probeFile, PROBE);
-  const registry = await serve((req, res) => void res.writeHead(404).end());
+  const registry = await serveHub();
   t.after(() => registry.close());
 
   // Packed from a copy of the checkout's files, plus the ignored files a
@@ -223,12 +141,8 @@ test("the packed package installs offline and its bins keep state in the working
   );
   // A .env beside the config, as a checkout keeps one for systemd: the bins
   // never read it, so it can neither book, pay, nor name the webhook.
-  const hub = await serve((req, res) => {
+  const hub = await serveHub((req, res) => {
     if (req.method === "POST") return void res.writeHead(204).end();
-    if (req.url === "/offline-probe") {
-      res.setHeader("x-offline-probe", "hub");
-      return res.end();
-    }
     if (req.url.includes("/available/timetable")) {
       res.setHeader("content-type", "application/json");
       return res.end(JSON.stringify({ data: { slots: { [DATE]: { [EPOCH]: { available: true, seconds: SECONDS } } } } }));
@@ -249,13 +163,15 @@ test("the packed package installs offline and its bins keep state in the working
   const before = files(installed).map((file) => `${file} ${fs.statSync(path.join(installed, file)).mtimeMs}`);
 
   // Not a subtest: a failed one would let the bins after it start.
-  for (const cwd of [watch, other]) {
-    const proof = await launch(bun, [probeFile], { cwd, env: env() }).exited;
-    assert.equal(proof.code, 0, proof.stderr);
-    const held = JSON.parse(proof.stdout);
-    assert.equal(held.fetch, "hub", `in ${path.basename(cwd)}: a fetch would leave the machine`);
-    assert.match(held.socket, /^offline: refused /, `in ${path.basename(cwd)}: a socket would leave the machine`);
-  }
+  await guardSuite([
+    ...[watch, other].map((cwd) => [`BUN_OPTIONS in ${path.basename(cwd)}`, (file, extra) => launch(bun, [file], { cwd, env: env(extra) }).exited, { cwd }]),
+    // The linked bins and their shebang: started as an installer starts them.
+    ...[watch, other].map((cwd) => [
+      `a bin's shebang in ${path.basename(cwd)}`,
+      (file, extra) => launch(linkedProbe(file, path.join(consumer, "probe")), [], { cwd, env: env(extra) }).exited,
+      { cwd },
+    ]),
+  ]);
 
   await t.test("the watcher finds config.json in the working directory, and nothing in another", async () => {
     const dry = await run(watch, "seatgoblin", ["--once", "--dry-run"]);

@@ -3,11 +3,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { encodeCursor } from "../src/operations-contract.mjs";
-import { run, expectError, mockLog, calls } from "./helpers/cli.mjs";
+import { calls, expectError, guardCliSuite, mockLog, run } from "./helpers/cli.mjs";
 
 // Every read is the real CLI as a subprocess on the fixture transport, whose
 // clock starts here and advances by every wait, so the 1.5 s spacing is read off the request log.
 process.env.SEATGOBLIN_TEST_NOW = "1797000000000";
+// Before any command starts: the preload holds through every way this suite
+// starts one, or no command here runs.
+await guardCliSuite();
+
 const NOW = Number(process.env.SEATGOBLIN_TEST_NOW);
 const mock = "tabelog";
 const AREA = "tokyo/A1301/A130101";

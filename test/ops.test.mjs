@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { run, expectError, mockLog, calls } from "./helpers/cli.mjs";
+import { calls, expectError, guardCliSuite, mockLog, run } from "./helpers/cli.mjs";
 import { notFound, providerError } from "../src/operations-contract.mjs";
+
+// Before any command starts: the preload holds through every way this suite
+// starts one, or no command here runs.
+await guardCliSuite();
 
 test("providers list is an offline capability matrix", async () => {
   const result = await run(["providers", "list"]);
