@@ -58,7 +58,7 @@ The file is never removed on its own, and a process dying does not release it.
 
 The watcher records each checkout attempt and its alert before the checkout runs. If Discord is down or the process dies, the alert is sent on the next run without a second checkout. A watcher with such an alert waiting and no webhook set refuses to check out again.
 
-These records hold only what the alert shows and the public booking page. Never tokens, cookies, review URLs or card data.
+These records hold only what the alert shows and the public booking page. Never tokens, cookies, review URLs or card data; no checkout page URL (review, completion, 3-D Secure challenge) is ever posted or logged.
 
 ## Book by hand
 

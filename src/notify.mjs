@@ -7,6 +7,8 @@ const ICON_URL = "https://raw.githubusercontent.com/rtunazzz/seatgoblin/main/ass
 async function post(webhook, payload, { attempts = 3, timeoutMs = 15000 } = {}) {
   // A webhook that no application owns drops link buttons unless asked to keep them.
   if (payload.components) {
+    // Name the problem without the value: the webhook URL holds its token.
+    if (!URL.canParse(webhook)) throw new Error("discord post failed: invalid webhook URL");
     const url = new URL(webhook);
     url.searchParams.set("with_components", "true");
     webhook = url.href;
@@ -35,14 +37,20 @@ async function post(webhook, payload, { attempts = 3, timeoutMs = 15000 } = {}) 
       lastError = `HTTP ${res.status}`;
       if (res.status < 500) break;
     } catch (err) {
-      lastError = String(err);
+      // The message can quote the webhook URL; the name and a system code cannot.
+      lastError = typeof err.code === "string" ? `${err.name} ${err.code}` : err.name;
     }
     await new Promise((r) => setTimeout(r, 2000 * attempt));
   }
   throw new Error(`discord post failed: ${lastError}`);
 }
 
-const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+// Never cuts a surrogate pair in half: a lone surrogate is invalid in the payload.
+export function clip(text, max) {
+  if (text.length <= max) return text;
+  const end = /[\uD800-\uDBFF]/.test(text[max - 2]) ? max - 2 : max - 1;
+  return `${text.slice(0, end)}…`;
+}
 
 // Provider text is unbounded; an embed over Discord's limits fails the whole message.
 export function embed({ title, url, description, color = COLORS.error, fields = [], image, footer }) {

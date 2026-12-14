@@ -443,7 +443,7 @@ export async function confirm(shop, prepared, { session }) {
   if (!((typeof id === "number" && Number.isSafeInteger(id) && id > 0) || (typeof id === "string" && id))) {
     throw new Error("Resy did not return a reservation id");
   }
-  return { status: "booked", url: shopUrl(shop), reservation: { id } };
+  return { status: "booked", reservation: { id } };
 }
 
 // Resy book tokens expire on their own; there is no hold to release.
