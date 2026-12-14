@@ -43,16 +43,18 @@ Watcher files live in the directory that holds `config.json`, never inside the i
 |---|---|
 | `state.json` | What was alerted, what checkout tried, and what each slot was last seen doing. A restart picks up from it. |
 | `watcher.log` | JSON lines, one per event. `--log` renames it. `booking.log` is the checkout's. |
-| `claims/` | `checkout.json`, the [checkout claim]({{ '/auto-checkout/#one-checkout-per-config' | relative_url }}) while a checkout runs or needs you. |
+| `claims/` | `checkout.json`, the [checkout claim]({{ '/auto-checkout/#one-checkout-per-config' | relative_url }}) while a checkout runs or needs you, and `alerts/`, one file per [checkout alert not yet delivered]({{ '/auto-checkout/#alerts-that-must-not-be-lost' | relative_url }}). |
 | `<provider>.session.json` | A saved sign-in, written by `seatgoblin-cli login`. Mode `0600`, never a password. |
 | `data/` | Reports saved by configured `discover`, or by URL discovery with `--save`. |
 
 ## Two watchers on one state file
 
-Two configs in one directory, or two watchers on one config, share `state.json` and `claims/`. Both may run, but each posts its own alerts, so you get duplicates. Each save keeps the slots the other already alerted or tried, and leaves a checkout warning still waiting to the watcher whose checkout is running; other waiting warnings and the slot and offer observations go to the last one to save. They share one [checkout claim]({{ '/auto-checkout/#one-checkout-per-config' | relative_url }}), so only one of them ever checks out. Give each config its own directory.
+Two configs in one directory, or two watchers on one config, share `state.json` and `claims/`. Both may run, but each posts its own alerts, so you get duplicates. Each save keeps the slots the other already alerted or tried; the slot and offer observations go to the last one to save. A waiting checkout alert is a file of its own, so no save loses it: the watcher whose checkout is running delivers its own, and whichever of them takes the file first delivers the rest on its next check. They share one [checkout claim]({{ '/auto-checkout/#one-checkout-per-config' | relative_url }}), so only one of them ever checks out. Give each config its own directory.
 
 ## The state file
 
-The watcher checks `state.json` strictly when it starts. If the file is not valid JSON or has an entry it cannot read, the watcher stops and names the file rather than reset it, because it holds alerts not yet delivered and, in a file from before the `claims/` directory, which payments may have gone through. Repair it or restore it. A readable older file is converted on the first start: its attempted seatings count as alerted, and the earliest unknown payment whose date has not passed becomes the checkout claim (`state-migrated` in the log). Any other unknown payment is only logged as `state-migration-unclaimed`; check those bookings yourself.
+The watcher checks `state.json` strictly when it starts. If the file is not valid JSON or has an entry it cannot read, the watcher stops and names the file rather than reset it, because it holds what was alerted and tried and, in an older file, alerts not yet delivered and which payments may have gone through. Repair it or restore it. A file that breaks under a running watcher fails each check instead, and the watcher never overwrites it. So does an unreadable file in `claims/alerts/`.
+
+A readable older file is converted on the first start: its attempted seatings count as alerted, its waiting alerts move to `claims/alerts/`, and the earliest unknown payment whose date has not passed becomes the checkout claim (`state-migrated` in the log). Any other unknown payment is only logged as `state-migration-unclaimed`; check those bookings yourself.
 
 Entries for dates that have passed in every shop's timezone are dropped on their own.

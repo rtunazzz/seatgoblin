@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { openState } from "../src/state.mjs";
+import { openTestState } from "./helpers/state.mjs";
 import { observeScan, commitObservations } from "../src/observations.mjs";
 import { availabilityJobs } from "../src/jobs.mjs";
 
-const memoryState = () => openState(path.join(process.env.TMPDIR || "/tmp", `unused-${Math.random()}.json`));
+const memoryState = () => openTestState(path.join(process.env.TMPDIR || "/tmp", `unused-${Math.random()}.json`));
 
 function offerScan(stock, { key = "area|2026-12-12|p1|17:00 - 18:00", price = 50 } = {}) {
   const item = { kind: "offer", stateKey: key, name: "Bag", stock, price };

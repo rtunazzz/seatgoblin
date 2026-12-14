@@ -98,3 +98,31 @@ test("a started claim is running only while its process lives", (t) => {
   assert.equal(claim.running({ status: "started", pid: null }), false);
   assert.equal(claim.running({ status: "started", pid: 2 ** 22 + 12345 }), false, "no such process");
 });
+
+test("a dead watcher's live checkout child keeps its claim running", (t) => {
+  const claim = openCheckoutClaim(path.join(scratch(t), "state.json"));
+  const now = new Date().toISOString();
+  const deadPid = 2 ** 22 + 12345;
+  assert.equal(claim.running({ status: "started", pid: deadPid, childPid: process.pid, startedAt: now }), true);
+  assert.equal(claim.running({ status: "started", pid: deadPid, childPid: deadPid + 1, startedAt: now }), false);
+  const old = new Date(Date.now() - 21 * 60 * 1000).toISOString();
+  assert.equal(claim.running({ status: "started", pid: deadPid, childPid: process.pid, startedAt: old }), false, "a reused child pid");
+  assert.equal(claim.running({ status: "unknown", pid: deadPid, childPid: process.pid, startedAt: now }), false);
+});
+
+test("attach records the child only on the claim this process took", (t) => {
+  const file = path.join(scratch(t), "state.json");
+  const claim = openCheckoutClaim(file);
+  assert.equal(claim.take(record), true);
+  claim.attach(4242);
+  assert.equal(claim.read().childPid, 4242);
+  assert.equal(fs.statSync(claim.file).mode & 0o777, 0o600);
+  claim.settle(1, true);
+  assert.deepEqual([claim.read().status, claim.read().childPid], ["unknown", 4242]);
+  // A claim another process took is left alone.
+  fs.rmSync(claim.file);
+  const other = openCheckoutClaim(file);
+  assert.equal(other.take(record), true);
+  claim.attach(99);
+  assert.equal(other.read().childPid, undefined);
+});
