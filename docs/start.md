@@ -45,7 +45,7 @@ bun tools/setup.mjs "https://www.tablecheck.com/en/shops/your-shop-slug/reserve"
   --days 30 --party 2 --after 18:00 --timezone Asia/Tokyo
 ```
 
-Copy `data.draft` from the JSON result into `shops`. Setup validates the entry but does not write a config, sign in, or book. Its [`needs` and `limitations`]({{ '/cli/#setup' | relative_url }}) say what still needs attention.
+Copy `data.draft` from the JSON result into `shops`. Its [`needs` and `limitations`]({{ '/cli/#setup' | relative_url }}) say what still needs attention.
 
 For a TableCheck shop, discovery can inspect one exact date directly from the same URL before you run the watcher:
 

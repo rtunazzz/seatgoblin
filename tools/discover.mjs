@@ -12,8 +12,8 @@ import { parseMenuItems, parseQuestions } from "../src/tablecheck-forms.mjs";
 import { fmtClock, isCalendarDate, localParts } from "../src/time.mjs";
 import { expandTargets } from "../src/targets.mjs";
 import { DISCOVER } from "../src/commands.mjs";
-import { PROVIDERS, detectProvider } from "../src/providers.mjs";
-import { EXIT, OperationError, failure, invalid, providerError, success } from "../src/operations-contract.mjs";
+import { PROVIDERS, providerUrl } from "../src/providers.mjs";
+import { OperationError, invalid, providerError, reportFailure, success } from "../src/operations-contract.mjs";
 
 const USAGE = `
 usage: ${DISCOVER} [--config config.json] [--shop <slug>] [--provider tablecheck] [--date YYYY-MM-DD] [--party N] [--save] [--json]
@@ -21,7 +21,7 @@ usage: ${DISCOVER} [--config config.json] [--shop <slug>] [--provider tablecheck
 
 Probes a TableCheck shop over HTTP: open times with their epochs, courses, and
 required checkout questions. URL mode needs no config and writes nothing unless
---save is given. Configured discovery keeps saving its report to data/.
+--save is given. Configured discovery always saves its report to data/.
 
   --url <url>        TableCheck shop URL; cannot be combined with config selection
   --config <file>    config JSON (default: config.json)
@@ -89,23 +89,12 @@ function resolve(args) {
   if (args.url !== undefined) {
     if (args.date === undefined) throw invalid("--date is required with --url");
     if (args.party === undefined) throw invalid("--party is required with --url");
-    let url;
-    try {
-      url = new URL(args.url);
-    } catch {
-      throw invalid("--url must be an absolute http(s) TableCheck shop URL");
-    }
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
-      throw invalid("--url must be an absolute http(s) TableCheck shop URL without credentials");
-    }
-    const provider = detectProvider(url.href);
-    if (provider !== "tablecheck") {
-      throw invalid(provider ? `--url is a ${provider} URL; discover supports TableCheck only` : `URL host "${url.hostname}" is not a known provider`);
-    }
+    const { provider, url } = providerUrl(args.url);
+    if (provider !== "tablecheck") throw invalid(`--url is a ${provider} URL; discover supports TableCheck only`);
 
     let identity;
     try {
-      identity = PROVIDERS.tablecheck.parseShop({ shop: url.href });
+      identity = PROVIDERS.tablecheck.parseShop({ shop: url });
     } catch {
       throw invalid("--url is not a valid TableCheck shop URL");
     }
@@ -136,7 +125,7 @@ function resolve(args) {
   // watch still names a date.
   const date = validDate(args.date ?? expandTargets(shop.targets, today)[0]?.date ?? shop.targets[0].from ?? shop.targets[0].date);
   const partySize = validParty(args.party ?? shop.partySize);
-  // Configured discovery has always saved its report; URL discovery is opt-in.
+  // Configured discovery always saves its report; URL discovery only with --save.
   return { cfg, shop, date, partySize, save: true };
 }
 
@@ -280,12 +269,9 @@ try {
   }
 } catch (err) {
   if (json) {
-    process.stdout.write(`${JSON.stringify(failure("discover", err))}\n`);
-    process.exitCode = err instanceof OperationError ? err.exit : EXIT.INTERNAL;
-    if (!(err instanceof OperationError)) process.stderr.write("internal error\n");
+    reportFailure("discover", err);
   } else {
-    console.error(`Error: ${err instanceof OperationError ? err.message : "internal error"}`);
+    console.error(err instanceof OperationError ? `Error: ${err.message}` : err.stack);
     process.exitCode = 1;
-    if (!(err instanceof OperationError)) process.stderr.write("internal error\n");
   }
 }

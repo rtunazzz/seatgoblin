@@ -99,6 +99,13 @@ export function failure(operation, err) {
   };
 }
 
+/** Print the JSON failure on stdout and set its exit code; an unexpected error also notes itself on stderr. */
+export function reportFailure(operation, err) {
+  process.stdout.write(`${JSON.stringify(failure(operation, err))}\n`);
+  process.exitCode = err instanceof OperationError ? err.exit : EXIT.INTERNAL;
+  if (!(err instanceof OperationError)) process.stderr.write("internal error\n");
+}
+
 // Projectors the read-only operations share for provider responses.
 export const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
