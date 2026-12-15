@@ -21,11 +21,15 @@ test("session round-trips through a 0600 file", () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("a missing or broken session file reads as null", () => {
+test("a missing session file reads as null; a corrupt or unreadable one throws, naming the file but not its contents", () => {
   const dir = tmp();
   assert.equal(loadSession(dir, "missing"), null);
-  fs.writeFileSync(sessionFile(dir, "broken"), "{not json");
-  assert.equal(loadSession(dir, "broken"), null);
+  fs.writeFileSync(sessionFile(dir, "broken"), "{not json secret-cookie");
+  assert.throws(() => loadSession(dir, "broken"), (err) => err.message.includes(sessionFile(dir, "broken")) && !err.message.includes("secret-cookie"));
+  fs.writeFileSync(sessionFile(dir, "array"), "[]");
+  assert.throws(() => loadSession(dir, "array"), /not a JSON object/);
+  fs.mkdirSync(sessionFile(dir, "dir"));
+  assert.throws(() => loadSession(dir, "dir"), /cannot read session file .*dir\.session\.json/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

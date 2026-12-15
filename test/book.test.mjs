@@ -279,6 +279,17 @@ test("a missing session exits 3 before any provider request", async (t) => {
   assert.deepEqual(fake.requests, []);
 });
 
+test("a corrupt session exits 3 like a missing one: no provider request, claim released, contents unquoted", async (t) => {
+  const { dir, run, claimFile } = setup(t, resy, null);
+  fs.writeFileSync(path.join(dir, "resy.session.json"), "{not json sg-secret-token");
+  const result = await run(resyFlags, manual);
+  assert.equal(result.code, 3, result.output);
+  assert.deepEqual(fake.requests, []);
+  assert.equal(fs.existsSync(claimFile), false);
+  assert.match(result.output, /resy\.session\.json is not valid JSON/);
+  assert.doesNotMatch(result.output, /sg-secret-token/);
+});
+
 test("an id configured on two providers needs --provider, which picks the shop", async (t) => {
   const { dir, run } = setup(t, resy, null);
   fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [pocketconcierge, resy] }));

@@ -31,7 +31,7 @@ The alert links to Dish Cult for that date, time and party. It repeats the venue
 
 ## Limits
 
-One request per date and party size, plus the venue's setup once per run. A closed day and a full day look the same: both return no times. A venue with no online service set up is reported as unavailable.
+One request per date and party size, plus the venue's setup once per run (asked again while it comes back empty). A closed day and a full day look the same: both return no times. A venue with no online service set up is reported as unavailable.
 
 A time with only promotion seats is one slot for its first promotion, and its link selects that promotion. A slot after midnight belongs to the next date and is left out.
 

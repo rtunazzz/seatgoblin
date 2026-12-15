@@ -290,10 +290,20 @@ async function runTableCheck() {
 
 async function runProvider() {
   const booking = api.booking;
-  const session = booking.needsSession ? booking.loadSession(cfg.dir) : null;
+  let session = null;
+  let sessionError = "";
+  if (booking.needsSession) {
+    try {
+      session = booking.loadSession(cfg.dir);
+    } catch (err) {
+      sessionError = err.message;
+    }
+  }
   if (booking.needsSession && !session) {
-    const message = `${api.label} has no saved session, so nothing was booked. Sign in:\n${loginCommand()}`;
-    log.error("auth-missing", { provider: shop.provider });
+    const message = sessionError
+      ? `${sessionError}, so nothing was booked. Sign in:\n${loginCommand()}`
+      : `${api.label} has no saved session, so nothing was booked. Sign in:\n${loginCommand()}`;
+    log.error("auth-missing", { provider: shop.provider, ...(sessionError && { error: sessionError }) });
     await notify("Sign-in needed", message, COLORS.action);
     console.error(`Error: ${message.replaceAll("`", "")}`);
     await done(3);

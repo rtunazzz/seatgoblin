@@ -1,6 +1,6 @@
 // Dish Cult (ResDiary) availability, anonymous and read-only. ResDiary's widget API
 // answers a plain fetch, while the Dish Cult frontend's own API sits behind a
-// Cloudflare challenge Node cannot pass. Setup is read once per shop per process;
+// Cloudflare challenge Node cannot pass. Setup is read once per shop per process unless it came back empty;
 // each date then costs one AvailabilitySearch for the whole service day. No
 // account, no booking: the alert links to Dish Cult for that time and party.
 import { memoAsync, readJson } from "./http.mjs";
@@ -50,11 +50,15 @@ async function get(slug, path, params) {
   return body;
 }
 
-const setup = memoAsync(async (slug, date) => {
-  const body = await get(slug, "Setup", { date, channelCode: "ONLINE" });
-  if (!Array.isArray(body.Services)) throw new Error("unexpected Dish Cult setup payload");
-  return body;
-});
+// An empty answer is asked again: it must not pin the venue as `disabled`.
+const setup = memoAsync(
+  async (slug, date) => {
+    const body = await get(slug, "Setup", { date, channelCode: "ONLINE" });
+    if (!Array.isArray(body.Services)) throw new Error("unexpected Dish Cult setup payload");
+    return body;
+  },
+  { keep: (body) => body.Services.length > 0 },
+);
 
 const money = (amount, currency) => (currency ? `${Number(amount)} ${currency}` : String(Number(amount)));
 
