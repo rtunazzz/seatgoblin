@@ -12,8 +12,8 @@ import { slotKey } from "../src/gate.mjs";
 import { openCheckoutClaim } from "../src/claims.mjs";
 import { COLORS } from "../src/notify.mjs";
 import { epochAt, humanDate, localParts, parseClock } from "../src/time.mjs";
-import { readAlerts } from "../src/state.mjs";
-import { EMPTY_STATE, openTestState, writeAlerts, writeState } from "./helpers/state.mjs";
+import { readAlerts } from "../src/alerts.mjs";
+import { EMPTY_STATE, openTestAlerts, writeAlerts, writeState } from "./helpers/state.mjs";
 import { preloadFile } from "./helpers/preload.mjs";
 import { guardSuite, OFFLINE, readChild } from "./helpers/offline.mjs";
 
@@ -103,11 +103,18 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
   // `reply` is switched by a test: an error status, or `null` to leave the
   // request hanging so the watcher is stuck inside a delivery; `targetReplies`
   // overrides it for one target (discord, telegram or ntfy). `rewind` puts the
-  // clock header on every reply. `delayMs` holds each timetable reply,
-  // `postDelayMs` each notification reply, and
+  // clock header on every reply. `delayMs` holds each timetable reply, and
+  // `hold` the next timetable replies or notification posts until released;
   // `fail`, `disabled` and `malformed` name the (date, party) checks to answer
   // with an error, a disabled shop, or an unreadable timetable.
-  const hub = { reply: 204, targetReplies: {}, rewind: null, delayMs: 0, postDelayMs: 0, fail: null, disabled: null, malformed: null, inFlight: 0, maxInFlight: 0 };
+  const hub = { reply: 204, targetReplies: {}, rewind: null, delayMs: 0, fail: null, disabled: null, malformed: null, inFlight: 0, maxInFlight: 0 };
+  // Replies held by `hold`, by what they answer, and how many more to hold.
+  const held = { timetable: { count: 0, replies: [] }, post: { count: 0, replies: [] } };
+  const answer = (what, reply) => {
+    if (!held[what].count) return reply();
+    held[what].count--;
+    held[what].replies.push(reply);
+  };
   const server = http.createServer((req, res) => {
     if (req.method === "POST") {
       let body = "";
@@ -119,8 +126,7 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
         if (kind === "discord") posts.push(JSON.parse(body));
         if (reply === null) return;
         if (hub.rewind) res.setHeader("x-fake-rewind", hub.rewind);
-        if (hub.postDelayMs) setTimeout(() => res.writeHead(reply).end(), hub.postDelayMs);
-        else res.writeHead(reply).end();
+        answer("post", () => res.writeHead(reply).end());
       });
       return;
     }
@@ -154,7 +160,7 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
       };
       // A held reply is what keeps several checks in flight at once.
       if (hub.delayMs) setTimeout(reply, hub.delayMs);
-      else reply();
+      else answer("timetable", reply);
       return;
     }
     // A disabled timetable asks the v2 hub; a legacy-mode shop answers disabled there too.
@@ -194,6 +200,15 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
     alerts: () => posts.flatMap((post) => post.embeds.map((item) => item.title)),
     // The dates a shop was asked about, in order.
     asked: (shop) => queries.filter((q) => q.shop === shop).map((q) => q.date).sort(),
+    // Hold the next `count` timetable replies or notification posts; the
+    // returned function answers them.
+    hold: (count, what = "timetable") => {
+      held[what].count = count;
+      return () => {
+        held[what].count = 0;
+        for (const reply of held[what].replies.splice(0)) reply();
+      };
+    },
     // The (date, party) checks a shop was asked about, sorted.
     checks: (shop) => queries.filter((q) => q.shop === shop).map((q) => `${q.date} ${q.party}`).sort(),
     close: () =>
@@ -1448,15 +1463,15 @@ test("a dead checkout's alert goes out once from two sibling watchers that start
   // Both siblings start while the checkout runs; their checks are held until
   // the holder and its checkout are dead, then race to deliver its alert.
   hub.posts.length = 0;
-  hub.delayMs = 5000;
+  const release = hub.hold(2);
   const siblings = [startWatcher(dir, hub), startWatcher(dir, hub)];
   for (const sibling of siblings) t.after(() => sibling.child.kill("SIGKILL"));
   await waitFor(() => hub.checks(SHOP).length === 3, "both siblings' checks");
-  hub.delayMs = 0;
   assert.deepEqual(hub.titles(), [running, running]);
   holder.child.kill("SIGKILL");
   process.kill(checkoutPid, "SIGKILL");
   await waitFor(() => dead(checkoutPid) && dead(holder.child.pid), "the holder and its checkout to die");
+  release();
 
   for (const sibling of siblings) {
     const { code, output } = await sibling.exited;
@@ -1479,16 +1494,17 @@ test("a delivery deletes only the alerts it leased, not one another watcher hand
   writeState(dir, { seen: [key(1, "19:00")] });
   writeAlerts(dir, [{ ...pendingAlert, keys: [key(1, "19:00")], parties: [1] }]);
   // Another watcher leases party 1's checkout alert for delivery.
-  const other = openTestState(path.join(dir, "state.json"));
-  const leased = other.leasePending({ ...other.pendingSlots()[0] });
+  const other = openTestAlerts(path.join(dir, "state.json"));
+  const leased = other.lease({ ...other.pendingSlots()[0] });
   assert.equal(leased.length, 1);
 
   // This watcher posts party 2 of the same seating as a fresh alert; while
   // that post is in flight, the other delivery fails and hands its lease back.
-  hub.postDelayMs = 1500;
+  const release = hub.hold(1, "post");
   const run = startWatcher(dir, hub);
   await waitFor(() => hub.titles().includes(seatTitle("Fake Shop", 2)), "the fresh alert");
-  other.settlePending(leased, false);
+  other.settle(leased, false);
+  release();
   const { code, output } = await run.exited;
   assert.equal(code, 0, output);
   assert.equal(pending().length, 1, "the handed-back checkout alert is still pending");
@@ -1497,12 +1513,12 @@ test("a delivery deletes only the alerts it leased, not one another watcher hand
 
 // A watcher whose first check is held until `during` has run.
 async function heldCheck(t, dir, hub, during, options = {}) {
-  hub.delayMs = 3000;
+  const release = hub.hold(1);
   const run = startWatcher(dir, hub, { once: false, ...options });
   t.after(() => run.child.kill("SIGKILL"));
   await waitFor(() => hub.checks(SHOP).length === 1, "the held check");
-  hub.delayMs = 0;
   during();
+  release();
   await waitFor(() => run.output().includes('"event":"check-failed"'), "the check to fail");
   await waitFor(() => hub.titles().includes("Check failed"), "the failed check's post");
   assert.equal(run.child.exitCode, null, `the watcher keeps running\n${run.output()}`);
@@ -1533,6 +1549,47 @@ test("an unparseable pending alert fails the check, not the watcher", { timeout:
   assert.match(run.output(), /pending-retry-failed/);
   assert.equal(fs.readFileSync(alert, "utf8"), "{broken");
   assert.equal(checkouts(), 0, "no checkout while an alert cannot be read");
+});
+
+test("a delivered alert whose state save fails is posted once, and its file goes", { timeout: 30_000 }, async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, pending } = setup(t);
+  writeState(dir, { seen: [key(2, "19:00")] });
+  writeAlerts(dir, [pendingAlert]);
+  const file = path.join(dir, "state.json");
+  const intact = fs.readFileSync(file, "utf8");
+  // The check fails on the broken state, and so does the save after its pending retry.
+  const run = await heldCheck(t, dir, hub, () => fs.writeFileSync(file, '{"seen":['));
+  assert.match(run.output(), /pending-retry-failed.*invalid JSON/);
+  run.child.kill("SIGKILL");
+  await run.exited;
+  // Any lease left behind would be past its age by the next watcher's start.
+  const alerts = path.join(dir, "claims", "alerts");
+  const old = new Date(Date.now() - 16 * 60_000);
+  for (const name of fs.readdirSync(alerts)) fs.utimesSync(path.join(alerts, name), old, old);
+
+  fs.writeFileSync(file, intact);
+  const next = await startWatcher(dir, hub).exited;
+  assert.equal(next.code, 0, next.output);
+  assert.equal(hub.titles().filter((title) => title === seatTitle("Fake Shop", 2)).length, 1, "the alert went out once");
+  assert.deepEqual(fs.readdirSync(alerts), []);
+  assert.deepEqual(pending(), []);
+});
+
+test("a saving watcher prunes a past-dated alert it cannot deliver", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, pending } = setup(t);
+  const past = "2020-01-01";
+  writeAlerts(dir, [{ ...pendingAlert, date: past, keys: [`tablecheck:${SHOP}|${past}|68400|2`], epoch: epochAt(past, "19:00", "Asia/Tokyo") / 1000 }]);
+  // A live checkout of that seating, by this test process, keeps its alert from this watcher.
+  openCheckoutClaim(path.join(dir, "state.json")).take({ provider: "tablecheck", shop: SHOP, date: past, time: "19:00", timezone: "Asia/Tokyo", pay: true });
+
+  const run = await startWatcher(dir, hub).exited;
+  assert.equal(run.code, 0, run.output);
+  assert.deepEqual(hub.titles(), [running, seatTitle("Fake Shop", 2)], "only the new table is posted");
+  assert.deepEqual(pending(), [], "the delivery's save pruned the past alert");
 });
 
 test("a failure to record the attempt releases the claim before any checkout", { timeout: 30_000 }, async (t) => {
@@ -1660,15 +1717,14 @@ test("an armed one-shot run beside an in-flight checkout alerts but checks out n
   assert.equal(claim().status, "unknown", "a stopped checkout has an unknown outcome");
 });
 
-// A watcher whose check is held by the hub until another process has claimed,
-// so it acts on the state it read before that process's checkout.
+// A watcher whose check is held by the hub until `release()` once another
+// process has claimed, so it acts on the state it read before that process's checkout.
 async function lateWatcher(t, dir, hub) {
-  hub.delayMs = 8000;
+  const release = hub.hold(1);
   const late = startWatcher(dir, hub, { checkout: "0" });
   t.after(() => late.child.kill("SIGKILL"));
   await waitFor(() => hub.checks(SHOP).length === 1, "the late watcher's check");
-  hub.delayMs = 0;
-  return late;
+  return { ...late, release };
 }
 
 test("a watcher that read the state earlier does not take over an in-flight checkout's pending alert", { timeout: 30_000 }, async (t) => {
@@ -1683,6 +1739,7 @@ test("a watcher that read the state earlier does not take over an in-flight chec
   assert.equal(pending().length, 1, "the holder's alert is on record");
   const before = hub.posts.length;
 
+  late.release();
   const { code, output } = await late.exited;
   assert.equal(code, 0, output);
   // At most a duplicate of the open table; never the holder's checkout warning.
@@ -1708,6 +1765,7 @@ test("a seating another process tried stays blocked for a watcher that read the 
   assert.equal(first.code, 0, first.output);
   assert.equal(claim(), null);
 
+  late.release();
   const { code, output } = await late.exited;
   assert.equal(code, 0, output);
   assert.doesNotMatch(output, /"event":"booking-attempt"/, "the free claim did not re-arm a tried seating");

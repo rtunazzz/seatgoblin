@@ -1,5 +1,26 @@
 import { PROVIDERS } from "./providers.mjs";
 import { checkBudget, shopTargets } from "./targets.mjs";
+import { localParts } from "./time.mjs";
+
+/** The dates a dated shop is watched for: its provider's own, else the shop's targets. */
+export function watchedTargets(shop, now) {
+  const own = PROVIDERS[shop.provider].targets;
+  return own ? own(shop, now) : shopTargets(shop, now);
+}
+
+/** The earliest date any shop still watches: its local today, or an earlier date its provider still asks for. */
+export function earliestShopDate(shops, now = Date.now()) {
+  let earliest = null;
+  for (const shop of shops) {
+    let today = localParts(now, shop.timezone).date;
+    const targets = watchedTargets(shop, now);
+    // Hot Pepper may still be watching yesterday's late arrivals. A future-only
+    // selector never moves the cutoff forward: old records still expire today.
+    if (targets[0]?.date < today) today = targets[0].date;
+    if (!earliest || today < earliest) earliest = today;
+  }
+  return earliest;
+}
 
 /**
  * What a provider is asked for a shop: its identity, locale and timezone, plus
@@ -27,7 +48,7 @@ export function availabilityJobs(shops, now) {
       jobs.push({ shop, request: request(shop, null), target: null, size: null, api });
       continue;
     }
-    const targets = api.targets ? api.targets(shop, now) : shopTargets(shop, now);
+    const targets = watchedTargets(shop, now);
     checkBudget(`shops[${i}]`, targets, shop.partySizes);
     for (const target of targets) {
       for (const size of shop.partySizes) {

@@ -5,16 +5,19 @@ import { fileURLToPath } from "node:url";
 import { cliArgs, loadConfigOrExit, notifierOrExit } from "./cli.mjs";
 import { createLogger } from "./log.mjs";
 import { canonicalStateFile, openCheckoutClaim } from "./claims.mjs";
-import { earliestShopDate, openState } from "./state.mjs";
+import { openState } from "./state.mjs";
+import { openAlerts } from "./alerts.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import {
   bookingPay,
   checkoutMode,
   isSlot,
   mergePartySlots,
+  mergePendingSlots,
   passesFilters,
   pickBookingSlot,
   sameSeating,
+  seatingOf,
   shopAnswer,
   shopId,
   slotIdentity,
@@ -22,13 +25,13 @@ import {
   wanted,
 } from "./gate.mjs";
 import { errorText, groupSlots, noticeEmbed, offerButton, offerEmbed, slotButtons, slotEmbed } from "./embeds.mjs";
-import { availabilityJobs } from "./jobs.mjs";
+import { availabilityJobs, earliestShopDate, watchedTargets } from "./jobs.mjs";
 import { observeScan, commitObservations } from "./observations.mjs";
 import { shopImage } from "./shopimage.mjs";
 import { embed, COLORS } from "./notify.mjs";
 import { nextPollDelay } from "./schedule.mjs";
 import { epochAt, localParts, fmtClock, humanDate } from "./time.mjs";
-import { isRolling, shopTargets } from "./targets.mjs";
+import { isRolling } from "./targets.mjs";
 import { mapLimit } from "./maplimit.mjs";
 import { WATCH } from "./commands.mjs";
 
@@ -65,6 +68,8 @@ const cfg = loadConfigOrExit(configPath);
 // The dashboard's status comes from these, so no level hides them.
 const log = createLogger(path.join(cfg.dir, args.log), { always: ["start", "check", "check-failed", "sleep", "stop"] });
 let state;
+// The config's pending alerts, one file per seating.
+let alerts;
 // The config's checkout claim, opened once at startup.
 let claim;
 const notifier = notifierOrExit(cfg);
@@ -209,11 +214,11 @@ async function check() {
       return;
     }
     if (!isSlot(result.value)) {
-      const alerts = observeScan(state, result.value, {
+      const items = observeScan(state, result.value, {
         eligible: (item) => passesFilters(shop, item, now),
         today: localParts(now, shop.timezone).date,
       });
-      found.push(...alerts.map((item) => ({ ...item, shop })));
+      found.push(...items.map((item) => ({ ...item, shop })));
       return;
     }
 
@@ -309,12 +314,12 @@ async function check() {
 const delivering = new Set();
 function settleLease(leased, delivered) {
   delivering.delete(leased);
-  state.settlePending(leased, delivered);
+  alerts.settle(leased, delivered);
 }
 process.on("exit", () => {
   for (const leased of delivering) {
     try {
-      state.settlePending(leased, false);
+      alerts.settle(leased, false);
     } catch {
       // The lease expires on its own.
     }
@@ -347,7 +352,7 @@ async function notifyFound(found) {
   const leases = new Map();
   try {
     for (const slot of found.filter(isSlot)) {
-      const leased = state.leasePending(slot);
+      const leased = alerts.lease(slot);
       if (leased) {
         delivering.add(leased);
         leases.set(slot, leased);
@@ -366,14 +371,21 @@ async function notifyFound(found) {
   }
   const slots = [...leases.keys()];
   if (slots.length) {
-    for (const leased of leases.values()) settleLease(leased, true);
     // Only the current positives that presented a reopening acknowledge it;
     // a retried pending key merged into the same alert does not.
     for (const slot of slots) for (const key of slot.reopenedKeys) state.acknowledgeReopening(key);
     // Only the leases above are this delivery's; another alert of the same
     // seating may be one this process never posted.
     for (const slot of slots) for (const key of slot.keys) state.add(key);
-    saveState();
+    // The delivery is on record before its alert files go, so a crash between
+    // the two posts an alert again instead of forgetting it was posted. A save
+    // that fails still settles them: the post went out, and a lease kept for
+    // it would post it again every time it expired.
+    try {
+      saveState();
+    } finally {
+      for (const leased of leases.values()) settleLease(leased, true);
+    }
     for (const slot of slots) log.info("notified", { kind: "slot", ...seating(slot) });
   }
   const offers = found.filter((item) => !isSlot(item));
@@ -392,14 +404,16 @@ const exitAfterSends = (code, graceMs = Infinity) =>
   Promise.race([notifier.settled(), ...(graceMs < Infinity ? [sleep(graceMs)] : [])]).then(() => process.exit(code));
 
 function saveState() {
-  state.prune(earliestShopDate(cfg.shops, Date.now()));
+  const today = earliestShopDate(cfg.shops, Date.now());
+  state.prune(today);
+  alerts.prune(today);
   state.save();
 }
 
 /** A checkout that ended at exit 0 drops its own alert without posting it. */
 function markAnnounced(slot) {
   for (const key of slot.keys) state.add(key);
-  state.clearPending(slot);
+  alerts.clear(slot);
   saveState();
 }
 
@@ -438,7 +452,7 @@ function markAttempted(slot) {
     for (const key of slot.keys) state.add(key);
     slot.attempted = true;
     slot.bookingBlocked = true;
-    state.deferNotification(slot);
+    alerts.defer(slot);
     saveState();
   } catch (err) {
     // Undo the attempt, so the slot alerts as new rather than as a checkout
@@ -446,7 +460,7 @@ function markAttempted(slot) {
     claim.release();
     for (const key of slot.keys) state.seen.delete(key);
     slot.attempted = false;
-    state.clearPending(slot);
+    alerts.clear(slot);
     throw err;
   }
   return true;
@@ -527,34 +541,14 @@ function shutdown(signal, code) {
 
 function withPendingSlots(found) {
   // Only slots have seatings and epochs; offers pass through untouched.
-  const slots = found.filter(isSlot);
-  for (const pending of state.pendingSlots()) {
-    const index = slots.findIndex((slot) => sameSeating(slot, pending));
-    if (index === -1) {
-      slots.push(pending);
-      continue;
-    }
-    // A pending party variant is the same alert, not another slot. Carry its
-    // keys into the visible merge so delivery records every represented party.
-    const visible = slots[index];
-    const parties = [...new Set([...visible.parties, ...pending.parties])].sort((a, b) => a - b);
-    slots[index] = {
-      ...visible,
-      keys: [...new Set([...visible.keys, ...pending.keys])],
-      parties,
-      party: Math.min(...parties),
-      attempted: visible.attempted || pending.attempted,
-      bookingBlocked: visible.bookingBlocked || pending.bookingBlocked,
-      unknown: visible.unknown || pending.unknown,
-    };
-  }
+  const slots = mergePendingSlots(found.filter(isSlot), alerts.pendingSlots());
   return [...slots.sort((a, b) => a.epoch - b.epoch), ...found.filter((item) => !isSlot(item))];
 }
 
 async function handleFound(found) {
   if (!found.length) return;
 
-  const pending = state.pendingSlots();
+  const pending = alerts.pendingSlots();
   if (!dryRun && pending.length && !targets.length) {
     throw new Error(`cannot deliver pending checkout alerts: ${missingTargets}`);
   }
@@ -567,10 +561,10 @@ async function handleFound(found) {
   // Retry durable alerts before a fresh checkout can exit and strand them.
   // Match seating identity: the visible party keys need not equal the old ones.
   if (pending.length) {
-    const isRetry = (item) => isSlot(item) && pending.some((record) => sameSeating(item, record));
+    const isRetry = (item) => isSlot(item) && pending.some((record) => sameSeating(seatingOf(item), seatingOf(record), "exact"));
     await notifyFound(found.filter(isRetry));
     found = found.filter((item) => !isRetry(item));
-    if (state.pendingSlots().length) {
+    if (alerts.pendingSlots().length) {
       bookingBlocked = true;
       return notifyFound(found);
     }
@@ -705,6 +699,7 @@ async function main() {
     // except when converting a state file from before claims existed.
     claim = openCheckoutClaim(file);
     state = openState(canonicalStateFile(file), claim, log);
+    alerts = openAlerts(file, claim);
     // Observations of a source that is no longer configured must not outlive
     // it: its stale baseline would alert the whole inventory once it returns.
     const observed = cfg.shops.map((shop) => PROVIDERS[shop.provider].statePrefix?.(shop)).filter(Boolean);
@@ -719,7 +714,7 @@ async function main() {
     process.exit(1);
   }
 
-  const watched = cfg.shops.map((s) => (PROVIDERS[s.provider].targets ?? shopTargets)(s, Date.now()).length);
+  const watched = cfg.shops.map((s) => watchedTargets(s, Date.now()).length);
   log.info("start", {
     shops: cfg.shops.map((s, i) => ({ provider: s.provider, shop: s.shop, partySizes: s.partySizes, targets: watched[i] })),
     timezone: cfg.timezone,
@@ -758,7 +753,7 @@ async function main() {
     try {
       result = await check();
     } catch (err) {
-      if (!dryRun) await notifyFound(state.pendingSlots());
+      if (!dryRun) await notifyFound(alerts.pendingSlots());
       throw err;
     }
     // A failed alert survives even when checkout consumed the visible slot.
@@ -801,7 +796,7 @@ async function main() {
       failed = err;
       // A retry that fails too, an unreadable alert included, fails only this check.
       try {
-        if (!dryRun) await notifyFound(state.pendingSlots());
+        if (!dryRun) await notifyFound(alerts.pendingSlots());
       } catch (retry) {
         log.error("pending-retry-failed", { error: String(retry) });
       }

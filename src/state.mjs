@@ -1,7 +1,7 @@
 import fs from "node:fs";
-import path from "node:path";
+import { alertFile, alertsDir, writeAlert } from "./alerts.mjs";
 import { writeFileAtomic } from "./auth.mjs";
-import { canonicalStateFile } from "./claims.mjs";
+import { sameSeating } from "./gate.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import { MAX_PARTY } from "./targets.mjs";
 import { fmtClock, isCalendarDate, localParts, validTimezone } from "./time.mjs";
@@ -162,112 +162,12 @@ function validateValues(raw, file) {
   }
 }
 
-// Seating identity ignores party size.
+// Seating identity ignores party size; a key or identity without an epoch
+// matches either instant of its clock time.
 function keyMatches(key, identity) {
-  const parsed = parseSlotKey(key);
-  return parsed.shop === `${identity.provider}:${identity.shop}` &&
-    parsed.date === identity.date &&
-    parsed.seconds === identity.seconds &&
-    parsed.mode === identity.mode &&
-    (parsed.epoch === null || identity.epoch === undefined || parsed.epoch === identity.epoch);
-}
-
-// A pending alert is the attempt at a seating whatever its epoch: the epoch is
-// not part of an attempt's identity.
-function sameAttempt(record, slot) {
-  return record.provider === slot.shop.provider &&
-    record.shop === slot.shop.shop &&
-    record.date === slot.date &&
-    record.seconds === slot.seconds &&
-    (record.mode || null) === (slot.mode || null);
-}
-
-/** The config's pending alerts: one file per seating beside its checkout claim. */
-function alertsDir(stateFile) {
-  return path.join(path.dirname(canonicalStateFile(stateFile)), "claims", "alerts");
-}
-
-function alertFile(dir, record) {
-  const seating = [record.provider, record.shop, record.date, record.seconds, record.mode ?? ""].join("|");
-  return path.join(dir, `${encodeURIComponent(seating)}.json`);
-}
-
-function writeAlert(dir, record) {
-  fs.mkdirSync(dir, { recursive: true });
-  writeFileAtomic(alertFile(dir, record), JSON.stringify(record, null, 2) + "\n");
-}
-
-// A delivering process renames an alert to `<file>.<pid>` first, so only one
-// process posts it. A lease older than any delivery (a batch of posts per
-// target, each three tries of 15 s plus capped rate-limit waits) belongs to a
-// process that died, or that never handed it back; its pid may be reused, even
-// by a restarted watcher.
-const LEASED = /^(.+\.json)(?:\.(\d+))?$/;
-const LEASE_MS = 15 * 60_000;
-
-/**
- * Every pending alert with its file. Only this module writes them, atomically,
- * so they are parsed, not validated. An alert another process is delivering
- * is left out; one leased longer than `LEASE_MS` ago is pending again. With
- * `readOnly` nothing is renamed and every alert is listed.
- */
-function alertEntries(dir, readOnly = false) {
-  let names;
-  try {
-    names = fs.readdirSync(dir);
-  } catch (err) {
-    if (err.code === "ENOENT") return [];
-    throw new Error(`state: cannot read ${dir}: ${err.message}`);
-  }
-  const entries = [];
-  for (const name of names.sort()) {
-    const [, base, pid] = LEASED.exec(name) ?? [];
-    if (!base) continue;
-    let file = path.join(dir, name);
-    if (pid && !readOnly) {
-      try {
-        if (Date.now() - fs.statSync(file).mtimeMs < LEASE_MS) continue;
-        fs.renameSync(file, path.join(dir, base));
-      } catch (err) {
-        if (err.code === "ENOENT") continue;
-        throw err;
-      }
-      file = path.join(dir, base);
-    }
-    let text;
-    try {
-      text = fs.readFileSync(file, "utf8");
-    } catch (err) {
-      // Another watcher took or delivered it since the listing.
-      if (err.code === "ENOENT") continue;
-      throw new Error(`state: cannot read ${file}: ${err.message}`);
-    }
-    try {
-      entries.push({ file, record: JSON.parse(text) });
-    } catch (err) {
-      invalid(file, `invalid JSON (${err.message})`);
-    }
-  }
-  return entries;
-}
-
-/** Every pending alert of the config whose state file is `stateFile`, changing nothing; an unreadable one throws. */
-export function readAlerts(stateFile) {
-  return alertEntries(alertsDir(stateFile), true).map((entry) => entry.record);
-}
-
-function claimSeating(held, record) {
-  return held?.provider === record.provider && held.shop === record.shop &&
-    held.date === record.date && held.time === fmtClock(record.seconds);
-}
-
-/**
- * Whether the checkout claim `held` makes the alert `record` a payment of
- * unknown outcome: it is the claim's seating, the checkout could pay, and it
- * neither booked nor stopped before paying.
- */
-export function claimUnknown(held, record) {
-  return claimSeating(held, record) && held.pay === true && held.status !== "booked" && held.status !== "held";
+  const { shop, ...parsed } = parseSlotKey(key);
+  const colon = shop.indexOf(":");
+  return sameSeating({ ...parsed, provider: shop.slice(0, colon), shop: shop.slice(colon + 1) }, identity, "known");
 }
 
 // An older state kept attempted seatings, unknown payments and pending alerts
@@ -308,22 +208,6 @@ function migrateLedger(raw, dir, claim, log) {
   for (const record of alerts.values()) writeAlert(dir, record);
 }
 
-export function earliestShopDate(shops, now = Date.now()) {
-  let earliest = null;
-  for (const shop of shops) {
-    let today = localParts(now, shop.timezone).date;
-    const expand = PROVIDERS[shop.provider]?.targets;
-    if (expand) {
-      const targets = expand(shop, now);
-      // Hot Pepper may still be watching yesterday's late arrivals. A future-only
-      // selector never moves the cutoff forward: old records still expire today.
-      if (targets[0]?.date < today) today = targets[0].date;
-    }
-    if (!earliest || today < earliest) earliest = today;
-  }
-  return earliest;
-}
-
 /** Parse and validate a state snapshot without opening a claim or changing any files. */
 export function parseState(text, file) {
   let raw;
@@ -337,12 +221,10 @@ export function parseState(text, file) {
 }
 
 /**
- * `claim` is the config's checkout claim: it converts an older state (see
- * `migrateLedger`, which reports to `log`) and says which pending alerts are
- * another process's and which are unknown payments.
+ * `claim` is the config's checkout claim, which converts an older state (see
+ * `migrateLedger`, which reports to `log`).
  */
 export function openState(file, claim, log) {
-  const dir = alertsDir(file);
   let raw = {};
   let text;
   try {
@@ -352,15 +234,8 @@ export function openState(file, claim, log) {
   }
   if (text !== undefined) raw = parseState(text, file);
   const old = raw.attempted !== undefined || raw.unknown !== undefined || raw.pending !== undefined;
-  if (old) migrateLedger(raw, dir, claim, log);
+  if (old) migrateLedger(raw, alertsDir(file), claim, log);
   const seen = new Set(raw.seen);
-  // A pending alert of a checkout another live process is running belongs to
-  // that process: this one neither delivers nor clears it.
-  const alerts = (held = claim.read()) => {
-    const theirs = claim.running(held) && held.pid !== process.pid;
-    return alertEntries(dir).filter(({ record }) => !(theirs && claimSeating(held, record)));
-  };
-  const ofSlot = (record, slot) => sameAttempt(record, slot) || record.keys.some((key) => slot.keys.includes(key));
   // The date this process last pruned before, so a merge does not bring old keys back.
   let prunedBefore = "";
   // Another watcher on this config saves its own `seen`; union it so neither
@@ -491,96 +366,11 @@ export function openState(file, claim, log) {
     announced(identity) {
       return matches(seen, identity);
     },
-    /** Write the slot's alert before its checkout runs; delivery deletes it. */
-    deferNotification(slot) {
-      writeAlert(dir, {
-        keys: [...slot.keys],
-        provider: slot.shop.provider,
-        shop: slot.shop.shop,
-        name: slot.shop.name,
-        date: slot.date,
-        seconds: slot.seconds,
-        mode: slot.mode || null,
-        epoch: slot.epoch,
-        parties: [...slot.parties],
-        timezone: slot.shop.timezone,
-        // Derive the public booking page; never persist a provider response URL.
-        url: PROVIDERS[slot.shop.provider].shopUrl(slot.shop),
-      });
-    },
-    /** Every pending alert but those of another process's running checkout. */
-    pendingSlots() {
-      const held = claim.read();
-      return alerts(held).map(({ record }) => ({
-        key: record.keys[0],
-        keys: [...record.keys],
-        shop: {
-          provider: record.provider,
-          shop: record.shop,
-          name: record.name,
-          timezone: record.timezone,
-          targets: [],
-          booking: { enabled: false, pay: false },
-        },
-        bookingBlocked: true,
-        date: record.date,
-        seconds: record.seconds,
-        mode: record.mode,
-        epoch: record.epoch,
-        party: record.parties[0],
-        parties: [...record.parties],
-        reopenedKeys: [],
-        attempted: true,
-        unknown: claimUnknown(held, record),
-        url: record.url,
-      }));
-    },
-    /**
-     * Take the slot's pending alerts for this process to deliver: the leased
-     * files, or null when it is a checkout alert another process has taken or
-     * delivered. Delivery unlinks them; a failed one hands them back.
-     */
-    leasePending(slot) {
-      const leased = [];
-      for (const { file: alert, record } of alerts()) {
-        if (!ofSlot(record, slot)) continue;
-        try {
-          // The lease's age is its mtime, set before the rename so no reader
-          // ever sees a fresh lease as stale.
-          const now = new Date();
-          fs.utimesSync(alert, now, now);
-          fs.renameSync(alert, `${alert}.${process.pid}`);
-          leased.push(`${alert}.${process.pid}`);
-        } catch (err) {
-          if (err.code !== "ENOENT") throw err;
-        }
-      }
-      return leased.length || !slot.attempted ? leased : null;
-    },
-    /** Delete leased alerts once delivered, or make them pending again. */
-    settlePending(leased, delivered) {
-      for (const file of leased) {
-        if (delivered) {
-          fs.rmSync(file, { force: true });
-          continue;
-        }
-        try {
-          fs.renameSync(file, file.slice(0, file.lastIndexOf(".")));
-        } catch (err) {
-          // An expired lease another process already made pending again.
-          if (err.code !== "ENOENT") throw err;
-        }
-      }
-    },
-    clearPending(slot) {
-      for (const { file: alert, record } of alerts()) if (ofSlot(record, slot)) fs.rmSync(alert, { force: true });
-    },
-    /** Drop keys, observations and pending alerts dated before `today`. */
+    /** Drop keys and observations dated before `today`. */
     prune(today) {
       prunedBefore = today;
       for (const key of seen) if (parseSlotKey(key).date < today) seen.delete(key);
       pruneObservations(today);
-      for (const { file: alert, record } of alertEntries(dir)) if (record.date < today) fs.rmSync(alert, { force: true });
     },
     /** Add every key another process saved to `seen`; `save` does this first. */
     mergeSeen,
