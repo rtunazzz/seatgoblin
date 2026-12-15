@@ -1,0 +1,67 @@
+// One cycle's provider requests, for the jobs of one or more watchers. Jobs
+// that ask a provider the same thing share one request and its settled answer;
+// each watcher reads that answer against its own shop.
+import { PROVIDERS } from "./providers.mjs";
+import { mapLimit } from "./maplimit.mjs";
+
+// How many availability requests may be in flight at once, across every shop.
+// A large config is worked through over a longer cycle instead of arriving at
+// the providers all at once. Providers that pace themselves still do.
+const AVAILABILITY_CONCURRENCY = 4;
+export const MAX_BACKOFF = 900_000;
+
+// JSON with sorted keys, so two configs' requests compare by what they ask.
+const canonical = (value) => JSON.stringify(value, (_, v) =>
+  v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v);
+
+// The config directory a read uses: only Tabelog reads a config's saved
+// session, so only its requests carry one.
+const sessionDir = (shop) => (shop.provider === "tabelog" ? shop.dir : undefined);
+
+// What one request answers: the provider asked the same thing (jobs.mjs) for
+// the same target and party, with the same session directory.
+const requestKey = ({ shop, request, target, size }) => canonical([request, target, size, sessionDir(shop) ?? null]);
+
+/**
+ * Ask the providers for `jobs`, which may come from several watchers. A job of
+ * a provider still inside its Retry-After (`retryAt`, by provider, kept across
+ * cycles by the caller) is not asked and its result is null; every other
+ * result is settled as `Promise.allSettled` settles, at its job's index, and
+ * jobs that ask the same thing share one. A rate-limited provider sits out its
+ * checks until its Retry-After passes; every other provider keeps its own
+ * schedule.
+ */
+export async function poll(jobs, { now, retryAt, log }) {
+  const requests = new Map();
+  jobs.forEach((job, i) => {
+    if (retryAt.get(job.shop.provider) > now) return;
+    const key = requestKey(job);
+    if (!requests.has(key)) requests.set(key, { job, indexes: [], channels: new Set() });
+    const request = requests.get(key);
+    request.indexes.push(i);
+    // An offer provider is asked with the channels every watcher asking
+    // already knows; they come back in its values, so none forgets one.
+    for (const id of job.channels ?? []) request.channels.add(id);
+  });
+  const asked = [...requests.values()];
+  // Each provider may share state across one cycle's requests, never across cycles.
+  const contexts = Object.fromEntries(Object.entries(PROVIDERS).map(([name, api]) => [name, api.createContext?.()]));
+  // Alongside the request goes the session directory it was keyed by, never another.
+  const answers = await mapLimit(asked, AVAILABILITY_CONCURRENCY, ({ job: { shop, request, target, api }, channels }) =>
+    api.availability(request, target, { context: contexts[shop.provider], now, dir: sessionDir(shop), channels: [...channels] }));
+
+  // The longest Retry-After each provider asked for in this cycle.
+  const retryAfter = new Map();
+  const results = jobs.map(() => null);
+  asked.forEach(({ job, indexes }, i) => {
+    const ms = answers[i].status === "rejected" ? answers[i].reason?.retryAfterMs : 0;
+    if (ms > 0) retryAfter.set(job.shop.provider, Math.max(retryAfter.get(job.shop.provider) ?? 0, ms));
+    for (const index of indexes) results[index] = answers[i];
+  });
+  for (const [provider, ms] of retryAfter) {
+    const deferMs = Math.min(ms, MAX_BACKOFF);
+    retryAt.set(provider, Date.now() + deferMs);
+    log.warn("provider-deferred", { provider, retryAfterMs: deferMs });
+  }
+  return results;
+}

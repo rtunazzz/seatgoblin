@@ -56,7 +56,7 @@ function alive(pid) {
 /** The checkout claim of the config whose state file is `stateFile`. */
 export function openCheckoutClaim(stateFile) {
   const file = path.join(path.dirname(canonicalStateFile(stateFile)), "claims", "checkout.json");
-  // The claim this process created, so it never settles one another process took since.
+  // The claim this one created, so it never settles one another took since.
   let owned = null;
   const ours = (held) => owned && held?.pid === owned.pid && held?.startedAt === owned.startedAt;
   return {
@@ -116,6 +116,10 @@ export function openCheckoutClaim(stateFile) {
     release() {
       if (ours(this.read())) fs.rmSync(file, { force: true });
       owned = null;
+    },
+    /** Whether `held` is the claim this one took and has not settled yet. */
+    owns(held) {
+      return Boolean(ours(held));
     },
     /** True when the claim is a checkout still running: its watcher or its child is alive. */
     running(held, now = Date.now()) {

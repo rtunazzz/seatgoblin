@@ -20,9 +20,9 @@ export function slotKey(shop, date, seconds, mode, party, epoch) {
 
 /**
  * Whether two seatings (`{provider, shop, date, seconds, mode, epoch}`) are the
- * same, whatever the party size. `epoch` says whether their epochs count:
- * "exact" (two instants of one clock time are different seatings), "ignore",
- * or "known" (they count only when both are known).
+ * same, whatever the party size. `epoch` says how their epochs count:
+ * "exact" (two instants of one clock time are different seatings) or "known"
+ * (they count only when both are known).
  */
 export function sameSeating(a, b, epoch) {
   return a.provider === b.provider &&
@@ -30,7 +30,7 @@ export function sameSeating(a, b, epoch) {
     a.date === b.date &&
     a.seconds === b.seconds &&
     (a.mode || null) === (b.mode || null) &&
-    (epoch === "ignore" || a.epoch === b.epoch || (epoch === "known" && (a.epoch == null || b.epoch == null)));
+    (a.epoch === b.epoch || (epoch === "known" && (a.epoch == null || b.epoch == null)));
 }
 
 /**
@@ -118,21 +118,21 @@ export function passesFilters(shop, slot, now) {
   return true;
 }
 
-export function bookingEnabled(shop, env = process.env) {
+export function bookingEnabled(shop, env) {
   return !!PROVIDERS[shop.provider].booking && (shop.booking.enabled || env.AUTO_BOOK === "1");
 }
 
-export function bookingPay(shop, env = process.env) {
+export function bookingPay(shop, env) {
   return shop.booking.pay || env.AUTO_PAY === "1";
 }
 
 /** What checkout does for `shop`: "off", "hold" (stops before paying) or "pay". */
-export function checkoutMode(shop, env = process.env) {
+export function checkoutMode(shop, env) {
   return !bookingEnabled(shop, env) ? "off" : bookingPay(shop, env) ? "pay" : "hold";
 }
 
 /** The first slot allowed to attempt checkout: a supported, unblocked slot and provider, not a waitlist. */
-export function pickBookingSlot(found, env = process.env) {
+export function pickBookingSlot(found, env) {
   return found.find(
     (item) => isSlot(item) && !item.bookingBlocked && bookingEnabled(item.shop, env) && item.bookingSupported !== false && item.mode !== "waitlist",
   ) || null;

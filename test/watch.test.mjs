@@ -356,6 +356,18 @@ function assertUnknownAlert(post) {
   assert.match(alert.description, /^\*\*Checkout not confirmed\*\* · <t:\d+:R>\nCheckout was not confirmed; availability is unknown\. Use the booking link to check\.$/);
 }
 
+// Gone as the checkout claim reads a pid (`alive` in src/claims.mjs): a zombie
+// still answers kill(pid, 0), so a claim naming one reads as running until it
+// is reaped. Wait for this before a watcher reads such a claim.
+function reaped(pid) {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 // kill(pid, 0) still sees a zombie that nobody has reaped, so read its state.
 function dead(pid) {
   try {
@@ -818,7 +830,7 @@ for (const signal of ["SIGTERM", "SIGKILL"]) {
     assert.equal(claim()?.status, signal === "SIGKILL" ? "started" : "unknown");
     // A SIGKILL leaves the checkout running on its own; this one dies too.
     if (signal === "SIGKILL") process.kill(checkoutPid, "SIGKILL");
-    await waitFor(() => dead(checkoutPid), "the checkout to die");
+    await waitFor(() => reaped(checkoutPid), "the checkout to be reaped");
 
     open = ["20:00"];
     hub.posts.length = 0;
@@ -1437,7 +1449,7 @@ test("SIGKILL during a checkout leaves its claims and never duplicates checkout"
   assert.equal(pending().length, 1);
 
   process.kill(checkoutPid, "SIGKILL");
-  await waitFor(() => dead(checkoutPid), "the orphaned checkout to die");
+  await waitFor(() => reaped(checkoutPid), "the orphaned checkout to be reaped");
   hub.posts.length = 0;
   const restarted = await startWatcher(dir, hub).exited;
   assert.equal(restarted.code, 0, restarted.output);
@@ -1470,7 +1482,8 @@ test("a dead checkout's alert goes out once from two sibling watchers that start
   assert.deepEqual(hub.titles(), [running, running]);
   holder.child.kill("SIGKILL");
   process.kill(checkoutPid, "SIGKILL");
-  await waitFor(() => dead(checkoutPid) && dead(holder.child.pid), "the holder and its checkout to die");
+  await holder.exited;
+  await waitFor(() => reaped(checkoutPid), "the checkout to be reaped");
   release();
 
   for (const sibling of siblings) {
@@ -1495,7 +1508,8 @@ test("a delivery deletes only the alerts it leased, not one another watcher hand
   writeAlerts(dir, [{ ...pendingAlert, keys: [key(1, "19:00")], parties: [1] }]);
   // Another watcher leases party 1's checkout alert for delivery.
   const other = openTestAlerts(path.join(dir, "state.json"));
-  const leased = other.lease({ ...other.pendingSlots()[0] });
+  const read = other.pending();
+  const leased = read.lease({ ...read.slots[0] });
   assert.equal(leased.length, 1);
 
   // This watcher posts party 2 of the same seating as a fresh alert; while
@@ -1509,6 +1523,56 @@ test("a delivery deletes only the alerts it leased, not one another watcher hand
   assert.equal(code, 0, output);
   assert.equal(pending().length, 1, "the handed-back checkout alert is still pending");
   assert.deepEqual(pending()[0].keys, [key(1, "19:00")]);
+});
+
+test("a stop lets an alert post under way land within its grace, and the next start does not post it again", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, pending } = setup(t);
+  writeState(dir, { seen: [key(2, "19:00")] });
+  writeAlerts(dir, [pendingAlert]);
+
+  const release = hub.hold(1, "post");
+  const run = startWatcher(dir, hub);
+  await waitFor(() => hub.posts.length === 1, "the held alert post");
+  run.child.kill("SIGTERM");
+  await waitFor(() => run.output().includes('"event":"stop","reason":"SIGTERM"'), "the stop");
+  release();
+  const { code, output } = await run.exited;
+  assert.equal(code, 143, output);
+  assert.deepEqual(hub.titles(), [`Fake Shop — ${day} · 19:00 · party of 2`]);
+  assert.deepEqual(pending(), [], "the post landed, so its alert is gone");
+
+  hub.posts.length = 0;
+  const again = await startWatcher(dir, hub).exited;
+  assert.equal(again.code, 0, again.output);
+  assert.deepEqual(hub.titles(), [noMatch]);
+});
+
+test("a stop while \"Booking now\" is posting starts no checkout and leaves the seating new", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir, seen, claim, pending, checkouts } = setup(t, { booking: paidBooking });
+
+  const release = hub.hold(1, "post");
+  const run = startWatcher(dir, hub);
+  await waitFor(() => hub.posts.length === 1, "the held announcement");
+  assert.deepEqual(hub.titles(), [attempting]);
+  run.child.kill("SIGTERM");
+  await waitFor(() => run.output().includes('"event":"stop","reason":"SIGTERM"'), "the stop");
+  release();
+  const { code, output } = await run.exited;
+  assert.equal(code, 143, output);
+  assert.equal(checkouts(), 0, "no checkout started");
+  assert.equal(claim(), null, "nothing was paid, so the claim is gone");
+  assert.deepEqual(pending(), []);
+  assert.deepEqual(seen(), []);
+
+  hub.posts.length = 0;
+  const again = await startWatcher(dir, hub).exited;
+  assert.equal(again.code, 0, again.output);
+  assert.equal(hub.titles()[0], attempting, "the next start finds the seating new");
+  assert.equal(checkouts(), 1);
 });
 
 // A watcher whose first check is held until `during` has run.

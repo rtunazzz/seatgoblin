@@ -256,8 +256,10 @@ export function openState(file, claim, log) {
     const have = new Set(onDisk);
     return ours.every((item) => have.has(item));
   };
+  // Keys `forget` dropped, which the next save must not merge back from disk.
+  const forgotten = new Set();
   const mergeSeen = (disk = readDisk()) => {
-    for (const key of disk?.seen ?? []) if (parseSlotKey(key).date >= prunedBefore) seen.add(key);
+    for (const key of disk?.seen ?? []) if (parseSlotKey(key).date >= prunedBefore && !forgotten.has(key)) seen.add(key);
   };
   const values = { ...raw.values };
   // Slot observations by the scope one availability answer speaks for, so each
@@ -299,7 +301,15 @@ export function openState(file, claim, log) {
       return seen.has(key);
     },
     add(key) {
+      forgotten.delete(key);
       seen.add(key);
+    },
+    /** Drop keys this process added that the next save must remove from the file too. */
+    forget(keys) {
+      for (const key of keys) {
+        seen.delete(key);
+        forgotten.add(key);
+      }
     },
     getValue(key) {
       return values[key];
@@ -382,9 +392,11 @@ export function openState(file, claim, log) {
       const body = JSON.stringify(data);
       // Observations and values are last-writer-wins, but a key another
       // process's write dropped must go back even if ours did not change.
-      if (body === saved && disk && holds(disk.seen, data.seen)) return;
-      writeFileAtomic(file, JSON.stringify({ ...data, updatedAt: new Date().toISOString() }, null, 2) + "\n");
-      saved = body;
+      if (body !== saved || !disk || !holds(disk.seen, data.seen)) {
+        writeFileAtomic(file, JSON.stringify({ ...data, updatedAt: new Date().toISOString() }, null, 2) + "\n");
+        saved = body;
+      }
+      forgotten.clear();
     },
   };
   if (old) api.save();

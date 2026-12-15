@@ -128,7 +128,7 @@ test("an old state's unknown pending alert beside a claim on its seating stays a
   const before = fs.readFileSync(claim.file, "utf8");
   openState(file, openCheckoutClaim(file), { warn() {} });
   assert.equal(fs.readFileSync(claim.file, "utf8"), before, "the claim is left as it was");
-  assert.deepEqual(openTestAlerts(file).pendingSlots().map((slot) => [slot.key, slot.unknown]), [[record.keys[0], true]]);
+  assert.deepEqual(openTestAlerts(file).pending().slots.map((slot) => [slot.key, slot.unknown]), [[record.keys[0], true]]);
   assert.equal("pending" in JSON.parse(fs.readFileSync(file, "utf8")), false);
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -152,7 +152,7 @@ test("an old state's pending array becomes one alert file per seating, and the s
     { ...stripped, keys: later.keys, seconds: 72000 },
   ]);
   // No claim names either seating, so neither is an unknown payment any more.
-  assert.deepEqual(openTestAlerts(file).pendingSlots().map((slot) => slot.unknown), [false, false]);
+  assert.deepEqual(openTestAlerts(file).pending().slots.map((slot) => slot.unknown), [false, false]);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -494,7 +494,7 @@ test("pending checkout alerts persist only safe public display fields, read unkn
     rawResponse: "private-response",
   };
   assert.equal(claim.take({ provider: "tablecheck", shop: "fake-shop", date: "2026-12-20", time: "19:00", pay: true }), true);
-  alerts.defer(slot);
+  alerts.pending().defer(slot);
   state.save();
 
   const [name] = fs.readdirSync(path.join(dir, "claims", "alerts"));
@@ -520,15 +520,15 @@ test("pending checkout alerts persist only safe public display fields, read unkn
     unknown: true,
     url: "https://www.tablecheck.com/en/shops/fake-shop/reserve",
   };
-  assert.deepEqual(restored.pendingSlots(), [expected], "a paying claim on its seating makes it unknown");
+  assert.deepEqual(restored.pending().slots, [expected], "a paying claim on its seating makes it unknown");
   for (const status of ["booked", "held"]) {
     fs.writeFileSync(claim.file, JSON.stringify({ ...claim.read(), status }));
-    assert.equal(restored.pendingSlots()[0].unknown, false, status);
+    assert.equal(restored.pending().slots[0].unknown, false, status);
   }
   fs.rmSync(claim.file);
-  assert.deepEqual(restored.pendingSlots(), [{ ...expected, unknown: false }], "a deleted claim takes the warning with it");
+  assert.deepEqual(restored.pending().slots, [{ ...expected, unknown: false }], "a deleted claim takes the warning with it");
   restored.clear(slot);
-  assert.deepEqual(restored.pendingSlots(), []);
+  assert.deepEqual(restored.pending().slots, []);
   assert.deepEqual(alertsOf(dir), []);
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -540,13 +540,13 @@ test("another writer's save never erases a pending alert, and pruned keys and al
   const ka = "tablecheck:fake-shop|2099-12-20|68400|2";
   const kb = "tablecheck:fake-shop|2099-12-20|72000|2";
   b.add(kb);
-  openTestAlerts(file).defer(pendingSlot(kb));
+  openTestAlerts(file).pending().defer(pendingSlot(kb));
   b.save();
   a.add(ka);
   a.save();
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).seen, [ka, kb]);
   assert.deepEqual(alertsOf(dir).map((record) => record.keys), [[kb]], "the alert survives the other save");
-  assert.deepEqual(openTestAlerts(file).pendingSlots().map((slot) => slot.key), [kb], "and any watcher can deliver it");
+  assert.deepEqual(openTestAlerts(file).pending().slots.map((slot) => slot.key), [kb], "and any watcher can deliver it");
   b.save();
   assert.deepEqual(alertsOf(dir).map((record) => record.keys), [[kb]], "and its own");
 
@@ -556,7 +556,7 @@ test("another writer's save never erases a pending alert, and pruned keys and al
   a.save();
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).seen, []);
   assert.deepEqual(alertsOf(dir), []);
-  assert.deepEqual(openTestAlerts(file).pendingSlots(), []);
+  assert.deepEqual(openTestAlerts(file).pending().slots, []);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -571,10 +571,26 @@ test("a pending alert of another process's running checkout is neither delivered
     provider: "tablecheck", shop: "fake-shop", date: "2099-12-20", time: "19:00", pay: true,
   }));
   const alerts = openAlerts(file, claim);
-  alerts.defer(pendingSlot(key));
-  assert.deepEqual(alerts.pendingSlots(), []);
+  alerts.pending().defer(pendingSlot(key));
+  assert.deepEqual(alerts.pending().slots, []);
   alerts.clear(pendingSlot(key));
   assert.equal(alertsOf(dir).length, 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a forgotten key leaves the file at the next save, and only that save skips it", () => {
+  const { file, dir } = stateFile([]);
+  const key = "tablecheck:fake-shop|2099-12-20|68400|2";
+  const state = openTestState(file);
+  state.add(key);
+  state.save();
+  state.forget([key]);
+  state.save();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).seen, []);
+  // Another process announcing it afterwards is merged as usual.
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY, seen: [key] }));
+  state.save();
+  assert.equal(state.has(key), true);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -593,10 +609,10 @@ test("a state broken under a running watcher fails its save and keeps its bytes"
 test("a read-only listing skips a dangling alert link and keeps the readable alerts", () => {
   const { file, dir } = stateFile([]);
   const key = "tablecheck:fake-shop|2099-12-20|68400|2";
-  openTestAlerts(file).defer(pendingSlot(key));
+  openTestAlerts(file).pending().defer(pendingSlot(key));
   fs.symlinkSync(path.join(dir, "missing.json"), path.join(dir, "claims", "alerts", "x.json"));
   assert.deepEqual(readAlerts(file).map((record) => record.keys), [[key]]);
-  assert.deepEqual(openTestAlerts(file).pendingSlots().map((slot) => slot.key), [key]);
+  assert.deepEqual(openTestAlerts(file).pending().slots.map((slot) => slot.key), [key]);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -606,46 +622,76 @@ test("an unparseable pending alert throws and is kept", () => {
   const alert = path.join(dir, "claims", "alerts", "x.json");
   fs.mkdirSync(path.dirname(alert), { recursive: true });
   fs.writeFileSync(alert, "{broken");
-  assert.throws(() => alerts.pendingSlots(), /state:.*x\.json/);
+  assert.throws(() => alerts.pending().slots, /state:.*x\.json/);
   assert.throws(() => alerts.prune("2100-01-01"), /state:/);
   assert.equal(fs.readFileSync(alert, "utf8"), "{broken");
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("only the process that leases a pending alert delivers it, and an expired lease is pending again", () => {
+test("only the watcher that leases a pending alert delivers it, and an expired lease is pending again", () => {
   const { file, dir } = stateFile([]);
   const key = "tablecheck:fake-shop|2099-12-20|68400|2";
+  // Two watchers of one config, in one process.
   const a = openTestAlerts(file);
   const b = openTestAlerts(file);
-  a.defer(pendingSlot(key));
-  const slot = { ...a.pendingSlots()[0] };
-  const leased = a.lease(slot);
+  a.pending().defer(pendingSlot(key));
+  const slot = { ...a.pending().slots[0] };
+  const leased = a.pending().lease(slot);
   assert.equal(leased.length, 1);
-  assert.equal(b.lease(slot), null, "a checkout alert another process holds is not delivered twice");
-  assert.deepEqual(b.pendingSlots(), [], "nor listed while it is in flight");
+  assert.equal(b.pending().lease(slot), null, "a checkout alert another watcher holds is not delivered twice");
+  assert.deepEqual(b.pending().slots, [], "nor listed while it is in flight");
   assert.equal(readAlerts(file).length, 1, "a read-only reader still sees it");
-  assert.deepEqual(b.lease({ ...slot, attempted: false }), [], "a fresh slot of the seating still alerts");
+  assert.deepEqual(b.pending().lease({ ...slot, attempted: false }), [], "a fresh slot of the seating still alerts");
 
   a.settle(leased, false);
-  assert.equal(b.pendingSlots().length, 1, "a failed delivery hands it back");
-  const again = b.lease(slot);
+  assert.equal(b.pending().slots.length, 1, "a failed delivery hands it back");
+  const again = b.pending().lease(slot);
+  assert.notEqual(again[0], leased[0], "each watcher leases under its own name");
   b.settle(again, true);
   assert.deepEqual(alertsOf(dir), []);
-  assert.equal(a.lease(slot), null, "a delivered checkout alert is not posted again");
+  assert.equal(a.pending().lease(slot), null, "a delivered checkout alert is not posted again");
 
   // A lease is pending again once it is older than any delivery, even while
-  // its pid is alive: that pid may be a reused one, or this very process.
-  a.defer(pendingSlot(key));
+  // its process is alive: it may be a watcher that never handed it back.
+  a.pending().defer(pendingSlot(key));
   const old = new Date(Date.now() - 16 * 60_000);
   for (const name of fs.readdirSync(path.join(dir, "claims", "alerts"))) fs.utimesSync(path.join(dir, "claims", "alerts", name), old, old);
-  const held = a.lease(slot);
-  assert.equal(b.pendingSlots().length, 0, "a fresh lease of an old alert is in flight");
+  const held = a.pending().lease(slot);
+  assert.equal(b.pending().slots.length, 0, "a fresh lease of an old alert is in flight");
   fs.utimesSync(held[0], old, old);
-  assert.equal(b.pendingSlots().length, 1);
+  assert.equal(b.pending().slots.length, 1);
   const [name] = fs.readdirSync(path.join(dir, "claims", "alerts"));
-  assert.equal(`${path.join(dir, "claims", "alerts", name)}.${process.pid}`, held[0]);
+  assert.ok(held[0].startsWith(`${path.join(dir, "claims", "alerts", name)}.${process.pid}-`), held[0]);
   assert.doesNotThrow(() => a.settle(held, false), "handing back an expired lease is a no-op");
   assert.deepEqual(fs.readdirSync(path.join(dir, "claims", "alerts")), [name]);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a delivery leases only alerts of its one read, and only for their own seating and instant", () => {
+  const { file, dir } = stateFile([]);
+  const key = "tablecheck:fake-shop|2099-12-20|68400|2";
+  const claim = openCheckoutClaim(file);
+  // Another live process's checkout of the seating is running.
+  fs.mkdirSync(path.dirname(claim.file), { recursive: true });
+  const running = { pid: process.ppid, startedAt: new Date().toISOString(), status: "started", provider: "tablecheck", shop: "fake-shop", date: "2099-12-20", time: "19:00", pay: true };
+  fs.writeFileSync(claim.file, JSON.stringify(running));
+  const alerts = openAlerts(file, claim);
+  alerts.pending().defer(pendingSlot(key));
+  const fresh = { ...pendingSlot(key), attempted: false };
+
+  // The read leaves that checkout's alert out; it ends before the lease.
+  const pending = alerts.pending();
+  assert.deepEqual(pending.slots, []);
+  fs.writeFileSync(claim.file, JSON.stringify({ ...running, status: "unknown" }));
+  assert.deepEqual(pending.lease(fresh), [], "the fresh slot alerts without taking the checkout's alert");
+  assert.equal(alertsOf(dir).length, 1);
+
+  // The other instant of a clock time that occurs twice is another seating.
+  const other = { ...fresh, epoch: fresh.epoch + 3600, keys: [`${key}|${fresh.epoch + 3600}`] };
+  assert.deepEqual(alerts.pending().lease(other), []);
+  alerts.clear(other);
+  assert.equal(alertsOf(dir).length, 1);
+  assert.equal(alerts.pending().lease(fresh).length, 1, "its own seating and instant leases it");
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
