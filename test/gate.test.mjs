@@ -33,16 +33,15 @@ test("slotKey separates providers, a waitlist from an instant seat, and a party 
   assert.notEqual(at({}, null, 2, 1), at({}, null, 2, 2));
 });
 
-test("sameSeating counts the epoch exactly, not at all, or only when both seatings know it", () => {
+test("sameSeating counts the epoch exactly or only when both seatings know it", () => {
   const seating = { provider: "tablecheck", shop: "s", date: "2026-12-20", seconds: 36_000, mode: null, epoch: 1 };
   assert.equal(sameSeating(seating, { ...seating, epoch: 2 }, "exact"), false);
-  assert.equal(sameSeating(seating, { ...seating, epoch: 2 }, "ignore"), true);
   assert.equal(sameSeating(seating, { ...seating, epoch: 2 }, "known"), false);
   assert.equal(sameSeating(seating, { ...seating, epoch: undefined }, "known"), true);
   assert.equal(sameSeating(seating, { ...seating, epoch: undefined }, "exact"), false);
   assert.equal(sameSeating(seating, { ...seating, mode: undefined }, "exact"), true, "no mode is null");
   for (const other of [{ provider: "dishcult" }, { shop: "t" }, { date: "2026-12-21" }, { seconds: 36_060 }, { mode: "waitlist" }]) {
-    assert.equal(sameSeating(seating, { ...seating, ...other }, "ignore"), false, JSON.stringify(other));
+    assert.equal(sameSeating(seating, { ...seating, ...other, epoch: undefined }, "known"), false, JSON.stringify(other));
   }
 });
 
@@ -96,7 +95,7 @@ test("party merging preserves legacy and hub slots across both DST-fold instants
     assert.equal(eligible.party, 4, order);
     assert.deepEqual(eligible.parties, [4], order);
     assert.deepEqual(monitorOnly.parties, [2], order);
-    assert.equal(pickBookingSlot(merged)?.key, "legacy-4", order);
+    assert.equal(pickBookingSlot(merged, {})?.key, "legacy-4", order);
   }
 });
 
@@ -108,7 +107,7 @@ test("party merging never lets monitor-only evidence suppress or contaminate leg
     const merged = mergePartySlots(order === "legacy-first" ? [legacy, hub] : [hub, legacy]);
     assert.equal(merged.length, 2, order);
     assert.equal(merged.find((item) => item.bookingSupported !== false).party, 4, order);
-    assert.equal(pickBookingSlot(merged)?.key, "legacy-4", order);
+    assert.equal(pickBookingSlot(merged, {})?.key, "legacy-4", order);
   }
 });
 
