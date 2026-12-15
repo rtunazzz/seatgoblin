@@ -12,6 +12,7 @@ import { openAlerts, readAlerts } from "../src/alerts.mjs";
 import { createNotifier } from "../src/notify.mjs";
 import { createWatcher } from "../src/watcher.mjs";
 import { poll } from "../src/poll.mjs";
+import { PROVIDERS } from "../src/providers.mjs";
 import { slotKey } from "../src/gate.mjs";
 import { epochAt, localParts, parseClock } from "../src/time.mjs";
 import { against, fixture, json } from "./helpers/http.mjs";
@@ -305,7 +306,7 @@ test("a checkout whose attempt could not be recorded leaves another watcher's an
 
 test("one request per Tabelog shop and session directory, and only Tabelog is handed a directory", async () => {
   const asked = [];
-  const api = { availability: async (request, target, { dir }) => (asked.push([request.provider, dir]), { status: "ok", slots: [] }) };
+  const api = { features: {}, availability: async (request, target, { dir }) => (asked.push([request.provider, dir]), { status: "ok", slots: [] }) };
   const target = { date };
   const job = (provider, dir) => ({ shop: { provider, shop: "s", dir }, request: { provider, shop: "s", partySize: 2 }, target, size: 2, api });
   const results = await poll(
@@ -315,6 +316,43 @@ test("one request per Tabelog shop and session directory, and only Tabelog is ha
   assert.deepEqual(asked, [["tabelog", "/a"], ["tabelog", "/b"], ["tablecheck", undefined]]);
   assert.equal(results[0], results[2], "one config directory, one answer");
   assert.equal(results[3], results[4]);
+});
+
+test("asks that differ only in their time window share a request, unless the provider reads the window", async () => {
+  const windows = [{ date }, { date, after: "18:00" }, { date, after: "11:00", before: "14:00" }];
+  const tabelog = {
+    provider: "tabelog",
+    shop: "13277198",
+    url: "https://tabelog.com/en/tokyo/A1301/A130101/13277198/",
+    timezone: "Asia/Tokyo",
+    partySize: 2,
+  };
+  const tabelogJob = (target) => ({ shop: tabelog, request: tabelog, target, size: 2, api: PROVIDERS.tabelog });
+  const answer = (url) => json(String(url).includes("initial_vacancy")
+    ? { date_with_status: { dateList: [{ year: Number(date.slice(0, 4)), month: Number(date.slice(5, 7)), day: Number(date.slice(8)), available: 2 }] } }
+    : { members: 2, selection: {} });
+  const three = await against(answer, () => poll(windows.map(tabelogJob), { now: Date.now(), retryAt: new Map(), log: {} }));
+  // One shop's calendar (it reads both of Tabelog's paths) and one vacancy read: what a single window asks.
+  assert.deepEqual(three.calls.map((url) => (url.includes("initial_vacancy") ? "calendar" : "vacancy")), ["calendar", "calendar", "vacancy"]);
+  assert.equal(new Set(three.result).size, 1, "one answer, read by each window");
+
+  // TableCheck's hub fallback reads the window, so each window is its own ask, but its timetable is read once.
+  const tablecheck = { provider: "tablecheck", shop: SHOP, locale: "en", timezone: "Asia/Tokyo", partySize: 2 };
+  const tablecheckJob = (target, shop = tablecheck) => ({ shop, request: shop, target, size: 2, api: PROVIDERS.tablecheck });
+  // Another locale of the same shop, date and party is its own read.
+  const japanese = { ...tablecheck, locale: "ja" };
+  const { result: read, calls } = await against(
+    (url) => (url.includes("/available/timetable") ? timetable([["11:00", "lunch"], ["19:00", "dinner"]]) : noPage()),
+    () => poll([...windows.map((target) => tablecheckJob(target)), tablecheckJob(windows[0], japanese)], { now: Date.now(), retryAt: new Map(), log: {} }),
+  );
+  assert.deepEqual(timetableCalls(calls).map((url) => new URL(url).pathname.split("/")[1]).sort(), ["en", "ja"]);
+  assert.deepEqual(read.map((answer) => answer.value?.slots.length), [2, 2, 2, 2]);
+
+  // Hot Pepper's request reads the window: each is its own ask, and is handed it.
+  const asked = [];
+  const hotpepper = { ...PROVIDERS.hotpepper, availability: async (request, target) => (asked.push(target), { status: "ok", slots: [] }) };
+  await poll(windows.map((target) => ({ shop: { provider: "hotpepper", shop: "s" }, request: { provider: "hotpepper", shop: "s" }, target, size: 2, api: hotpepper })), { now: Date.now(), retryAt: new Map(), log: {} });
+  assert.deepEqual(asked, windows);
 });
 
 test("a delivery reads the claim once: a checkout that ends meanwhile keeps its own alert", async (t) => {

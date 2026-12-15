@@ -65,6 +65,7 @@ Installed, the last command is `seatgoblin`. A "Watcher started" post confirms t
 - [Configuration](https://rtunazzz.github.io/seatgoblin/configuration/): dates, filters, polling, alerts.
 - [Providers](https://rtunazzz.github.io/seatgoblin/providers/): what each platform takes, and which can book.
 - [Auto-checkout](https://rtunazzz.github.io/seatgoblin/auto-checkout/): read before letting it book.
+- [Hosting friends](https://rtunazzz.github.io/seatgoblin/hosting/): give friends an invite link to their own alert-only page.
 - [CLI](https://rtunazzz.github.io/seatgoblin/cli/) and [Running it](https://rtunazzz.github.io/seatgoblin/running/): every command, systemd, and the files it keeps.
 
 ## Contributing

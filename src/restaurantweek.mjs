@@ -8,7 +8,7 @@ import { fmtClock, slotTime } from "./time.mjs";
 
 export const label = "RestaurantWeek";
 export const hosts = /(^|\.)restaurant-week\.cz$/i;
-export const features = {};
+export const features = { link: true };
 // Every venue is in Prague; a shop that names no timezone takes it.
 export const timezone = "Europe/Prague";
 

@@ -28,13 +28,17 @@ const trim = (value, max) => clip(String(value).replace(/\s+/g, " ").trim(), max
 /** The message text of an error, without the "Error: " a String() adds. */
 export const errorText = (err) => trim(err?.message ?? err, 1000);
 
+/** A target's time window as text, or null when it has none. */
+export function clockWindow({ after, before }) {
+  if (before && after) return `${after}–${before}`;
+  if (before) return `before ${before}`;
+  if (after) return `from ${after}`;
+  return null;
+}
+
 function windowText(shop, date) {
   const target = shop.targets.find((t) => t.date === date);
-  if (!target) return null;
-  if (target.before && target.after) return `${target.after}–${target.before}`;
-  if (target.before) return `before ${target.before}`;
-  if (target.after) return `from ${target.after}`;
-  return null;
+  return target ? clockWindow(target) : null;
 }
 
 // A seating whose checkout was tried stays a warning of its own: it is never

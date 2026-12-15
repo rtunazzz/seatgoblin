@@ -14,4 +14,5 @@ export const LOGIN = command("seatgoblin-cli login", "tools/login.mjs");
 export const OPS = command("seatgoblin-cli ops", "tools/ops.mjs");
 export const DISCOVER = command("seatgoblin-cli discover", "tools/discover.mjs");
 export const DASHBOARD = command("seatgoblin-cli dashboard", "tools/cli.mjs dashboard");
+export const HOST = command("seatgoblin-cli host", "tools/cli.mjs host");
 export const SETUP = command("seatgoblin-cli setup", "tools/setup.mjs");

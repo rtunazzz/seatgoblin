@@ -611,6 +611,26 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
     await notifyFound(pending.slots, pending);
   }
 
+  /**
+   * After a failed check: log it with the backoff it starts, then deliver the
+   * pending alerts on their own. A retry that fails too, an unreadable alert
+   * included, fails only this check.
+   */
+  async function checkFailed(err, backoffMs) {
+    log.warn("check-failed", { error: String(err), backoffMs });
+    try {
+      await retryPending();
+    } catch (retry) {
+      log.error("pending-retry-failed", { error: String(retry) });
+    }
+  }
+
+  /** The "Check failed" post; the next check is `delay` ms away, and none comes when that is not positive. */
+  function reportCheckFailed(err, delay) {
+    const retry = delay > 0 ? `Next check <t:${Math.floor((Date.now() + delay) / 1000)}:R>.` : "The stop time has come; no retry.";
+    return sendLifecycle(lifecycle("Check failed", `${errorText(err)}\n${retry}`, COLORS.warn));
+  }
+
   /** A watcher event; a single-shop watch links its shop. */
   function lifecycle(title, description, color) {
     const only = cfg.shops.length === 1 ? cfg.shops[0] : null;
@@ -711,6 +731,8 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
     interpret,
     handle,
     retryPending,
+    checkFailed,
+    reportCheckFailed,
     stop,
     warnCheckoutClaim,
     announceStart,

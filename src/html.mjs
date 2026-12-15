@@ -1,5 +1,21 @@
-// Minimal HTML reading shared by the page parsers. Tags are dropped before
-// entities are decoded, so an escaped tag stays text.
+// Minimal HTML shared by the pages SeatGoblin reads and the ones it serves.
+// When reading, tags are dropped before entities are decoded, so an escaped
+// tag stays text.
+
+/** `value` as text safe in HTML content and in a quoted attribute. */
+export const escapeHTML = (value) =>
+  String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+
+/** Whether a request's Host header names this machine's loopback, so a page served there refuses another site's name. */
+export function loopbackHost(header) {
+  if (!header || /[\s\\/@]/.test(header)) return false;
+  try {
+    const url = new URL(`http://${header}`);
+    return !url.username && !url.password && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
 
 const NAMED = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">" };
 

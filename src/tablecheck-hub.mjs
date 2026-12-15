@@ -12,9 +12,9 @@ export function hubShopUrl(shop, locale = "en") {
 const HUB_API = "https://production.tablecheck.com/v2/hub/availability_calendar_v2";
 const evidenceText = (value) => String(value ?? "").slice(0, 4000);
 
-/** Per-cycle hub state: one metadata read per shop, shared calendar responses, and each window's request plan. */
+/** Per-cycle state: one timetable read per shop, date and party, one hub metadata read per shop, shared calendar responses, and each window's request plan. */
 export function createContext() {
-  return { metadata: memoCycle(hubInspection), requests: new Map(), responses: new Map(), groups: new Map(), plans: new Map(), tail: Promise.resolve(), blocked: null };
+  return { metadata: memoCycle(hubInspection), timetables: memoCycle((key, ask) => fetchTimetable(ask)), requests: new Map(), responses: new Map(), groups: new Map(), plans: new Map(), tail: Promise.resolve(), blocked: null };
 }
 
 export async function hubJson(res, label, request) {
@@ -305,7 +305,9 @@ export async function fetchHubAvailability(shop, target, { timeoutMs = 20000, co
 
 /** The legacy timetable's answer, or the hub's when legacy booking is disabled. */
 export async function availability(shop, target, { context = createContext() } = {}) {
-  const result = await fetchTimetable({ shop: shop.shop, locale: shop.locale, date: target.date, partySize: shop.partySize });
+  // One read per shop, date and party in a cycle, however many windows ask: only the hub fallback reads the window.
+  const ask = { shop: shop.shop, locale: shop.locale, date: target.date, partySize: shop.partySize };
+  const result = await context.timetables(JSON.stringify(ask), ask);
   if (result.status === "disabled") return fetchHubAvailability(shop, target, { context });
   // A rolling window can hide the date: the timetable has not answered for it.
   if (!Object.hasOwn(result.slots, target.date)) {

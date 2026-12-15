@@ -5,7 +5,7 @@ export { operations } from "./tabelog-catalogue.mjs";
 
 export const label = "Tabelog";
 export const hosts = /(^|\.)tabelog\.com$/i;
-export const features = { minPollSeconds: 120 };
+export const features = { minPollSeconds: 120, link: true };
 export const signIn = "cookies";
 export const alertHint = "Sign in to Tabelog to finish the booking.";
 

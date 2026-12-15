@@ -9,7 +9,7 @@ export { operations } from "./pocketconcierge-catalogue.mjs";
 
 export const label = "Pocket Concierge";
 export const hosts = /(^|\.)pocket-concierge\.jp$/i;
-export const features = { meal: true, price: true };
+export const features = { meal: true, price: true, link: true };
 export const currency = "JPY";
 export const reservationsUrl = "https://www.pocket-concierge.jp/mypage/reservations";
 export const signIn = "credentials";

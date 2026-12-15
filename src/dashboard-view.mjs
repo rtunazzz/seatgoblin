@@ -8,6 +8,7 @@ import { loadConfig } from "./config.mjs";
 import { shopId } from "./gate.mjs";
 import { parseSlotKey, parseState } from "./state.mjs";
 import { fmtClock } from "./time.mjs";
+import { escapeHTML } from "./html.mjs";
 
 const LOG_TAIL_BYTES = 256 * 1024;
 const LIFECYCLE = new Set(["start", "check", "check-failed", "sleep", "stop", "fatal", "uncaught-exception", "unhandled-rejection"]);
@@ -140,7 +141,6 @@ function isLink(file) {
   }
 }
 
-const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 const list = (items, empty) => items.length ? `<ul>${items.map((item) => `<li>${item}</li>`).join("")}</ul>` : `<p class="empty">${empty}</p>`;
 // Raw errors stay in the terminal: they can carry paths and log contents.
 const unreadable = (source) => `<p class="notice">${escapeHTML(source)} is unreadable.</p>`;

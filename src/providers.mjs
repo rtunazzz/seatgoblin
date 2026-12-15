@@ -2,6 +2,9 @@
 // functions: `label`, `hosts`, `features`, `parseShop`, `shopUrl`,
 // `availability`, and optionally `timezone`, `currency`, `reservationsUrl`,
 // `signIn`, `alertHint`, `imageFrom`, `createContext`, `booking`, `operations`,
+// `features.window` for a provider whose request reads a target's time window
+// (any other is asked for the date alone, poll.mjs), `features.link` for one
+// whose page link alone names a shop (what the hosted page accepts),
 // `dateless` and `statePrefix` for offer providers, and provider-owned date
 // expansion through `targets`. `availability(request, target, options)` sees
 // only what identifies the request (jobs.mjs), so its answer is the same for
