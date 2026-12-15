@@ -226,60 +226,74 @@ const ntfy = (root, topic) => async (embeds, { buttons = [] }) => {
 };
 
 /**
- * The configured targets as `[{ name, send }]`, from the environment only.
- * Errors name the variable, never its value.
+ * Targets as `[{ name, send }]` from a plain spec:
+ * `{ discord: webhookUrl, telegram: { token, chatId }, ntfy: publishUrl }`, each
+ * optional. An error names the setting by `labels`, never its value.
  */
-export function notifyTargets(cfg, env = process.env) {
+export function buildTargets(
+  { discord: webhook, telegram: chat, ntfy: ntfyUrl } = {},
+  labels = { telegram: "telegram.token and telegram.chatId", ntfy: "ntfy" },
+) {
   const targets = [];
-  const webhook = env[cfg.notify.discordWebhookEnv];
   if (webhook) targets.push({ name: "discord", send: discord(webhook) });
-
-  const { TELEGRAM_BOT_TOKEN: token, TELEGRAM_CHAT_ID: chatId, NTFY_URL: ntfyUrl } = env;
-  if (!token !== !chatId) throw new Error("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set together");
-  if (token) targets.push({ name: "telegram", send: telegram(token, chatId) });
-
+  if (chat) {
+    if (!chat.token || !chat.chatId) throw new Error(`${labels.telegram} must be set together`);
+    targets.push({ name: "telegram", send: telegram(chat.token, chat.chatId) });
+  }
   if (ntfyUrl) {
     const url = URL.canParse(ntfyUrl) ? new URL(ntfyUrl) : null;
     const topic = url?.pathname.split("/").at(-1);
-    if (!/^https?:$/.test(url?.protocol) || !topic) throw new Error("NTFY_URL must be an http(s) publish URL ending in its topic");
+    if (!/^https?:$/.test(url?.protocol) || !topic) throw new Error(`${labels.ntfy} must be an http(s) publish URL ending in its topic`);
     url.pathname = url.pathname.slice(0, -topic.length);
     targets.push({ name: "ntfy", send: ntfy(url.href, topic) });
   }
   return targets;
 }
 
-// Sends still running after one target accepted their batch, and how many
-// target sends have failed since settled() last asked.
-const running = new Set();
-let failed = 0;
-
-/**
- * Sends to every target in parallel and resolves as soon as one accepts, so a
- * slow target never holds up the caller; the others finish in the background
- * and log `notify-target-failed`. Throws only when every target failed.
- */
-export async function sendEmbeds(targets, embeds, { buttons = [], log } = {}) {
-  const sends = targets.map((target) => target.send(embeds, { buttons }));
-  const done = Promise.allSettled(sends).then((results) => {
-    running.delete(done);
-    const failures = results.flatMap((r, i) => (r.status === "rejected" ? [{ name: targets[i].name, error: r.reason.message }] : []));
-    if (failures.length === targets.length) return;
-    failed += failures.length;
-    for (const { name, error } of failures) log?.warn("notify-target-failed", { target: name, error });
-  });
-  running.add(done);
-  try {
-    await Promise.any(sends);
-  } catch (err) {
-    await done;
-    throw new Error(err.errors.map((e) => e.message).join("; ") || "no notification target");
-  }
+/** The config's targets from the environment; an error names the variable. */
+export function notifyTargets(cfg, env = process.env) {
+  const { TELEGRAM_BOT_TOKEN: token, TELEGRAM_CHAT_ID: chatId, NTFY_URL: ntfyUrl } = env;
+  return buildTargets(
+    { discord: env[cfg.notify.discordWebhookEnv], telegram: (token || chatId) && { token, chatId }, ntfy: ntfyUrl },
+    { telegram: "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID", ntfy: "NTFY_URL" },
+  );
 }
 
-/** Waits for every send still running; resolves to the target failures since the last call. */
-export async function settled() {
-  await Promise.all(running);
-  const count = failed;
-  failed = 0;
-  return count;
+/**
+ * Sends to `targets`, each caller with its own bookkeeping. `send` posts to
+ * every target in parallel and resolves as soon as one accepts, so a slow
+ * target never holds up the caller; the others finish in the background and
+ * log `notify-target-failed`. It throws only when every target failed.
+ * `settled` waits for every send still running and resolves to the target
+ * failures since it last asked.
+ */
+export function createNotifier(targets) {
+  const running = new Set();
+  let failed = 0;
+  return {
+    targets,
+    async send(embeds, { buttons = [], log } = {}) {
+      const sends = targets.map((target) => target.send(embeds, { buttons }));
+      const done = Promise.allSettled(sends).then((results) => {
+        running.delete(done);
+        const failures = results.flatMap((r, i) => (r.status === "rejected" ? [{ name: targets[i].name, error: r.reason.message }] : []));
+        if (failures.length === targets.length) return;
+        failed += failures.length;
+        for (const { name, error } of failures) log?.warn("notify-target-failed", { target: name, error });
+      });
+      running.add(done);
+      try {
+        await Promise.any(sends);
+      } catch (err) {
+        await done;
+        throw new Error(err.errors.map((e) => e.message).join("; ") || "no notification target");
+      }
+    },
+    async settled() {
+      await Promise.all(running);
+      const count = failed;
+      failed = 0;
+      return count;
+    },
+  };
 }

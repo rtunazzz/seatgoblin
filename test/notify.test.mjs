@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { linkButton } from "../src/embeds.mjs";
-import { COLORS, embed, fit, notifyTargets, relativeTime, sendEmbeds, settled } from "../src/notify.mjs";
+import { buildTargets, COLORS, createNotifier, embed, fit, notifyTargets, relativeTime } from "../src/notify.mjs";
 
 const CFG = { notify: { discordWebhookEnv: "DISCORD_WEBHOOK_URL" } };
 const WEBHOOK = "https://discord.invalid/api/webhooks/1/discord-secret";
@@ -10,6 +10,8 @@ const NTFY = "https://ntfy.invalid/base/topic-secret?auth=ntfy-secret";
 const ENV = { DISCORD_WEBHOOK_URL: WEBHOOK, TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_CHAT_ID: "-100", NTFY_URL: NTFY };
 
 const targets = (env) => notifyTargets(CFG, env);
+// One send on a notifier of its own.
+const sendEmbeds = (list, embeds, options) => createNotifier(list).send(embeds, options);
 
 // Every post the targets make, answered by `reply(url, n)` (a status or a
 // Response); retry waits are recorded instead of slept.
@@ -203,27 +205,27 @@ test("fanout: resolves when one target accepts, logs the others, throws only whe
   const { calls } = fake(t, (url) => (down.includes(new URL(url).hostname) ? 400 : 200));
   const warnings = [];
   const log = { warn: (event, fields) => warnings.push({ event, ...fields }) };
-  const all = targets(ENV);
-  const send = () => sendEmbeds(all, [embed({ title: "t" })], { log });
+  const notifier = createNotifier(targets(ENV));
+  const send = () => notifier.send([embed({ title: "t" })], { log });
   await send();
   assert.equal(calls.length, 3);
-  assert.equal(await settled(), 0);
+  assert.equal(await notifier.settled(), 0);
 
   down = ["api.telegram.org"];
   await send();
-  assert.equal(await settled(), 1);
+  assert.equal(await notifier.settled(), 1);
   assert.deepEqual(warnings, [{ event: "notify-target-failed", target: "telegram", error: "telegram post failed: HTTP 400" }]);
 
   down = ["api.telegram.org", "ntfy.invalid"];
   await send();
-  assert.equal(await settled(), 2);
+  assert.equal(await notifier.settled(), 2);
 
   down = ["discord.invalid", "api.telegram.org", "ntfy.invalid"];
   warnings.length = 0;
   await assert.rejects(send(), {
     message: "discord post failed: HTTP 400; telegram post failed: HTTP 400; ntfy post failed: HTTP 400",
   });
-  assert.equal(await settled(), 0, "a send no target accepted is the caller's error, not a target failure");
+  assert.equal(await notifier.settled(), 0, "a send no target accepted is the caller's error, not a target failure");
   assert.deepEqual(warnings, []);
 });
 
@@ -232,14 +234,33 @@ test("a slow target does not hold up the send; settled() waits for it", async ()
   const slow = { name: "slow", send: () => new Promise((resolve, reject) => (fail = reject)) };
   const fast = { name: "fast", send: async () => {} };
   const warnings = [];
-  await sendEmbeds([slow, fast], [embed({ title: "t" })], { log: { warn: (event, fields) => warnings.push(fields.target) } });
+  const notifier = createNotifier([slow, fast]);
+  await notifier.send([embed({ title: "t" })], { log: { warn: (event, fields) => warnings.push(fields.target) } });
   let done = false;
-  const waiting = settled().then((count) => ((done = true), count));
+  const waiting = notifier.settled().then((count) => ((done = true), count));
   await new Promise((r) => setImmediate(r));
   assert.equal(done, false);
   fail(new Error("slow post failed: HTTP 504"));
   assert.equal(await waiting, 1);
   assert.deepEqual(warnings, ["slow"]);
+});
+
+test("two notifiers keep their own in-flight sends and failure counts", async (t) => {
+  fake(t, (url) => (new URL(url).hostname === "api.telegram.org" ? 400 : 200));
+  const one = createNotifier(targets(ENV));
+  const two = createNotifier(buildTargets({ discord: WEBHOOK }));
+  await one.send([embed({ title: "t" })]);
+  await two.send([embed({ title: "t" })]);
+  assert.equal(await two.settled(), 0);
+  assert.equal(await one.settled(), 1);
+  assert.equal(await one.settled(), 0);
+});
+
+test("targets build from a plain spec, and a bad one is refused without its value", () => {
+  assert.deepEqual(buildTargets({}), []);
+  assert.deepEqual(buildTargets({ discord: WEBHOOK, telegram: { token: TOKEN, chatId: "-100" }, ntfy: NTFY }).map((target) => target.name), ["discord", "telegram", "ntfy"]);
+  assert.throws(() => buildTargets({ telegram: { token: TOKEN } }), { message: "telegram.token and telegram.chatId must be set together" });
+  assert.throws(() => buildTargets({ ntfy: "https://ntfy.invalid/" }), { message: "ntfy must be an http(s) publish URL ending in its topic" });
 });
 
 test("targets come from the env only, and a bad variable is named without its value", () => {

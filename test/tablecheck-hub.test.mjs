@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createContext, fetchHubAvailability, hubShopUrl } from "../src/tablecheck-hub.mjs";
 import { PROVIDERS } from "../src/providers.mjs";
+import { shopAnswer } from "../src/gate.mjs";
 import { epochCandidates, fmtClock, localParts } from "../src/time.mjs";
 import { fixture, json } from "./helpers/http.mjs";
 
@@ -545,28 +546,48 @@ test("hub timestamps map to the target's local date and time", async (t) => {
   assert.deepEqual(result.slots.map((slot) => [slot.epoch, slot.seconds]), [[Date.parse("2026-12-20T23:00:00.000Z") / 1000, 64_800]]);
 });
 
-test("unsupported meal, course, timezone, and both mode are diagnostics without hub requests", async (t) => {
-  for (const [slug, over, error] of [
-    ["meal-filter", { filter: { meal: ["dinner"] } }, /does not expose meal service/],
-    ["course-filter", { booking: { enabled: false, courseId: "course-1" } }, /does not support course\/menu selection/],
-    ["timezone-filter", { timezone: "UTC" }, /differs from configured timezone/],
-  ]) {
-    let hubs = 0;
-    t.mock.method(globalThis, "fetch", async (url) => {
-      if (String(url).includes("/v2/shops/")) return json(metadata(slug));
-      hubs++;
-      return json({});
-    });
-    const result = await fetchHubAvailability(makeShop(slug, over), { date: DATE });
-    assert.equal(result.status, "unsupported");
-    assert.equal(result.coverage, "unknown");
-    assert.match(result.diagnostics.join("\n"), error);
-    assert.equal(hubs, 0);
-    t.mock.restoreAll();
-  }
+test("a timezone mismatch and both mode are diagnostics without hub requests", async (t) => {
+  let hubs = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).includes("/v2/shops/")) return json(metadata("timezone-filter"));
+    hubs++;
+    return json({});
+  });
+  const result = await fetchHubAvailability(makeShop("timezone-filter", { timezone: "UTC" }), { date: DATE });
+  assert.equal(result.status, "unsupported");
+  assert.equal(result.coverage, "unknown");
+  assert.match(result.diagnostics.join("\n"), /differs from configured timezone/);
+  assert.equal(hubs, 0);
+  t.mock.restoreAll();
 
   t.mock.method(globalThis, "fetch", async () => json(metadata("both-mode", "both")));
   const both = await fetchHubAvailability(makeShop("both-mode"), { date: DATE });
   assert.equal(both.status, "unsupported");
   assert.match(both.diagnostics[0], /"both" is not supported/);
+});
+
+test("the hub answer ignores a shop's filter and booking; the shop reads meal and course as unsupported", async (t) => {
+  mockHub(t, "shared-hub", { available: true });
+  const plain = makeShop("shared-hub");
+  const picky = makeShop("shared-hub", { filter: { meal: ["dinner"] }, booking: { enabled: false, courseId: "course-1" } });
+  const [one, two] = [
+    await fetchHubAvailability(plain, { date: DATE, after: "18:00", before: "19:00" }, { context: createContext() }),
+    await fetchHubAvailability(picky, { date: DATE, after: "18:00", before: "19:00" }, { context: createContext() }),
+  ];
+  assert.equal(one.status, "ok");
+  assert.ok(one.slots.length);
+  assert.deepEqual(two, one);
+
+  assert.equal(shopAnswer(plain, one), one);
+  for (const [over, error] of [
+    [{ filter: { meal: ["dinner"] } }, /does not expose meal service/],
+    [{ booking: { enabled: false, courseId: "course-1" } }, /does not support course\/menu selection/],
+  ]) {
+    const read = shopAnswer(makeShop("shared-hub", over), one);
+    assert.equal(read.status, "unsupported");
+    assert.deepEqual(read.slots, []);
+    assert.equal(read.bookingSupported, false);
+    assert.equal(read.coverageDetail, undefined);
+    assert.match(read.diagnostics.join("\n"), error);
+  }
 });

@@ -2,7 +2,13 @@
 // functions: `label`, `hosts`, `features`, `parseShop`, `shopUrl`,
 // `availability`, and optionally `timezone`, `currency`, `reservationsUrl`,
 // `signIn`, `alertHint`, `imageFrom`, `createContext`, `booking`, `operations`,
-// and provider-owned date expansion through `targets`.
+// `dateless` and `statePrefix` for offer providers, and provider-owned date
+// expansion through `targets`. `availability(request, target, options)` sees
+// only what identifies the request (jobs.mjs), so its answer is the same for
+// every config that asks, except a Tabelog read with a config's saved session;
+// the watcher reads it against each shop. Options carry the cycle's `context`,
+// `now`, the config's `dir` (where Tabelog finds that session) and
+// Nesnězeno's known `channels`.
 import * as tablecheck from "./tablecheck.mjs";
 import * as tabelog from "./tabelog.mjs";
 import * as pocketconcierge from "./pocketconcierge.mjs";

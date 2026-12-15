@@ -123,8 +123,9 @@ test("a saved session rides along on the availability requests", async (t) => {
 
   await withSession(async (dir) => {
     const slots = await availability(
-      { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/1/", shop: "session-test", partySize: 1 },
+      { url: "https://tabelog.com/en/tokyo/A1301/A130101/1/", shop: "session-test", partySize: 1 },
       { date: "2026-12-20" },
+      { dir },
     );
     assert.equal(slots.status, "ok");
     assert.equal(slots.slots.length, 1);
@@ -139,12 +140,59 @@ test("a corrupt session fails every check until it is repaired", async (t) => {
   await withSession(async (dir) => {
     const file = path.join(dir, "tabelog.session.json");
     fs.writeFileSync(file, "{not json sg-secret-cookie");
-    const shop = { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/9/", shop: "corrupt-session", partySize: 1 };
+    const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/9/", shop: "corrupt-session", partySize: 1 };
     const named = (err) => err.message.includes(file) && !err.message.includes("sg-secret-cookie");
-    for (let i = 0; i < 2; i++) await assert.rejects(() => availability(shop, { date: "2026-12-20" }), named);
+    for (let i = 0; i < 2; i++) await assert.rejects(() => availability(shop, { date: "2026-12-20" }, { dir }), named);
     fs.rmSync(file);
-    await availability(shop, { date: "2026-12-20" });
+    await availability(shop, { date: "2026-12-20" }, { dir });
   }, null);
+});
+
+test("two config directories in one process keep their own cookies", async (t) => {
+  const seen = [];
+  let asking;
+  t.mock.method(globalThis, "fetch", async (url, opts = {}) => {
+    seen.push({ asking, cookie: opts.headers?.Cookie || "" });
+    // Each answer sets a cookie named after the directory that asked.
+    return json(String(url).includes("initial_vacancy")
+      ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 20, available: 2 }] } }
+      : { members: 1, selection: { 0: { time: "18:00" } } }, 200, { "set-cookie": `seen_${asking}=1; Path=/` });
+  });
+
+  await withSession((one) => withSession(async (two) => {
+    const dirs = { one, two };
+    for (const name of ["one", "two", "one", "two"]) {
+      asking = name;
+      const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/11/", shop: "two-dirs", partySize: 1 };
+      assert.equal((await availability(shop, { date: "2026-12-20" }, { dir: dirs[name] })).slots.length, 1);
+    }
+    const other = { one: "two", two: "one" };
+    for (const { asking: name, cookie } of seen) {
+      assert.match(cookie, new RegExp(`SID=${name}`), cookie);
+      assert.doesNotMatch(cookie, new RegExp(`${other[name]}`), cookie);
+    }
+    assert.ok(seen.some(({ cookie }) => /seen_one/.test(cookie)) && seen.some(({ cookie }) => /seen_two/.test(cookie)));
+  }, { SID: "two" }), { SID: "one" });
+});
+
+test("one cycle's calendar read with a session is not another config's answer", async (t) => {
+  const calendars = [];
+  t.mock.method(globalThis, "fetch", async (url, opts = {}) => {
+    if (String(url).includes("initial_vacancy")) {
+      calendars.push(opts.headers?.Cookie || "");
+      return json({ date_with_status: { dateList: [{ year: 2026, month: 12, day: 20, available: 2 }] } });
+    }
+    return json({ members: 1, selection: {} });
+  });
+
+  await withSession((one) => withSession(async (two) => {
+    const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/12/", shop: "shared-cycle", partySize: 1 };
+    const context = createContext();
+    for (const dir of [one, two, one, undefined]) await availability(shop, { date: "2026-12-20" }, { context, dir });
+    // Each config's session reads the calendar once (both paths); the anonymous read reads its own.
+    assert.equal(calendars.length, 6);
+    assert.deepEqual(calendars.map((cookie) => /SID=(\w+)/.exec(cookie)?.[1] ?? null), ["one", "one", "two", "two", null, null]);
+  }, { SID: "two" }), { SID: "one" });
 });
 
 test("a rejected session is dropped instead of blocking the watch", async (t) => {
@@ -161,8 +209,9 @@ test("a rejected session is dropped instead of blocking the watch", async (t) =>
 
   await withSession(async (dir) => {
     const slots = await availability(
-      { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/2/", shop: "stale-session-test", partySize: 1 },
+      { url: "https://tabelog.com/en/tokyo/A1301/A130101/2/", shop: "stale-session-test", partySize: 1 },
       { date: "2026-12-20" },
+      { dir },
     );
     assert.equal(slots.status, "ok");
     assert.equal(slots.slots.length, 1);
@@ -198,7 +247,7 @@ async function withSession(run, cookies = { SID: "test" }) {
 test("a failed Japanese fallback makes an empty English vacancy incomplete", async () => {
   await withSession(async (dir) => {
     const { result } = await against(partialTabelog({ failJapaneseVacancy: true }), () =>
-      availability({ dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/5/", shop: "ja-fallback-failure", partySize: 1 }, { date: "2026-12-30" }));
+      availability({ url: "https://tabelog.com/en/tokyo/A1301/A130101/5/", shop: "ja-fallback-failure", partySize: 1 }, { date: "2026-12-30" }, { dir }));
     assert.deepEqual(result.slots, []);
     assert.equal(result.coverage, "partial");
     assert.match(result.coverageDetail, /Japanese vacancy fallback failed: .*500/);
@@ -215,7 +264,7 @@ test("a failed calendar makes an otherwise empty vacancy incomplete, and keeps a
   await withSession(async (dir) => {
     const { result } = await against(
       partialTabelog({ failEnglishCalendar: true, japanese: { 0: { time: "18:00", url: "/booking/form_course/new?member=1" } } }),
-      () => availability({ ...shop, dir, shop: "partial-calendar-positive" }, { date: "2026-12-30" }),
+      () => availability({ ...shop, shop: "partial-calendar-positive" }, { date: "2026-12-30" }, { dir }),
     );
     assert.equal(result.slots.length, 1);
     assert.equal(result.coverage, "partial");
@@ -318,8 +367,9 @@ test("a session lets the Japanese vacancy call fill a date the English path left
 
   await withSession(async (dir) => {
     const result = await availability(
-      { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/3/", shop: "ja-fallback-test", partySize: 1 },
+      { url: "https://tabelog.com/en/tokyo/A1301/A130101/3/", shop: "ja-fallback-test", partySize: 1 },
       { date: "2026-12-30" },
+      { dir },
     );
     assert.equal(result.status, "ok");
     assert.equal(result.slots.length, 1);
@@ -330,11 +380,11 @@ test("a session lets the Japanese vacancy call fill a date the English path left
 
 test("a rate-limited warm-up defers Tabelog like a rate-limited calendar", async () => {
   await withSession(async (dir) => {
-    const shop = { dir, url: "https://tabelog.com/en/tokyo/A1301/A130101/10/", shop: "warm-limited", partySize: 1 };
+    const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/10/", shop: "warm-limited", partySize: 1 };
     // The calendar is blocked, so the read warms the restaurant page, which is rate limited.
     const { result } = await against(
       (url) => new Response("no", { status: url.includes("initial_vacancy") ? 403 : 429 }),
-      () => availability(shop, { date: "2026-12-30" }).catch((err) => err),
+      () => availability(shop, { date: "2026-12-30" }, { dir }).catch((err) => err),
     );
     assert.equal(result.retryAfterMs, 600_000);
   }, null);

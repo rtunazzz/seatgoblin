@@ -2,7 +2,7 @@
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { cliArgs, loadConfigOrExit, targetsOrExit } from "./cli.mjs";
+import { cliArgs, loadConfigOrExit, notifierOrExit } from "./cli.mjs";
 import { createLogger } from "./log.mjs";
 import { canonicalStateFile, openCheckoutClaim } from "./claims.mjs";
 import { earliestShopDate, openState } from "./state.mjs";
@@ -15,6 +15,7 @@ import {
   passesFilters,
   pickBookingSlot,
   sameSeating,
+  shopAnswer,
   shopId,
   slotIdentity,
   slotKey,
@@ -24,7 +25,7 @@ import { errorText, groupSlots, noticeEmbed, offerButton, offerEmbed, slotButton
 import { availabilityJobs } from "./jobs.mjs";
 import { observeScan, commitObservations } from "./observations.mjs";
 import { shopImage } from "./shopimage.mjs";
-import { sendEmbeds, settled, embed, COLORS } from "./notify.mjs";
+import { embed, COLORS } from "./notify.mjs";
 import { nextPollDelay } from "./schedule.mjs";
 import { epochAt, localParts, fmtClock, humanDate } from "./time.mjs";
 import { isRolling, shopTargets } from "./targets.mjs";
@@ -66,7 +67,8 @@ const log = createLogger(path.join(cfg.dir, args.log), { always: ["start", "chec
 let state;
 // The config's checkout claim, opened once at startup.
 let claim;
-const targets = targetsOrExit(cfg);
+const notifier = notifierOrExit(cfg);
+const { targets } = notifier;
 const missingTargets = `no notification target is set (${cfg.notify.discordWebhookEnv}, TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID, or NTFY_URL)`;
 // A lifecycle post no target accepted: --once, the notification smoke test,
 // exits 1 for it as for a target that failed.
@@ -159,8 +161,17 @@ async function check() {
 
   // The longest Retry-After each provider asked for in this cycle.
   const retryAfter = new Map();
-  const results = await mapLimit(due, AVAILABILITY_CONCURRENCY, ({ shop, target, api }) =>
-    api.availability(shop, target, { context: contexts[shop.provider], state, now }));
+  // Alongside the request go this config's directory, where a provider keeps
+  // its session, and for an offer provider the channels this config already
+  // knows (they come back in its values). Each answer is read against its own shop.
+  const asked = await mapLimit(due, AVAILABILITY_CONCURRENCY, ({ shop, request, target, api }) =>
+    api.availability(request, target, {
+      context: contexts[shop.provider],
+      now,
+      dir: shop.dir,
+      channels: api.statePrefix && state.getValue(`${api.statePrefix(shop)}|channels`),
+    }));
+  const results = asked.map((result, i) => (result.status === "fulfilled" ? { ...result, value: shopAnswer(due[i].shop, result.value) } : result));
 
   results.forEach((result, i) => {
     const { shop, target, size } = due[i];
@@ -347,7 +358,7 @@ async function notifyFound(found) {
     if (leases.size) {
       const groups = groupSlots([...leases.keys()]);
       const embeds = await Promise.all(groups.map(async (group) => slotEmbed(group, await shopImage(group[0].shop))));
-      await sendEmbeds(targets, embeds, { buttons: slotButtons(groups), log });
+      await notifier.send(embeds, { buttons: slotButtons(groups), log });
     }
   } catch (err) {
     for (const leased of leases.values()) settleLease(leased, false);
@@ -367,7 +378,7 @@ async function notifyFound(found) {
   }
   const offers = found.filter((item) => !isSlot(item));
   if (offers.length) {
-    await sendEmbeds(targets, offers.map(offerEmbed), { buttons: offers.map(offerButton), log });
+    await notifier.send(offers.map(offerEmbed), { buttons: offers.map(offerButton), log });
     commitObservations(state, offers);
     saveState();
     for (const offer of offers) log.info("notified", { kind: offer.kind, provider: offer.shop.provider, shop: offer.shop.shop, offer: offer.name, stock: offer.stock });
@@ -378,7 +389,7 @@ async function notifyFound(found) {
 // Exits once every notification still in flight has settled. A stop waits
 // at most `graceMs`: a hung target must not hold up the signal.
 const exitAfterSends = (code, graceMs = Infinity) =>
-  Promise.race([settled(), ...(graceMs < Infinity ? [sleep(graceMs)] : [])]).then(() => process.exit(code));
+  Promise.race([notifier.settled(), ...(graceMs < Infinity ? [sleep(graceMs)] : [])]).then(() => process.exit(code));
 
 function saveState() {
   state.prune(earliestShopDate(cfg.shops, Date.now()));
@@ -629,7 +640,7 @@ function seatingNotice(slot, notice) {
 
 async function postLifecycle(payload) {
   if (dryRun || !targets.length) return;
-  await sendEmbeds(targets, [payload], { log });
+  await notifier.send([payload], { log });
 }
 
 // A lifecycle post never stops the watcher; a failed one is only logged.
@@ -755,7 +766,7 @@ async function main() {
     await handleFound(found);
     // --once is the notification smoke test, so a failed post fails the run.
     if (!found.length) await postLifecycle(lifecycle(...nothingFound(result), COLORS.info));
-    if ((await settled()) || lifecycleFailed) {
+    if ((await notifier.settled()) || lifecycleFailed) {
       log.error("stop", { reason: "once", error: "a notification target failed" });
       process.exit(1);
     }

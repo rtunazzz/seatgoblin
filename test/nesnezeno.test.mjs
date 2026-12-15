@@ -12,7 +12,6 @@ const product = fixture.data[0];
 const now = Date.parse("2026-12-10T12:00:00Z");
 const shop = { ...parseShop({ shop: "50.0755,14.4378", radius: 10 }), timezone: "Europe/Prague" };
 const CHANNELS = "nesnezeno:50.0755,14.4378|channels";
-const state = () => openTestState(path.join(process.env.TMPDIR || "/tmp", `unused-nesnezeno-${Math.random()}.json`));
 
 // A scan's values are only useful if the strict state file loads them all back.
 function reloads(values) {
@@ -80,7 +79,7 @@ test("discovery pagination adds channel-only offers and retains unfiltered zero 
     });
   };
 
-  const result = await availability(shop, null, { state: state(), now, fetchImpl });
+  const result = await availability(shop, null, { now, fetchImpl });
   assert.equal(calls.length, 3);
   assert.deepEqual(calls.slice(0, 2).map((url) => url.searchParams.get("page")), ["1", "2"]);
   assert.deepEqual(result.items.map((item) => item.id).sort(), ["278679-eu1", "channel-only"]);
@@ -101,15 +100,13 @@ test("discovery channel ids the state file could not hold are ignored; valid one
     return json({ meta: { page: 1, per_page: 1000, total_found: 0 }, data: [] });
   };
 
-  const result = await availability(shop, null, { state: state(), now, fetchImpl });
+  const result = await availability(shop, null, { now, fetchImpl });
   assert.deepEqual(result.values[CHANNELS], ["10095", "20095"]);
   assert.deepEqual(calls.slice(1).map((url) => url.searchParams.get("channelId")), ["10095", "20095"]);
   assert.equal(reloads(result.values), true);
 });
 
 test("known channels are fetched even when absent from the latest discovery response", async () => {
-  const saved = state();
-  saved.setValue(CHANNELS, ["10095"]);
   let channelReads = 0;
   const fetchImpl = async (input) => {
     const url = new URL(input);
@@ -117,31 +114,28 @@ test("known channels are fetched even when absent from the latest discovery resp
     channelReads++;
     return json({ meta: { page: 1, total_found: 0 }, data: [] });
   };
-  const result = await availability(shop, null, { state: saved, now, fetchImpl });
+  const result = await availability(shop, null, { channels: ["10095"], now, fetchImpl });
   assert.equal(channelReads, 1);
   assert.deepEqual(result.values[CHANNELS], ["10095"]);
 });
 
-test("429 preserves Retry-After and does not mutate baselines", async () => {
-  const saved = state();
+test("429 preserves Retry-After", async () => {
   await assert.rejects(
     availability(shop, null, {
-      state: saved,
       now,
       fetchImpl: async () => json({ error: "limited" }, 429, { "retry-after": "2.5" }),
     }),
     (err) => err.status === 429 && err.retryAfterMs === 2500,
   );
-  assert.equal(saved.getValue("nesnezeno:50.0755,14.4378|baseline"), undefined);
   // Without Retry-After a 429 still defers, by a minute.
   await assert.rejects(
-    availability(shop, null, { state: saved, now, fetchImpl: async () => json({ error: "limited" }, 429) }),
+    availability(shop, null, { now, fetchImpl: async () => json({ error: "limited" }, 429) }),
     (err) => err.retryAfterMs === 60_000,
   );
   // An HTTP-date Retry-After counts from the injected clock, as the 503 path does.
   const date = new Date(now + 90_000).toUTCString();
   await assert.rejects(
-    availability(shop, null, { state: saved, now, fetchImpl: async () => json({ error: "limited" }, 429, { "retry-after": date }) }),
+    availability(shop, null, { now, fetchImpl: async () => json({ error: "limited" }, 429, { "retry-after": date }) }),
     (err) => err.retryAfterMs === 90_000,
   );
 });
