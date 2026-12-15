@@ -13,6 +13,8 @@
   "files": [
     "src/*.mjs",
     "tools/*.mjs",
+    "fonts/gabarito.woff2",
+    "fonts/OFL.txt",
     "deploy/seatgoblin.service",
     "config.example.json",
     "SECURITY.md"

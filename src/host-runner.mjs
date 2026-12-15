@@ -29,7 +29,9 @@ const userLog = (log, id) =>
 
 /** The runner of the users in `data`; `ntfy` is the ntfy server base the allowlist names. */
 export function createHostRunner({ data, ntfy, log }) {
-  // By user id: what its watcher was opened from, the watcher, and its backoff.
+  // By user id: what its watcher was opened from, the watcher, its backoff,
+  // its last answered check (`check`), the config text a later check failed
+  // on (`failure`), and the config text that last had nothing to ask (`idle`).
   const users = new Map();
   // When each rate-limited provider may be asked again, across every user.
   const retryAt = new Map();
@@ -71,25 +73,25 @@ export function createHostRunner({ data, ntfy, log }) {
     for (const { id, dir, user, error } of readUsers(data)) {
       present.add(id);
       const current = users.get(id);
+      let text = null;
       try {
-        if (error) throw new Error(`user.json: ${error}`);
-        const spec = targetSpec(user, ntfy);
-        let text = null;
         try {
           text = fs.readFileSync(path.join(dir, "config.json"), "utf8");
         } catch (err) {
           if (err.code !== "ENOENT") throw err;
         }
+        if (error) throw new Error(`user.json: ${error}`);
+        const spec = targetSpec(user, ntfy);
         const key = JSON.stringify([text, spec]);
         if (current?.key === key) continue;
-        const entry = { key, dir, watcher: null, cfg: null, backoff: current?.backoff ?? 0, nextAt: current?.nextAt ?? 0 };
+        const entry = { key, text, dir, watcher: null, cfg: null, backoff: current?.backoff ?? 0, nextAt: current?.nextAt ?? 0, check: current?.check, failure: current?.failure, idle: current?.idle };
         // Nothing to watch, or nowhere to send it: not polled at all.
         if (text !== null && spec) Object.assign(entry, open(id, dir, spec));
         users.set(id, entry);
         log.info("user-loaded", { user: id, shops: entry.cfg?.shops.length ?? 0, alerts: spec ? Object.keys(spec)[0] : null });
       } catch (err) {
         if (current?.error !== String(err)) log.error("user-refused", { user: id, error: String(err) });
-        users.set(id, { key: null, dir, watcher: null, cfg: null, backoff: current?.backoff ?? 0, nextAt: current?.nextAt ?? 0, error: String(err) });
+        users.set(id, { key: null, dir, watcher: null, cfg: null, backoff: current?.backoff ?? 0, nextAt: current?.nextAt ?? 0, error: String(err), check: current?.check, failure: { text } });
       }
     }
     for (const id of users.keys()) {
@@ -121,7 +123,21 @@ export function createHostRunner({ data, ntfy, log }) {
         const result = await watcher.interpret(jobs, own, now);
         await watcher.handle(result.found);
         entry.backoff = 0;
+        // No date of the list is in range: nothing to ask, so nothing checked or failed.
+        entry.idle = result.empty ? { text: entry.text } : null;
+        if (result.empty) entry.failure = null;
+        // Only answers received count: a request deferred for a provider's
+        // Retry-After came back null and checked nothing, and a round whose
+        // only answers failed is a failure.
+        const answered = own.filter((r) => r?.status === "fulfilled").length;
+        if (answered) {
+          entry.check = { at: Date.now(), text: entry.text, partial: answered < jobs.length };
+          entry.failure = null;
+        } else if (result.failures.length) {
+          entry.failure = { text: entry.text };
+        }
       } catch (err) {
+        entry.failure = { text: entry.text };
         entry.backoff = nextBackoff(entry.backoff, err);
         entry.nextAt = Date.now() + entry.backoff;
         await watcher.checkFailed(err, entry.backoff);
@@ -133,6 +149,18 @@ export function createHostRunner({ data, ntfy, log }) {
 
   return {
     cycle,
+    /**
+     * What the page says of `id`'s checks against their config `text` now:
+     * the last cycle that got answers (`at`, and `partial` when some requests
+     * went unanswered), whether that was of an older list (`stale`),
+     * whether a later check of this same list failed, and whether this list
+     * last had no date in range to ask about (`idle`).
+     */
+    lastCheck(id, text) {
+      const entry = users.get(id);
+      const check = entry?.check ?? null;
+      return { check, stale: Boolean(check) && check.text !== text, failed: entry?.failure?.text === text, idle: entry?.idle?.text === text };
+    },
     /**
      * Cycle, pausing the interval after each, until a cycle throws: one user's
      * failure never does, so one that does (an unreadable data directory) ends
