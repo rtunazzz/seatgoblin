@@ -17,7 +17,7 @@ export { operations } from "./hotpepper-catalogue.mjs";
 
 export const label = "Hot Pepper";
 export const hosts = /(^|\.)hotpepper\.jp$/i;
-export const features = {};
+export const features = { window: true };
 
 /**
  * Today's targets, plus yesterday's business date while one of its watched

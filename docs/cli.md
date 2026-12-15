@@ -15,6 +15,7 @@ permalink: /cli/
 | `seatgoblin-cli discover` | `bun tools/discover.mjs` | Probe a TableCheck shop. |
 | `seatgoblin-cli dashboard` | `bun tools/cli.mjs dashboard` | Serve the read-only local dashboard. |
 | `seatgoblin-cli setup` | `bun tools/setup.mjs` | Turn a provider URL into a validated draft shop. |
+| `seatgoblin-cli host` | `bun tools/cli.mjs host` | Serve friends' own alert-only watch lists: [Hosting friends]({{ '/hosting/' | relative_url }}). |
 | `seatgoblin-cli ops` | `bun tools/ops.mjs` | Read-only provider queries as JSON. |
 
 Every command takes `--help`. Those that read a config default to `config.json` in the current directory and keep their files next to it.

@@ -9,7 +9,7 @@ import { slotTime } from "./time.mjs";
 export const label = "Zenchef";
 export const hosts = /(^|\.)zenchef\.com$/i;
 // The shift name is the venue's own service label, so a meal filter can read it.
-export const features = { meal: true };
+export const features = { meal: true, link: true };
 // Zenchef's market is France and the Benelux; a venue elsewhere sets its own timezone.
 export const timezone = "Europe/Amsterdam";
 

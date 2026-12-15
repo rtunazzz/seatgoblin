@@ -10,6 +10,7 @@ const COMMANDS = {
   discover: ["./discover.mjs", "probe a TableCheck shop's times, courses, and questions"],
   dashboard: ["../src/dashboard.mjs", "serve the read-only local operations dashboard"],
   setup: ["./setup.mjs", "turn a provider URL into a validated draft shop"],
+  host: ["../src/host.mjs", "serve friends' own alert-only watch lists"],
 };
 
 const USAGE = `usage: seatgoblin-cli <command> [options]

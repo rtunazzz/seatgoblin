@@ -6,7 +6,7 @@ import { canonicalStateFile, openCheckoutClaim } from "./claims.mjs";
 import { openState } from "./state.mjs";
 import { openAlerts } from "./alerts.mjs";
 import { createWatcher, missingTargets, STOP_GRACE_MS } from "./watcher.mjs";
-import { MAX_BACKOFF, poll } from "./poll.mjs";
+import { nextBackoff, poll } from "./poll.mjs";
 import { errorText } from "./embeds.mjs";
 import { watchedTargets } from "./jobs.mjs";
 import { COLORS } from "./notify.mjs";
@@ -46,7 +46,6 @@ const cfg = loadConfigOrExit(configPath);
 const log = createLogger(path.join(cfg.dir, args.log), { always: ["start", "check", "check-failed", "sleep", "stop"] });
 const notifier = notifierOrExit(cfg);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const retryHint = (failures) => Math.max(0, ...failures.map((f) => f.retryAfterMs || 0));
 // When each rate-limited provider may be asked again; `poll` keeps it.
 const providerRetryAt = new Map();
 let watcher;
@@ -157,25 +156,15 @@ async function main() {
       if ((await watcher.handle(result.found)).booked) return booked();
       backoff = 0;
     } catch (err) {
-      const hint = retryHint(err.failures || []);
-      backoff = Math.min(Math.max(hint || 60_000, backoff ? backoff * 2 : 60_000), MAX_BACKOFF);
-      log.warn("check-failed", { error: String(err), backoffMs: backoff });
+      backoff = nextBackoff(backoff, err);
       failed = err;
-      // A retry that fails too, an unreadable alert included, fails only this check.
-      try {
-        await watcher.retryPending();
-      } catch (retry) {
-        log.error("pending-retry-failed", { error: String(retry) });
-      }
+      await watcher.checkFailed(err, backoff);
     }
 
     const next = nextPollDelay(cfg, Date.now());
     let delay = Math.max(next, backoff);
     if (stopAt) delay = Math.min(delay, stopAt - Date.now());
-    if (failed) {
-      const retry = delay > 0 ? `Next check <t:${Math.floor((Date.now() + delay) / 1000)}:R>.` : "The stop time has come; no retry.";
-      await watcher.sendLifecycle(watcher.lifecycle("Check failed", `${errorText(failed)}\n${retry}`, COLORS.warn));
-    }
+    if (failed) await watcher.reportCheckFailed(failed, delay);
     if (delay <= 0) break;
 
     log.info("sleep", { until: new Date(Date.now() + delay).toISOString(), dryRun, checkout: watcher.checkoutModes });

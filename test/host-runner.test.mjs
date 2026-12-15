@@ -1,0 +1,270 @@
+// The hosted runner in process: several users' watchers polled together, every
+// request answered by a swapped fetch.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { HOST_EVERY_SECONDS, createHostRunner, hostInterval } from "../src/host-runner.mjs";
+import { inviteUser, loadHosted, readUsers, revokeUser, saveUser } from "../src/host-store.mjs";
+import { PROVIDERS } from "../src/providers.mjs";
+import { addDays, epochAt, localParts, parseClock } from "../src/time.mjs";
+import { weekdayOf } from "../src/targets.mjs";
+import { against, json } from "./helpers/http.mjs";
+import { writeState } from "./helpers/state.mjs";
+
+const NTFY = "https://ntfy.example";
+const date = localParts(Date.now() + 86_400_000, "Asia/Tokyo").date;
+const at = (time) => epochAt(date, time, "Asia/Tokyo") / 1000;
+const slots = (...times) => ({ [date]: Object.fromEntries(times.map(([time, meal]) => [at(time), { available: true, seconds: parseClock(time), meal }])) });
+const timetable = () => json({ data: { slots: slots(["11:00", "lunch"], ["19:00", "dinner"]) } });
+
+// Logged just before a checkout child is spawned: a hosted watcher that gets
+// that far throws here, before any child starts, and the cycle fails the test.
+const REACHED_CHECKOUT = "booking-attempt";
+
+/** A data directory and a runner over it; its log keeps every event. */
+function setup(t) {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "sg-host-runner-"));
+  t.after(() => fs.rmSync(data, { recursive: true, force: true }));
+  const events = [];
+  const reached = [];
+  const log = Object.fromEntries(["debug", "info", "warn", "error"].map((level) => [level, (event, fields) => {
+    if (event === REACHED_CHECKOUT) {
+      reached.push(fields);
+      throw new Error("a hosted watcher reached a checkout");
+    }
+    events.push({ level, event, ...fields });
+  }]));
+  const runner = createHostRunner({ data, ntfy: NTFY, log });
+  return { data, events, runner: { ...runner, reached } };
+}
+
+/** A user named `name` whose alerts go to `alerts` and who watches `shops`; returns their directory. */
+function user(data, name, alerts, shops) {
+  inviteUser(data, name);
+  const { dir, user: stored } = readUsers(data).find((entry) => entry.user?.name === name);
+  saveUser(dir, { ...stored, ...alerts });
+  if (shops) fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops }));
+  return dir;
+}
+
+const fakeShop = (target = {}, shop = "fake-shop") => ({ shop, name: "Fake Shop", partySize: 2, targets: [JSON.parse(JSON.stringify({ date, ...target }))] });
+const ntfyTopic = (name) => `${NTFY}/seatgoblin-${name.padEnd(24, "a")}`;
+const DISCORD = "https://discord.com/api/webhooks/123/secret-token";
+
+// Providers answer `answer`, alert targets accept, and anything else (a shop photo) is not found.
+const answering = (answer) => (url) => {
+  if (url.includes("/available/timetable")) return answer(url);
+  if (url.startsWith(NTFY) || url.startsWith("https://discord.com/")) return new Response(null, { status: 204 });
+  return new Response(null, { status: 404 });
+};
+
+/** One runner cycle with fetch answered by `respond(url)`; returns every request and its body. */
+async function cycle(runner, respond = answering(timetable)) {
+  const { calls } = await against((request) => respond(request.url, request), () => runner.cycle(), (url, init) => ({ url: String(url), body: init?.body, redirect: init?.redirect }));
+  assert.deepEqual(runner.reached, [], "a hosted watcher reached a checkout");
+  const posts = calls.filter(({ url }) => !url.includes("/available/timetable") && !url.includes("tablecheck.com/en/shops"));
+  return {
+    calls,
+    timetables: calls.filter(({ url }) => url.includes("/available/timetable")),
+    posts,
+    ntfy: calls.filter(({ url }) => url.startsWith(NTFY)).map(({ body }) => JSON.parse(body)),
+    discord: calls.filter(({ url }) => url.startsWith("https://discord.com/")).map(({ body }) => JSON.parse(body)),
+  };
+}
+const shopsAsked = (result) => new Set(result.timetables.map(({ url }) => new URL(url).pathname.split("/")[3]));
+
+test("two users of one shop share the requests they have in common, and each is alerted on their own target by their own filter", async (t) => {
+  const { data, runner } = setup(t);
+  const after = addDays(date, 1);
+  // Every day of the next three, and only tomorrow's weekday of them.
+  user(data, "every day", { ntfy: ntfyTopic("everyday") }, [fakeShop({ date: undefined, days: 3 })]);
+  user(data, "one day", { discord: DISCORD }, [fakeShop({ date: undefined, days: 3, weekdays: [weekdayOf(date)] })]);
+  const twoDays = () => json({ data: { slots: Object.fromEntries([date, after].map((day) => [day, { [epochAt(day, "19:00", "Asia/Tokyo") / 1000]: { available: true, seconds: parseClock("19:00"), meal: "dinner" } }])) } });
+
+  const first = await cycle(runner, answering(twoDays));
+  const asked = first.timetables.map(({ url }) => new URL(url).searchParams.get("reservation[start_date]"));
+  assert.equal(asked.length, 3, "tomorrow is asked once for both");
+  assert.deepEqual(new Set(asked).size, 3);
+  assert.deepEqual(first.ntfy.map((post) => post.topic), ["seatgoblin-everydayaaaaaaaaaaaaaaaa"]);
+  assert.match(first.ntfy[0].title, /2 tables/, "a table on each day");
+  assert.equal(first.discord.length, 1, "only the day this user watches");
+  assert.match(first.discord[0].embeds[0].title, /19:00/);
+  // A hosted post never follows a redirect off the host it was addressed to.
+  assert.deepEqual([...new Set(first.posts.map((post) => post.redirect))], ["error"]);
+
+  const second = await cycle(runner, answering(twoDays));
+  assert.equal(second.ntfy.length + second.discord.length, 0, "each remembers what it alerted");
+});
+
+test("one user's failing target or failing check leaves the others alone, and only they hear of it", async (t) => {
+  const { data, events, runner } = setup(t);
+  user(data, "mute", { ntfy: ntfyTopic("mute") }, [fakeShop()]);
+  const broken = user(data, "broken", { discord: "https://discord.com/api/webhooks/9/broken" }, [fakeShop()]);
+  user(data, "fine", { discord: DISCORD }, [fakeShop()]);
+  // A state broken under a running watcher fails its check's save.
+  await cycle(runner, answering(() => json({ data: { slots: {} } })));
+  fs.writeFileSync(path.join(broken, "state.json"), "{broken");
+
+  const { posts } = await cycle(runner, (url) => (url.startsWith(NTFY) ? new Response(null, { status: 404 }) : answering(timetable)(url)));
+  const to = (url) => posts.filter((post) => post.url.startsWith(url)).map((post) => JSON.parse(post.body).embeds[0].title);
+  assert.equal(to(DISCORD).length, 1);
+  assert.match(to(DISCORD)[0], /2 tables/, "the fine user's tables go out");
+  assert.deepEqual(to("https://discord.com/api/webhooks/9/broken"), ["Check failed"], "the broken user hears of their own failure");
+  const failed = events.filter((event) => event.event === "check-failed").map((event) => readUsers(data).find((u) => u.id === event.user).user.name);
+  assert.deepEqual(failed.sort(), ["broken", "mute"]);
+  // Its error named the state file; the post names no path of the server's.
+  for (const dir of [data, fs.realpathSync(data)]) assert.ok(!posts.some((post) => post.body.includes(dir)), "a post names the data directory");
+  assert.ok(events.some((event) => event.event === "check-failed" && String(event.error).includes("state.json")), "the log keeps the whole error");
+});
+
+test("a failing user backs off on their own, an edit keeps the backoff, and the others are polled every cycle", async (t) => {
+  const { data, runner } = setup(t);
+  const broken = user(data, "broken", { discord: "https://discord.com/api/webhooks/9/broken" }, [fakeShop({}, "broken-shop")]);
+  user(data, "fine", { discord: DISCORD }, [fakeShop()]);
+  // Their webhook is gone: every alert of theirs fails, which fails their check.
+  const respond = (url) => (url.includes("/webhooks/9/") ? new Response(null, { status: 404 }) : answering(timetable)(url));
+  const failing = await cycle(runner, respond);
+  assert.deepEqual([...shopsAsked(failing)].sort(), ["broken-shop", "fake-shop"]);
+
+  const next = await cycle(runner, respond);
+  assert.deepEqual([...shopsAsked(next)], ["fake-shop"], "the failed user waits out their backoff");
+  fs.writeFileSync(path.join(broken, "config.json"), JSON.stringify({ shops: [fakeShop({ after: "10:00" }, "broken-shop")] }));
+  assert.deepEqual([...shopsAsked(await cycle(runner, respond))], ["fake-shop"], "an edit does not cut the backoff short");
+});
+
+test("a user's unreadable files refuse only that user, and a watcher that failed to open is tried again", async (t) => {
+  const { data, events, runner } = setup(t);
+  const nulled = user(data, "nulled", { discord: DISCORD }, [fakeShop({}, "nulled-shop")]);
+  fs.writeFileSync(path.join(nulled, "user.json"), "null");
+  const dirConfig = user(data, "dir-config", { discord: DISCORD });
+  fs.mkdirSync(path.join(dirConfig, "config.json"));
+  const stale = user(data, "stale", { discord: "https://discord.com/api/webhooks/5/stale" }, [fakeShop({}, "stale-shop")]);
+  fs.writeFileSync(path.join(stale, "state.json"), "{broken");
+  user(data, "fine", { discord: DISCORD }, [fakeShop()]);
+
+  const first = await cycle(runner);
+  assert.deepEqual([...shopsAsked(first)], ["fake-shop"]);
+  assert.equal(first.discord.length, 1, "the fine user is alerted");
+  const refused = events.filter((event) => event.event === "user-refused").map((event) => event.user);
+  assert.equal(refused.length, 3);
+
+  // Repaired outside the page, with no edit: picked up at the next cycle.
+  fs.rmSync(path.join(stale, "state.json"));
+  assert.deepEqual([...shopsAsked(await cycle(runner))].sort(), ["fake-shop", "stale-shop"]);
+  assert.equal(events.filter((event) => event.event === "user-refused").length, 3, "a refusal is logged once while it lasts");
+});
+
+test("a user with nowhere to send alerts, or a stored target off the allowlist, is not polled", async (t) => {
+  const { data, events, runner } = setup(t);
+  user(data, "unset", {}, [fakeShop({}, "unset-shop")]);
+  user(data, "elsewhere", { ntfy: "https://ntfy.evil.example/seatgoblin-aaaaaaaaaaaaaaaaaaaaaaaa" }, [fakeShop({}, "elsewhere-shop")]);
+  user(data, "forged", { discord: "https://discord.com.evil.example/api/webhooks/1/x" }, [fakeShop({}, "forged-shop")]);
+  user(data, "fine", { discord: DISCORD }, [fakeShop()]);
+  const result = await cycle(runner);
+  assert.deepEqual([...shopsAsked(result)], ["fake-shop"]);
+  assert.deepEqual([...new Set(result.posts.map((post) => new URL(post.url).host))], ["discord.com"]);
+  assert.ok(!result.posts.some((post) => post.url.includes("/webhooks/1/")));
+  assert.deepEqual(events.filter((event) => event.event === "notify-skipped"), []);
+});
+
+test("a revoked user is dropped, and one revoked mid-cycle hears nothing", async (t) => {
+  const { data, events, runner } = setup(t);
+  user(data, "leaving", { discord: "https://discord.com/api/webhooks/8/leaving" }, [fakeShop({}, "leaving-shop")]);
+  user(data, "fine", { discord: DISCORD }, [fakeShop()]);
+  await cycle(runner, answering(() => json({ data: { slots: {} } })));
+
+  // Revoked while their shop is being read: their save fails, and no "Check failed" goes out.
+  const mid = await cycle(runner, answering((url) => {
+    if (url.includes("leaving-shop")) revokeUser(data, "leaving");
+    return timetable();
+  }));
+  assert.ok(events.some((event) => event.event === "check-failed"));
+  assert.ok(!mid.posts.some((post) => post.url.includes("/webhooks/8/")), "a revoked user gets no post");
+
+  const after = await cycle(runner);
+  assert.deepEqual([...shopsAsked(after)], ["fake-shop"]);
+  assert.ok(events.some((event) => event.event === "user-removed"));
+
+  // A user revoked between cycles, with nothing failing, is not polled again.
+  user(data, "healthy", { discord: "https://discord.com/api/webhooks/6/healthy" }, [fakeShop({}, "healthy-shop")]);
+  assert.deepEqual([...shopsAsked(await cycle(runner))].sort(), ["fake-shop", "healthy-shop"]);
+  revokeUser(data, "healthy");
+  assert.deepEqual([...shopsAsked(await cycle(runner))], ["fake-shop"]);
+});
+
+test("an edit takes effect at the next cycle, with the state kept", async (t) => {
+  const { data, runner } = setup(t);
+  const dir = user(data, "editor", { discord: DISCORD }, [fakeShop({ before: "12:00" })]);
+  assert.match((await cycle(runner)).discord[0].embeds[0].title, /11:00/);
+
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [fakeShop()] }));
+  const edited = await cycle(runner);
+  assert.equal(edited.discord.length, 1);
+  assert.doesNotMatch(edited.discord[0].embeds[0].title, /11:00/, "the table it already alerted stays quiet");
+  assert.match(edited.discord[0].embeds[0].title, /19:00/);
+
+  // A friend's new alert target is picked up too.
+  saveUser(dir, { ...readUsers(data)[0].user, discord: undefined, ntfy: ntfyTopic("editor") });
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [fakeShop({ after: "20:00" })] }));
+  writeState(dir, {});
+  const moved = await cycle(runner, answering(() => json({ data: { slots: slots(["21:00", "dinner"]) } })));
+  assert.equal(moved.discord.length, 0);
+  assert.equal(moved.ntfy.length, 1);
+});
+
+test("a new alert channel alone replaces the watcher: the next alert goes there", async (t) => {
+  const { data, runner } = setup(t);
+  user(data, "rotating", { ntfy: ntfyTopic("first") }, [fakeShop({ before: "12:00" })]);
+  assert.deepEqual((await cycle(runner)).ntfy.map((post) => post.topic), ["seatgoblin-firstaaaaaaaaaaaaaaaaaaa"]);
+  // A re-invite replaces the topic and nothing else.
+  inviteUser(data, "rotating");
+  const { topic } = new URL(readUsers(data)[0].user.ntfy).pathname.match(/\/(?<topic>[^/]+)$/).groups;
+  const next = await cycle(runner, answering(() => json({ data: { slots: slots(["11:30", "lunch"]) } })));
+  assert.deepEqual(next.ntfy.map((post) => post.topic), [topic]);
+});
+
+test("only a failed check's own error is cut short of the data directory: alerts go out as written", async (t) => {
+  const { data, runner } = setup(t);
+  user(data, "named", { discord: DISCORD }, [{ ...fakeShop(), name: `Bistro ${data}` }]);
+  const { discord } = await cycle(runner);
+  assert.ok(discord[0].embeds[0].title.startsWith(`Bistro ${data} — `), "an alert's own text is not rewritten");
+});
+
+test("the cycle is the fixed interval, raised to the slowest watched provider's minimum", (t) => {
+  assert.equal(hostInterval([]), HOST_EVERY_SECONDS * 1000);
+  assert.equal(hostInterval([{ provider: "nesnezeno" }, { provider: "tablecheck" }]), HOST_EVERY_SECONDS * 1000);
+  const { features } = PROVIDERS.tabelog;
+  const before = features.minPollSeconds;
+  features.minPollSeconds = HOST_EVERY_SECONDS + 180;
+  t.after(() => (features.minPollSeconds = before));
+  assert.equal(hostInterval([{ provider: "tablecheck" }, { provider: "tabelog" }]), (HOST_EVERY_SECONDS + 180) * 1000);
+});
+
+test("no hosted watcher reaches a checkout: no env, no booking, no session directory", async (t) => {
+  // The process env would turn checkout on for a single-config watcher.
+  const env = { AUTO_BOOK: process.env.AUTO_BOOK, AUTO_PAY: process.env.AUTO_PAY };
+  t.after(() => {
+    for (const [name, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  process.env.AUTO_BOOK = "1";
+  process.env.AUTO_PAY = "1";
+  const { data, events, runner } = setup(t);
+  // A watch list written past the page with booking on is refused whole.
+  const smuggled = user(data, "smuggler", { discord: DISCORD }, [{ ...fakeShop(), booking: { enabled: true, pay: true } }]);
+  const plain = user(data, "plain", { discord: "https://discord.com/api/webhooks/7/plain" }, [fakeShop()]);
+
+  const { discord } = await cycle(runner);
+  assert.equal(discord.length, 1, "the plain user is alerted");
+  assert.doesNotMatch(JSON.stringify(discord[0]), /Booking now/);
+  assert.ok(events.some((event) => event.event === "user-refused" && /booking is not available in hosted mode/.test(event.error)));
+  for (const dir of [smuggled, plain]) assert.equal(fs.existsSync(path.join(dir, "claims", "checkout.json")), false);
+
+  // Shops reach the providers without the config directory, so a Tabelog read is anonymous.
+  fs.writeFileSync(path.join(plain, "config.json"), JSON.stringify({ shops: [{ shop: "https://tabelog.com/en/tokyo/A1301/A130101/13000001/", targets: [{ date }] }] }));
+  assert.deepEqual(loadHosted(path.join(plain, "config.json")).shops.map((shop) => "dir" in shop), [false]);
+});

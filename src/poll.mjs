@@ -8,7 +8,16 @@ import { mapLimit } from "./maplimit.mjs";
 // A large config is worked through over a longer cycle instead of arriving at
 // the providers all at once. Providers that pace themselves still do.
 const AVAILABILITY_CONCURRENCY = 4;
-export const MAX_BACKOFF = 900_000;
+const MAX_BACKOFF = 900_000;
+
+/**
+ * The wait after a failed check: the longest Retry-After its failures asked
+ * for, else a minute, doubling while checks keep failing, up to MAX_BACKOFF.
+ */
+export function nextBackoff(backoff, err) {
+  const hint = Math.max(0, ...(err.failures || []).map((f) => f.retryAfterMs || 0));
+  return Math.min(Math.max(hint || 60_000, backoff ? backoff * 2 : 60_000), MAX_BACKOFF);
+}
 
 // JSON with sorted keys, so two configs' requests compare by what they ask.
 const canonical = (value) => JSON.stringify(value, (_, v) =>
@@ -18,9 +27,14 @@ const canonical = (value) => JSON.stringify(value, (_, v) =>
 // session, so only its requests carry one.
 const sessionDir = (shop) => (shop.provider === "tabelog" ? shop.dir : undefined);
 
+// The target a provider is asked with: only one whose request reads the time
+// window (`features.window`) gets it; any other is asked for the date alone,
+// and each watcher reads the answer against its own window.
+const askedTarget = ({ api, target }) => (target && !api.features.window ? { date: target.date } : target);
+
 // What one request answers: the provider asked the same thing (jobs.mjs) for
 // the same target and party, with the same session directory.
-const requestKey = ({ shop, request, target, size }) => canonical([request, target, size, sessionDir(shop) ?? null]);
+const requestKey = (job) => canonical([job.request, askedTarget(job), job.size, sessionDir(job.shop) ?? null]);
 
 /**
  * Ask the providers for `jobs`, which may come from several watchers. A job of
@@ -47,8 +61,8 @@ export async function poll(jobs, { now, retryAt, log }) {
   // Each provider may share state across one cycle's requests, never across cycles.
   const contexts = Object.fromEntries(Object.entries(PROVIDERS).map(([name, api]) => [name, api.createContext?.()]));
   // Alongside the request goes the session directory it was keyed by, never another.
-  const answers = await mapLimit(asked, AVAILABILITY_CONCURRENCY, ({ job: { shop, request, target, api }, channels }) =>
-    api.availability(request, target, { context: contexts[shop.provider], now, dir: sessionDir(shop), channels: [...channels] }));
+  const answers = await mapLimit(asked, AVAILABILITY_CONCURRENCY, ({ job, channels }) =>
+    job.api.availability(job.request, askedTarget(job), { context: contexts[job.shop.provider], now, dir: sessionDir(job.shop), channels: [...channels] }));
 
   // The longest Retry-After each provider asked for in this cycle.
   const retryAfter = new Map();

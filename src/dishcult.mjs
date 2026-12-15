@@ -8,7 +8,7 @@ import { slotTime } from "./time.mjs";
 
 export const label = "Dish Cult";
 export const hosts = /(^|\.)dishcult\.com$/i;
-export const features = {};
+export const features = { link: true };
 // Every venue is in Prague; a shop that names no timezone takes it.
 export const timezone = "Europe/Prague";
 

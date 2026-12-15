@@ -8,7 +8,7 @@ export { operations } from "./tablecheck-catalogue.mjs";
 
 export const label = "TableCheck";
 export const hosts = /(^|\.)tablecheck\.com$/i;
-export const features = { meal: true };
+export const features = { meal: true, window: true, link: true };
 // Checkout is book.mjs's own hold/pay flow (with 3-D Secure and --mock), not a booking adapter.
 export const booking = { storefront: true };
 

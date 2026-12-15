@@ -20,7 +20,7 @@ import { inWindow, isCalendarDate, slotTime, validClock, validTimezone } from ".
 
 export const label = "Resy";
 export const hosts = /(^|\.)resy\.com$/i;
-export const features = {};
+export const features = { link: true };
 export const currency = "USD";
 // The account page route from Resy's own bundle.
 export const reservationsUrl = "https://resy.com/account/reservations";

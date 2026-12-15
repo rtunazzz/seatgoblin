@@ -1,6 +1,7 @@
 #!/usr/bin/env -S bun --no-env-file
 import { cliArgs, loadConfigOrExit } from "./cli.mjs";
 import { DASHBOARD } from "./commands.mjs";
+import { loopbackHost } from "./html.mjs";
 import { dashboardUnavailable, readDashboard, renderDashboard } from "./dashboard-view.mjs";
 
 const USAGE = `
@@ -38,16 +39,6 @@ const SECURITY_HEADERS = {
 
 function response(status, body, type = "text/plain; charset=utf-8", headers = {}) {
   return new Response(body, { status, headers: { ...SECURITY_HEADERS, "Content-Type": type, ...headers } });
-}
-
-function loopbackHost(header) {
-  if (!header || /[\s\\/@]/.test(header)) return false;
-  try {
-    const url = new URL(`http://${header}`);
-    return !url.username && !url.password && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-  } catch {
-    return false;
-  }
 }
 
 const server = Bun.serve({

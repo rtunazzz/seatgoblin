@@ -25,11 +25,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Every target's URL holds its credential, so an error names the target and a
 // status or system code, never an error message or the URL.
-async function post(name, url, init, { attempts = 3, timeoutMs = 15000 } = {}) {
+// `redirect: "error"` keeps a post on the host it was addressed to (hosted mode's allowlist).
+async function post(name, url, init, { attempts = 3, timeoutMs = 15000, redirect = "follow" } = {}) {
   let lastError;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
-      const res = await fetch(url, { method: "POST", ...init, signal: AbortSignal.timeout(timeoutMs) });
+      const res = await fetch(url, { method: "POST", redirect, ...init, signal: AbortSignal.timeout(timeoutMs) });
       if (res.ok) return;
       lastError = `HTTP ${res.status}`;
       if (res.status === 429) {
@@ -82,7 +83,7 @@ const embedChars = (e) =>
  * button for `embeds[i]` (or null); each message carries the buttons of its own
  * embeds, five to a row.
  */
-const discord = (webhook) => async (embeds, { buttons = [] }) => {
+const discord = (webhook, options) => async (embeds, { buttons = [] }) => {
   for (let i = 0; i < embeds.length; ) {
     let end = i + 1;
     let chars = embedChars(embeds[i]);
@@ -105,7 +106,7 @@ const discord = (webhook) => async (embeds, { buttons = [] }) => {
       allowed_mentions: { parse: [] },
       embeds: embeds.slice(i, end),
       ...(components.length ? { components } : {}),
-    }));
+    }), options);
     i = end;
   }
 };
@@ -208,7 +209,7 @@ const ntfyText = (e) => [
 ].filter(Boolean).join("\n\n");
 
 // A JSON publish goes to the server root with the topic in the body.
-const ntfy = (root, topic) => async (embeds, { buttons = [] }) => {
+const ntfy = (root, topic, options) => async (embeds, { buttons = [] }) => {
   for (const [i, e] of embeds.entries()) {
     const [priority, tag] = NTFY[e.color] ?? NTFY[COLORS.error];
     const click = link(e.url);
@@ -221,7 +222,7 @@ const ntfy = (root, topic) => async (embeds, { buttons = [] }) => {
       tags: [tag],
       ...(click ? { click } : {}),
       ...(action ? { actions: [{ action: "view", label: buttons[i].label, url: action }] } : {}),
-    }));
+    }), options);
   }
 };
 
@@ -229,13 +230,16 @@ const ntfy = (root, topic) => async (embeds, { buttons = [] }) => {
  * Targets as `[{ name, send }]` from a plain spec:
  * `{ discord: webhookUrl, telegram: { token, chatId }, ntfy: publishUrl }`, each
  * optional. An error names the setting by `labels`, never its value.
+ * `options` (`attempts`, `timeoutMs`, `redirect`) apply to every Discord and
+ * ntfy post.
  */
 export function buildTargets(
   { discord: webhook, telegram: chat, ntfy: ntfyUrl } = {},
   labels = { telegram: "telegram.token and telegram.chatId", ntfy: "ntfy" },
+  options = {},
 ) {
   const targets = [];
-  if (webhook) targets.push({ name: "discord", send: discord(webhook) });
+  if (webhook) targets.push({ name: "discord", send: discord(webhook, options) });
   if (chat) {
     if (!chat.token || !chat.chatId) throw new Error(`${labels.telegram} must be set together`);
     targets.push({ name: "telegram", send: telegram(chat.token, chat.chatId) });
@@ -245,7 +249,7 @@ export function buildTargets(
     const topic = url?.pathname.split("/").at(-1);
     if (!/^https?:$/.test(url?.protocol) || !topic) throw new Error(`${labels.ntfy} must be an http(s) publish URL ending in its topic`);
     url.pathname = url.pathname.slice(0, -topic.length);
-    targets.push({ name: "ntfy", send: ntfy(url.href, topic) });
+    targets.push({ name: "ntfy", send: ntfy(url.href, topic, options) });
   }
   return targets;
 }
