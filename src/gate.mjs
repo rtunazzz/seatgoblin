@@ -18,14 +18,38 @@ export function slotKey(shop, date, seconds, mode, party, epoch) {
   return `${shopId(shop)}|${date}|${seconds}|${party}${mode ? `|${mode}` : ""}${epoch === undefined ? "" : `|${epoch}`}`;
 }
 
-/** The same seating of the same shop, whatever the party size. */
-export function sameSeating(a, b) {
-  return a.shop.provider === b.shop.provider &&
-    a.shop.shop === b.shop.shop &&
+/**
+ * Whether two seatings (`{provider, shop, date, seconds, mode, epoch}`) are the
+ * same, whatever the party size. `epoch` says whether their epochs count:
+ * "exact" (two instants of one clock time are different seatings), "ignore",
+ * or "known" (they count only when both are known).
+ */
+export function sameSeating(a, b, epoch) {
+  return a.provider === b.provider &&
+    a.shop === b.shop &&
     a.date === b.date &&
     a.seconds === b.seconds &&
     (a.mode || null) === (b.mode || null) &&
-    a.epoch === b.epoch;
+    (epoch === "ignore" || a.epoch === b.epoch || (epoch === "known" && (a.epoch == null || b.epoch == null)));
+}
+
+/**
+ * Two party sizes of one seating as one alert: every key and party once, in
+ * the order seen, and the smaller party, with its key, to book.
+ */
+export function joinParties(a, b) {
+  const parties = [...new Set([...a.parties, ...b.parties])];
+  return {
+    ...a,
+    key: b.party < a.party ? b.key : a.key,
+    party: Math.min(...parties),
+    keys: [...new Set([...a.keys, ...b.keys])],
+    parties,
+    attempted: a.attempted || b.attempted,
+    bookingBlocked: a.bookingBlocked || b.bookingBlocked,
+    unknown: a.unknown || b.unknown,
+    reopenedKeys: [...a.reopenedKeys, ...b.reopenedKeys],
+  };
 }
 
 // Merge party sizes only for the same shop's instant, offer, and checkout eligibility.
@@ -37,27 +61,35 @@ export function mergePartySlots(found) {
       slot.offerKey || null, slot.bookingSupported === false,
     ]);
     const same = merged.get(id);
-    if (!same) {
-      merged.set(id, { ...slot, keys: [...slot.keys], parties: [...slot.parties] });
-      continue;
-    }
-    same.keys.push(slot.key);
-    same.parties.push(slot.party);
-    same.attempted ||= slot.attempted;
-    same.bookingBlocked ||= slot.bookingBlocked;
-    same.unknown ||= slot.unknown;
-    same.reopenedKeys = [...same.reopenedKeys, ...slot.reopenedKeys];
-    if (slot.party < same.party) {
-      same.party = slot.party;
-      same.key = slot.key;
-    }
+    merged.set(id, same ? joinParties(same, slot) : slot);
   }
   return [...merged.values()];
+}
+
+/** Found slots with the pending alerts: each joins the visible slot of its seating and instant, or is added. */
+export function mergePendingSlots(slots, pending) {
+  const merged = [...slots];
+  for (const alert of pending) {
+    const index = merged.findIndex((slot) => sameSeating(seatingOf(slot), seatingOf(alert), "exact"));
+    if (index === -1) {
+      merged.push(alert);
+      continue;
+    }
+    // A pending party variant is the same alert, not another slot. Carry its
+    // keys into the visible merge so delivery records every represented party;
+    // the visible slot keeps its key.
+    const joined = joinParties(merged[index], alert);
+    merged[index] = { ...joined, key: merged[index].key, parties: joined.parties.sort((x, y) => x - y) };
+  }
+  return merged;
 }
 
 export function slotIdentity(shop, date, seconds, mode, epoch) {
   return { provider: shop.provider, shop: shop.shop, date, seconds, mode: mode || null, ...(epoch !== undefined && { epoch }) };
 }
+
+/** The seating a found or pending slot names, for `sameSeating`. */
+export const seatingOf = (slot) => slotIdentity(slot.shop, slot.date, slot.seconds, slot.mode, slot.epoch);
 
 export function wanted(shop, date, seconds) {
   const target = shop.targets.find((t) => t.date === date);

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { openCheckoutClaim } from "../../src/claims.mjs";
+import { openAlerts } from "../../src/alerts.mjs";
 import { openState } from "../../src/state.mjs";
 
 // Every field a saved state carries; a file missing one is not a current state.
@@ -25,3 +26,6 @@ export function writeAlerts(dir, records) {
 
 /** Open the state at `file` with its config's checkout claim, as the watcher does. */
 export const openTestState = (file, log) => openState(file, openCheckoutClaim(file), log);
+
+/** Open the pending alerts of the state at `file` with its config's checkout claim, as the watcher does. */
+export const openTestAlerts = (file) => openAlerts(file, openCheckoutClaim(file));

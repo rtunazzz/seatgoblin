@@ -2,10 +2,11 @@
 // the checkout claim and the pending alerts. It decides nothing of its own.
 import fs from "node:fs";
 import path from "node:path";
+import { claimUnknown, readAlerts } from "./alerts.mjs";
 import { canonicalStateFile, openCheckoutClaim } from "./claims.mjs";
 import { loadConfig } from "./config.mjs";
 import { shopId } from "./gate.mjs";
-import { claimUnknown, parseSlotKey, parseState, readAlerts } from "./state.mjs";
+import { parseSlotKey, parseState } from "./state.mjs";
 import { fmtClock } from "./time.mjs";
 
 const LOG_TAIL_BYTES = 256 * 1024;

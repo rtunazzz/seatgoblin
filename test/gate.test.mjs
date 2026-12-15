@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { slotKey, mergePartySlots, wanted, passesFilters, bookingEnabled, bookingPay, checkoutMode, pickBookingSlot } from "../src/gate.mjs";
+import { slotKey, joinParties, mergePartySlots, mergePendingSlots, sameSeating, wanted, passesFilters, bookingEnabled, bookingPay, checkoutMode, pickBookingSlot } from "../src/gate.mjs";
 
 const shop = (over = {}) => ({
   provider: "tablecheck",
@@ -31,6 +31,45 @@ test("slotKey separates providers, a waitlist from an instant seat, and a party 
   assert.notEqual(at({}), at({}, "waitlist"));
   assert.notEqual(at({}), at({}, null, 1));
   assert.notEqual(at({}, null, 2, 1), at({}, null, 2, 2));
+});
+
+test("sameSeating counts the epoch exactly, not at all, or only when both seatings know it", () => {
+  const seating = { provider: "tablecheck", shop: "s", date: "2026-12-20", seconds: 36_000, mode: null, epoch: 1 };
+  assert.equal(sameSeating(seating, { ...seating, epoch: 2 }, "exact"), false);
+  assert.equal(sameSeating(seating, { ...seating, epoch: 2 }, "ignore"), true);
+  assert.equal(sameSeating(seating, { ...seating, epoch: 2 }, "known"), false);
+  assert.equal(sameSeating(seating, { ...seating, epoch: undefined }, "known"), true);
+  assert.equal(sameSeating(seating, { ...seating, epoch: undefined }, "exact"), false);
+  assert.equal(sameSeating(seating, { ...seating, mode: undefined }, "exact"), true, "no mode is null");
+  for (const other of [{ provider: "dishcult" }, { shop: "t" }, { date: "2026-12-21" }, { seconds: 36_060 }, { mode: "waitlist" }]) {
+    assert.equal(sameSeating(seating, { ...seating, ...other }, "ignore"), false, JSON.stringify(other));
+  }
+});
+
+test("joining a pending party variant keeps every key and party once and books the smallest party", () => {
+  const visible = slot({ key: "k4", keys: ["k4"], party: 4, parties: [4], attempted: false, bookingBlocked: false, unknown: false, reopenedKeys: ["k4"] });
+  const pending = slot({ key: "k2", keys: ["k2", "k4"], party: 2, parties: [2, 4], attempted: true, bookingBlocked: true, unknown: true });
+  const joined = joinParties(visible, pending);
+  assert.deepEqual(
+    [joined.key, joined.party, joined.keys, joined.parties, joined.attempted, joined.bookingBlocked, joined.unknown, joined.reopenedKeys],
+    ["k2", 2, ["k4", "k2"], [4, 2], true, true, true, ["k4"]],
+  );
+  assert.deepEqual(visible.keys, ["k4"], "neither input changes");
+});
+
+test("a pending alert joins the visible slot of its seating and instant, which keeps its key", () => {
+  const visible = slot({ key: "k4", keys: ["k4"], party: 4, parties: [4], attempted: false, bookingBlocked: false, unknown: false, reopenedKeys: ["k4"] });
+  // A pending alert names its first party, whatever the smallest.
+  const pending = slot({ key: "k4", keys: ["k4", "k2"], party: 4, parties: [4, 2], attempted: true, bookingBlocked: true, unknown: true });
+  const [joined] = mergePendingSlots([visible], [pending]);
+  assert.deepEqual(
+    [joined.key, joined.party, joined.keys, joined.parties, joined.attempted, joined.bookingBlocked, joined.unknown, joined.reopenedKeys],
+    ["k4", 2, ["k4", "k2"], [2, 4], true, true, true, ["k4"]],
+  );
+  const smaller = mergePendingSlots([visible], [{ ...pending, key: "k2", keys: ["k2"], party: 2, parties: [2] }]);
+  assert.deepEqual([smaller[0].key, smaller[0].party, smaller[0].parties], ["k4", 2, [2, 4]]);
+  const other = { ...pending, epoch: 2 };
+  assert.deepEqual(mergePendingSlots([visible], [other]), [visible, other], "another instant of the clock time is another slot");
 });
 
 test("party merging preserves legacy and hub slots across both DST-fold instants and source orders", () => {
