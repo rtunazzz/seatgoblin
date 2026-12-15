@@ -261,6 +261,16 @@ test("configured discovery inherits its target and party and keeps its legacy sa
   assert.equal(log.calls()[1].query[1][1], "3");
 });
 
+test("configured discovery prints why a v2 hub shop's meal filter is unsupported", async (t) => {
+  const dir = scratch(t);
+  const file = path.join(dir, "config.json");
+  const raw = { shops: [{ shop: "paris-shop", timezone: "Europe/Paris", partySize: 2, filter: { meal: ["dinner"] }, targets: [{ date: DATE }] }] };
+  fs.writeFileSync(file, JSON.stringify(raw));
+  const result = await launch(["--config", file, "--shop", "paris-shop", "--provider", "tablecheck"], { cwd: root, preload: fixtures });
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /^ {2}coverage unknown: TableCheck v2 hub availability does not expose meal service; remove filter\.meal$/m);
+});
+
 test("--save opts URL discovery into ./data with the complete raw report", async (t) => {
   const cwd = scratch(t);
   const log = fetchLog(t);

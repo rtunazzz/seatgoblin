@@ -97,6 +97,23 @@ test("dateless shops produce one job regardless of party sizes and targets", () 
   assert.equal(jobs[0].size, null);
 });
 
+test("two configs watching one shop ask its provider the same thing", () => {
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  const dated = (over) => ({
+    provider: "tablecheck", shop: "same", locale: "en", timezone: "Asia/Tokyo",
+    partySize: 2, partySizes: [2], targets: [{ date: "2026-12-20" }], ...over,
+  });
+  const one = availabilityJobs([dated({ dir: "/configs/a", name: "A", filter: { meal: null }, booking: { enabled: false } })], now);
+  const two = availabilityJobs([dated({ dir: "/configs/b", name: "B", partySizes: [2, 4], filter: { meal: ["dinner"], maxPrice: 9000 }, booking: { enabled: true, courseId: "c1" }, targets: [{ date: "2026-12-20" }, { date: "2026-12-21" }] })], now);
+  assert.deepEqual(two[0].request, one[0].request);
+  assert.deepEqual(one[0].request, { provider: "tablecheck", shop: "same", locale: "en", timezone: "Asia/Tokyo", partySize: 2 });
+  assert.equal(two[1].request.partySize, 4);
+
+  const offers = availabilityJobs([{ ...area, dir: "/configs/a" }, { ...area, dir: "/configs/b", name: "Other", partySizes: [1], filter: { maxPrice: 50 } }], now);
+  assert.deepEqual(offers[1].request, offers[0].request);
+  assert.equal(offers[0].request.partySize, undefined);
+});
+
 test("a rolling shop beside a dateless one is expanded once per cycle", () => {
   const rolling = { provider: "dishcult", shop: "demo", partySizes: [2], timezone: "Europe/Prague", targets: [{ days: 2, after: "18:00" }] };
   // 13:00 in Prague on the 10th: the window holds that day and the next.

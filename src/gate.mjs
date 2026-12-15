@@ -64,6 +64,18 @@ export function wanted(shop, date, seconds) {
   return Boolean(target) && inWindow(target, seconds);
 }
 
+/**
+ * A provider answer as `shop` reads it. The answer is the same for every config
+ * that asks; one whose meal filter or course runs into a limit the answer names
+ * finds it unsupported, with that limit as its diagnostic.
+ */
+export function shopAnswer(shop, answer) {
+  const limits = [shop.filter?.meal?.length && answer.limits?.meal, shop.booking?.courseId && answer.limits?.course].filter(Boolean);
+  if (!limits.length) return answer;
+  const { coverageDetail, ...rest } = answer;
+  return { ...rest, status: "unsupported", slots: [], coverage: "unknown", diagnostics: [...limits, ...(answer.diagnostics ?? [])] };
+}
+
 /** Filters a slot must pass before it is worth an alert. */
 export function passesFilters(shop, slot, now) {
   const f = shop.filter || {};

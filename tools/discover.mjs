@@ -8,6 +8,7 @@ import { loadConfig, validateConfig } from "../src/config.mjs";
 import { USER_AGENT, XHR_ACCEPT } from "../src/http.mjs";
 import { reserveUrl, menuItemsUrl, timetableUrl, openSlots } from "../src/tablecheck-client.mjs";
 import { fetchHubAvailability } from "../src/tablecheck-hub.mjs";
+import { shopAnswer } from "../src/gate.mjs";
 import { parseMenuItems, parseQuestions } from "../src/tablecheck-forms.mjs";
 import { fmtClock, isCalendarDate, localParts } from "../src/time.mjs";
 import { expandTargets } from "../src/targets.mjs";
@@ -182,7 +183,7 @@ async function probe(shop, date, partySize) {
   if (legacyDisabled) {
     const target = shop.targets.find((t) => t.date === date) || { date };
     try {
-      const hub = await fetchHubAvailability({ ...shop, partySize }, target);
+      const hub = shopAnswer(shop, await fetchHubAvailability({ ...shop, partySize }, target));
       report.hub = {
         inspected: true,
         detected: hub.source === "v2",

@@ -66,14 +66,13 @@ export function shopUrl(shop) {
   return shop.url;
 }
 
-let jar = {};
-
 // A saved session is optional: availability is served anonymously. When one
 // exists its cookies ride along, and a 403 drops them for the rest of the run
 // rather than letting a stale session hide seats that anonymous access shows.
 const savedByDir = new Map();
 const rejected = new Set();
-const prepared = new Set();
+// Each config directory's cookies: its saved session plus what Tabelog set.
+const jars = new Map();
 
 function savedCookies(dir) {
   if (!dir || rejected.has(dir)) return null;
@@ -85,14 +84,14 @@ function savedCookies(dir) {
 }
 
 function resetJar(shop) {
-  jar = { ...savedCookies(shop.dir) };
+  jars.set(shop.dir, { ...savedCookies(shop.dir) });
 }
 
 /** Seed the saved session once per run; warmups keep whatever Cloudflare sets. */
 function prepare(shop) {
-  if (!shop.dir || prepared.has(shop.dir)) return;
+  if (!shop.dir || jars.has(shop.dir)) return;
+  // The jar is stored only once the saved session loaded, so a failed load is retried.
   resetJar(shop);
-  prepared.add(shop.dir);
 }
 
 export function requestHeaders(accept, referer) {
@@ -111,11 +110,12 @@ export function requestHeaders(accept, referer) {
 async function request(shop, url, { referer, accept }) {
   await pace();
   const headers = requestHeaders(accept, referer);
-  const cookie = shop.dir && cookieHeader(jar);
+  const jar = shop.dir && jars.get(shop.dir);
+  const cookie = jar && cookieHeader(jar);
   if (cookie) headers.Cookie = cookie;
 
   const res = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
-  if (shop.dir) absorbCookies(res, jar);
+  if (jar) absorbCookies(res, jar);
   return res;
 }
 
@@ -177,13 +177,13 @@ export function mapCalendar(list) {
   return days;
 }
 
-function loadCalendar(id, shop) {
+function loadCalendar(_key, shop) {
   return withWarmup(shop, async () => {
     // The English calendar can mark a date unbookable while the Japanese one
     // still lists seats, so read both and take the union. The vacancy call
     // stays on the English path, which serves times anonymously.
     const paths = [API, JA_API].map(async (base) => {
-      const body = await getJson(shop, `${base}/initial_vacancy?rst_id=${id}`, shop.url);
+      const body = await getJson(shop, `${base}/initial_vacancy?rst_id=${shop.shop}`, shop.url);
       const list = body?.date_with_status?.dateList ?? body?.list;
       if (!Array.isArray(list)) throw new Error("unexpected calendar payload");
       return mapCalendar(list);
@@ -199,7 +199,7 @@ function loadCalendar(id, shop) {
   });
 }
 
-/** Per-cycle state: one calendar request per shop; every target date reads from it, a failed one included. */
+/** Per-cycle state: one calendar request per shop and session; every target date reads from it, a failed one included. */
 export function createContext() {
   return { calendar: memoCycle(loadCalendar) };
 }
@@ -241,9 +241,12 @@ async function vacancy(shop, date, partySize, { base = API, dropOnBlock = true }
  * `disabled` means the date is outside Tabelog's calendar; a date it lists as
  * not bookable online answers no slots.
  */
-export async function availability(shop, target, { context = createContext() } = {}) {
+export async function availability(request, target, { context = createContext(), dir } = {}) {
+  // `dir` is the config whose saved session the read uses; none is an anonymous read.
+  const shop = { ...request, dir };
   prepare(shop);
-  const { days, jaDays, gap } = await context.calendar(shop.shop, shop);
+  // A calendar read with one config's cookies is never another config's answer.
+  const { days, jaDays, gap } = await context.calendar(`${shop.shop}\0${dir ?? ""}`, shop);
   // Positives from a partial read still alert; its empty answer is not a proven absence.
   const answer = (slots, missed = gap) => (missed ? { status: "ok", slots, coverage: "partial", coverageDetail: missed } : { status: "ok", slots });
   // Beyond the calendar's window nothing is known. A date it lists as not

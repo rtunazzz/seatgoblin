@@ -1931,6 +1931,23 @@ test("AUTO_BOOK turns checkout on in the start post and in the start and sleep e
   assert.deepEqual([stop.event, stop.reason], ["stop", "SIGINT"]);
 });
 
+// The watcher hands its config directory to Tabelog: a corrupt saved session
+// there fails the check by name, before any request. An anonymous read would
+// have asked the hub instead, which answers Tabelog with a 404.
+test("a Tabelog check reads the config directory's saved session", async (t) => {
+  const hub = await startHub();
+  t.after(() => hub.close());
+  const { dir } = setup(t, { shops: [{ shop: "https://tabelog.com/en/tokyo/A1301/A130101/13300481/", name: "Tabelog Shop", targets: [{ date }] }] });
+  const file = path.join(dir, "tabelog.session.json");
+  fs.writeFileSync(file, "{not json");
+
+  const { code } = await startWatcher(dir, hub).exited;
+  assert.equal(code, 1);
+  const crash = logEvents(dir).find((event) => event.event === "fatal");
+  assert.match(crash.error, /all availability requests failed/);
+  assert.ok(crash.error.includes(`session file ${file} is not valid JSON`), crash.error);
+});
+
 test("a rolling window follows each shop's own calendar day", async (t) => {
   const hub = await startHub(["19:00"], { on: "2026-12-12" });
   t.after(() => hub.close());

@@ -2,10 +2,10 @@
 // (plus a visible browser only for 3-D Secure); other providers answer through
 // the `booking` hooks their provider module exports. One attempt per process.
 import path from "node:path";
-import { cliArgs, loadConfigOrExit, pickShop, targetsOrExit } from "./cli.mjs";
+import { cliArgs, loadConfigOrExit, notifierOrExit, pickShop } from "./cli.mjs";
 import { openCheckoutClaim } from "./claims.mjs";
 import { createLogger } from "./log.mjs";
-import { sendEmbeds, settled, COLORS } from "./notify.mjs";
+import { createNotifier, COLORS } from "./notify.mjs";
 import { USER_AGENT } from "./http.mjs";
 import { createHold, expireHold, payHold, paymentOutcome } from "./checkout.mjs";
 import { PROVIDERS } from "./providers.mjs";
@@ -66,7 +66,8 @@ const pay = args.pay;
 const mock = args.mock || process.env.MOCK_CARD === "1";
 const noNotify = args["no-notify"] || process.env.NO_NOTIFY === "1";
 // Not parsed under --no-notify: a bad variable must not turn into exit 1, "may have gone through".
-const targets = noNotify ? [] : targetsOrExit(cfg);
+const notifier = noNotify ? createNotifier([]) : notifierOrExit(cfg);
+const { targets } = notifier;
 
 const slot = {
   date,
@@ -100,7 +101,7 @@ async function notifyBooked({ summary = {}, result = {} } = {}) {
   try {
     const image = await shopImage(shop);
     const payload = bookingEmbed({ shop, slot, summary, result, image });
-    await sendEmbeds(targets, [payload], { buttons: [bookingButton(payload.url)], log });
+    await notifier.send([payload], { buttons: [bookingButton(payload.url)], log });
   } catch (err) {
     log.error("booked-notify-failed", { error: String(err) });
   }
@@ -110,13 +111,13 @@ async function notifyBooked({ summary = {}, result = {} } = {}) {
 async function notify(title, description, color) {
   if (!targets.length) return;
   const payload = noticeEmbed({ shop, date, time: slot.time, party: shop.partySize, epoch, title, description, color });
-  await sendEmbeds(targets, [payload], { log }).catch((err) => log.error("notify-failed", { error: String(err) }));
+  await notifier.send([payload], { log }).catch((err) => log.error("notify-failed", { error: String(err) }));
 }
 
 // An exit after a notice lets every target finish first; a notice itself
 // waits only for the first, so it never delays the checkout.
 const done = async (code) => {
-  await settled();
+  await notifier.settled();
   process.exit(code);
 };
 

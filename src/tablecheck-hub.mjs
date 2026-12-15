@@ -243,6 +243,13 @@ function hubPlan(target, timeZone) {
   return { expected, nonexistent, plan };
 }
 
+// What a hub answer cannot serve, whoever asked: a shop filtering on meal or
+// booking a course reads it as unsupported (gate.mjs, shopAnswer).
+const HUB_LIMITS = {
+  meal: "TableCheck v2 hub availability does not expose meal service; remove filter.meal",
+  course: "TableCheck v2 hub availability does not support course/menu selection",
+};
+
 /** Monitor a disabled legacy shop only when public metadata positively says v2. */
 export async function fetchHubAvailability(shop, target, { timeoutMs = 20000, context = createContext() } = {}) {
   const metadata = await inspectHub(shop, timeoutMs, context);
@@ -251,15 +258,12 @@ export async function fetchHubAvailability(shop, target, { timeoutMs = 20000, co
     return { status: "unsupported", slots: [], coverage: "unknown", diagnostics: [metadata.unsupported] };
   }
 
-  const diagnostics = [];
-  if (shop.filter?.meal?.length) diagnostics.push("TableCheck v2 hub availability does not expose meal service; remove filter.meal");
-  if (shop.booking?.courseId) diagnostics.push("TableCheck v2 hub availability does not support course/menu selection");
-  if (shop.timezone && shop.timezone !== metadata.timeZone) {
-    diagnostics.push(`TableCheck v2 shop timezone ${metadata.timeZone} differs from configured timezone ${shop.timezone}`);
-  }
   const url = hubShopUrl(shop.shop, shop.locale);
   // Checkout is legacy-only, so a v2 shop is monitor-only even before a slot appears.
-  if (diagnostics.length) return { status: "unsupported", source: "v2", url, bookingSupported: false, slots: [], coverage: "unknown", diagnostics };
+  if (shop.timezone && shop.timezone !== metadata.timeZone) {
+    const diagnostics = [`TableCheck v2 shop timezone ${metadata.timeZone} differs from configured timezone ${shop.timezone}`];
+    return { status: "unsupported", source: "v2", url, bookingSupported: false, limits: HUB_LIMITS, slots: [], coverage: "unknown", diagnostics };
+  }
 
   const group = groupKey(shop, metadata);
   // Every party size of a date asks the same window, so its plan is built once.
@@ -296,7 +300,7 @@ export async function fetchHubAvailability(shop, target, { timeoutMs = 20000, co
     .map(({ epoch, seconds }) => ({ epoch, seconds, meal: null, bookingSupported: false, epochKey: true, url }));
   const missing = expected.filter((epoch) => !evidence.normal.has(epoch)).length;
   if (missing && !notes.some((note) => note.startsWith("target date"))) notes.push(`${missing} requested normal time(s) had no response`);
-  return { status: "ok", source: "v2", url, bookingSupported: false, timeZone: metadata.timeZone, slots, coverage: "partial", coverageDetail: notes.join("; ") };
+  return { status: "ok", source: "v2", url, bookingSupported: false, limits: HUB_LIMITS, timeZone: metadata.timeZone, slots, coverage: "partial", coverageDetail: notes.join("; ") };
 }
 
 /** The legacy timetable's answer, or the hub's when legacy booking is disabled. */
