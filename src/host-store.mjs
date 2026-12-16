@@ -131,24 +131,25 @@ export function findUser(data, token) {
 
 /**
  * Invite `name`: a new user, or a fresh token for an existing one, whose old
- * link stops working. Their ntfy topic is replaced too, off until a test
- * arrives on it: whoever had the old link may know it. The token is returned
- * once and only its hash is kept.
+ * link stops working. Whoever had the old link may know their ntfy topic, or
+ * have added a device or a Discord webhook of their own, so every place goes:
+ * the topic is replaced by a new one, off until a test arrives on it, and the
+ * devices and webhook are dropped. The token is returned once and only its
+ * hash is kept.
  */
 export function inviteUser(data, name) {
   if (!LABEL.test(name)) throw new Error("--name must be 1-40 letters, digits, spaces, dots, dashes or underscores");
   const token = randomBytes(32).toString("base64url");
-  const existing = readUsers(data).find((entry) => entry.user?.name === name);
+  const existing = named(data, name);
   if (existing) {
-    const { ntfy, devices, lost, ...user } = existing.user;
-    // Whoever had the old link may have turned on page notifications of their own.
+    const { ntfy, devices, lost, discord, ...user } = existing.user;
     saveUser(existing.dir, {
       ...user,
       tokenHash: hashToken(token),
       ...(ntfy && { ntfy: { url: newNtfyTopic(ntfy.url.slice(0, ntfy.url.lastIndexOf("/"))), on: false, confirmed: false } }),
       ...(devices && { devices: [] }),
     });
-    return { token, replaced: true, channelChanged: Boolean(ntfy || devices?.length) };
+    return { token, replaced: true, channelChanged: Boolean(ntfy || devices?.length || discord) };
   }
   const dir = path.join(usersDir(data), randomBytes(8).toString("hex"));
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -156,9 +157,21 @@ export function inviteUser(data, name) {
   return { token, replaced: false };
 }
 
+/**
+ * The user named `name`, or null when there is none. A user.json that can't
+ * be read may be theirs, so with one, none found throws, naming its directory.
+ */
+function named(data, name) {
+  const users = readUsers(data);
+  const entry = users.find((e) => e.user?.name === name);
+  const broken = users.filter((e) => e.error);
+  if (entry || !broken.length) return entry ?? null;
+  throw new Error(`no friend named "${name}" can be read, and ${broken.map((e) => `${userFile(e.dir)} (${e.error})`).join(", ")} can't be: it may be theirs. Fix it, or delete its directory to remove that friend.`);
+}
+
 /** Remove `name` and everything it watches; false when there is no such user. */
 export function revokeUser(data, name) {
-  const entry = readUsers(data).find((e) => e.user?.name === name);
+  const entry = named(data, name);
   if (!entry) return false;
   fs.rmSync(entry.dir, { recursive: true, force: true });
   return true;

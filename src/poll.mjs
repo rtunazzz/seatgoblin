@@ -8,6 +8,12 @@ import { mapLimit } from "./maplimit.mjs";
 // A large config is worked through over a longer cycle instead of arriving at
 // the providers all at once. Providers that pace themselves still do.
 const AVAILABILITY_CONCURRENCY = 4;
+// Timeouts in a row from one restaurant or area after which the rest of its
+// requests this cycle fail as timed out without being asked; one timeout is
+// enough while another of its provider's is timing out too. One that never
+// timed out is always asked, so a round's hanging sites bound it and hold
+// back no other.
+const TIMEOUTS_IN_A_ROW = 3;
 const MAX_BACKOFF = 900_000;
 
 /**
@@ -45,7 +51,10 @@ const requestKey = (job) => canonical([job.request, askedTarget(job), job.size, 
  * result is settled as `Promise.allSettled` settles, at its job's index, and
  * jobs that ask the same thing share one. A rate-limited provider sits out its
  * checks until its Retry-After passes; every other provider keeps its own
- * schedule.
+ * schedule. A restaurant or area that timed out TIMEOUTS_IN_A_ROW times in a
+ * row, or once while another of its provider's is timing out too, is not asked
+ * the rest of this cycle: those results are rejected with its last timeout, as
+ * if asked.
  */
 export async function poll(jobs, { now, retryAt, log }) {
   const requests = new Map();
@@ -60,22 +69,50 @@ export async function poll(jobs, { now, retryAt, log }) {
   // Each provider may share state across one cycle's requests, never across
   // cycles; its context is made knowing every request it will be asked.
   const contexts = Object.fromEntries(Object.entries(PROVIDERS).map(([name, api]) => [name, api.createContext?.(askedOf(name))]));
+  // By provider, the restaurants or areas timing out: how many times in a row, and the last.
+  const hung = new Map(Object.keys(PROVIDERS).map((name) => [name, new Map()]));
+  const skipped = new Set();
   // Alongside the request goes the session directory it was keyed by, never another.
-  const answers = await mapLimit(asked, AVAILABILITY_CONCURRENCY, ({ job }) =>
-    job.api.availability(job.request, askedTarget(job), { context: contexts[job.shop.provider], now, dir: sessionDir(job.shop), channels: job.channels }));
+  const answers = await mapLimit(asked, AVAILABILITY_CONCURRENCY, async (request) => {
+    const { job } = request;
+    const { provider, shop } = job.shop;
+    const timing = hung.get(provider);
+    const mine = timing.get(shop);
+    if (mine && (mine.count >= TIMEOUTS_IN_A_ROW || timing.size > 1)) {
+      skipped.add(request);
+      throw mine.err;
+    }
+    try {
+      const answer = await job.api.availability(job.request, askedTarget(job), { context: contexts[provider], now, dir: sessionDir(job.shop), channels: job.channels });
+      timing.delete(shop);
+      return answer;
+    } catch (err) {
+      if (err?.name === "TimeoutError") timing.set(shop, { count: (timing.get(shop)?.count ?? 0) + 1, err });
+      else timing.delete(shop);
+      throw err;
+    }
+  });
 
   // The longest Retry-After each provider asked for in this cycle.
   const retryAfter = new Map();
   const results = jobs.map(() => null);
-  asked.forEach(({ job, indexes }, i) => {
+  const unasked = new Map();
+  asked.forEach((request, i) => {
+    const { job, indexes } = request;
+    const { provider } = job.shop;
+    if (skipped.has(request)) unasked.set(provider, (unasked.get(provider) ?? 0) + 1);
     const ms = answers[i].status === "rejected" ? answers[i].reason?.retryAfterMs : 0;
-    if (ms > 0) retryAfter.set(job.shop.provider, Math.max(retryAfter.get(job.shop.provider) ?? 0, ms));
+    if (ms > 0) retryAfter.set(provider, Math.max(retryAfter.get(provider) ?? 0, ms));
     for (const index of indexes) results[index] = answers[i];
   });
+  for (const [provider, requests] of unasked) log.warn("provider-skipped", { provider, requests, timeouts: TIMEOUTS_IN_A_ROW });
   // What sharing saved: the checks wanted, and by provider the requests made,
   // as counted by a context that counts its `fetches`, else one per distinct ask.
   const made = {};
-  for (const { job } of asked) made[job.shop.provider] = contexts[job.shop.provider]?.fetches ?? (made[job.shop.provider] ?? 0) + 1;
+  for (const request of asked) {
+    const { provider } = request.job.shop;
+    if (!skipped.has(request)) made[provider] = contexts[provider]?.fetches ?? (made[provider] ?? 0) + 1;
+  }
   if (jobs.length) log.info("poll", { checks: jobs.length, deferred: results.filter((r) => !r).length, requests: made });
   for (const [provider, ms] of retryAfter) {
     const deferMs = Math.min(ms, MAX_BACKOFF);

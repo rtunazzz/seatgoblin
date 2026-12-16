@@ -211,9 +211,8 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   // Without the sheet, Add goes back to the tab it was opened from; an unknown one is Food.
   assert.match((await alice.page("/add?from=tables")).body, /<a class="back glass" href="\/tables" aria-label="Back">/);
   assert.match((await alice.page("/add?from=../x")).body, /<a class="back glass" href="\/food" aria-label="Back">/);
-  // A watch's own screen is gone: a link kept from it lands on the tabs.
-  const old = await alice.page("/watch?id=0.x");
-  assert.deepEqual([old.status, old.headers.location], [303, "/"]);
+  // A watch's own screen is gone, and no alert ever linked to it.
+  assert.equal((await alice.page("/watch?id=0.x")).status, 404);
   assert.equal(fs.statSync(path.join(data, "host.log")).mode & 0o777, 0o600);
 
   // The restaurant: its link first, then its details, named by the link.
@@ -669,7 +668,7 @@ test("a watch, or everything, pauses until tomorrow, for a week or until resumed
 
   // Paused, with nothing left watched: every page still opens, and Resume is there.
   await post(server, alice, "/pause", { for: "always" });
-  fs.writeFileSync(path.join(alice.dir, "config.json"), JSON.stringify({ shops: [] }));
+  fs.rmSync(path.join(alice.dir, "config.json"));
   for (const route of ["/", "/food", "/tables", "/alerts"]) assert.equal((await alice.page(route)).status, 200, route);
   assert.match((await alice.page("/alerts")).body, /<strong>Alerts paused until you resume<\/strong>[\s\S]*value="none"/);
   assert.equal((await post(server, alice, "/pause", { for: "week" })).status, 303);
@@ -959,6 +958,7 @@ test("the status line says only what the runner did, once there is something to 
   assert.equal(line({ idle: true }), idle);
   const check = { at: 7 * 60_000, partial: false };
   assert.equal(line({ check, idle: true }), idle, "a list with no date in range says so over an older check");
+  assert.equal(line({ idle: true }, { watches: [tableWatch("0.x", null, { past: true })] }), undefined, "dates all passed: each watch says so, and nothing tells to look further ahead");
   assert.equal(line({ check }), "Checked 3 minutes ago.");
   assert.equal(line({ check: { ...check, at: 9.5 * 60_000 } }), "Checked just now.");
   assert.equal(line({ check: { ...check, partial: true } }), "Checked 3 minutes ago; some sites weren't checked.");
@@ -985,6 +985,9 @@ test("a watch's line says only what its last answer said", () => {
   assert.equal(stateLine(tables({ items: [], partial: true }), NOW), "No free table found, but not every date could be checked.");
   assert.equal(stateLine(tables(null), NOW), "Waiting for the first check.");
   assert.equal(stateLine(tables({ failed: true, at: undefined }), NOW), "TableCheck didn't answer. Retrying soon.");
+  const missing = "TableCheck says this restaurant's page doesn't exist. Check its link: stop this watch and add it again with the right one.";
+  assert.equal(stateLine(tables({ failed: true, missing: true, at: undefined }), NOW), missing, "a page the site doesn't have is no wait");
+  assert.equal(stateLine(tables({ failed: true, missing: true, at: NOW - 30 * 60_000, items: [slotItem()] }), NOW), missing);
   assert.equal(text(stateLine(tables({ failed: true, at: NOW - 30 * 60_000, items: [slotItem()] }), NOW)), "TableCheck didn't answer the last check. This is from 30 minutes ago.", "a failure is said over an older answer");
   assert.equal(stateLine({ ...tables({ failed: true, at: undefined }), site: "<b>" }, NOW), "&lt;b&gt; didn't answer. Retrying soon.", "the site's name is escaped");
   assert.equal(stateLine(tables({ idle: true, at: undefined }), NOW), "No selected days in range. Try looking further ahead.");
@@ -1164,7 +1167,7 @@ test("one friend can neither read nor change another's data, and forged or forei
   // A new link for a known name: the old one stops working, and so does the old alert channel.
   const oldTopic = JSON.parse(fs.readFileSync(path.join(alice.dir, "user.json"), "utf8")).ntfy.url;
   const again = await cli(["invite", "--dir", data, "--name", "Alice", "--url", PUBLIC]);
-  assert.match(again.stderr, /previous link for Alice no longer works\. Their notifications were reset too: they need to set them up again from their page\./);
+  assert.match(again.stderr, /previous link for Alice no longer works\. Every place their alerts went was reset too \(ntfy, page notifications, Discord\): nothing reaches them until they set alerts up again from their page\./);
   assert.match((await alice.page()).body, /Open your invite link again/);
   const newTopic = JSON.parse(fs.readFileSync(path.join(alice.dir, "user.json"), "utf8")).ntfy;
   assert.match(newTopic.url, /^https:\/\/ntfy\.sh\/seatgoblin-[a-z2-7]{24}$/);
@@ -1285,6 +1288,57 @@ test("a cycle that throws ends the server non-zero, with the reason logged", { t
   assert.equal(result.code, 1);
   const stopped = fs.readFileSync(path.join(data, "host.log"), "utf8").split("\n").filter(Boolean).map(JSON.parse).find((line) => line.event === "runner-stopped");
   assert.match(stopped.error, /EACCES/);
+});
+
+test("a friend whose list the server can't read gets a plain page, a log that can't be written ends nothing, and a broken user.json is never guessed at", { timeout: 30_000 }, async (t) => {
+  const data = scratch(t);
+  const server = await serve(t, data);
+  const broken = await friend(server, data, "Broken");
+  const fine = await friend(server, data, "Fine");
+  fs.writeFileSync(path.join(broken.dir, "config.json"), "{not json");
+  // The disk is full, as far as the log can tell.
+  fs.rmSync(path.join(data, "host.log"));
+  fs.mkdirSync(path.join(data, "host.log"));
+  for (const route of ["/", "/tables", "/alerts"]) {
+    const page = await broken.page(route);
+    assert.equal(page.status, 500);
+    assert.match(page.body, /Your list can(&#39;|')t be read[\s\S]*Ask whoever runs this SeatGoblin to fix it/);
+    assert.doesNotMatch(page.body, new RegExp(`${data}|\\.mjs|config\\.json`), "no path or source");
+  }
+  for (const text of ["null", '{"shops":{}}', '{"shops":[1]}']) {
+    fs.writeFileSync(path.join(broken.dir, "config.json"), text);
+    assert.equal((await broken.page("/")).status, 500, text);
+  }
+  // A list the runner refuses but that reads is shown, so the watch it refuses can be stopped.
+  fs.writeFileSync(path.join(broken.dir, "config.json"), JSON.stringify({ shops: [{ shop: "https://www.tablecheck.com/en/shops/odd/reserve", name: "Odd", partySize: 2, targets: [], extra: true }] }));
+  assert.equal((await broken.page("/tables")).status, 200);
+  const odd = (await watchIds(broken))[0];
+  assert.equal((await post(server, broken, "/remove", { id: odd })).status, 303);
+  assert.equal(fs.existsSync(path.join(broken.dir, "config.json")), false);
+  assert.equal((await fine.page("/")).status, 200, "the others are served as before");
+  assert.equal((await post(server, fine, "/pause", { for: "always" })).status, 303, "and what they change is logged to stdout alone");
+  assert.equal(server.child.exitCode, null, "the server is still up");
+  assert.equal((await post(server, fine, "/pause", { for: "none" })).status, 303);
+  assert.equal(server.output().match(/"event":"log-not-written"/g)?.length, 1, "said once while it keeps failing");
+
+  // A user.json that can't be read may be the friend named: neither invite nor revoke guesses.
+  fs.writeFileSync(path.join(broken.dir, "user.json"), "{");
+  for (const command of ["invite", "revoke"]) {
+    const refused = await cli([command, "--dir", data, "--name", "Broken", ...(command === "invite" ? ["--url", PUBLIC] : [])]);
+    assert.equal(refused.code, 1);
+    assert.ok(refused.stderr.includes(path.join(broken.dir, "user.json")), refused.stderr);
+    assert.match(refused.stderr, /delete its directory to remove that friend/);
+  }
+  assert.equal(readUsers(data).length, 2, "no second Broken");
+  assert.equal((await cli(["revoke", "--dir", data, "--name", "Fine"])).code, 0, "a friend who can be read is found");
+});
+
+test("the host unit restarts serve only on failure, and reads no .env", () => {
+  const unit = fs.readFileSync(path.join(root, "deploy", "seatgoblin-host.service"), "utf8");
+  assert.match(unit, /^Restart=on-failure$/m);
+  assert.match(unit, /^SuccessExitStatus=130 143$/m);
+  assert.match(unit, /^ExecStart=\S*bun --no-env-file \S+ host serve --dir \S+ --url https:\/\/\S+$/m);
+  assert.doesNotMatch(unit, /^EnvironmentFile=/m);
 });
 
 test("an https address names the cookie __Host- and marks it Secure", { timeout: 30_000 }, async (t) => {
@@ -1810,6 +1864,15 @@ test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, wh
   const ipadApp = (await request(server, `/i/${alice.token}?app`, { cookie: `${alice.cookie}; seatgoblin-ipad=1`, headers: { "User-Agent": IPAD, "Sec-Fetch-Site": "same-origin" } })).body;
   assert.match(ipadApp, /<span class="vh">Step 1: <\/span>Tap <span class="key"><svg[^>]*>.*?<\/svg>Share<\/span> at the top right\.<\/p><\/div><\/div><svg class="pic wide" [^>]*aria-label="The top of Safari on an iPad\. Share is at the right of the address\.">/, "an iPad's Share is at the top");
   assert.match(ipadApp, /what lets an iPad show its notifications/);
+
+  // Alerts offers this browser's notifications on a second computer of the same name, never on Safari beside the iPhone's Home Screen app.
+  const turnOn = /href="\/alerts\?via=page">/;
+  assert.doesNotMatch((await alice.page("/alerts", IPHONE)).body, turnOn);
+  const mac = browserSubscription("https://fcm.googleapis.com/fcm/send/mac");
+  const macId = JSON.parse((await alice.send("/alerts/device", { endpoint: mac.endpoint, p256dh: mac.p256dh, auth: mac.auth }, MAC)).body).device;
+  await alice.send("/alerts/confirm", { place: macId, sent: macId }, MAC);
+  assert.ok(places(alice.user(), "https://ntfy.sh").some((place) => place.id === macId && place.on));
+  assert.match((await alice.page("/alerts", MAC)).body, turnOn);
 
   // After a re-invite, the old icon says to delete it and add a new one.
   await cli(["invite", "--dir", data, "--name", "Alice", "--url", SECURE]);

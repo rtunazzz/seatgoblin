@@ -20,7 +20,7 @@ import { loadPushKeys, subscription } from "./webpush.mjs";
 import { LookupRefusal, MIN_QUERY, MIN_RADIUS_KM, approximate, createPlaceLookup, validCoordinates } from "./host-places.mjs";
 import {
   AHEAD, ASSETS, DEFAULT_ZONE, MAX_DATES, PHOTOS, PRICES, SERVICE_WORKER, TILES, RADII, TIMES, manifest, renderAlerts, renderAppStart, renderChoose, renderContinue, renderDeadInvite,
-  renderDeadIcon, renderFood, renderGone, renderHidden, renderMissingWatch, renderPlaces, renderSignedOut, renderSwitch, renderTable, renderTableLink, renderTabs, summary,
+  renderDeadIcon, renderFood, renderBrokenList, renderGone, renderHidden, renderMissingWatch, renderPlaces, renderSignedOut, renderSwitch, renderTable, renderTableLink, renderTabs, summary,
 } from "./host-page.mjs";
 import {
   HostedRefusal, LINK_PROVIDERS, MAX_AREAS, MAX_DAYS_AHEAD, MAX_DEVICES, MAX_RADIUS_KM, MAX_RESTAURANTS, addDevice, confirmPlace, confirmed as confirmedUser,
@@ -94,7 +94,7 @@ if (command === "invite") {
     exit(err.message);
   }
   if (invited.replaced) {
-    console.error(`The previous link for ${args.name} no longer works.${invited.channelChanged ? " Their notifications were reset too: they need to set them up again from their page." : ""}`);
+    console.error(`The previous link for ${args.name} no longer works.${invited.channelChanged ? " Every place their alerts went was reset too (ntfy, page notifications, Discord): nothing reaches them until they set alerts up again from their page." : ""}`);
   }
   console.log(`${url.origin}/i/${invited.token}`);
   process.exit(0);
@@ -102,7 +102,13 @@ if (command === "invite") {
 
 if (command === "revoke") {
   if (!args.name) exit("--name is required");
-  if (!revokeUser(data, args.name)) exit(`no friend named "${args.name}"`);
+  let revoked;
+  try {
+    revoked = revokeUser(data, args.name);
+  } catch (err) {
+    exit(err.message);
+  }
+  if (!revoked) exit(`no friend named "${args.name}"`);
   console.log(`Revoked ${args.name}: their link no longer works and their watch list is deleted.`);
   process.exit(0);
 }
@@ -296,7 +302,8 @@ function alertsView(user, request) {
     confirmed: all.some((place) => place.confirmed),
     watching: all.some((place) => place.ready),
     devices: (user.devices ?? []).map((device) => device.id),
-    here: { id: here?.id ?? null, ready: Boolean(here?.ready), name, kind: self.kind, asked: cookieOf(request, "seatgoblin-asked") },
+    // `twin`: an iPhone's or iPad's Safari beside its Home Screen app that is on, which gets its notifications in its place.
+    here: { id: here?.id ?? null, ready: Boolean(here?.ready), name, kind: self.kind, asked: cookieOf(request, "seatgoblin-asked"), twin: self.kind === "iphone" && all.some((place) => place.on && place.name === self.label) },
     lost: (Array.isArray(user.lost) ? user.lost : []).filter((entry) => entry.confirmed && !entry.dismissed).map(({ id, label }) => ({ id, label })),
     masked: user.discord && `…${user.discord.url.slice(-4)}`,
     ntfy: topic && {
@@ -798,7 +805,7 @@ async function save(entry, token, fields, { kind, raw, index }) {
  * (`place`: its test, setup and removal); or the steps that turn on this
  * browser's notifications or another device's (`via` "page").
  */
-function alertsScreen(status, entry, token, { request, form, place, via, notice, error, first, tested, trouble, where } = {}) {
+function alertsScreen(status, entry, token, { request, form, place, via, notice, error, tested, trouble, where } = {}) {
   const alerts = alertsView(entry.user, request);
   const known = place === "ntfy" || place === "discord" || alerts.places.some((one) => one.id === place);
   const raw = readWatchList(entry.dir);
@@ -818,7 +825,6 @@ function alertsScreen(status, entry, token, { request, form, place, via, notice,
     where: ["here", "phone", "another"].includes(where) ? where : null,
     notice,
     error,
-    first,
     // What the test the question is about went to: only that one can be confirmed from here.
     tested: known && tested && tested === testedTarget(entry.user, place) ? tested : null,
     trouble,
@@ -928,8 +934,6 @@ const ROUTES = {
   "GET /": (entry, token, request) => tabsScreen(entry, token, request),
   "GET /food": (entry, token, request) => tabsScreen(entry, token, request, "food"),
   "GET /tables": (entry, token, request) => tabsScreen(entry, token, request, "tables"),
-  // A watch's own screen was folded into the tabs: an old link lands there.
-  "GET /watch": () => respond(303, "", { headers: { Location: "/" } }),
   "GET /add": (entry, token, request) => {
     const from = new URL(request.url).searchParams.get("from");
     return screen(200, renderChoose, { counts: counts(readWatchList(entry.dir)), from: ["tables", "alerts"].includes(from) ? from : "food" });
@@ -982,7 +986,6 @@ const ROUTES = {
       notice: notices[done] ?? notice(request),
       error: done === "unsent" ? { message: "Notifications are on, but the test didn't go through. Send another in a minute." }
         : failed.length ? { message: `The test didn't reach ${and(failed)}. Open ${failed.length === 1 ? "it" : "each"} below to check.` } : null,
-      first: done === "first",
       tested: done === "test" && (params.get("sent") ?? ""),
       trouble: params.has("trouble"),
       where: params.get("where"),
@@ -1298,14 +1301,28 @@ async function handle(request) {
   // A page opened with no sign-in at all, as from an icon added to the Home Screen from it: what to do instead.
   if (!entry) return token ? gone() : request.method === "GET" ? screen(404, ({ nonce }) => renderSignedOut(nonce)) : notFound();
   if (form && !sameSecret(form.get("csrf") ?? "", csrfFor(token))) return forbidden();
+  // A list that can't be read is the host's to fix; the runner logs why.
+  if (!listReadable(entry.dir)) return screen(500, ({ nonce }) => renderBrokenList(nonce));
   // The request rides along for what names this browser's own device.
   return route({ ...entry, request }, token, request, form);
+}
+
+/** Whether a friend's watch list can be shown: none can. One the runner refuses still is, so its watches can be stopped. */
+function listReadable(dir) {
+  try {
+    const { shops } = readWatchList(dir);
+    return Array.isArray(shops) && shops.every((shop) => shop && typeof shop === "object" && !Array.isArray(shop));
+  } catch {
+    return false;
+  }
 }
 
 const server = Bun.serve({
   hostname: args.bind,
   port,
   maxRequestBodySize: 16 * 1024,
+  // Never Bun's own error page, which shows source.
+  development: false,
   fetch: handle,
   // The page's own error never reaches the friend: it may name a file.
   error(err) {

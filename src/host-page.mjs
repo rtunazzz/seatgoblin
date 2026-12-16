@@ -95,7 +95,7 @@ function formWatch(kind, get, getAll, times) {
 /** What a form's fields will watch, as the server reads them. */
 const fieldsWatch = (kind, fields) => formWatch(kind, (name) => fields.get(name) ?? "", (name) => fields.getAll(name), TIMES);
 
-/** A watch's form fields in words, as Home lists it. */
+/** A watch's form fields in words, as Food and Tables head it. */
 export const summary = (kind, fields) => describe(fieldsWatch(kind, fields));
 
 // Keeps the restaurant's summary in step with its form (without the script
@@ -1008,10 +1008,10 @@ const age = (at, now) => {
   return words && `<span data-since="${at}">${words}</span>`;
 };
 
-/** What the title says of the friend's checks, in HTML: only what the runner actually did. */
-function checkLine({ status }) {
+/** What the title says of the friend's checks, in HTML: only what the runner actually did. Nothing when every watch's dates have passed, as each says so. */
+function checkLine({ status, watches }) {
   const { check, failed, stale, idle, now } = status;
-  if (idle) return "No selected days in range. Try looking further ahead.";
+  if (idle) return watches.every((watch) => watch.past) ? "" : "No selected days in range. Try looking further ahead.";
   if (!check) return failed ? "Couldn't check yet. Retrying soon." : "Waiting for the first check.";
   const since = age(check.at, now);
   const when = since ? `Checked ${since}` : "Checked";
@@ -1054,6 +1054,7 @@ export function stateLine({ kind, site: name, sight }, now, watching = true) {
   const site = esc(name);
   if (!watching) return "Not watched until notifications are set up.";
   if (sight?.idle) return "No selected days in range. Try looking further ahead.";
+  if (sight?.missing) return `${site} says ${kind === "food" ? "this page" : "this restaurant's page"} doesn't exist. Check its link: stop this watch and add it again with the right one.`;
   if (!sight?.at) return sight?.failed ? `${site} didn't answer. Retrying soon.` : "Waiting for the first check.";
   const food = kind === "food";
   const since = age(sight.at, now);
@@ -1235,7 +1236,8 @@ export function renderTabs(model) {
   const { nonce, tab, watches, alerts, notice, now, every, ask, pushable } = model;
   const watching = alerts.watching;
   // Until alerts have somewhere to go, the setup card says it all.
-  const status = watches.length && watching ? `<p class="checked sub">${checkLine(model)}</p>` : "";
+  const line = watches.length && watching ? checkLine(model) : "";
+  const status = line ? `<p class="checked sub">${line}</p>` : "";
   const said = model.undo ? form("/unhide", model.csrf, `${hidden("vendor", model.undo.id)}<span>${esc(`${model.undo.name} is hidden.`)}</span>${button("quiet", "Undo", "Saving…")}`, ` class="toast act" role="status"`) : toast(notice);
   const view = (name, title, mark, inner) => `<section class="tabview" data-view="${name}" data-title="${title}, SeatGoblin"${tab === name ? "" : " hidden"}>${titled(title, "", mark)}${status}${tab === name ? said : ""}${watches.length ? setupBlock(model, name) : ""}${ask && watches.length ? askBlock(model, name) : ""}${inner}</section>`;
   const body = `${view("food", "Food", MARK, foodView(model, watching))}${view("tables", "Tables", "", tablesView(model, watching))}`;
@@ -1519,7 +1521,7 @@ function elsewhere(model, kind) {
 ${computer ? "" : `<div class="qr-box">${qrSvg(link, `A code that opens your page on your ${name}`)}</div><p class="muted">Or open this link on your ${esc(name)}:</p>`}
 ${copyable("invite", link, "Copy link")}
 <p class="muted gap">Keep it private: it signs in as you.</p>
-<p class="gap">${THERE[kind]} <a href="/alerts?via=page">I've done it</a></p>`;
+<p class="gap">${THERE[kind]} <a href="/alerts">I've done it</a></p>`;
 }
 
 /** The friend's guide for this device, every state hidden until the script picks one; without it, what to do instead. */
@@ -1529,7 +1531,9 @@ function guide(model) {
   const turnOn = `<button class="primary" type="button" data-turn-on>${GLYPHS.bell}Turn on notifications</button>`;
   const state = (name, inner) => `<div data-state="${name}" hidden>${inner}</div>`;
   const browser = phone === "android" ? "Chrome" : "Safari";
-  return `${DEFS}<div id="here" class="here" data-key="${esc(publicKey)}" data-csrf="${esc(csrf)}" data-phone="${phone}" data-devices="${esc(alerts.devices.join(" "))}"${inApp ? ` data-inapp="${esc(link)}"` : ""}>
+  // A device whose push service refuses is not on here: its steps turn it on again.
+  const on = alerts.devices.filter((id) => !alerts.places.find((place) => place.id === id)?.failing);
+  return `${DEFS}<div id="here" class="here" data-key="${esc(publicKey)}" data-csrf="${esc(csrf)}" data-phone="${phone}" data-devices="${esc(on.join(" "))}"${inApp ? ` data-inapp="${esc(link)}"` : ""}>
 <p data-state="none">Notifications from this page need JavaScript, which is off in this browser. Turn it on and reload, or use the ntfy app or Discord from Alerts.</p>
 ${state("install", `<p>On ${phone === "iphone" ? "an iPhone or iPad" : "this device"}, notifications come through a SeatGoblin icon on your Home Screen. Three steps here, then two more in it.</p><a class="primary" href="/alerts/app">Start</a>`)}
 ${state("turn-on", `${guideList([step(phone, look, n, [turnOn]), step(phone, look, n + 1)])}<p class="later">Then alerts arrive like this:</p>${alertPicture(phone, look)}`)}
@@ -1627,9 +1631,9 @@ function placeActions(model, place, extra = "") {
 /** The test that finishes setting up `place`, as the screen's main button. */
 const firstTest = (model, place, label = "Send a test notification") => (place.confirmed ? "" : form("/alerts/test", model.csrf, `${model.keep}${hidden("place", place.id)}${button("primary", label, "Sending…")}`));
 
-/** A device's own screen. */
+/** A device's own screen; on this one, when its push service refuses, the steps again, which register it afresh. */
 function deviceView(model, place) {
-  const again = place.here ? `<li><a class="r" href="/alerts?via=page"><span class="t">Set up again</span>${CHEVRON}</a></li>` : "";
+  const again = place.here && place.failing ? `<li><a class="r" href="/alerts?via=page"><span class="t">Set up again</span>${CHEVRON}</a></li>` : "";
   return `${placeState(place)}${firstTest(model, place)}<div class="later">${placeActions(model, place, again)}</div>`;
 }
 
@@ -1682,7 +1686,7 @@ const setupRow = (href, label, text) => `<li><a class="r" href="${esc(href)}"><s
  * place with its switch, the ways not set up yet, a test of what is on.
  */
 function mainView(model) {
-  const { csrf, alerts, pushable, first } = model;
+  const { csrf, alerts, pushable } = model;
   const { here } = alerts;
   const thisOne = here.name.replace(/^This /, "this ");
   let lead = "";
@@ -1697,11 +1701,11 @@ function mainView(model) {
     lead = `<div class="card setup"><strong>Finish setting up notifications</strong><p class="sub">Open a place below, send a test and confirm it arrived.</p></div>`;
   } else if (!alerts.usual.length) {
     lead = offBlock(false);
-  } else if (pushable && !here.id && here.asked !== "no") {
+  } else if (pushable && !here.id && here.asked !== "no" && !here.twin) {
     lead = `<div class="card setup"><strong>Get alerts on ${esc(thisOne)}</strong><p class="sub">Right on its screen, as notifications.</p><a class="btn" href="/alerts?via=page">Turn on notifications</a></div>`;
   }
-  // This browser, not one of the friend's devices yet, keeps its place at the top when it isn't the card above.
-  const own = pushable && !here.id && !lead.includes(`href="/alerts?via=page"`) ? setupRow("/alerts?via=page", here.name, "Notifications on this device") : "";
+  // This browser, not one of the friend's devices yet nor its twin, keeps its place at the top when it isn't the card above.
+  const own = pushable && !here.id && !here.twin && !lead.includes(`href="/alerts?via=page"`) ? setupRow("/alerts?via=page", here.name, "Notifications on this device") : "";
   const kinds = new Set(alerts.places.map((place) => place.kind));
   const rows = `${own}${alerts.places.map((place) => placeRow(place, csrf)).join("")}${kinds.has("ntfy") ? "" : setupRow("/alerts?place=ntfy", "ntfy", "An app for your phone")}${kinds.has("discord") ? "" : setupRow("/alerts?place=discord", "Discord", "A channel of yours")}${pushable ? `<li><a class="r" href="/alerts?via=page&amp;where=another"><span class="t new">Add a phone or computer</span>${CHEVRON}</a></li>` : ""}`;
   const switches = alerts.places.some((place) => place.on || place.confirmed);
@@ -1731,7 +1735,7 @@ export function renderAlerts(input) {
   const place = alerts.places.find((one) => one.id === id);
   let body, h1;
   if (via === "page") {
-    h1 = input.first ? "One more step" : `Notifications on ${alerts.here.name.replace(/^This /, "this ")}`;
+    h1 = `Notifications on ${alerts.here.name.replace(/^This /, "this ")}`;
     body = pageWay(model);
   } else {
     // A test sent or nothing arrived: the question is the whole screen until it is answered.
@@ -1807,6 +1811,11 @@ export function renderSignedOut(nonce) {
 export function renderDeadIcon(nonce) {
   return shortPage(nonce, "This icon no longer works", "Its invite link was replaced.", `<p>Delete this icon: press and hold it, then Remove App.</p>
 <p class="muted gap">Then open your new invite link in Safari and add SeatGoblin again from Alerts. If you have no new link, ask for one.</p>`);
+}
+
+/** A friend whose watch list the server can't read: only whoever runs it can fix that. */
+export function renderBrokenList(nonce) {
+  return shortPage(nonce, "Your list can't be read", "Something is wrong with it on the server.", `<p>Ask whoever runs this SeatGoblin to fix it. Until then nothing is watched and no alerts come.</p>`);
 }
 
 /** For a browser whose sign-in was replaced or revoked. */

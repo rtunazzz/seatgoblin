@@ -11,7 +11,7 @@ A watcher that died at 08:50 looks exactly like "no tables today". Run it under 
 
 ## systemd
 
-`deploy/seatgoblin.service` is a user unit. Its comments show the `ExecStart` for a clone and for an installed package.
+`deploy/seatgoblin.service` is a user unit. Its comments show the `ExecStart` for a clone and for an installed package. Hosting friends has a unit of its own, `deploy/seatgoblin-host.service` ([Hosting friends]({{ '/hosting/#running-it' | relative_url }})).
 
 ```bash
 mkdir -p ~/.config/systemd/user

@@ -21,6 +21,7 @@
     "icons/apple-touch-icon.png",
     "icons/badge.png",
     "deploy/seatgoblin.service",
+    "deploy/seatgoblin-host.service",
     "config.example.json",
     "SECURITY.md"
   ],

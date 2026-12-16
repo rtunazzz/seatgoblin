@@ -14,7 +14,7 @@ import { createWatcher } from "../src/watcher.mjs";
 import { poll } from "../src/poll.mjs";
 import { PROVIDERS } from "../src/providers.mjs";
 import { slotKey } from "../src/gate.mjs";
-import { epochAt, localParts, parseClock } from "../src/time.mjs";
+import { addDays, epochAt, localParts, parseClock } from "../src/time.mjs";
 import { against, fixture, json } from "./helpers/http.mjs";
 import { writeAlerts, writeState } from "./helpers/state.mjs";
 
@@ -319,6 +319,73 @@ test("one request per Tabelog shop and session directory, and only Tabelog is ha
   assert.deepEqual(asked, [["tabelog", "/a"], ["tabelog", "/b"], ["tablecheck", undefined]]);
   assert.equal(results[0], results[2], "one config directory, one answer");
   assert.equal(results[3], results[4]);
+});
+
+test("a restaurant that times out three times in a row is asked nothing more this cycle; its other checks fail as timed out, and the others are asked", async () => {
+  const asked = [];
+  const timeout = () => Object.assign(new Error("The operation timed out."), { name: "TimeoutError" });
+  const api = (provider, answer) => ({ features: {}, availability: async (request, target) => (asked.push([provider, request.shop, target.date]), answer(request)) });
+  const hanging = api("tabelog", () => { throw timeout(); });
+  const fine = api("tablecheck", () => ({ status: "ok", slots: [] }));
+  const job = (provider, day, a, shop = "s") => ({ shop: { provider, shop }, request: { provider, shop, partySize: 2 }, target: { date: addDays(date, day) }, size: 2, api: a });
+  const warned = [];
+  const results = await poll([...[0, 1, 2, 3, 4, 5, 6].map((day) => job("tabelog", day, hanging)), job("tablecheck", 0, fine)], {
+    now: Date.now(), retryAt: new Map(), log: { info() {}, warn: (event, fields) => warned.push({ event, ...fields }) },
+  });
+  // Four ask at once, so all four were on their way before the third timed out.
+  assert.equal(asked.filter(([provider]) => provider === "tabelog").length, 4);
+  assert.deepEqual(results.slice(0, 7).map((r) => [r.status, r.reason.name]), Array(7).fill(["rejected", "TimeoutError"]), "not asked, yet failed as if it had been");
+  assert.equal(results[7].status, "fulfilled");
+  assert.deepEqual(warned, [{ event: "provider-skipped", provider: "tabelog", requests: 3, timeouts: 3 }]);
+
+  // One hanging restaurant leaves the provider's others asked.
+  asked.length = 0;
+  const one = api("tabelog", (request) => {
+    if (request.shop === "hung") throw timeout();
+    return { status: "ok", slots: [] };
+  });
+  const mixed = await poll([...[0, 1, 2, 3, 4, 5].map((day) => job("tabelog", day, one, "hung")), job("tabelog", 0, one, "fine")], { now: Date.now(), retryAt: new Map(), log: quiet });
+  assert.ok(asked.some(([, shop]) => shop === "fine"));
+  assert.equal(mixed[6].status, "fulfilled");
+
+  // While more than one restaurant times out, each is asked again only by what was already on its way: every one is asked, not every request.
+  asked.length = 0;
+  const all = await poll([..."abcdef"].flatMap((shop) => [0, 1, 2].map((day) => job("tabelog", day, hanging, shop))), { now: Date.now(), retryAt: new Map(), log: quiet });
+  assert.deepEqual([...new Set(asked.map(([, shop]) => shop))].sort(), [..."abcdef"]);
+  assert.ok(asked.length < 18, `${asked.length} asked`);
+  assert.ok(all.every((r) => r.status === "rejected" && r.reason.name === "TimeoutError"));
+
+  // An answer, or another error, between timeouts starts the count again.
+  for (const between of [() => ({ status: "ok", slots: [] }), () => { throw new Error("500"); }]) {
+    asked.length = 0;
+    let n = 0;
+    const flaky = api("tabelog", () => {
+      if (++n % 3 === 0) return between();
+      throw timeout();
+    });
+    await poll([0, 1, 2, 3, 4, 5, 6].map((day) => job("tabelog", day, flaky)), { now: Date.now(), retryAt: new Map(), log: quiet });
+    assert.equal(asked.length, 7);
+  }
+});
+
+test("two restaurants that hang never keep a third of the same site from being asked and alerting, in any order", async (t) => {
+  const dates = [1, 2, 3, 4].map((d) => addDays(date, d - 1));
+  const shop = (name) => ({ shop: name, name, targets: dates.map((day) => ({ date: day })) });
+  const orders = [["hang-a", "hang-b", "fine-c"], ["hang-a", "fine-c", "hang-b"], ["hang-b", "hang-a", "fine-c"], ["hang-b", "fine-c", "hang-a"], ["fine-c", "hang-a", "hang-b"], ["fine-c", "hang-b", "hang-a"]];
+  for (const order of orders) {
+    const watcher = open(setup(t, { shops: order.map(shop) }));
+    const { calls, outcomes } = await cycle([watcher], (url) => {
+      if (!url.includes("/available/timetable")) return noPage();
+      if (url.includes("/fine-c/")) return timetable([["19:00", "dinner"]]);
+      throw new DOMException("The operation timed out.", "TimeoutError");
+    });
+    const asked = (name) => timetableCalls(calls).filter((url) => url.includes(`/${name}/`)).length;
+    assert.equal(asked("fine-c"), 4, order.join());
+    assert.ok(asked("hang-a") >= 1 && asked("hang-b") >= 1, order.join());
+    assert.equal(outcomes[0].status, "fulfilled", `${order.join()}: the cycle did not fail`);
+    assert.deepEqual(outcomes[0].value.failures.length, 8, "every request of the hanging two failed, asked or not");
+    assert.equal(watcher.posts.length, 1, `${order.join()}: fine-c alerted`);
+  }
 });
 
 test("asks that differ only in their time window share a request, unless the provider reads the window", async () => {
