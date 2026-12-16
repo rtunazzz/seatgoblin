@@ -11,7 +11,8 @@ import { fileURLToPath } from "node:url";
 import { preloadFile } from "./helpers/preload.mjs";
 import { guardSuite, OFFLINE, readChild, serveHub } from "./helpers/offline.mjs";
 import { PHOTOS, fit, renderChoose, renderPlaces, renderTabs, stateLine } from "../src/host-page.mjs";
-import { D, SAMPLE, lookOf } from "../src/host-guide.mjs";
+import { D, SAMPLE, alertPicture, lookOf, pictures } from "../src/host-guide.mjs";
+import { STYLE } from "../src/host-style.mjs";
 import { offerEmbed } from "../src/embeds.mjs";
 import { pushMessage } from "../src/notify.mjs";
 import { places, readUsers, testedTarget, validateHosted } from "../src/host-store.mjs";
@@ -1314,15 +1315,11 @@ const SECURE = "https://alerts.test";
 const pictureLabels = (body) => [...body.matchAll(/<svg class="pic[^"]*" viewBox="[^"]+" role="img" aria-label="([^"]+)">/g)].map((m) => m[1]);
 /** The drawings on a page: each one's size and what it holds. */
 const drawings = (body) => [...body.matchAll(/<svg class="pic[^"]*" viewBox="0 0 (\d+) (\d+)"[^>]*>([\s\S]*?)<\/svg>/g)].map(([, w, h, inner]) => ({ w: Number(w), h: Number(h), inner }));
-/** Every arrow of every drawing on a page lies inside its picture, tip to tail and side to side. */
+/** Every ring of every drawing on a page lies inside its picture, its line too. */
 function fitsAll(body) {
-  const tails = { 0: [0, -28], 180: [0, 28], 90: [28, 0], "-90": [-28, 0] };
   for (const { w, h, inner } of drawings(body)) {
-    for (const [, x, y, turn] of inner.matchAll(/class="ar" transform="translate\(([\d.]+) ([\d.]+)\) rotate\((-?\d+)\)"/g)) {
-      const [dx, dy] = tails[turn];
-      for (const [px, py] of [[0, 0], [dx, dy], [dy ? 10 : 0, dx ? 10 : 0], [dy ? -10 : 0, dx ? -10 : 0]]) {
-        assert.ok(Number(x) + px >= 0 && Number(x) + px <= w && Number(y) + py >= 0 && Number(y) + py <= h, `an arrow at ${x},${y} leaves a ${w}x${h} picture`);
-      }
+    for (const [, x, y, rw, rh] of inner.matchAll(/<rect class="hl[^"]*" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)) {
+      assert.ok(Number(x) >= 2 && Number(y) >= 2 && Number(x) + Number(rw) <= w - 2 && Number(y) + Number(rh) <= h - 2, `a ring at ${x},${y} leaves a ${w}x${h} picture`);
     }
   }
 }
@@ -1551,12 +1548,12 @@ test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, wh
   // All three on one screen, each with what the screen looks like: the share sheet covers the page.
   assert.match(app.body, /<p class="lead">This makes SeatGoblin open like an app\. It's what lets an iPhone show its notifications\.<\/p>/);
   assert.equal((app.body.match(/class="[^"]*\bapp\b/g) ?? []).length, 1, "only the page itself is laid out as one, not an icon in a step");
-  assert.match(app.body, /<ol class="guide"><li><div class="head"><span class="n" aria-hidden="true">1<\/span><div><p class="do"><span class="vh">Step 1: <\/span>Tap <span class="key" role="img" aria-label="More"><svg[^>]*>.*?<\/svg><\/span> beside the address, then <span class="key"><svg[^>]*>.*?<\/svg>Share<\/span>\.<\/p><p class="muted">No <span class="key" role="img" aria-label="More">/, "Safari 26 leads with •••, and says where else Share may be");
-  assert.match(app.body, /<span class="vh">Step 2: <\/span>Tap <span class="key"><svg[^>]*>.*?<\/svg>Add to Home Screen<\/span>\.<\/p><p class="muted">[^<]*Not in the list\? Tap View More, or Edit Actions at the bottom to add it\./);
+  assert.match(app.body, /<ol class="guide"><li><div class="head"><span class="n" aria-hidden="true">1<\/span><div><p class="do"><span class="vh">Step 1: <\/span>Tap <span class="key" role="img" aria-label="More"><svg[^>]*>.*?<\/svg><\/span> beside the address, then <span class="key"><svg[^>]*>.*?<\/svg>Share<\/span>\.<\/p><\/div><\/div><svg/, "Safari 26 leads with •••, its picture right after");
+  assert.match(app.body, /<span class="vh">Step 2: <\/span>Tap <span class="key"><svg[^>]*>.*?<\/svg>Add to Home Screen<\/span>, then <span class="key">Add<\/span>\.<\/p><p class="muted">Not in the list\? Tap View More, or Edit Actions at the bottom to add it\./);
   assert.match(app.body, /<span class="vh">Step 3: <\/span>Open <span class="key"><svg[^>]*>.*?<\/svg>SeatGoblin<\/span> from your Home Screen\.<\/p>/);
   assert.deepEqual(pictureLabels(app.body), [
-    "The bar at the bottom of Safari, with ••• at the right of the address.", "The menu ••• opens, with Share.",
-    "The bar at the bottom of the browser, Share in its middle.", "The bar at the bottom of Safari. The three lines are at the left of the address.", "The menu the three lines open, Share at its top.",
+    "Safari's •••, at the right of the address, and the menu it opens, Share at its top.",
+    "The bar at the bottom of the browser, Share in its middle.", "Safari's three lines, at the left of the address, and the menu they open, Share at its top.",
     "The list Share opens. Add to Home Screen is near the bottom; View More shows the rest.", "The Add to Home Screen screen: Add at the top right, Open as Web App on.",
     "A Home Screen with the SeatGoblin icon among the apps.",
   ], "each step's pictures in order, the other places Share hides folded in after the first");
@@ -1615,7 +1612,7 @@ test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, wh
   await request(server, "/alerts/device", { method: "POST", cookie: `${alice.cookie}; seatgoblin-ipad=1`, form: { csrf: alice.csrf, endpoint: pad.endpoint, p256dh: pad.p256dh, auth: pad.auth }, headers: { Origin: SECURE, "User-Agent": IPAD } });
   assert.deepEqual(alice.user().devices.map((d) => d.label), ["iPhone", "iPad"]);
   const ipadApp = (await request(server, `/i/${alice.token}?app`, { cookie: `${alice.cookie}; seatgoblin-ipad=1`, headers: { "User-Agent": IPAD, "Sec-Fetch-Site": "same-origin" } })).body;
-  assert.match(ipadApp, /<span class="vh">Step 1: <\/span>Tap <span class="key"><svg[^>]*>.*?<\/svg>Share<\/span> at the top right\.<\/p><p class="muted">[\s\S]*?<\/p><\/div><\/div><svg class="pic wide" [^>]*aria-label="The top of Safari on an iPad\. Share is at the right of the address\.">/, "an iPad's Share is at the top");
+  assert.match(ipadApp, /<span class="vh">Step 1: <\/span>Tap <span class="key"><svg[^>]*>.*?<\/svg>Share<\/span> at the top right\.<\/p><\/div><\/div><svg class="pic wide" [^>]*aria-label="The top of Safari on an iPad\. Share is at the right of the address\.">/, "an iPad's Share is at the top");
   assert.match(ipadApp, /what lets an iPad show its notifications/);
 
   // After a re-invite, the old icon says to delete it and add a new one.
@@ -1623,6 +1620,14 @@ test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, wh
   const old = await request(server, `/i/${alice.token}?app`, { cookie: alice.cookie, headers: { "User-Agent": IPHONE } });
   assert.equal(old.status, 404);
   assert.match(old.body, /<h1>This icon no longer works<\/h1>[\s\S]*Delete this icon: press and hold it, then Remove App\./);
+});
+
+test("the app's stylesheet styles nothing inside the guide's drawings", () => {
+  // Both are on one page: a class they shared once drew a small icon as tall as the screen.
+  const drawn = [pictures("iphone", { share: "menu" }), pictures("android"), pictures("other"), alertPicture("iphone"), alertPicture("other", { system: "mac" })].flat(2).join("");
+  const classes = new Set([...drawn.matchAll(/class="([^"]+)"/g)].flatMap((m) => m[1].split(" ")));
+  assert.ok(classes.has("pic") && classes.has("hl"), [...classes].join(" "));
+  for (const name of classes) assert.doesNotMatch(STYLE, new RegExp(`(?:^|[}{,\\s])(?:svg|rect|path|text)?\\.${name}(?![\\w-])`), `.${name}`);
 });
 
 test("the guide reads where Share is, and which browser and system, from the User-Agent", () => {
@@ -1690,10 +1695,10 @@ test("each device's guide shows its own screens, and the sample alert reads as a
   };
   const safari27 = await app(SAFARI_27);
   assert.match(safari27.first, /Step 1: <\/span>Tap <span class="key" role="img" aria-label="Menu">/);
-  assert.deepEqual(safari27.labels.slice(0, 2), ["The bar at the bottom of Safari. The three lines are at the left of the address.", "The menu the three lines open, Share at its top."]);
+  assert.deepEqual(safari27.labels.slice(0, 1), ["Safari's three lines, at the left of the address, and the menu they open, Share at its top."]);
   const safari18 = await app(SAFARI_18);
-  assert.match(safari18.first, /Step 1: <\/span>Tap <span class="key"><svg[^>]*><path d="[^"]+"\/><\/svg>Share<\/span> on the bar\.<\/p><p class="muted">No <span class="key">/);
-  assert.deepEqual(safari18.labels, ["The bar at the bottom of the browser, Share in its middle.", "The bar at the bottom of Safari. The three lines are at the left of the address.", "The menu the three lines open, Share at its top.", "The bar at the bottom of Safari, with ••• at the right of the address.", "The menu ••• opens, with Share."]);
+  assert.match(safari18.first, /Step 1: <\/span>Tap <span class="key"><svg[^>]*><path d="[^"]+"\/><\/svg>Share<\/span> in the bar at the bottom\.<\/p>/);
+  assert.deepEqual(safari18.labels, ["The bar at the bottom of the browser, Share in its middle.", "Safari's three lines, at the left of the address, and the menu they open, Share at its top.", "Safari's •••, at the right of the address, and the menu it opens, Share at its top."]);
   const chrome = await app(CHROME_IOS);
   assert.match(chrome.first, /Step 1: <\/span>Tap <span class="key">.*?Share<\/span> at the right of the address bar\.<\/p><\/div><\/div><svg/);
   assert.deepEqual(chrome.labels, ["The top of Chrome. Share is at the right of the address bar."]);
@@ -1709,8 +1714,8 @@ test("each device's guide shows its own screens, and the sample alert reads as a
   assert.match(google, / data-inapp="[^"]+"/, "the Google app's own browser is inside another app");
   assert.doesNotMatch((await alice.page("/alerts?via=page", SAFARI_27)).body, / data-inapp=/);
   const ipad = await app(IPAD_SAFARI, true);
-  assert.match(ipad.first, /Step 1: <\/span>Tap <span class="key">.*?Share<\/span> at the top right\.<\/p><p class="muted">No <span class="key">.*?<\/span> there\? Tap .*? beside the address at the bottom, then Share\.<\/p>/, "an iPad's hint for Split View or Slide Over");
-  assert.deepEqual(ipad.labels, ["The top of Safari on an iPad. Share is at the right of the address.", "The bar at the bottom of the browser, Share in its middle.", "The bar at the bottom of Safari. The three lines are at the left of the address.", "The menu the three lines open, Share at its top.", "The bar at the bottom of Safari, with ••• at the right of the address.", "The menu ••• opens, with Share."]);
+  assert.match(ipad.first, /Step 1: <\/span>Tap <span class="key">.*?Share<\/span> at the top right\.<\/p>/);
+  assert.deepEqual(ipad.labels, ["The top of Safari on an iPad. Share is at the right of the address.", "The bar at the bottom of the browser, Share in its middle.", "Safari's three lines, at the left of the address, and the menu they open, Share at its top.", "Safari's •••, at the right of the address, and the menu it opens, Share at its top."]);
   // The guide's words draw the same Share as its pictures.
   assert.ok(safari27.first.includes(`<path d="${D.share}"/>`));
 
