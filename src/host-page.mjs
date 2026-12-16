@@ -38,7 +38,7 @@ p{margin:0}
 .top{background:var(--header);color:var(--on-header);border-bottom:10px solid var(--gold)}
 .top .wrap{display:flex;justify-content:space-between;align-items:flex-end;gap:8px;padding-top:24px}
 .top div{padding-bottom:22px;min-width:0}.top h1{font-size:30px;overflow-wrap:anywhere}.top p{margin-top:8px;color:var(--header-muted);font-size:16px}
-.goblin{display:block;flex:none;width:132px;height:86px}
+.goblin{display:block;flex:none;width:140px;height:64px;margin-bottom:-7px}
 .bar{border-bottom:4px solid var(--gold)}.bar .wrap{display:flex;align-items:center;gap:4px;padding:10px 8px}.bar h1{font-size:21px}
 .back{flex:none;width:44px;height:44px;display:grid;place-items:center;color:var(--text);border-radius:10px}
 main.wrap{padding-top:20px;padding-bottom:48px}
@@ -109,10 +109,10 @@ details{margin-top:14px}summary{display:flex;align-items:center;min-height:44px;
 @media (min-width:700px){.qr-block{display:block}main.wrap{padding-top:28px}}
 /* Five or seven pills to a row get too tight for their words below this: five wrap three and two, the days four and three. */
 @media (max-width:439px){.c5{display:flex;flex-wrap:wrap}.c5 .pill{flex:1 1 30%}.c7{grid-template-columns:repeat(4,minmax(0,1fr))}}
-@media (max-width:359px){.wrap{padding:0 14px}.goblin{width:100px;height:65px}.top h1{font-size:26px}.pill span{font-size:14px}}
+@media (max-width:359px){.wrap{padding:0 14px}.goblin{width:110px;height:50px;margin-bottom:-6px}.top h1{font-size:26px}.pill span{font-size:14px}}
 `;
 
-const GOBLIN = `<svg class="goblin" viewBox="90 100 332 215" aria-hidden="true"><path d="M150 230 L96 108 L216 176 Z" fill="#3FB36B"/><path d="M362 230 L416 108 L296 176 Z" fill="#3FB36B"/><path d="M256 128 C356 128 404 188 404 260 C404 340 344 384 256 384 C168 384 108 340 108 260 C108 188 156 128 256 128 Z" fill="#7BE495"/><ellipse cx="204" cy="264" rx="34" ry="40" fill="#F4F1DE"/><ellipse cx="308" cy="264" rx="34" ry="40" fill="#F4F1DE"/><circle cx="212" cy="274" r="14" fill="#10231A"/><circle cx="316" cy="274" r="14" fill="#10231A"/><path d="M256 286 L238 316 L274 316 Z" fill="#2A8F57"/></svg>`;
+const GOBLIN = `<svg class="goblin" viewBox="30 204 452 206" aria-hidden="true"><path d="M150 252 C103 243 60 224 34 228 C42 294 88 340 150 344 Z M362 252 C409 243 452 224 478 228 C470 294 424 340 362 344 Z" fill="#3FB36B"/><path d="M116 386 C104 284 160 208 256 208 C352 208 408 284 396 386 Z" fill="#7BE495"/><g fill="#FBF8E9"><circle cx="204" cy="318" r="46"/><circle cx="308" cy="318" r="46"/></g><g fill="#10231A"><circle cx="215" cy="325" r="21"/><circle cx="319" cy="325" r="21"/></g><path d="M84 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z M117 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z M150 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z M334 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z M367 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z M400 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z" fill="#3FB36B"/></svg>`;
 const icon = (kind, size) => kind === "food"
   ? `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8 H19 L18 20 H6 Z M9 8 V6 A3 3 0 0 1 15 6 V8"/></svg>`
   : `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 9 H21 M12 9 V19 M8 19 H16"/></svg>`;
