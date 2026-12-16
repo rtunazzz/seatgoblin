@@ -18,6 +18,10 @@
     "vendor/leaflet/leaflet.js",
     "vendor/leaflet/leaflet.css",
     "vendor/leaflet/LICENSE",
+    "icons/icon-192.png",
+    "icons/icon-512.png",
+    "icons/apple-touch-icon.png",
+    "icons/badge.png",
     "deploy/seatgoblin.service",
     "config.example.json",
     "SECURITY.md"

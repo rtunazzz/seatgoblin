@@ -41,7 +41,7 @@ Use a scratch config under `~/.cache/` for live probes.
 - Tabelog and Hot Pepper are monitor-only. Never automate their sign-in or booking, never document their booking chain, and never commit a session file.
 - Nesnězeno is monitor-only. Never activate, claim, or redeem an offer; the provider does not report tables.
 - Dish Cult and RestaurantWeek are monitor-only: no booking adapter, no login, no voucher purchase. Never call the Dish Cult frontend API (Cloudflare-blocked) or request RestaurantWeek's `menusCount` or capacity counters.
-- Hosted mode (`seatgoblin-cli host`, `docs/hosting.md`) is alert-only: no checkout, no provider sessions or logins, no cards. A friend's alerts go only to their ntfy topic on the configured server or a Discord webhook; every other notification host is refused.
+- Hosted mode (`seatgoblin-cli host`, `docs/hosting.md`) is alert-only: no checkout, no provider sessions or logins, no cards. A friend's alerts go only to their own browsers through Apple's, Google's, Mozilla's or Microsoft's push service, their ntfy topic on the configured server, or a Discord webhook; every other notification host is refused.
 - Login is HTTP-only. Never add a Playwright login capture; providers either take credentials or a pasted Cookie header.
 - Session files hold cookies/tokens only, never passwords, and are written 0600. They stay out of git.
 - Keep Tabelog's pacing floor and request budget as `docs/providers/tabelog.md` describes them.

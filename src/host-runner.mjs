@@ -9,11 +9,13 @@ import { openState } from "./state.mjs";
 import { openAlerts } from "./alerts.mjs";
 import { createWatcher } from "./watcher.mjs";
 import { nextBackoff, poll } from "./poll.mjs";
-import { buildTargets, createNotifier } from "./notify.mjs";
+import { buildTargets, createNotifier, pushMessage } from "./notify.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import { isSlot, shopId } from "./gate.mjs";
-import { epochAt, fmtClock } from "./time.mjs";
-import { loadHosted, readUsers, targetSpec, watchKey } from "./host-store.mjs";
+import { fmtClock } from "./time.mjs";
+import { offerEnds } from "./embeds.mjs";
+import { dropDevice, loadHosted, markFailing, readUsers, targetSpec, watchKey } from "./host-store.mjs";
+import { MAX_PLAINTEXT, pushRequest } from "./webpush.mjs";
 
 // Seconds between cycles, raised to the slowest watched provider's minimum.
 export const HOST_EVERY_SECONDS = 120;
@@ -23,6 +25,34 @@ export function hostInterval(shops) {
   let seconds = HOST_EVERY_SECONDS;
   for (const shop of shops) seconds = Math.max(seconds, PROVIDERS[shop.provider].features.minPollSeconds || 0);
   return seconds * 1000;
+}
+
+// How long a push service may hold an alert for a phone that is off, as ntfy
+// keeps one: never past when what it names ends, and the message says when it
+// was found, so a late one reads as late.
+export const ALERT_TTL = 12 * 3600;
+
+/**
+ * `spec` as `buildTargets` takes it: each page-notification device a target
+ * of its own, whose push service is asked by `push` (`keys`, `subject`).
+ * `ttl` caps how long a message may wait, and `gone`, `failed` and
+ * `delivered` hear about the device by what its service answered.
+ */
+export function pushSpec(spec, push, { ttl = ALERT_TTL, gone, failed, delivered } = {}) {
+  if (!spec?.push) return spec;
+  return {
+    ...spec,
+    push: spec.push.map((device) => ({
+      id: device.id,
+      request: (e, button, urgency, expires) => {
+        const left = Number.isFinite(expires) ? expires - Math.floor(Date.now() / 1000) : ttl;
+        return pushRequest(device, pushMessage(e, button, MAX_PLAINTEXT), { ...push, ttl: Math.max(0, Math.min(ttl, left)), urgency });
+      },
+      gone: () => gone?.(device),
+      failed: () => failed?.(device),
+      delivered: () => delivered?.(device),
+    })),
+  };
 }
 
 // The most matches kept of one watch's answer; the page says how many more there were.
@@ -35,7 +65,7 @@ function seenItem(item) {
     return { kind: "slot", date: item.date, time: fmtClock(item.seconds), party: item.party, mode: item.mode ?? null, ends: item.epoch * 1000, url: item.url || PROVIDERS[shop.provider].shopUrl(shop) };
   }
   const { vendor, name, price, originalPrice, stock, pickupDate, pickupWindow, url } = item;
-  return { kind: "offer", vendor, name, price, originalPrice, stock, pickupDate, pickupWindow, url, ends: epochAt(pickupDate, pickupWindow.slice(-5), shop.timezone) };
+  return { kind: "offer", vendor, name, price, originalPrice, stock, pickupDate, pickupWindow, url, ends: (offerEnds(item) ?? 0) * 1000 };
 }
 
 /**
@@ -74,8 +104,11 @@ function sights(entry, jobs, results, outcome, at) {
 const userLog = (log, id) =>
   Object.fromEntries(["debug", "info", "warn", "error"].map((level) => [level, (event, data) => log[level](event, { user: id, ...data })]));
 
-/** The runner of the users in `data`; `ntfy` is the ntfy server base the allowlist names. */
-export function createHostRunner({ data, ntfy, log }) {
+/**
+ * The runner of the users in `data`; `ntfy` is the ntfy server base the
+ * allowlist names, and `push` this server's VAPID `keys` and `subject`.
+ */
+export function createHostRunner({ data, ntfy, push, log }) {
   // By user id: what its watcher was opened from, the watcher, its backoff,
   // its last answered check (`check`), the config text a later check failed
   // on (`failure`), and the config text that last had nothing to ask (`idle`).
@@ -86,7 +119,19 @@ export function createHostRunner({ data, ntfy, log }) {
   const paths = [...new Set([path.resolve(data), fs.realpathSync(data)])];
   const redact = (err) => new Error(paths.reduce((text, dir) => text.replaceAll(dir, "…"), String(err?.message ?? err)));
 
-  function open(id, dir, spec) {
+  // A device its push service no longer knows leaves the friend's list, by
+  // the address that failed: one renewed meanwhile stays. The next cycle's
+  // reload sees the change, as it does a device marked failing or working again.
+  const devices = (id, dir) => ({
+    gone: (device) => {
+      if (dropDevice(dir, (d) => d.id === device.id && d.endpoint === device.endpoint, "gone")) log.info("push-device-gone", { user: id, device: device.id });
+    },
+    failed: (device) => markFailing(dir, device.endpoint, true),
+    delivered: (device) => markFailing(dir, device.endpoint, false),
+  });
+
+  // `retry` is the replaced watcher's, so a new target or an edit repeats nothing it was retrying.
+  function open(id, dir, spec, retry) {
     const configFile = path.join(dir, "config.json");
     const cfg = loadHosted(configFile);
     const stateFile = path.join(dir, "state.json");
@@ -99,13 +144,14 @@ export function createHostRunner({ data, ntfy, log }) {
       watcher: createWatcher({
         cfg,
         configFile,
-        notifier: createNotifier(buildTargets(spec, undefined, { redirect: "error" })),
+        notifier: createNotifier(buildTargets(pushSpec(spec, push, devices(id, dir)), undefined, { redirect: "error" })),
         state: openState(canonicalStateFile(stateFile), claim, own),
         alerts: openAlerts(stateFile, claim),
         claim,
         log: own,
         env: {},
         dryRun: false,
+        retry,
       }),
     };
   }
@@ -122,6 +168,13 @@ export function createHostRunner({ data, ntfy, log }) {
       const current = users.get(id);
       let text = null;
       try {
+        // A device subscribed under a key this server no longer has can't be reached: it is gone, and its friend is told.
+        const stale = (device) => Boolean(push) && device.key !== push.keys.id;
+        const dropped = !error && user.devices?.some(stale) && dropDevice(dir, stale, "key");
+        if (dropped) {
+          log.warn("push-devices-dropped", { user: id, devices: dropped.length, reason: "another key" });
+          user.devices = user.devices.filter((device) => !stale(device));
+        }
         try {
           text = fs.readFileSync(path.join(dir, "config.json"), "utf8");
         } catch (err) {
@@ -136,7 +189,7 @@ export function createHostRunner({ data, ntfy, log }) {
         const kept = new Map(keys.filter((k) => current?.sights?.has(k)).map((k) => [k, current.sights.get(k)]));
         const entry = { key, text, dir, keys, sights: kept, watcher: null, cfg: null, backoff: current?.backoff ?? 0, nextAt: current?.nextAt ?? 0, check: current?.check, failure: current?.failure, idle: current?.idle };
         // Nothing to watch, or nowhere to send it: not polled at all.
-        if (text !== null && spec) Object.assign(entry, open(id, dir, spec));
+        if (text !== null && spec) Object.assign(entry, open(id, dir, spec, current?.watcher?.retry));
         users.set(id, entry);
         log.info("user-loaded", { user: id, shops: entry.cfg?.shops.length ?? 0, alerts: spec ? Object.keys(spec)[0] : null });
       } catch (err) {

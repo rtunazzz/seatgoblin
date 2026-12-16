@@ -13,16 +13,17 @@ import { PROVIDERS, detectProvider } from "./providers.mjs";
 import { loopbackHost } from "./html.mjs";
 import { MAX_PARTY, WEEKDAYS } from "./targets.mjs";
 import { validClock, validTimezone } from "./time.mjs";
-import { createHostRunner } from "./host-runner.mjs";
+import { createHostRunner, pushSpec } from "./host-runner.mjs";
+import { loadPushKeys, subscription } from "./webpush.mjs";
 import { LookupRefusal, MIN_QUERY, MIN_RADIUS_KM, approximate, createPlaceLookup, validCoordinates } from "./host-places.mjs";
 import {
-  AHEAD, ASSETS, PRICES, TILES, RADII, TIMES, renderAlerts, renderChoose, renderContinue, renderDeadInvite, renderFood, renderGone,
-  renderHome, renderMissingWatch, renderPlaces, renderSwitch, renderTable, renderTableLink, renderWatch, summary,
+  AHEAD, ASSETS, PRICES, SERVICE_WORKER, TILES, RADII, TIMES, manifest, renderAlerts, renderAppStart, renderChoose, renderContinue, renderDeadInvite,
+  renderDeadIcon, renderFood, renderGone, renderHome, renderMissingWatch, renderPlaces, renderSignedOut, renderSwitch, renderTable, renderTableLink, renderWatch, summary,
 } from "./host-page.mjs";
 import {
-  HostedRefusal, LINK_PROVIDERS, MAX_AREAS, MAX_DAYS_AHEAD, MAX_RADIUS_KM, MAX_RESTAURANTS, confirmTarget, confirmedTarget, testedTarget, csrfFor, discordWebhook, findUser,
-  inviteUser, newNtfyTopic, ntfyBase, readUsers, readWatchList, revokeUser, sameSecret, saveWatchList, targetSpec, updateUser,
-  usersDir, validateHosted, watchKey,
+  HostedRefusal, LINK_PROVIDERS, MAX_AREAS, MAX_DAYS_AHEAD, MAX_DEVICES, MAX_RADIUS_KM, MAX_RESTAURANTS, addDevice, confirmDevice, confirmTarget, confirmedTarget,
+  csrfFor, discordWebhook, dismissLost, dropDevice, findUser, inviteUser, markFailing, newNtfyTopic, ntfyBase, readUsers, readWatchList, renewDevice, revokeUser,
+  sameSecret, saveWatchList, targetSpec, testedTarget, updateDevice, updateUser, usersDir, usesPage, validateHosted, watchKey,
 } from "./host-store.mjs";
 
 const USAGE = `
@@ -91,7 +92,7 @@ if (command === "invite") {
     exit(err.message);
   }
   if (invited.replaced) {
-    console.error(`The previous link for ${args.name} no longer works.${invited.channelChanged ? " Their alert channel changed too: they need to subscribe again from their page." : ""}`);
+    console.error(`The previous link for ${args.name} no longer works.${invited.channelChanged ? " Their notifications were reset too: they need to set them up again from their page." : ""}`);
   }
   console.log(`${url.origin}/i/${invited.token}`);
   process.exit(0);
@@ -117,8 +118,9 @@ if (command === "list") {
       shops = null;
     }
     const areas = shops?.filter((shop) => shop.provider === "nesnezeno").length;
-    const alerts = user.discord ? "discord" : user.ntfy ? "ntfy" : "not set up";
-    const unconfirmed = (user.discord || user.ntfy) && !confirmedTarget(user) ? " (test not confirmed)" : "";
+    const devices = user.devices?.length;
+    const alerts = usesPage(user) ? (devices ? `page (${devices} device${devices === 1 ? "" : "s"})` : "page, no device on") : user.discord ? "discord" : user.ntfy ? "ntfy" : "not set up";
+    const unconfirmed = (devices || (!usesPage(user) && (user.discord || user.ntfy))) && !confirmedTarget(user) ? " (test not confirmed)" : "";
     const watching = shops ? `${shops.length - areas} restaurants, ${areas} areas` : "unreadable config.json";
     console.log(`${user.name}\talerts: ${alerts}${unconfirmed}\t${watching}\tinvited ${user.created}`);
   }
@@ -140,11 +142,21 @@ const logFile = path.join(data, "host.log");
 fs.closeSync(fs.openSync(logFile, "a", 0o600));
 fs.chmodSync(logFile, 0o600);
 const log = createLogger(logFile, { always: ["serve", "stop", "check", "check-failed"] });
-const runner = createHostRunner({ data, ntfy, log });
+// Page notifications sign with this server's own key, and name this server's address as who sends them.
+let pushKeys;
+try {
+  pushKeys = loadPushKeys(data);
+} catch (err) {
+  exit(err.message);
+}
+const push = { keys: pushKeys, subject: url.origin };
+const runner = createHostRunner({ data, ntfy, push, log });
 
 const places = createPlaceLookup({ log });
 
 const secure = url.protocol === "https:";
+// Browsers allow page notifications only on a secure address: https, or this machine.
+const pushable = secure || loopbackHost(url.host);
 // The __Host- prefix pins an https cookie to this host and path, so no sibling subdomain can set it.
 const COOKIE = secure ? "__Host-seatgoblin" : "seatgoblin";
 // A friend's test alerts, by user id: one per TEST_COOLDOWN_MS keeps a stuck
@@ -158,6 +170,9 @@ const NOTICES = {
   ntfy: "Your topic is ready.",
   discord: "Webhook saved.",
   test: "Test sent.",
+  "device-removed": "Removed.",
+  "moved-ntfy": "Done. Your alerts come here now, not to the ntfy app.",
+  "moved-discord": "Done. Your alerts come here now, not to Discord.",
   // Once this version has been checked, when it was is on the page already.
   added: (watch) => (watch.sight ? "Saved." : `Saved. The first check is ${firstCheck()}. ${watch.kind === "food"
     ? "What's on sale nearby will show here, and you'll get an alert for each offer that goes on sale from then on."
@@ -193,14 +208,17 @@ function plainError(err) {
   return `That couldn't be saved: ${message}.`;
 }
 
-/** A response; a screen with a `map` may show OpenStreetMap's tiles, and only those come from another site. */
-function respond(status, body, { nonce, map, type = "text/html; charset=utf-8", referrer = "same-origin", headers = {} } = {}) {
-  const sources = `${nonce ? `style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; ` : ""}${map ? `img-src ${TILES}; ` : ""}`;
+/**
+ * A response; a screen with a `map` may show OpenStreetMap's tiles, and only
+ * those come from another site; one with `icons` names this host's app icon.
+ */
+function respond(status, body, { nonce, map, icons, type = "text/html; charset=utf-8", referrer = "same-origin", headers = {} } = {}) {
+  const sources = `${nonce ? `style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; ` : ""}${map ? `img-src ${TILES}; ` : icons ? "img-src 'self'; " : ""}`;
   return new Response(body, {
     status,
     headers: {
       "Cache-Control": "no-store",
-      "Content-Security-Policy": `default-src 'none'; ${sources}font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+      "Content-Security-Policy": `default-src 'none'; ${sources}font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
       // Not no-referrer on the page: under it a browser sends every form post
       // with Origin "null", and the Origin check below needs the real one.
       // same-origin still sends nothing to another site.
@@ -239,14 +257,23 @@ function sessionToken(request) {
   return null;
 }
 
-/** What the pages show of where alerts go: the friend's own topic in full, a webhook masked. */
+/**
+ * What the pages show of where alerts go: the friend's devices by name (even
+ * while alerts still go to the way they had, until a test arrives on one),
+ * their own topic in full, a webhook masked; `lost` the confirmed devices that
+ * stopped taking notifications, until they come back or the friend dismisses them.
+ */
 function alertsView(user) {
   const spec = targetSpec(user, ntfy);
   const own = user.ntfy && targetSpec({ ntfy: user.ntfy }, ntfy);
   const topicUrl = own && new URL(own.ntfy);
+  const devices = Array.isArray(user.devices) ? user.devices.filter((device) => subscription(device)) : [];
   return {
     kind: spec ? Object.keys(spec)[0] : null,
     confirmed: confirmedTarget(user, ntfy),
+    page: usesPage(user),
+    devices: devices.map(({ id, label, kind, confirmed, failing }) => ({ id, label, kind, confirmed: Boolean(confirmed), failing: Boolean(failing) })),
+    lost: (Array.isArray(user.lost) ? user.lost : []).filter((entry) => entry.confirmed && !entry.dismissed).map(({ id, label }) => ({ id, label })),
     masked: spec?.discord && `…${spec.discord.slice(-4)}`,
     ntfy: own && {
       topic: topicUrl.pathname.split("/").at(-1),
@@ -261,22 +288,42 @@ function alertsView(user) {
 const confirmed = (user) => confirmedTarget(user, ntfy);
 
 const PHONES = ["iphone", "android", "other"];
-/** The phone a friend picked by hand, from a link or carried in a form, kept through the setup. */
+/** The device a friend picked by hand, from a link or carried in a form, kept through the setup. */
 const askedPhone = (params) => (PHONES.includes(params?.get("phone")) ? params.get("phone") : null);
-/** The alerts screen's address, with the phone picked by hand. */
+/** The alerts screen's address, with the device picked by hand. */
 const alertsPath = (via, params) => `/alerts?via=${via}${askedPhone(params) ? `&phone=${askedPhone(params)}` : ""}`;
 
+// The browsers inside other apps (Facebook, Messenger, Instagram, LINE, WeChat, Snapchat, TikTok, LinkedIn, an Android web view).
+const IN_APP = /FBAN|FBAV|FB_IAB|Instagram|Messenger|\bLine\/|MicroMessenger|Snapchat|TikTok|musical_ly|LinkedInApp|; wv\)/;
+
+// iPadOS names itself a Mac; the page's script sets the seatgoblin-ipad cookie on one, whose touch screen gives it away.
+const ipad = (request) => /Macintosh/.test(request.headers.get("user-agent") ?? "") && /(?:^|;\s*)seatgoblin-ipad=1(?:;|$)/.test(request.headers.get("cookie") ?? "");
+
 /**
- * Which phone's steps the alerts screen shows: the one asked for, else what
- * the User-Agent says, which is read here and never logged. `guessed` lets
- * the page's script correct an iPad that names itself a Mac.
+ * Which device's steps the alerts screen shows: the one asked for, else what
+ * the User-Agent says, which is read here and never logged. `detected` is
+ * the device this is; `guessed` lets the page's script mark an iPad that
+ * names itself a Mac, with a cookie, and show this screen again.
  */
 function phoneOf(request, form) {
-  const asked = askedPhone(form) ?? askedPhone(new URL(request.url).searchParams);
-  if (asked) return { phone: asked, asked: true, guessed: false };
+  const params = new URL(request.url).searchParams;
   const agent = request.headers.get("user-agent") ?? "";
-  const phone = /iPhone|iPod|iPad/.test(agent) ? "iphone" : /Android/.test(agent) ? "android" : "other";
-  return { phone, asked: false, guessed: phone === "other" };
+  const detected = ipad(request) || /iPhone|iPod|iPad/.test(agent) ? "iphone" : /Android/.test(agent) ? "android" : "other";
+  const inApp = IN_APP.test(agent);
+  const asked = askedPhone(form) ?? askedPhone(params);
+  if (asked) return { phone: asked, asked: true, guessed: false, detected, inApp };
+  return { phone: detected, asked: false, guessed: detected === "other", detected, inApp };
+}
+
+/** A device as its friend's list names it, from the User-Agent (never kept or logged) and the page's iPad cookie. */
+function deviceOf(request) {
+  const agent = request.headers.get("user-agent") ?? "";
+  if (/iPhone|iPod/.test(agent)) return { kind: "iphone", label: "iPhone" };
+  if (/iPad/.test(agent) || ipad(request)) return { kind: "iphone", label: "iPad" };
+  if (/Android/.test(agent)) return { kind: "android", label: "Android phone" };
+  const browser = /Edg\//.test(agent) ? "Edge" : /OPR\//.test(agent) ? "Opera" : /Firefox\//.test(agent) ? "Firefox" : /Chrome\//.test(agent) ? "Chrome" : /Safari\//.test(agent) ? "Safari" : "Browser";
+  const system = /Macintosh|Mac OS X/.test(agent) ? "Mac" : /Windows/.test(agent) ? "Windows" : /CrOS/.test(agent) ? "Chromebook" : /Linux/.test(agent) ? "Linux" : "computer";
+  return { kind: "other", label: `${browser} on ${system}` };
 }
 
 const isFood = (shop) => Boolean(PROVIDERS[shop.provider ?? detectProvider(String(shop.shop))]?.dateless);
@@ -588,19 +635,74 @@ async function save(entry, token, fields, { kind, raw, index }) {
   return saved(shop, old ? index : raw.shops.length, old ? "saved" : "added");
 }
 
-function alertsScreen(status, entry, token, { request, form, via, notice, error, first, tested, trouble } = {}) {
+// The ways alerts can go, as the alerts screen names them.
+const WAYS = ["page", "ntfy", "discord"];
+
+/**
+ * The alerts screen: the way asked for, else the friend's own, else page
+ * notifications where this server can offer them. `device` is the id of the
+ * device a test or its trouble is about.
+ */
+function alertsScreen(status, entry, token, { request, form, via, notice, error, first, tested, trouble, device, where } = {}) {
   const alerts = alertsView(entry.user);
+  const own = alerts.page || alerts.devices.length ? "page" : alerts.kind ?? (pushable ? "page" : "ntfy");
   return screen(status, renderAlerts, {
     csrf: csrfFor(token),
     alerts,
-    via: ["phone", "discord"].includes(via) ? via : alerts.kind === "discord" ? "discord" : "phone",
+    via: WAYS.includes(via) && (via !== "page" || pushable) ? via : own,
     ...phoneOf(request, form),
+    pushable,
+    publicKey: pushKeys.publicKey,
+    // The friend's own sign-in link, on to this screen: for their other device, as a code or to copy.
+    link: `${url.origin}/i/${token}?to=alerts`,
+    where: ["here", "phone", "another"].includes(where) ? where : null,
+    device: alerts.devices.find((d) => d.id === device) ?? null,
     notice,
     error,
     first,
     tested,
     trouble,
   });
+}
+
+/**
+ * One quick test to a friend's device; a device its push service no longer
+ * knows leaves the list, and the error thrown says so with `gone`. One that
+ * refuses otherwise is marked failing until a message goes through.
+ */
+async function testDevice(entry, device) {
+  let removed = false;
+  const callbacks = {
+    ttl: 5 * 60,
+    gone: (d) => {
+      removed = Boolean(dropDevice(entry.dir, (other) => other.id === d.id && other.endpoint === d.endpoint, "gone"));
+      if (removed) log.info("push-device-gone", { user: entry.id, device: d.id });
+    },
+    failed: (d) => markFailing(entry.dir, d.endpoint, true),
+    delivered: (d) => markFailing(entry.dir, d.endpoint, false),
+  };
+  try {
+    await createNotifier(buildTargets(pushSpec({ push: [device] }, push, callbacks), undefined, { attempts: 1, timeoutMs: 5000, redirect: "error" })).send([TEST]);
+  } catch (err) {
+    throw Object.assign(err, { gone: removed });
+  }
+}
+
+const TEST = embed({ title: "SeatGoblin test", description: "It works. Your table and food alerts will arrive here.", color: COLORS.slot });
+
+// A 410 tells the page's script to drop the browser's address and make a fresh one; this is said only when that failed too.
+const DEAD = "Notifications on this device stopped working and couldn't be started again. Try again later, or use another way below.";
+
+/** A browser's subscription from a form, or null. */
+const subscriptionFrom = (form) => subscription({ endpoint: form.get("endpoint"), p256dh: form.get("p256dh"), auth: form.get("auth") });
+
+/** Another friend's record of a browser is dropped: its notifications belong to whoever turned them on last. */
+function claimBrowser(entry, sub) {
+  for (const other of readUsers(data)) {
+    if (other.id === entry.id || other.error) continue;
+    const dropped = other.user.devices?.some((device) => device.endpoint === sub.endpoint) && dropDevice(other.dir, (device) => device.endpoint === sub.endpoint, "moved");
+    if (dropped) log.info("push-device-moved", { user: other.id });
+  }
 }
 
 /** When a watch saved now is first checked, in words: the round under way, if any, has already read the lists. */
@@ -625,6 +727,8 @@ const ROUTES = {
       watches: watchesView(entry, raw),
       counts: counts(raw),
       alerts: alertsView(entry.user),
+      csrf: csrfFor(token),
+      publicKey: pushKeys.publicKey,
       status: checkStatus(entry),
       notice: notice(request),
     });
@@ -663,15 +767,104 @@ const ROUTES = {
   },
   "GET /alerts": (entry, token, request) => {
     const params = new URL(request.url).searchParams;
+    const device = params.get("device");
     return alertsScreen(200, entry, token, {
       request,
       via: params.get("via"),
       notice: notice(request),
+      error: params.get("done") === "unsent" ? { message: "Notifications are on, but the test didn't go through. Send another in a minute." } : null,
       first: params.get("done") === "first",
       // The target the test went to: only that one can be confirmed from here.
-      tested: params.get("done") === "test" && (params.get("sent") ?? ""),
+      tested: params.get("done") === "test" && (device ?? params.get("sent") ?? ""),
       trouble: params.has("trouble"),
+      device,
+      where: params.get("where"),
     });
+  },
+  // On to the iPhone's Home Screen steps, at the friend's own sign-in link: the address the icon will open.
+  "GET /alerts/app": (entry, token) => respond(303, "", { referrer: "no-referrer", headers: { Location: `/i/${token}?app` } }),
+  // This browser's notifications, turned on: saved, a test sent to it at once, and where the page goes next.
+  "POST /alerts/device": async (entry, token, request, form) => {
+    const sub = subscriptionFrom(form);
+    if (!pushable || !sub) return json(400, { error: "This browser's notifications can't be used here. Try another browser, or another way below." });
+    let added;
+    try {
+      added = addDevice(entry.dir, token, sub, deviceOf(request), pushKeys.id, form.get("device"));
+    } catch (err) {
+      if (!(err instanceof HostedRefusal)) throw err;
+      if (err.code === "dead") return json(410, { error: DEAD });
+      return json(409, { error: `You can get notifications on at most ${MAX_DEVICES} devices. Remove one first.` });
+    }
+    if (!added) return json(404, { error: "This browser's sign-in no longer works. Open your invite link again." });
+    // Only once it is this friend's: a full list takes no browser from anyone.
+    claimBrowser(entry, sub);
+    log.info("push-device-added", { user: entry.id, device: added.device.id });
+    const next = `${alertsPath("page", form)}&device=${added.device.id}`;
+    lastTest.set(entry.id, Date.now());
+    try {
+      await testDevice(entry, added.device);
+    } catch (err) {
+      log.warn("test-alert-failed", { user: entry.id, error: err.message });
+      // Refused outright, it has already left the list, and the browser makes a fresh address.
+      if (err.gone) return json(410, { error: DEAD });
+      return json(200, { device: added.device.id, next: `${next}&done=unsent` });
+    }
+    return json(200, { device: added.device.id, next: `${next}&done=test` });
+  },
+  // A device's subscription that changed since, from its page: only a device
+  // of this friend's, and one the server dropped (gone, or under a lost key) comes back.
+  "POST /alerts/device/renew": (entry, token, request, form) => {
+    const sub = subscriptionFrom(form);
+    if (!pushable || !sub) return json(400, { error: "invalid" });
+    let renewed;
+    try {
+      renewed = renewDevice(entry.dir, token, form.get("device") ?? "", sub, pushKeys.id);
+    } catch (err) {
+      if (!(err instanceof HostedRefusal)) throw err;
+      return json(err.code === "dead" ? 410 : 409, { error: err.code === "dead" ? DEAD : "full" });
+    }
+    if (!renewed) return json(404, { error: "unknown" });
+    claimBrowser(entry, sub);
+    log.info("push-device-renewed", { user: entry.id, device: renewed.device.id });
+    return json(200, { device: renewed.device.id });
+  },
+  "POST /alerts/device/test": async (entry, token, request, form) => {
+    const id = form.get("device") ?? "";
+    const device = entry.user.devices?.find((d) => d.id === id && subscription(d));
+    const error = (message) => alertsScreen(400, { ...entry, user: findUser(data, token)?.user ?? entry.user }, token, { request, form, via: "page", error: { message } });
+    if (!device) return error("That device isn't on your list any more.");
+    if (Date.now() - (lastTest.get(entry.id) ?? 0) < TEST_COOLDOWN_MS) return error("Wait a few seconds before sending another test.");
+    lastTest.set(entry.id, Date.now());
+    try {
+      await testDevice(entry, device);
+    } catch (err) {
+      log.warn("test-alert-failed", { user: entry.id, error: err.message });
+      // A device whose test once arrived: the page's own "stopped" notice says it.
+      if (err.gone && (device.confirmed || device.confirmedBefore)) return respond(303, "", { headers: { Location: alertsPath("page", form) } });
+      return error(err.gone
+        ? `${device.label} doesn't accept notifications any more, so it was removed. Turn them on again there.`
+        : "The test didn't go through. Try again in a minute.");
+    }
+    log.info("test-alert", { user: entry.id });
+    return done(`${alertsPath("page", form)}&device=${device.id}`, "test");
+  },
+  // The friend saw the test arrive on that device: setup is finished, and alerts move here from where they went.
+  "POST /alerts/device/confirm": (entry, token, request, form) => {
+    const confirmed = confirmDevice(entry.dir, token, form.get("device") ?? "");
+    if (!confirmed) return alertsScreen(404, entry, token, { request, form, via: "page", error: { message: "That device isn't on your list any more." } });
+    log.info("alerts-confirmed", { user: entry.id, device: confirmed.device.id, ...(confirmed.moved && { from: confirmed.moved }) });
+    if (confirmed.moved) return done(alertsPath("page", form), `moved-${confirmed.moved}`);
+    return respond(303, "", { headers: { Location: alertsPath("page", form) } });
+  },
+  // A device the server dropped, no longer reported on the page.
+  "POST /alerts/lost/dismiss": (entry, token, request, form) => {
+    if (!dismissLost(entry.dir, token)) return gone();
+    return respond(303, "", { headers: { Location: form.get("back") === "alerts" ? alertsPath("page", form) : "/" } });
+  },
+  "POST /alerts/device/remove": (entry, token, request, form) => {
+    const removed = updateDevice(entry.dir, token, form.get("device") ?? "", () => null);
+    if (removed) log.info("push-device-removed", { user: entry.id, device: removed.device.id });
+    return done(alertsPath("page", form), "device-removed");
   },
   // The address box's suggestions: same origin and signed in, so no other site spends the lookup's allowance.
   "GET /places": async (entry, token, request) => {
@@ -709,15 +902,15 @@ const ROUTES = {
     log.info("watch-list-saved", { user: entry.id, change: "removed" });
     return done("/", "removed");
   },
-  // A friend's own topic, made once: switching back from Discord keeps the one their phone follows.
+  // A friend's own topic, made once: switching back from Discord or the page keeps the one their phone follows.
   "POST /alerts/ntfy": (entry, token, request, form) => {
-    const saved = updateUser(entry.dir, token, ({ discord, ...user }) => ({
+    const saved = updateUser(entry.dir, token, ({ discord, devices, lost, page, ...user }) => ({
       ...user,
       ntfy: user.ntfy && targetSpec({ ntfy: user.ntfy }, ntfy) ? user.ntfy : newNtfyTopic(ntfy),
     }));
     if (!saved) return gone();
     log.info("alerts-saved", { user: entry.id, alerts: "ntfy" });
-    return done(alertsPath("phone", form), "ntfy");
+    return done(alertsPath("ntfy", form), "ntfy");
   },
   "POST /alerts/discord": (entry, token, request, form) => {
     let webhook;
@@ -726,15 +919,16 @@ const ROUTES = {
     } catch (err) {
       return alertsScreen(400, entry, token, { request, form, via: "discord", error: { message: err.message, field: "webhook" } });
     }
-    if (!updateUser(entry.dir, token, (user) => ({ ...user, discord: webhook }))) return gone();
+    if (!updateUser(entry.dir, token, ({ devices, lost, page, ...user }) => ({ ...user, discord: webhook }))) return gone();
     log.info("alerts-saved", { user: entry.id, alerts: "discord" });
     return done("/alerts?via=discord", "discord");
   },
   // One quick attempt: the friend is waiting on the answer.
   "POST /alerts/test": async (entry, token, request, form) => {
-    const spec = targetSpec(entry.user, ntfy);
+    // The topic or webhook alone: a device is tested from its own row.
+    const { push: devices, ...spec } = targetSpec(entry.user, ntfy) ?? {};
     const error = (message) => alertsScreen(400, entry, token, { request, form, error: { message } });
-    if (!spec) return error("Set up where notifications go first.");
+    if (!spec.ntfy && !spec.discord) return error(devices ? "Send a test from your list of devices." : "Set up where notifications go first.");
     if (Date.now() - (lastTest.get(entry.id) ?? 0) < TEST_COOLDOWN_MS) return error("Wait a few seconds before sending another test.");
     lastTest.set(entry.id, Date.now());
     try {
@@ -747,11 +941,11 @@ const ROUTES = {
       // A target's error names it and a status, never its URL.
       log.warn("test-alert-failed", { user: entry.id, error: err.message });
       return error(spec.discord
-        ? "The test didn't go through. Check that the Discord webhook still exists, or use your phone instead."
+        ? "The test didn't go through. Check that the Discord webhook still exists, or use another way."
         : "The test didn't go through. Try again in a minute.");
     }
     log.info("test-alert", { user: entry.id });
-    return done(`${alertsPath(spec.discord ? "discord" : "phone", form)}&sent=${testedTarget(entry.user)}`, "test");
+    return done(`${alertsPath(spec.discord ? "discord" : "ntfy", form)}&sent=${testedTarget(entry.user)}`, "test");
   },
   // The friend saw the test arrive: setup is finished for the target it went
   // to, and only while alerts still go there.
@@ -763,7 +957,7 @@ const ROUTES = {
       return alertsScreen(409, { ...entry, user: saved }, token, { request, form, error: { message: "Where notifications go changed since that test. Send a new one." } });
     }
     log.info("alerts-confirmed", { user: entry.id });
-    return respond(303, "", { headers: { Location: alertsPath(saved.discord ? "discord" : "phone", form) } });
+    return respond(303, "", { headers: { Location: alertsPath(saved.discord ? "discord" : "ntfy", form) } });
   },
   // Signing in as another friend's link only ever happens from this server's own button.
   "POST /switch": (entry, token, request, form) => {
@@ -785,8 +979,15 @@ function invite(request, token) {
   const entry = findUser(data, token);
   const current = sessionToken(request);
   const signedIn = current && findUser(data, current);
+  const params = new URL(request.url).searchParams;
+  // A Home Screen icon of a link that was replaced or revoked: it can never work again.
+  if (!entry && params.has("app")) return screen(404, ({ nonce }) => renderDeadIcon(nonce));
   if (!entry) return current && !signedIn ? gone() : notFound();
   const nonce = randomBytes(16).toString("base64");
+  // `app`: the iPhone's Home Screen steps, and what its icon opens; `to=alerts`: on to the notifications screen.
+  const app = params.has("app");
+  const next = params.get("to") === "alerts" ? "/alerts?via=page" : "/";
+  const query = app ? "app" : next === "/" ? "" : "to=alerts";
   // Opened from another site, the link arrives without the SameSite=Strict
   // cookie, so whoever is signed in here cannot be seen: it sets nothing and
   // opens itself again from this origin, cookie included. A browser that still
@@ -794,20 +995,38 @@ function invite(request, token) {
   // Sec-Fetch-Site (an older browser, an in-app view, curl) the link signs in
   // as before, rather than lock those friends out.
   if (["cross-site", "same-site"].includes(request.headers.get("sec-fetch-site"))) {
-    const again = new URL(request.url).searchParams.has("continue");
-    return respond(200, renderContinue(nonce, `/i/${token}?continue`, !again), { nonce, referrer: "no-referrer" });
+    const again = params.has("continue");
+    return respond(200, renderContinue(nonce, `/i/${token}?${query ? `${query}&` : ""}continue`, !again), { nonce, referrer: "no-referrer" });
   }
   if (signedIn && signedIn.id !== entry.id) {
     // strict-origin: the posted switch keeps a real Origin, and no Referer carries this path.
     return respond(200, renderSwitch({ nonce, csrf: csrfFor(current), current: signedIn.user.name, next: entry.user.name, invite: token }), { nonce, referrer: "strict-origin" });
   }
-  return respond(200, renderContinue(nonce, "/"), { nonce, referrer: "no-referrer", headers: { "Set-Cookie": cookie(token) } });
+  if (app && pushable) {
+    return respond(200, renderAppStart({ nonce, manifest: `/i/${token}/manifest.webmanifest` }), { nonce, icons: true, referrer: "no-referrer", headers: { "Set-Cookie": cookie(token) } });
+  }
+  return respond(200, renderContinue(nonce, next), { nonce, referrer: "no-referrer", headers: { "Set-Cookie": cookie(token) } });
+}
+
+/** The Home Screen app's manifest: it starts at the friend's own sign-in link, so it is theirs alone. */
+function appManifest(token) {
+  if (!pushable || !findUser(data, token)) return notFound();
+  return respond(200, manifest(`/i/${token}?app`), { type: "application/manifest+json; charset=utf-8", referrer: "no-referrer" });
 }
 
 async function handle(request) {
   if (!knownHost(request.headers.get("host"))) return respond(400, "Unknown host\n", { type: "text/plain; charset=utf-8" });
   const { pathname } = new URL(request.url);
-  if (request.method === "GET" && pathname.startsWith("/i/")) return invite(request, pathname.slice(3));
+  if (request.method === "GET" && pathname.startsWith("/i/")) {
+    const [token, file, ...more] = pathname.slice(3).split("/");
+    if (file === undefined) return invite(request, token);
+    return file === "manifest.webmanifest" && !more.length ? appManifest(token) : notFound();
+  }
+  // The service worker is the same for everyone, and is asked for afresh so a
+  // new one takes over; it may load the notification's icon and badge.
+  if (request.method === "GET" && pathname === "/sw.js" && pushable) {
+    return new Response(SERVICE_WORKER, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": "default-src 'none'; img-src 'self'", "X-Content-Type-Options": "nosniff" } });
+  }
   // The font and the map's script and style are the same for everyone, and each path changes with its file.
   const asset = request.method === "GET" && ASSETS.find((file) => file.path === pathname);
   if (asset) return new Response(asset.bytes, { headers: { "Content-Type": asset.type, "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" } });
@@ -823,7 +1042,8 @@ async function handle(request) {
   // in, so a link replaced meanwhile is not honoured. No id comes from the request.
   const token = sessionToken(request);
   const entry = token && findUser(data, token);
-  if (!entry) return token ? gone() : notFound();
+  // A page opened with no sign-in at all, as from an icon added to the Home Screen from it: what to do instead.
+  if (!entry) return token ? gone() : request.method === "GET" ? screen(404, ({ nonce }) => renderSignedOut(nonce)) : notFound();
   if (form && !sameSecret(form.get("csrf") ?? "", csrfFor(token))) return forbidden();
   return route(entry, token, request, form);
 }

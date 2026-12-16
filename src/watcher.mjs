@@ -22,7 +22,7 @@ import {
   slotKey,
   wanted,
 } from "./gate.mjs";
-import { errorText, groupSlots, noticeEmbed, offerButton, offerEmbed, slotButtons, slotEmbed } from "./embeds.mjs";
+import { errorText, groupSlots, noticeEmbed, offerButton, offerEmbed, offerEnds, slotButtons, slotEmbed } from "./embeds.mjs";
 import { availabilityJobs, earliestShopDate } from "./jobs.mjs";
 import { observeScan, commitObservations } from "./observations.mjs";
 import { shopImage } from "./shopimage.mjs";
@@ -33,6 +33,9 @@ import { isRolling } from "./targets.mjs";
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 // The seating a log event names.
 const seating = (slot) => ({ provider: slot.shop.provider, shop: slot.shop.shop, date: slot.date, time: fmtClock(slot.seconds), epoch: slot.epoch });
+// An alert as a retry repeats it: its embed but for when it was made, and
+// where its button goes. The button's label depends on the batch around it.
+const alertKey = (e, button) => JSON.stringify([{ ...e, timestamp: null }, button?.url ?? null]);
 const plural = (n, word, bold = false) => `${bold ? `**${n}**` : n} ${word}${n === 1 ? "" : "s"}`;
 // Consecutive checks in which a shop had a failed request, counted only in
 // cycles where something answered: a wholly failed cycle is "Check failed".
@@ -51,8 +54,10 @@ export const missingTargets = (cfg) =>
  * The watcher of the config `cfg` (loaded from `configFile`, which its
  * checkout reads). `env` holds `AUTO_BOOK`, `AUTO_PAY` and the card, and is
  * what the checkout child runs with; nothing here reads `process.env`.
+ * `retry` is the memory of an earlier watcher of the same list (its `retry`),
+ * so one replaced mid-retry repeats nothing either.
  */
-export function createWatcher({ cfg, configFile, notifier, state, alerts, claim, log, env, dryRun }) {
+export function createWatcher({ cfg, configFile, notifier, state, alerts, claim, log, env, dryRun, retry = { took: new Map(), items: new Map() } }) {
   const { targets } = notifier;
   // A lifecycle post no target accepted: --once, the notification smoke test,
   // exits 1 for it as for a target that failed.
@@ -73,6 +78,14 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
   let stopped = false;
   // The checkout claim was already there: logged once per watcher.
   let pausedLogged = false;
+  // The retry of alerts that failed: `took` holds, by `alertKey`, the names of
+  // the targets that took each alert, so a retry repeats nothing there;
+  // `items` what each alert names, as [shopId, itemId]. An alert's memory ends
+  // when one of those is no longer found or pending while its shop answered
+  // completely, so one that leaves and comes back is new.
+  const { took, items } = retry;
+  // The shops (`shopId`) whose every request this cycle got a complete answer.
+  let answered = new Set();
   let bookingBlocked = false;
   // The checkout child while one runs, so a stop can end it before the watcher goes.
   let checkout = null;
@@ -140,8 +153,11 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
   async function interpret(jobs, results, now) {
     // A rolling shop with nothing today still has dates coming; a shop whose
     // last date passed is done.
+    answered = new Set();
     if (!jobs.length) return { empty: true, exhausted: !cfg.shops.some(isRolling), found: [], failures: [], current: [], partialShops: new Set() };
     const due = jobs.filter((_, i) => results[i]);
+    // A deferred request is no answer either.
+    const unsure = new Set(jobs.filter((_, i) => !results[i]).map(({ shop }) => shopId(shop)));
     // The answer is the same for every config that asks; each is read against its own shop.
     const answers = results.filter(Boolean).map((result, i) => (result.status === "fulfilled" ? { ...result, value: shopAnswer(due[i].shop, result.value) } : result));
 
@@ -156,6 +172,8 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
 
     answers.forEach((result, i) => {
       const { shop, target, size } = due[i];
+      if (result.status === "fulfilled" && result.value.status === "ok" && !result.value.coverage) answered.add(shopId(shop));
+      else unsure.add(shopId(shop));
       if (result.status === "rejected") {
         failures.push({
           shop: shop.shop,
@@ -226,6 +244,7 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
       }
     });
 
+    for (const id of unsure) answered.delete(id);
     const slots = found.filter(isSlot).sort((a, b) => a.epoch - b.epoch);
     const merged = [...mergePartySlots(slots), ...found.filter((item) => !isSlot(item))];
     // Offer and slot observations are durable before any alert goes out, even
@@ -321,7 +340,10 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
       if (leases.size) {
         const groups = groupSlots([...leases.keys()]);
         const embeds = await Promise.all(groups.map(async (group) => slotEmbed(group, await shopImage(group[0].shop))));
-        await notifier.send(embeds, { buttons: slotButtons(groups), log });
+        // A table's alert is of no use once its last time has passed.
+        const expires = groups.map((group) => Math.max(...group.map((slot) => slot.epoch ?? Math.floor(epochAt(slot.date, fmtClock(slot.seconds), slot.shop.timezone) / 1000))));
+        const buttons = slotButtons(groups);
+        await notifier.send(embeds, { buttons, expires, log, took: remember(embeds, buttons, groups) });
       }
     } catch (err) {
       for (const leased of leases.values()) settleLease(leased, false);
@@ -348,12 +370,43 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
     }
     const offers = found.filter((item) => !isSlot(item));
     if (offers.length) {
-      await notifier.send(offers.map(offerEmbed), { buttons: offers.map(offerButton), log });
+      const embeds = offers.map(offerEmbed);
+      const buttons = offers.map(offerButton);
+      await notifier.send(embeds, { buttons, expires: offers.map(offerEnds), log, took: remember(embeds, buttons, offers.map((offer) => [offer])) });
       commitObservations(state, offers);
       saveState();
       for (const offer of offers) log.info("notified", { kind: offer.kind, provider: offer.shop.provider, shop: offer.shop.shop, offer: offer.name, stock: offer.stock });
     }
     return found.length;
+  }
+
+  /** What an alert names: a seating, or an offer's observation. */
+  function itemId(item) {
+    return isSlot(item) ? JSON.stringify(slotIdentity(item.shop, item.date, item.seconds, item.mode, item.epochKey ? item.epoch : undefined)) : item.stateKey;
+  }
+
+  /**
+   * The retry memory of each of `embeds`, which alert `named[i]`: the set of
+   * the targets that took it. A target that answers after its alert's memory
+   * ended adds to a set nothing reads any more.
+   */
+  function remember(embeds, buttons, named) {
+    return embeds.map((e, i) => {
+      const key = alertKey(e, buttons[i]);
+      items.set(key, named[i].map((item) => [shopId(item.shop), itemId(item)]));
+      if (!took.has(key)) took.set(key, new Set());
+      return took.get(key);
+    });
+  }
+
+  /** End the retry memory of alerts that name something no longer in `found` of a shop that answered completely. */
+  function forgetGone(found) {
+    const present = new Set(found.map(itemId));
+    for (const [key, named] of items) {
+      if (!named.some(([shop, id]) => answered.has(shop) && !present.has(id))) continue;
+      items.delete(key);
+      took.delete(key);
+    }
   }
 
   function saveState() {
@@ -518,6 +571,7 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
     const pending = alerts.pending();
     // A failed alert survives even when checkout consumed the visible slot.
     let found = dryRun ? fresh : withPendingSlots(fresh, pending.slots);
+    forgetGone(found);
     const count = found.length;
     if (!found.length) return { found: 0, booked: false };
 
@@ -733,6 +787,7 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
 
   return {
     checkoutModes,
+    retry,
     jobs,
     interpret,
     handle,

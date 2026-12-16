@@ -6,7 +6,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { HOST_EVERY_SECONDS, createHostRunner, hostInterval } from "../src/host-runner.mjs";
-import { inviteUser, loadHosted, readUsers, revokeUser, saveUser } from "../src/host-store.mjs";
+import { confirmTarget, inviteUser, loadHosted, readUsers, revokeUser, saveUser, targetSpec, testedTarget } from "../src/host-store.mjs";
+import { loadPushKeys } from "../src/webpush.mjs";
+import { browserSubscription, decrypt } from "./helpers/push.mjs";
 import { PROVIDERS } from "../src/providers.mjs";
 import { addDays, epochAt, localParts, parseClock } from "../src/time.mjs";
 import { weekdayOf } from "../src/targets.mjs";
@@ -62,7 +64,7 @@ const answering = (answer) => (url) => {
 
 /** One runner cycle with fetch answered by `respond(url)`; returns every request and its body. */
 async function cycle(runner, respond = answering(timetable)) {
-  const { calls } = await against((request) => respond(request.url, request), () => runner.cycle(), (url, init) => ({ url: String(url), body: init?.body, redirect: init?.redirect }));
+  const { calls } = await against((request) => respond(request.url, request), () => runner.cycle(), (url, init) => ({ url: String(url), body: init?.body, redirect: init?.redirect, headers: init?.headers }));
   assert.deepEqual(runner.reached, [], "a hosted watcher reached a checkout");
   const posts = calls.filter(({ url }) => !url.includes("/available/timetable") && !url.includes("tablecheck.com/en/shops"));
   return {
@@ -400,4 +402,174 @@ test("no hosted watcher reaches a checkout: no env, no booking, no session direc
   // Shops reach the providers without the config directory, so a Tabelog read is anonymous.
   fs.writeFileSync(path.join(plain, "config.json"), JSON.stringify({ shops: [{ shop: "https://tabelog.com/en/tokyo/A1301/A130101/13000001/", targets: [{ date }] }] }));
   assert.deepEqual(loadHosted(path.join(plain, "config.json")).shops.map((shop) => "dir" in shop), [false]);
+});
+
+test("page notifications go to each of a friend's devices: a dead one leaves the list, a failing one holds back no other, and none hears an alert twice", async (t) => {
+  const { data, events } = setup(t);
+  const keys = loadPushKeys(data);
+  const log = Object.fromEntries(["debug", "info", "warn", "error"].map((level) => [level, (event, fields) => events.push({ level, event, ...fields })]));
+  const runner = { ...createHostRunner({ data, ntfy: NTFY, push: { keys, subject: "https://alerts.example" }, log }), reached: [] };
+  const [good, dead, failing] = ["https://fcm.googleapis.com/fcm/send/good", "https://web.push.apple.com/dead", "https://updates.push.services.mozilla.com/wpush/v2/failing"].map(browserSubscription);
+  const device = (sub, id) => ({ id, label: id, kind: "other", endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, key: keys.id, confirmed: true });
+  // Their ntfy topic stays stored, unused: a test arrived on a device, so the page took their alerts over.
+  const dir = user(data, "paged", { ntfy: ntfyTopic("paged"), page: true, devices: [device(good, "good"), device(dead, "dead"), device(failing, "failing")] }, [fakeShop()]);
+  const push = (url) => {
+    if (url === dead.endpoint) return new Response(null, { status: 410 });
+    if (url === failing.endpoint) return new Response(null, { status: 400 });
+    if (url === good.endpoint) return new Response(null, { status: 201 });
+    return answering(timetable)(url);
+  };
+  const first = await cycle(runner, push);
+  assert.equal(first.ntfy.length, 0, "no doubles in the ntfy app");
+  const to = (result, sub) => result.calls.filter((call) => call.url === sub.endpoint);
+  assert.equal(to(first, good).length, 1);
+  const message = JSON.parse(decrypt(to(first, good)[0].body, good));
+  assert.match(message.title, /2 tables/);
+  assert.match(message.url, /^https:\/\//, "tapping it opens the booking page");
+  assert.equal(to(first, dead).length, 1);
+  assert.equal(to(first, failing).length, 1, "a client error is not retried");
+  const stored = JSON.parse(fs.readFileSync(path.join(dir, "user.json"), "utf8"));
+  assert.deepEqual(stored.devices.map((d) => d.id), ["good", "failing"], "the dead device left the list");
+  assert.deepEqual(stored.devices.map((d) => Boolean(d.failing)), [false, true], "the refusing one is marked, so its row says so");
+  assert.deepEqual(stored.lost, [{ id: "dead", label: "dead", kind: "other", confirmed: true }], "the page can say which stopped, and it can come back");
+  assert.equal(stored.dead.length, 1, "its address is never taken again");
+  assert.ok(Number.isFinite(message.found), "when it was found, which the device shows in its own time");
+  const ttl = Number(to(first, good)[0].headers.TTL);
+  assert.ok(ttl > 0 && ttl <= 12 * 3600 && ttl <= at("19:00") - Date.now() / 1000 + 1, `at most 12 hours, and never past the table: ${ttl}`);
+  assert.ok(events.some((event) => event.event === "push-device-gone" && event.device === "dead"));
+  for (const sub of [good, dead, failing]) assert.ok(!JSON.stringify(events).includes(sub.endpoint), "no endpoint is logged");
+
+  const second = await cycle(runner, push);
+  assert.equal(to(second, good).length + to(second, failing).length, 0, "nothing is sent twice");
+
+  // The last device gone: nothing is polled, and the page can say which one stopped.
+  saveUser(dir, { ...JSON.parse(fs.readFileSync(path.join(dir, "user.json"), "utf8")), devices: [device(dead, "phone")] });
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [fakeShop({ after: "20:00" })] }));
+  writeState(dir, {});
+  await cycle(runner, (url) => (url.includes("/available/timetable") ? json({ data: { slots: slots(["21:00", "dinner"]) } }) : push(url)));
+  const after = JSON.parse(fs.readFileSync(path.join(dir, "user.json"), "utf8"));
+  assert.deepEqual([after.devices, after.lost.map((entry) => entry.label)], [[], ["dead", "phone"]]);
+  assert.equal(targetSpec(after, NTFY), null, "not the ntfy topic either: notifications are off, and the page says so");
+  assert.deepEqual([...shopsAsked(await cycle(runner, push))], [], "not polled");
+});
+
+test("a device saved under another key pair is dropped at once, as nothing can reach it", async (t) => {
+  const { data, events } = setup(t);
+  const keys = loadPushKeys(data);
+  const runner = { ...createHostRunner({ data, ntfy: NTFY, push: { keys, subject: "https://alerts.example" }, log: { debug() {}, info() {}, error() {}, warn: (event, fields) => events.push({ event, ...fields }) } }), reached: [] };
+  const sub = browserSubscription();
+  const dir = user(data, "rekeyed", { devices: [{ id: "old", label: "iPhone", endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, key: "another-key" }] }, [fakeShop()]);
+  const result = await cycle(runner);
+  assert.equal(result.calls.filter((call) => call.url === sub.endpoint).length, 0);
+  assert.deepEqual([...shopsAsked(result)], []);
+  const after = JSON.parse(fs.readFileSync(path.join(dir, "user.json"), "utf8"));
+  assert.deepEqual([after.devices, after.lost], [[], [{ id: "old", label: "iPhone", confirmed: false }]], "kept without its address, so it can renew itself");
+  assert.deepEqual(events.map((event) => event.event), ["push-devices-dropped"]);
+});
+
+test("a friend whose directory can't be written loses only their own round when a stale device is dropped", async (t) => {
+  const { data, events } = setup(t);
+  const keys = loadPushKeys(data);
+  const log = Object.fromEntries(["debug", "info", "warn", "error"].map((level) => [level, (event, fields) => events.push({ level, event, ...fields })]));
+  const runner = { ...createHostRunner({ data, ntfy: NTFY, push: { keys, subject: "https://alerts.example" }, log }), reached: [] };
+  const sub = browserSubscription();
+  const stuck = user(data, "stuck", { devices: [{ id: "old", label: "iPhone", endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, key: "another-key" }] }, [fakeShop()]);
+  user(data, "fine", { ntfy: ntfyTopic("fine") }, [fakeShop({}, "other-shop")]);
+  fs.chmodSync(stuck, 0o500);
+  let result;
+  try {
+    result = await cycle(runner);
+  } finally {
+    fs.chmodSync(stuck, 0o700);
+  }
+  assert.equal(result.ntfy.length, 1, "the other friend is still alerted");
+  assert.ok(events.some((event) => event.event === "user-refused"), "the stuck one is reported");
+});
+
+test("an address renewed while the old one was being sent to stays, and a device whose service refuses is marked until one goes through", async (t) => {
+  const { data } = setup(t);
+  const keys = loadPushKeys(data);
+  const fresh_ = () => ({ ...createHostRunner({ data, ntfy: NTFY, push: { keys, subject: "https://alerts.example" }, log: { debug() {}, info() {}, warn() {}, error() {} } }), reached: [] });
+  let runner = fresh_();
+  const [old, fresh] = ["https://web.push.apple.com/old", "https://web.push.apple.com/new"].map(browserSubscription);
+  const device = (sub) => ({ id: "phone", label: "iPhone", kind: "iphone", endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, key: keys.id, confirmed: true });
+  const dir = user(data, "renewing", { devices: [device(old)] }, [fakeShop()]);
+  const file = path.join(dir, "user.json");
+  await cycle(runner, (url) => {
+    if (url === old.endpoint) {
+      // The phone's page renewed it meanwhile.
+      saveUser(dir, { ...JSON.parse(fs.readFileSync(file, "utf8")), devices: [device(fresh)] });
+      return new Response(null, { status: 410 });
+    }
+    return answering(timetable)(url);
+  });
+  const after = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.deepEqual([after.devices.map((d) => d.endpoint), after.lost], [[fresh.endpoint], undefined], "only the address that failed is dropped");
+
+  // A service refusing (403) marks the device; the next alert that goes through clears it.
+  // (A new runner each time: the failed round above backs this friend off.)
+  runner = fresh_();
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [fakeShop({ after: "20:00" })] }));
+  await cycle(runner, (url) => (url === fresh.endpoint ? new Response(null, { status: 403 }) : url.includes("/available/timetable") ? json({ data: { slots: slots(["21:00", "dinner"]) } }) : answering(timetable)(url)));
+  assert.ok(JSON.parse(fs.readFileSync(file, "utf8")).devices[0].failing, "marked failing");
+  writeState(dir, {});
+  runner = fresh_();
+  await cycle(runner, (url) => (url === fresh.endpoint ? new Response(null, { status: 201 }) : url.includes("/available/timetable") ? json({ data: { slots: slots(["21:00", "dinner"]) } }) : answering(timetable)(url)));
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).devices[0].failing, undefined, "cleared once one went through");
+});
+
+test("a friend trying the page keeps their ntfy topic, tested or not, beside the device until a test arrives on one", async (t) => {
+  const { data } = setup(t);
+  const keys = loadPushKeys(data);
+  const runner = { ...createHostRunner({ data, ntfy: NTFY, push: { keys, subject: "https://alerts.example" }, log: { debug() {}, info() {}, warn() {}, error() {} } }), reached: [] };
+  const sub = browserSubscription();
+  const device = { id: "new", label: "iPhone", kind: "iphone", endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, key: keys.id };
+  user(data, "trying", { ntfy: ntfyTopic("trying"), devices: [device] }, [fakeShop()]);
+  const result = await cycle(runner, (url) => (url === sub.endpoint ? new Response(null, { status: 201 }) : answering(timetable)(url)));
+  assert.equal(result.ntfy.length, 1, "the ntfy app still gets the alert");
+  assert.equal(result.calls.filter((call) => call.url === sub.endpoint).length, 1, "and so does the device");
+});
+
+test("a batch that fails as a whole is retried round after round without repeating what each target took, across a rebuilt watcher and Check failed posts", async (t) => {
+  const { data } = setup(t);
+  const keys = loadPushKeys(data);
+  const runner = { ...createHostRunner({ data, ntfy: NTFY, push: { keys, subject: "https://alerts.example" }, log: { debug() {}, info() {}, warn() {}, error() {} } }), reached: [] };
+  const [good, refusing, other] = ["https://fcm.googleapis.com/fcm/send/good", "https://web.push.apple.com/refusing", "https://fcm.googleapis.com/fcm/send/other"].map(browserSubscription);
+  const device = (sub, id) => ({ id, label: id, kind: "other", endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, key: keys.id });
+  const shops = [{ ...fakeShop({}, "shop-one"), name: "One" }, { ...fakeShop({}, "shop-two"), name: "Two" }];
+  // Neither has confirmed a device, so ntfy and Discord keep getting alerts beside them.
+  const ntfyDir = user(data, "n", { ntfy: ntfyTopic("n"), devices: [device(good, "good"), device(refusing, "refusing")] }, shops);
+  user(data, "d", { discord: DISCORD, devices: [device(other, "other")] }, shops);
+  // Who took what: [target, title] for every post a target accepted.
+  const took = [];
+  let failing = true;
+  const subs = { [good.endpoint]: good, [refusing.endpoint]: refusing, [other.endpoint]: other };
+  const respond = ({ url, body }) => {
+    if (url.includes("/available/timetable")) return timetable();
+    let target, titles;
+    if (url.startsWith(NTFY)) [target, titles] = ["ntfy", [JSON.parse(body).title]];
+    else if (url.startsWith("https://discord.com/")) [target, titles] = ["discord", JSON.parse(body).embeds.map((e) => e.title)];
+    else if (subs[url]) [target, titles] = [url, [JSON.parse(decrypt(body, subs[url])).title]];
+    else return new Response(null, { status: 404 });
+    const lifecycle = titles.every((title) => title === "Check failed");
+    // While failing: everyone takes One and refuses Two, Discord refuses the whole post; the refusing device refuses always.
+    const refuse = url === refusing.endpoint || (failing && !lifecycle && (target === "discord" || titles.some((title) => /Two/.test(title))));
+    if (refuse) return new Response(null, { status: url === refusing.endpoint ? 403 : 400 });
+    for (const title of titles) took.push([target, title]);
+    return new Response(null, { status: target === "ntfy" ? 200 : target === "discord" ? 204 : 201 });
+  };
+  const round = (i) => against(respond, () => runner.cycle(Date.now() + i * 3600_000), (url, init) => ({ url: String(url), body: init?.body }));
+  for (let i = 0; i < 4; i++) {
+    if (i === 2) fs.appendFileSync(path.join(ntfyDir, "config.json"), "\n"); // an edit replaces the watcher mid-retry
+    if (i === 3) failing = false;
+    await round(i);
+  }
+  const alerts = took.filter(([, title]) => title !== "Check failed");
+  const count = (target, name) => alerts.filter(([t, title]) => t === target && title.includes(name)).length;
+  for (const target of ["ntfy", good.endpoint, "discord", other.endpoint]) {
+    assert.deepEqual([count(target, "One"), count(target, "Two")], [1, 1], `${target.startsWith("https://") ? "a device" : target} took each alert once`);
+  }
+  assert.deepEqual([count(refusing.endpoint, "One"), count(refusing.endpoint, "Two")], [0, 0]);
+  assert.ok(took.some(([target, title]) => target === "ntfy" && title === "Check failed"), "Check failed went out between the retries");
+  assert.ok(JSON.parse(fs.readFileSync(path.join(ntfyDir, "user.json"), "utf8")).devices.find((d) => d.id === "refusing").failing, "the refusing device is marked, beside the working one");
 });
