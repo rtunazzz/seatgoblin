@@ -1,8 +1,6 @@
-<p align="center">
-  <img width="128" src="https://raw.githubusercontent.com/rtunazzz/seatgoblin/main/assets/icon.svg" alt="SeatGoblin icon">
-</p>
-
-<h1 align="center">SeatGoblin</h1>
+<h1 align="center">
+  <img width="100%" src="https://raw.githubusercontent.com/rtunazzz/seatgoblin/main/assets/logo.svg" alt="SeatGoblin">
+</h1>
 
 <p align="center">
   A restaurant availability monitor. It watches booking platforms and posts to Discord, Telegram or ntfy the moment a table opens.
@@ -11,10 +9,6 @@
 <p align="center">
   <a href="https://github.com/rtunazzz/seatgoblin/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2ea44f"></a>
   <img alt="Bun 1.4.1+" src="https://img.shields.io/badge/bun-1.4.1%2B-f9f1e1?logo=bun&logoColor=black">
-</p>
-
-<p align="center">
-  <img width="100%" src="https://raw.githubusercontent.com/rtunazzz/seatgoblin/main/assets/social.png" alt="SeatGoblin: restaurant availability, watched">
 </p>
 
 You tell SeatGoblin which restaurants, dates, times and party sizes you want. It polls the same availability the booking page reads, harder around the morning release window, and sends an alert with a link to book when a table opens. It remembers what it sent, so restarts stay quiet, and it tells you again when a table that was gone comes back. One process watches any mix of platforms. On some of them it can also book the table for you.

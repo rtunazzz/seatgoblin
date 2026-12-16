@@ -3,6 +3,7 @@
 {% include head.html %}
 <body>
   {% include header.html %}
+  {% if page.url == '/' %}{% include hero.html %}{% endif %}
   <main class="page">
     {% if page.kind == 'post' %}
     <header class="post-head">
