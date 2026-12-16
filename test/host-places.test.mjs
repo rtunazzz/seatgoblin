@@ -1,7 +1,7 @@
 // The hosted address lookup in process, every request answered by a swapped fetch.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LookupRefusal, MIN_RADIUS_KM, approximate, areaName, createPlaceLookup, placeLabel, placesFrom } from "../src/host-places.mjs";
+import { LookupRefusal, MIN_RADIUS_KM, approximate, areaName, createPlaceLookup, holds, placeLabel, placesFrom } from "../src/host-places.mjs";
 import { against, json, rawResponse } from "./helpers/http.mjs";
 
 const feature = (lon, lat, properties) => ({ type: "Feature", geometry: { type: "Point", coordinates: [lon, lat] }, properties: { countrycode: "CZ", ...properties } });
@@ -190,21 +190,32 @@ test("a location is rounded before it is asked about, named once per friend, and
   await assert.rejects(reverse("alice", 91, 15), refusal("invalid"));
 });
 
-test("a reverse lookup shares the search's limits", async () => {
+test("reverse lookups never use up a friend's searches, and share the server's limit", async () => {
   const { lookup, reverse } = setup();
+  await against(() => json(NYMBURK), async () => {
+    // Moving an area on the map: cached spots count too.
+    for (let i = 0; i < 15; i++) await reverse("alice", 50 + (i % 3) / 100, 15);
+    await assert.rejects(reverse("alice", 50.5, 15), refusal("limited"), "the 16th reverse lookup of one friend's minute");
+  }, read);
   await against(() => json(KARLIN), async () => {
     for (let i = 0; i < 30; i++) await lookup("alice", `street ${i}`);
-    await assert.rejects(reverse("alice", 50.19, 15.04), refusal("limited"));
+    await assert.rejects(lookup("alice", "street 30"), refusal("limited"));
+  }, read);
+  // The server's 60 asks of Photon a minute hold across both kinds: 3 reverse and 30 searches so far.
+  await against(() => json(NYMBURK), async () => {
+    for (let i = 0; i < 27; i++) await reverse(`friend ${Math.floor(i / 15)}`, 49 + i / 100, 16);
+    await assert.rejects(reverse("carol", 48, 16), refusal("limited"), "the server's 61st ask of its minute");
   }, read);
 });
 
+// Kilometres between two points on a sphere of the Earth's mean radius.
+const km = (a, b) => {
+  const rad = Math.PI / 180;
+  const h = Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lon - a.lon) * rad) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+};
+
 test("a rounded spot is always within the smallest area of the point it came from", () => {
-  // Kilometres between two points on a sphere of the Earth's mean radius.
-  const km = (a, b) => {
-    const rad = Math.PI / 180;
-    const h = Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lon - a.lon) * rad) / 2) ** 2;
-    return 2 * 6371 * Math.asin(Math.sqrt(h));
-  };
   let farthest = 0;
   for (let i = 0; i < 100_000; i++) {
     const point = { lat: Math.random() * 180 - 90, lon: Math.random() * 360 - 180 };
@@ -212,4 +223,20 @@ test("a rounded spot is always within the smallest area of the point it came fro
   }
   assert.ok(farthest < MIN_RADIUS_KM, `a point rounded ${farthest} km away`);
   assert.ok(farthest > 0.5, "rounding is to about a kilometre");
+});
+
+test("an area that holds a friend's rounded location holds where they really are", () => {
+  const rounded = (point) => ({ lat: approximate(point.lat), lon: approximate(point.lon) });
+  for (let i = 0; i < 100_000; i++) {
+    const exact = { lat: Math.random() * 140 - 70, lon: Math.random() * 360 - 180 };
+    const spot = rounded({ lat: exact.lat + Math.random() * 0.2 - 0.1, lon: exact.lon + Math.random() * 0.2 - 0.1 });
+    const size = MIN_RADIUS_KM + Math.random() * 10;
+    if (holds(spot, size, rounded(exact))) assert.ok(km(spot, exact) <= size, `${JSON.stringify({ spot, exact, size })}`);
+  }
+  // Around the friend's own rounded spot, the smallest area holds them: no warning before they move it.
+  for (let lat = -60; lat <= 60; lat += 0.37) assert.ok(holds({ lat: approximate(lat), lon: 14.44 }, MIN_RADIUS_KM, { lat: approximate(lat), lon: 14.44 }), String(lat));
+  const here = { lat: 50.09, lon: 14.45 };
+  assert.equal(holds({ lat: 50.11, lon: 14.45 }, MIN_RADIUS_KM, here), false, "2.2 km north of a 1 km area");
+  assert.equal(holds({ lat: 50.11, lon: 14.45 }, 3, here), true);
+  assert.equal(holds({ lat: 50.09, lon: 14.5 }, 3, here), false, "3.6 km east, plus the rounding, of a 3 km area");
 });

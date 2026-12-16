@@ -16,7 +16,7 @@ import { validClock, validTimezone } from "./time.mjs";
 import { createHostRunner } from "./host-runner.mjs";
 import { LookupRefusal, MIN_QUERY, MIN_RADIUS_KM, approximate, createPlaceLookup, validCoordinates } from "./host-places.mjs";
 import {
-  AHEAD, FONT, PRICES, RADII, TIMES, renderAlerts, renderChoose, renderContinue, renderDeadInvite, renderFood, renderGone,
+  AHEAD, ASSETS, PRICES, TILES, RADII, TIMES, renderAlerts, renderChoose, renderContinue, renderDeadInvite, renderFood, renderGone,
   renderHome, renderMissingWatch, renderPlaces, renderSwitch, renderTable, renderTableLink, renderWatch, summary,
 } from "./host-page.mjs";
 import {
@@ -193,8 +193,9 @@ function plainError(err) {
   return `That couldn't be saved: ${message}.`;
 }
 
-function respond(status, body, { nonce, type = "text/html; charset=utf-8", referrer = "same-origin", headers = {} } = {}) {
-  const sources = nonce ? `style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; ` : "";
+/** A response; a screen with a `map` may show OpenStreetMap's tiles, and only those come from another site. */
+function respond(status, body, { nonce, map, type = "text/html; charset=utf-8", referrer = "same-origin", headers = {} } = {}) {
+  const sources = `${nonce ? `style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; ` : ""}${map ? `img-src ${TILES}; ` : ""}`;
   return new Response(body, {
     status,
     headers: {
@@ -211,10 +212,10 @@ function respond(status, body, { nonce, type = "text/html; charset=utf-8", refer
   });
 }
 
-/** A rendered screen, with a fresh nonce for its style and script. */
-function screen(status, render, model = {}) {
+/** A rendered screen, with a fresh nonce for its style and script; `map` when it shows one. */
+function screen(status, render, model = {}, map = false) {
   const nonce = randomBytes(16).toString("base64");
-  return respond(status, render({ ...model, nonce }), { nonce });
+  return respond(status, render({ ...model, nonce }), { nonce, map });
 }
 
 const json = (status, body) => respond(status, JSON.stringify(body), { type: "application/json; charset=utf-8" });
@@ -289,7 +290,12 @@ function watchesView(entry, raw) {
   return raw.shops.map((shop, i) => {
     const kind = isFood(shop) ? "food" : "table";
     const site = PROVIDERS[shop.provider ?? detectProvider(String(shop.shop))]?.label ?? "The site";
-    return { id: idOf(shop, i), kind, name: shop.name || shop.shop, text: summary(kind, fieldsOf(shop)), site, sight: runner.sight(entry.id, shop) };
+    const watch = { id: idOf(shop, i), kind, name: shop.name || shop.shop, text: summary(kind, fieldsOf(shop)), site, sight: runner.sight(entry.id, shop) };
+    if (kind === "food") {
+      const [lat, lon] = String(shop.shop).split(",").map(Number);
+      watch.area = { lat, lon, radius: shop.radius };
+    }
+    return watch;
   });
 }
 
@@ -496,7 +502,7 @@ function merged(old, built) {
 /** The screen of a form, as first shown or with a refusal. */
 function formScreen(status, entry, token, { kind, id, fields, error, link }) {
   const model = { csrf: csrfFor(token), id, fields, error, confirmed: confirmed(entry.user) };
-  if (kind === "food") return screen(status, renderFood, model);
+  if (kind === "food") return screen(status, renderFood, model, true);
   return screen(status, renderTable, {
     ...model,
     site: link.api.label,
@@ -627,7 +633,7 @@ const ROUTES = {
     const id = new URL(request.url).searchParams.get("id") ?? "";
     const watch = watchesView(entry, readWatchList(entry.dir)).find((w) => w.id === id);
     if (!watch) return missing();
-    return screen(200, renderWatch, { watch, alerts: alertsView(entry.user), now: Date.now(), notice: notice(request, watch) });
+    return screen(200, renderWatch, { watch, alerts: alertsView(entry.user), now: Date.now(), notice: notice(request, watch) }, watch.kind === "food");
   },
   "GET /add": (entry) => screen(200, renderChoose, { counts: counts(readWatchList(entry.dir)) }),
   // The link first; once it names a restaurant, its details.
@@ -802,10 +808,9 @@ async function handle(request) {
   if (!knownHost(request.headers.get("host"))) return respond(400, "Unknown host\n", { type: "text/plain; charset=utf-8" });
   const { pathname } = new URL(request.url);
   if (request.method === "GET" && pathname.startsWith("/i/")) return invite(request, pathname.slice(3));
-  // The font is the same for everyone, and its path changes with it.
-  if (request.method === "GET" && pathname === FONT.path) {
-    return new Response(FONT.bytes, { headers: { "Content-Type": "font/woff2", "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" } });
-  }
+  // The font and the map's script and style are the same for everyone, and each path changes with its file.
+  const asset = request.method === "GET" && ASSETS.find((file) => file.path === pathname);
+  if (asset) return new Response(asset.bytes, { headers: { "Content-Type": asset.type, "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" } });
   const route = ROUTES[`${request.method} ${pathname}`];
   if (!route) return notFound();
   let form = null;

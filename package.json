@@ -15,6 +15,9 @@
     "tools/*.mjs",
     "fonts/gabarito.woff2",
     "fonts/OFL.txt",
+    "vendor/leaflet/leaflet.js",
+    "vendor/leaflet/leaflet.css",
+    "vendor/leaflet/LICENSE",
     "deploy/seatgoblin.service",
     "config.example.json",
     "SECURITY.md"

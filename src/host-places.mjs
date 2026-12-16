@@ -16,8 +16,10 @@ const TIMEOUT_MS = 5000;
 const PAUSE_MS = [60_000, 15 * 60_000];
 const CACHE_SIZE = 500;
 const CACHE_MS = 24 * 60 * 60 * 1000;
-// Lookups a minute: one friend's (cached ones included), and the whole server's asks of Photon.
-const FRIEND_PER_MINUTE = 30;
+// Lookups a minute: one friend's searches, and apart their reverse lookups, so moving
+// an area on the map never uses up their search (cached ones included), and so one
+// friend can't use all of the whole server's asks of Photon.
+const FRIEND_PER_MINUTE = { search: 30, reverse: 15 };
 const SERVER_PER_MINUTE = 60;
 const MAX_PLACES = 8;
 
@@ -36,6 +38,18 @@ export class LookupRefusal extends Error {
  */
 export const approximate = (n) => Math.round(n * 100) / 100;
 export const MIN_RADIUS_KM = 1;
+
+/**
+ * Whether an area of `km` around `spot` surely holds someone whose location,
+ * rounded by `approximate`, is `here`: they are anywhere within half a
+ * rounding step of it. Self-contained, as the page's script runs its source.
+ */
+export function holds(spot, km, here) {
+  const toKm = 111.32;
+  const cos = (a, b) => Math.cos(((a + b) / 2) * (Math.PI / 180));
+  const slack = Math.hypot(0.005, 0.005 * cos(here.lat, here.lat)) * toKm;
+  return Math.hypot((spot.lon - here.lon) * cos(spot.lat, here.lat), spot.lat - here.lat) * toKm + slack <= km;
+}
 
 /** Whether `lat`, `lon` are coordinates. */
 export const validCoordinates = (lat, lon) =>
@@ -134,7 +148,7 @@ function perMinute(max) {
  */
 export function createPlaceLookup({ log, now = Date.now }) {
   const cache = new Map();
-  const friend = perMinute(FRIEND_PER_MINUTE);
+  const friend = { search: perMinute(FRIEND_PER_MINUTE.search), reverse: perMinute(FRIEND_PER_MINUTE.reverse) };
   const server = perMinute(SERVER_PER_MINUTE);
   let pausedUntil = 0;
 
@@ -150,10 +164,10 @@ export function createPlaceLookup({ log, now = Date.now }) {
     return JSON.parse(await cappedText(response));
   }
 
-  /** `user`'s answer to `key`, from the cache or from asking `url` and reading the body with `read`. */
-  async function answer(user, key, url, read) {
+  /** `user`'s answer to `key`, from the cache or from asking `url` and reading the body with `read`; `kind` is the friend's allowance it counts against. */
+  async function answer(user, kind, key, url, read) {
     const at = now();
-    if (!friend(user, at)) throw new LookupRefusal("limited");
+    if (!friend[kind](user, at)) throw new LookupRefusal("limited");
     const cached = `${user}\0${key}`;
     const hit = cache.get(cached);
     if (hit && at - hit.at < CACHE_MS) return hit.value;
@@ -179,14 +193,14 @@ export function createPlaceLookup({ log, now = Date.now }) {
       if ([...query].length > MAX_QUERY) return Promise.reject(new LookupRefusal("long"));
       const url = new URL(PHOTON);
       url.search = new URLSearchParams({ q: query, limit: "12", bbox: CZECHIA }).toString();
-      return answer(user, query.toLowerCase(), url, placesFrom);
+      return answer(user, "search", query.toLowerCase(), url, placesFrom);
     },
     reverse(user, latitude, longitude) {
       const [lat, lon] = [latitude, longitude].map(Number).map(approximate);
       if (!validCoordinates(lat, lon)) return Promise.reject(new LookupRefusal("invalid"));
       const url = new URL(PHOTON_REVERSE);
       url.search = new URLSearchParams({ lat: String(lat), lon: String(lon) }).toString();
-      return answer(user, `\0${lat},${lon}`, url, (body) => {
+      return answer(user, "reverse", `\0${lat},${lon}`, url, (body) => {
         const label = areaName(body);
         return label ? { label, lat, lon } : null;
       });
