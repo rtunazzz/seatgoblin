@@ -77,14 +77,14 @@ test("a standard slot is one alert with the venue's fee and card facts, labelled
   assert.equal(lunch.url, "https://dishcult.com/restaurant/stangl?covers=2&bookingDate=2026-12-12&bookingTime=11%3A30");
 
   assert.equal(dinner.meal, "Dinner");
-  assert.equal(dinner.note, "fee 250.5 CZK · card may be required · leave by 23:30");
+  assert.equal(dinner.note, "fee 250.5 Kč · card may be required · leave by 23:30");
 });
 
 test("a promotion-only time links its first promotion and names its price and fee", () => {
   const promo = normal(BODY)[2];
   assert.equal(promo.meal, "Dinner");
   assert.equal(promo.offerKey, "promotion:295008");
-  assert.equal(promo.note, "Dining · base price 110 CZK · fee 220 CZK · card may be required");
+  assert.equal(promo.note, "Dining · base price 110 Kč · fee 220 Kč · card may be required");
   assert.equal(promo.url, "https://dishcult.com/restaurant/stangl?covers=2&bookingDate=2026-12-12&bookingTime=21%3A30&promotionId=295008");
 });
 

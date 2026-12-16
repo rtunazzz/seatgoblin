@@ -2,6 +2,7 @@
 // alert, confirmation and checkout notice so they cannot drift apart: the title
 // says where and when, the description leads with what happened, and the
 // colour (COLORS) says what it means.
+import { money } from "./money.mjs";
 import { clip, embed, COLORS } from "./notify.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import { epochAt, fmtClock, humanDate, isCalendarDate, validClock } from "./time.mjs";
@@ -193,19 +194,11 @@ export function slotButtons(groups) {
   });
 }
 
-/** An amount in the provider's currency, or as given when it is not a number. */
-function money(value, provider) {
-  const n = Number(value);
-  const currency = PROVIDERS[provider].currency;
-  if (!Number.isFinite(n) || !currency) return String(value);
-  return n.toLocaleString("en-US", { style: "currency", currency, minimumFractionDigits: 0, maximumFractionDigits: 2 });
-}
-
 function priceText(offer) {
-  const now = money(offer.price, offer.shop.provider);
-  const was = money(offer.originalPrice, offer.shop.provider);
+  const { currency } = PROVIDERS[offer.shop.provider];
   const off = Math.round((1 - Number(offer.price) / Number(offer.originalPrice)) * 100);
-  return off > 0 && off < 100 ? `**${now}** ~~${was}~~ (−${off}%)` : `${now} (was ${was})`;
+  const now = `**${money(offer.price, currency)}**`;
+  return off > 0 && off < 100 ? `${now}, was ${money(offer.originalPrice, currency)} (−${off}%)` : now;
 }
 
 /** When an offer's pickup window closes, in unix seconds, or null when its date or time can't be read. */
@@ -274,7 +267,7 @@ export function bookingEmbed({ shop, slot, summary = {}, result = {}, image }) {
   const fields = [];
   const id = reservationId(result);
   if (id) fields.push({ name: "Reservation", value: String(id), inline: true });
-  if (summary.price != null && summary.price !== "") fields.push({ name: "Price", value: money(summary.price, shop.provider), inline: true });
+  if (summary.price != null && summary.price !== "") fields.push({ name: "Price", value: money(summary.price, PROVIDERS[shop.provider].currency), inline: true });
   if (summary.card && summary.card !== "none on file") fields.push({ name: "Card", value: summary.card, inline: true });
   if (summary.course) fields.push({ name: "Course", value: trim(summary.course, 250) });
   if (summary.cancelPolicy) fields.push({ name: "Cancellation", value: trim(summary.cancelPolicy, 500) });

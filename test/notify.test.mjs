@@ -36,7 +36,7 @@ const alert = (over = {}) => ({
   ...embed({
     title: "A & <B>",
     url: "https://x.test/s",
-    description: `**New table** · <t:${epoch()}:R>\n19:00 · [20:15](https://x.test/2?a=1&b=2) · [x](javascript:x) — ~~was~~ \`code\` <i>`,
+    description: `**New table** · <t:${epoch()}:R>\n19:00 · [20:15](https://x.test/2?a=1&b=2) · [x](javascript:x) — \`code\` <i>`,
     fields: [{ name: "Price", value: "**¥1,000**" }],
     footer: "TableCheck · Asia/Tokyo time",
     color: COLORS.slot,
@@ -89,7 +89,7 @@ test("Telegram renders escaped HTML, one title anchor, an inline keyboard and no
     chat_id: "-100",
     text: [
       '<b><a href="https://x.test/s">A &amp; &lt;B&gt;</a></b>',
-      '<b>New table</b> · in 3 days\n19:00 · <a href="https://x.test/2?a=1&amp;b=2">20:15</a> · x — <s>was</s> <code>code</code> &lt;i&gt;',
+      '<b>New table</b> · in 3 days\n19:00 · <a href="https://x.test/2?a=1&amp;b=2">20:15</a> · x — <code>code</code> &lt;i&gt;',
       "<b>Price</b>\n<b>¥1,000</b>",
       "TableCheck · Asia/Tokyo time",
     ].join("\n\n"),
@@ -109,7 +109,7 @@ test("ntfy publishes JSON to the server root with priority and tags by colour", 
   assert.deepEqual(calls[0].body, {
     topic: "topic-secret",
     title: "A & <B>",
-    message: "New table · in 3 days\n19:00 · 20:15 · x — was code <i>\n\nPrice: ¥1,000\n\nTableCheck · Asia/Tokyo time",
+    message: "New table · in 3 days\n19:00 · 20:15 · x — code <i>\n\nPrice: ¥1,000\n\nTableCheck · Asia/Tokyo time",
     priority: 4,
     tags: ["bell"],
     click: "https://x.test/s",

@@ -4,6 +4,7 @@
 // means "not published yet", never "sold out". A slot counts only when the answer
 // lists the watched party size. No voucher, no reservation.
 import { memoAsync, memoCycle, readJson } from "./http.mjs";
+import { crowns } from "./money.mjs";
 import { fmtClock, slotTime } from "./time.mjs";
 
 export const label = "RestaurantWeek";
@@ -103,8 +104,6 @@ const catalogRow = memoAsync(
   { ttlMs: EDITION_TTL_MS, keep: Boolean },
 );
 
-const czk = (amount) => String(Number(amount));
-
 /** The slots the answer supports for `partySize`; `slot` is minutes from local midnight. */
 export function availabilitySlots(rows, { date, partySize, timezone, fee, url }) {
   const slots = [];
@@ -121,9 +120,9 @@ export function availabilitySlots(rows, { date, partySize, timezone, fee, url })
     if (!row.sizes.includes(partySize)) continue;
 
     const note = [];
-    if (row.price > 0) note.push(`${czk(row.price)} CZK per guest`);
-    if (row.primeTimeFee > 0) note.push(`+ ${czk(row.primeTimeFee)} CZK prime-time surcharge`);
-    if (fee > 0) note.push(`+ ${czk(fee)} CZK reservation fee`);
+    if (row.price > 0) note.push(`${crowns(row.price)} per guest`);
+    if (row.primeTimeFee > 0) note.push(`+ ${crowns(row.primeTimeFee)} prime-time surcharge`);
+    if (fee > 0) note.push(`+ ${crowns(fee)} reservation fee`);
     if (row.voucherRequired === true) note.push("voucher required");
     if (row.runningOut === true) note.push("running out");
 

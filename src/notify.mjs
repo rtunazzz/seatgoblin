@@ -3,9 +3,9 @@
 //
 // A message is the object embed() returns, plus an optional `{ label, url }`
 // link button (linkButton in embeds.mjs). The title is plain text. Description,
-// field and footer text use one closed inline grammar: **bold**, ~~strike~~,
-// `code`, [label](url) and <t:EPOCH:R> (a relative time). Discord renders it
-// as-is; Telegram and ntfy tokenise it with MARKUP.
+// field and footer text use one closed inline grammar: **bold**, `code`,
+// [label](url) and <t:EPOCH:R> (a relative time). Discord renders it as-is;
+// Telegram and ntfy tokenise it with MARKUP.
 //
 // Discord batches embeds into its per-message limits: 10 embeds and 6000
 // characters of embed text. Telegram, ntfy and page notifications send one
@@ -120,7 +120,7 @@ const discord = (webhook, options) => async (embeds, { buttons = [], accepted })
 // Links were checked where they were built; a sink only refuses a non-web one.
 const link = (url) => (/^https?:\/\//.test(url ?? "") && url.length <= 2048 ? url : null);
 
-const MARKUP = /<t:(\d+):R>|\[([^\]\n]*)]\(([^)\s]*)\)|\*\*(.+?)\*\*|~~(.+?)~~|`([^`\n]+)`/g;
+const MARKUP = /<t:(\d+):R>|\[([^\]\n]*)]\(([^)\s]*)\)|\*\*(.+?)\*\*|`([^`\n]+)`/g;
 
 const UNITS = [["day", 86400], ["hour", 3600], ["minute", 60], ["second", 1]];
 
@@ -142,12 +142,11 @@ function render(text, html) {
   let out = "";
   let at = 0;
   for (const match of text.matchAll(MARKUP)) {
-    const [token, epoch, label, href, bold, strike, code] = match;
+    const [token, epoch, label, href, bold, code] = match;
     out += literal(text.slice(at, match.index));
     if (epoch !== undefined) out += literal(relativeTime(Number(epoch)));
     else if (label !== undefined) out += html && link(href) ? `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>` : literal(label);
     else if (bold !== undefined) out += tag("b", bold);
-    else if (strike !== undefined) out += tag("s", strike);
     else out += tag("code", code);
     at = match.index + token.length;
   }

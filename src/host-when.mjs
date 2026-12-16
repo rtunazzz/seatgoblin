@@ -3,6 +3,7 @@
 // alert gets one verdict: send it now, hold it for the one summary that goes
 // once alerts may come again, or drop it. docs/hosting.md owns the rules.
 import { isSlot } from "./gate.mjs";
+import { crowns } from "./money.mjs";
 import { embed, COLORS } from "./notify.mjs";
 import { linkButton, offerEnds } from "./embeds.mjs";
 import { PROVIDERS } from "./providers.mjs";
@@ -111,7 +112,6 @@ export function verdict(items, watch, friend, now) {
 /** A summary lists at most this many lines; the rest are counted. */
 const SUMMARY_LINES = 8;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-export const crowns = (n) => `${Math.round(n * 100) / 100} Kč`;
 // A name a friend or a site chose, in a description: nothing Discord, Telegram or ntfy would read as markup.
 const plain = (name) => String(name).replace(/[*_~`|[\]<>\\]/g, "").replace(/^[#>\s-]+/, "");
 

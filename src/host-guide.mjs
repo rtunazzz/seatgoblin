@@ -145,7 +145,7 @@ ${ring(149, 127, 116, 48, 24)}`),
 };
 
 // A made-up offer as a real one reads (test/host.test.mjs checks it against pushMessage).
-export const SAMPLE = { title: "Pekárna Na Rohu: Surprise bag", lines: ["New offer · 3 left", "Price: CZK\u00a089 CZK\u00a0249 (−64%)"] };
+export const SAMPLE = { title: "Pekárna Na Rohu: Surprise bag", lines: ["New offer · 3 left", "Price: 89 Kč, was 249 Kč (−64%)"] };
 const alertText = (x, y) => `${text(x, y, SAMPLE.title, `font-size="13.5" font-weight="700"`)}${SAMPLE.lines.map((line, i) => text(x, y + 19 + i * 18, line, `font-size="13"`)).join("")}`;
 
 Object.assign(PICTURES, {
