@@ -1550,6 +1550,7 @@ test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, wh
   assert.match(app.body, /<link rel="apple-touch-icon" href="\/icons\/apple-touch-icon-[0-9a-f]{12}\.png">/);
   // All three on one screen, each with what the screen looks like: the share sheet covers the page.
   assert.match(app.body, /<p class="lead">This makes SeatGoblin open like an app\. It's what lets an iPhone show its notifications\.<\/p>/);
+  assert.equal((app.body.match(/class="[^"]*\bapp\b/g) ?? []).length, 1, "only the page itself is laid out as one, not an icon in a step");
   assert.match(app.body, /<ol class="guide"><li><div class="head"><span class="n" aria-hidden="true">1<\/span><div><p class="do"><span class="vh">Step 1: <\/span>Tap <span class="key" role="img" aria-label="More"><svg[^>]*>.*?<\/svg><\/span> beside the address, then <span class="key"><svg[^>]*>.*?<\/svg>Share<\/span>\.<\/p><p class="muted">No <span class="key" role="img" aria-label="More">/, "Safari 26 leads with •••, and says where else Share may be");
   assert.match(app.body, /<span class="vh">Step 2: <\/span>Tap <span class="key"><svg[^>]*>.*?<\/svg>Add to Home Screen<\/span>\.<\/p><p class="muted">[^<]*Not in the list\? Tap View More, or Edit Actions at the bottom to add it\./);
   assert.match(app.body, /<span class="vh">Step 3: <\/span>Open <span class="key"><svg[^>]*>.*?<\/svg>SeatGoblin<\/span> from your Home Screen\.<\/p>/);
