@@ -4,6 +4,7 @@
 // each date then costs one AvailabilitySearch for the whole service day. No
 // account, no booking: the alert links to Dish Cult for that time and party.
 import { memoAsync, readJson } from "./http.mjs";
+import { money } from "./money.mjs";
 import { slotTime } from "./time.mjs";
 
 export const label = "Dish Cult";
@@ -59,8 +60,6 @@ const setup = memoAsync(
   },
   { keep: (body) => body.Services.length > 0 },
 );
-
-const money = (amount, currency) => (currency ? `${Number(amount)} ${currency}` : String(Number(amount)));
 
 /** The one service window that contains a slot's time, when there is exactly one. */
 function serviceName(services, time) {

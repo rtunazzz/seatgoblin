@@ -13,7 +13,8 @@ import { addDays, localParts } from "./time.mjs";
 import { qrSvg } from "./qr.mjs";
 import { D, DEFS, GUIDE_STYLE, ICON, alertPicture, block, guideList, otherShares, pictures } from "./host-guide.mjs";
 import { STYLE } from "./host-style.mjs";
-import { DAY_NAMES, LABEL_MAX, and, crowns } from "./host-when.mjs";
+import { DAY_NAMES, LABEL_MAX, and } from "./host-when.mjs";
+import { crowns } from "./money.mjs";
 
 /** A file of the checkout the host serves itself, under a path that changes with its bytes, so a browser keeps it for good. */
 function asset(file, type) {

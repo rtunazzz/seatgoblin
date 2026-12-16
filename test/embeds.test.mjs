@@ -12,6 +12,7 @@ import {
   offerButton,
   linkButton,
 } from "../src/embeds.mjs";
+import { money } from "../src/money.mjs";
 import { COLORS, clip, embed } from "../src/notify.mjs";
 
 const shop = (over = {}) => ({
@@ -290,12 +291,12 @@ test("offer alerts lead with stock, show the discount and when pickup starts, wi
   assert.equal(e.description, "**Restocked** · 1 → 3 left");
   assert.equal(offerEmbed(offer({ change: "new" })).description, "**New offer** · 3 left");
   const fields = Object.fromEntries(e.fields.map((field) => [field.name, field.value]));
-  assert.equal(fields.Price, "**CZK 99** ~~CZK 198~~ (−50%)");
+  assert.equal(fields.Price, "**99 Kč**, was 198 Kč (−50%)");
   // 17:00 in Prague on the 12th is 16:00 UTC.
   assert.equal(fields.Pickup, `Sat, Dec 12 · 17:00–19:45\n<t:${Date.UTC(2026, 11, 12, 16) / 1000}:R>`);
   assert.doesNotMatch(JSON.stringify(e), /table|party/i);
   assert.equal(offerButton(offer()).label, "Bakery · Mix bag");
-  assert.equal(offerEmbed(offer({ originalPrice: 99 })).fields[0].value, "CZK 99 (was CZK 99)");
+  assert.equal(offerEmbed(offer({ originalPrice: 99 })).fields[0].value, "**99 Kč**");
 });
 
 test("an embed is clipped to Discord's limits", () => {
@@ -304,4 +305,9 @@ test("an embed is clipped to Discord's limits", () => {
   assert.equal(e.description.length, 4096);
   assert.equal(e.fields.length, 25);
   assert.equal(e.fields[0].value.length, 1024);
+});
+
+test("money reads the same everywhere: crowns as Kč, other currencies by their sign, an unknown one bare", () => {
+  assert.deepEqual([money(89, "CZK"), money("89.5", "CZK"), money(12000, "JPY"), money(250, "EUR"), money(5, ""), money("free", "CZK")],
+    ["89 Kč", "89.5 Kč", "¥12,000", "€250", "5", "free"]);
 });

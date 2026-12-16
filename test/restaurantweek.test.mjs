@@ -48,13 +48,13 @@ test("a slot counts only for a party size the answer lists, at its minutes from 
   assert.equal(slots[0].epoch, Date.parse("2027-03-12T12:00:00+01:00") / 1000);
   assert.equal(slots[0].mode, "instant");
   assert.equal(slots[0].meal, null);
-  assert.equal(slots[0].note, "790 CZK per guest · + 89 CZK reservation fee");
+  assert.equal(slots[0].note, "790 Kč per guest · + 89 Kč reservation fee");
   assert.equal(slots[0].url, "https://restaurant-week.cz/demo?date=2027-03-12&slot=720&peopleCount=2");
 
   // Both listed sizes match a party of four; the later one is the surcharged 19:00 slot.
   const prime = normal(ROWS, 4)[1];
   assert.equal(prime.epoch, Date.parse("2027-03-12T19:00:00+01:00") / 1000);
-  assert.equal(prime.note, "790 CZK per guest · + 60 CZK prime-time surcharge · + 89 CZK reservation fee · voucher required · running out");
+  assert.equal(prime.note, "790 Kč per guest · + 60 Kč prime-time surcharge · + 89 Kč reservation fee · voucher required · running out");
   assert.equal(prime.url, "https://restaurant-week.cz/demo?date=2027-03-12&slot=1140&peopleCount=4");
 
   // An empty `sizes` is the unbookable grid entry, not a slot for anyone.
@@ -65,7 +65,7 @@ test("slot times convert in the festival's timezone across both DST states", () 
   const rows = [{ date: "2027-04-10", slot: 1245, price: 790, primeTimeFee: 0, sizes: [2] }];
   const [slot] = availabilitySlots(rows, { date: "2027-04-10", partySize: 2, timezone: "Europe/Prague", fee: 0, url: () => "" });
   assert.equal(slot.epoch, Date.parse("2027-04-10T20:45:00+02:00") / 1000);
-  assert.equal(slot.note, "790 CZK per guest");
+  assert.equal(slot.note, "790 Kč per guest");
 });
 
 test("an empty grid stays empty and malformed, wrong-date, or out-of-day slot rows throw", () => {
@@ -120,7 +120,7 @@ test("one date is resolved through the current edition's catalog and costs one s
   );
   assert.equal(result.status, "ok");
   assert.equal(result.slots.length, 1);
-  assert.equal(result.slots[0].note, "790 CZK per guest · + 89 CZK reservation fee");
+  assert.equal(result.slots[0].note, "790 Kč per guest · + 89 Kč reservation fee");
   assert.deepEqual(ops(calls), ["edition", "catalog", "slots"]);
   // The catalog is asked for by the edition the API named, over every region.
   assert.deepEqual(calls[1].variables, { edition: "17", after: null });
