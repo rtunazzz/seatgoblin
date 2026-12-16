@@ -107,7 +107,9 @@ button.r{width:100%;border:0;background:none;text-align:left;color:var(--accent)
 .ask{display:none}.can-ask .ask{display:block}
 .two{display:flex;flex-direction:column;align-items:center;gap:2px;margin-top:14px}.two .btn{margin:0}.two .quiet{padding:0 12px}
 .top2+.sub .to{display:block;margin-top:2px}
-.toast{padding:12px 16px;border-radius:16px;background:var(--raised);font-size:15px;line-height:20px;font-weight:500}.pushed .toast,.alerts .toast{margin:0 0 16px}
+.toast{padding:12px 16px;border-radius:16px;background:var(--raised);font-size:15px;line-height:20px;font-weight:500}
+/* A notice with one action at its end: Undo, Resume. */
+.toast.act{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:2px;padding-bottom:2px}.act span{min-width:0;overflow-wrap:anywhere}.act button{flex:none}.sec .act{margin-top:12px}.pushed .toast,.alerts .toast{margin:0 0 16px}
 .empty{padding:8px 20px 0}.empty>*+*{margin-top:12px}.empty .choices{margin-top:18px}.empty .btn{margin-top:20px}
 
 /* Buttons: one filled, the others quiet. */
@@ -130,7 +132,7 @@ label.big{display:block;margin-bottom:6px;font-size:22px;line-height:28px;font-w
 fieldset{margin:0;padding:0;border:0;min-width:0}
 .input,select{display:block;width:100%;height:50px;padding:0 16px;border:0;border-radius:14px;background:var(--raised);box-shadow:inset 0 0 0 .5px var(--hair);font-size:17px}
 .input::placeholder{color:var(--muted)}
-.pills{display:grid;gap:8px}.c2{grid-template-columns:repeat(2,minmax(0,1fr))}.c4{grid-template-columns:repeat(4,minmax(0,1fr))}.c5{grid-template-columns:repeat(5,minmax(0,1fr))}.c7{grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.pills{display:grid;gap:8px}.c2{grid-template-columns:repeat(2,minmax(0,1fr))}.c3{grid-template-columns:repeat(3,minmax(0,1fr))}.c4{grid-template-columns:repeat(4,minmax(0,1fr))}.c5{grid-template-columns:repeat(5,minmax(0,1fr))}.c7{grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
 .pill{position:relative}.pill input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
 .pill span{display:flex;align-items:center;justify-content:center;gap:3px;min-height:44px;padding:0 4px;border-radius:22px;background:var(--raised);box-shadow:inset 0 0 0 .5px var(--hair);font-size:15px;font-weight:500;text-align:center;line-height:1.15;cursor:pointer}
 .pill input:checked+span{background:var(--chosen);color:var(--on-chosen);box-shadow:none;font-weight:600}
@@ -139,7 +141,10 @@ fieldset{margin:0;padding:0;border:0;min-width:0}
 .custom{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}.custom label{font-size:15px;color:var(--muted)}.custom .input{margin-top:6px;color:var(--text)}
 .custom.one{grid-template-columns:minmax(0,1fr)}
 fieldset:has(input[value=custom]:not(:checked)) .custom,fieldset:has(input[value=chosen]:not(:checked)) .custom,fieldset:has(input[value=chosen]:checked) .usual{display:none}
-.send-to .results{margin-top:12px}.send-to .custom label{font-size:inherit;color:var(--text)}
+/* Certain dates: their own fieldset, a list or a range; a list is its days, so Days goes. */
+form:has(input[name=ahead][value=dates]:not(:checked)) .dates,.dates:has(input[value=list]:checked) .range,.dates:has(input[value=range]:checked) .list,form:has(input[name=ahead][value=dates]:checked):has(input[name=span][value=list]:checked) .days-f{display:none}
+.custom.one>.muted{margin-top:-2px}
+.send-to .results{margin-top:12px}.custom label.pill{font-size:inherit;color:var(--text)}
 .stepper{display:flex;align-items:center;justify-content:space-between;gap:8px}.stepper .label{padding-bottom:0}
 .stepper span{display:flex;align-items:center;gap:8px}
 .stepper button{width:44px;height:44px;border:0;border-radius:22px;background:var(--raised);box-shadow:inset 0 0 0 .5px var(--hair);font-size:24px;line-height:1}
@@ -205,7 +210,7 @@ dialog::backdrop{background:rgba(0,0,0,.4);animation:dim .3s}@keyframes dim{from
 #add-sheet .sheet{padding:32px 18px 18px}#add-sheet h2{padding:0 4px}#add-sheet .choices{margin-top:18px}#add-sheet .r{background:var(--fill)}
 
 @media (prefers-reduced-motion:reduce){*,::before,::after,::backdrop{animation:none!important;transition:none!important}}
-/* Chips get too tight for their words and a checkmark below this: four go two to a row, five three, the days four. */
+/* Chips get too tight for their words and a checkmark below this: four go two to a row, five three, the days four; below 360, dates one to a row. */
 @media (max-width:439px){.c4{grid-template-columns:repeat(2,minmax(0,1fr))}.c5{grid-template-columns:repeat(3,minmax(0,1fr))}.c7{grid-template-columns:repeat(4,minmax(0,1fr))}}
-@media (max-width:359px){.title,.sec,.chips,.wrap,.empty{padding-left:16px;padding-right:16px}.checked{margin-left:16px;margin-right:16px}.gs{padding:0 10px}h1{font-size:30px;line-height:36px}.next b{font-size:56px;line-height:62px}.dock{gap:6px;padding:0 10px}.add{width:56px;height:56px}.tab{height:50px}}
+@media (max-width:359px){.dates .custom{grid-template-columns:minmax(0,1fr)}.title,.sec,.chips,.wrap,.empty{padding-left:16px;padding-right:16px}.checked{margin-left:16px;margin-right:16px}.gs{padding:0 10px}h1{font-size:30px;line-height:36px}.next b{font-size:56px;line-height:62px}.dock{gap:6px;padding:0 10px}.add{width:56px;height:56px}.tab{height:50px}}
 `;

@@ -85,6 +85,8 @@ export function offerFromRow(row, { now = Date.now(), timezone: zone = timezone,
     id: row.id,
     name: row.name,
     vendor,
+    // The vendor's own id, which a hosted friend hides a shop by; its name can change.
+    vendorId: typeof row.vendor?.id === "string" || Number.isSafeInteger(row.vendor?.id) ? String(row.vendor.id) : null,
     stock: row.stock_quantity,
     price,
     originalPrice,

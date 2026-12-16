@@ -42,7 +42,7 @@ A scan whose listing changed between its pages may have missed an offer that shi
 
 The alert shows the vendor, stock, price and discount, pickup window, and a link. You buy the offer yourself; SeatGoblin never claims or reserves one. Prices exclude the service fee added at checkout.
 
-There is no vendor or category filter, so a few small areas beat one large one.
+A config has no vendor or category filter, so a few small areas beat one large one. A [hosted]({{ '/hosting/#when-alerts-come' | relative_url }}) friend can hide shops.
 
 ## Limits
 

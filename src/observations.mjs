@@ -3,20 +3,20 @@ import { isSlot } from "./gate.mjs";
 // Persistent observations for dateless offers. A complete scan replaces
 // silent state immediately; a partial one (`coverage: "partial"`) updates what
 // it saw but forgets nothing and is never the first baseline. Alerts keep
-// their old value until delivered.
-export function observeScan(state, result, { eligible = () => true, today } = {}) {
+// their old value until delivered. An item `unseen(key)` names is one the
+// caller still owes an alert for: even a silent scan reports it.
+export function observeScan(state, result, { eligible = () => true, today, unseen = () => false } = {}) {
   const complete = result.coverage !== "partial";
   const baseline = state.getValue(result.baselineKey) === true;
   const found = [];
 
-  if (baseline) {
-    for (const item of result.items) {
-      const previous = state.getValue(item.stateKey);
-      const next = result.values[item.stateKey];
-      let change = null;
-      if (next > 0 && (previous === undefined || next > previous)) change = previous === undefined ? "new" : "restock";
-      if (change && eligible(item)) found.push({ ...item, key: item.stateKey, change, previous, stateValue: next });
-    }
+  for (const item of result.items) {
+    if (!baseline && !unseen(item.stateKey)) continue;
+    const previous = state.getValue(item.stateKey);
+    const next = result.values[item.stateKey];
+    let change = null;
+    if (next > 0 && (previous === undefined || next > previous)) change = previous === undefined ? "new" : "restock";
+    if (change && eligible(item)) found.push({ ...item, key: item.stateKey, change, previous, stateValue: next });
   }
 
   if (complete) {

@@ -18,7 +18,7 @@ const PENDING_FIELDS = ["keys", "provider", "shop", "name", "date", "seconds", "
 const OBSERVATION_FIELDS = ["key", "status", "absentSince", "reopenPending"];
 const OBSERVATION_STATUSES = new Set(["available", "missing", "gone"]);
 // A slot is gone after a second authoritative absence at least this long after the first.
-const GONE_AFTER_MS = 60_000;
+export const GONE_AFTER_MS = 60_000;
 
 function invalid(file, message) {
   throw new Error(`state: ${file}: ${message}; repair or restore the file before restarting`);

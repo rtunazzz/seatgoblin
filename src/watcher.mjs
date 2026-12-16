@@ -56,9 +56,10 @@ export const missingTargets = (cfg) =>
  * checkout reads). `env` holds `AUTO_BOOK`, `AUTO_PAY` and the card, and is
  * what the checkout child runs with; nothing here reads `process.env`.
  * `retry` is the memory of an earlier watcher of the same list (its `retry`),
- * so one replaced mid-retry repeats nothing either.
+ * so one replaced mid-retry repeats nothing either. `unseen(shop, key)` names
+ * the offers its caller still owes an alert for (see `observeScan`).
  */
-export function createWatcher({ cfg, configFile, notifier, state, alerts, claim, log, env, dryRun, retry = { took: new Map(), items: new Map() } }) {
+export function createWatcher({ cfg, configFile, notifier, state, alerts, claim, log, env, dryRun, retry = { took: new Map(), items: new Map() }, unseen = () => false }) {
   const { targets } = notifier;
   // A lifecycle post no target accepted: --once, the notification smoke test,
   // exits 1 for it as for a target that failed.
@@ -209,7 +210,7 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
       }
       if (!isSlot(result.value)) {
         const eligible = (item) => passesFilters(shop, item, now);
-        const items = observeScan(state, result.value, { eligible, today: localParts(now, shop.timezone).date });
+        const items = observeScan(state, result.value, { eligible, today: localParts(now, shop.timezone).date, unseen: (key) => unseen(shop, key) });
         found.push(...items.map((item) => ({ ...item, shop })));
         current.push(...result.value.items.filter((item) => item.stock > 0 && eligible(item)).map((item) => ({ ...item, shop })));
         return;
@@ -328,6 +329,7 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
     // A pending alert goes out from the one watcher that leases its file; a
     // checkout alert another watcher took or delivered is skipped here.
     const leases = new Map();
+    let held = new Set();
     try {
       for (const slot of found.filter(isSlot)) {
         const leased = pending.lease(slot);
@@ -344,13 +346,16 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
         // A table's alert is of no use once its last time has passed.
         const expires = groups.map((group) => Math.max(...group.map((slot) => slot.epoch ?? Math.floor(epochAt(slot.date, fmtClock(slot.seconds), slot.shop.timezone) / 1000))));
         const buttons = slotButtons(groups);
-        await notifier.send(embeds, { buttons, expires, log, took: remember(embeds, buttons, groups), shops: groups.map((group) => shopId(group[0].shop)) });
+        const sent = await notifier.send(embeds, { buttons, expires, log, took: remember(embeds, buttons, groups), shops: groups.map((group) => shopId(group[0].shop)), items: groups });
+        held = new Set(groups.flatMap((group, i) => (sent?.held?.has(i) ? group : [])));
       }
     } catch (err) {
       for (const leased of leases.values()) settleLease(leased, false);
       throw err;
     }
-    const slots = [...leases.keys()];
+    // What the notifier held for later stays unannounced, so it is found again next round.
+    for (const slot of held) settleLease(leases.get(slot), false);
+    const slots = [...leases.keys()].filter((slot) => !held.has(slot));
     if (slots.length) {
       // Only the current positives that presented a reopening acknowledge it;
       // a retried pending key merged into the same alert does not.
@@ -365,7 +370,7 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
       try {
         saveState();
       } finally {
-        for (const leased of leases.values()) settleLease(leased, true);
+        for (const slot of slots) settleLease(leases.get(slot), true);
       }
       for (const slot of slots) log.info("notified", { kind: "slot", ...seating(slot) });
     }
@@ -373,10 +378,13 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
     if (offers.length) {
       const embeds = offers.map(offerEmbed);
       const buttons = offers.map(offerButton);
-      await notifier.send(embeds, { buttons, expires: offers.map(offerEnds), log, took: remember(embeds, buttons, offers.map((offer) => [offer])), shops: offers.map((offer) => shopId(offer.shop)) });
-      commitObservations(state, offers);
-      saveState();
-      for (const offer of offers) log.info("notified", { kind: offer.kind, provider: offer.shop.provider, shop: offer.shop.shop, offer: offer.name, stock: offer.stock });
+      const sent = await notifier.send(embeds, { buttons, expires: offers.map(offerEnds), log, took: remember(embeds, buttons, offers.map((offer) => [offer])), shops: offers.map((offer) => shopId(offer.shop)), items: offers.map((offer) => [offer]) });
+      const delivered = offers.filter((_, i) => !sent?.held?.has(i));
+      if (delivered.length) {
+        commitObservations(state, delivered);
+        saveState();
+      }
+      for (const offer of delivered) log.info("notified", { kind: offer.kind, provider: offer.shop.provider, shop: offer.shop.shop, offer: offer.name, stock: offer.stock });
     }
     return found.length;
   }

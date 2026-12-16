@@ -29,6 +29,8 @@ test("offer rows use CZK major units, composite identity, and the singular publi
   const offer = offerFromRow(product, { now });
   assert.equal(offer.price, 99);
   assert.equal(offer.originalPrice, 198);
+  assert.equal(offer.vendorId, "8572", "the vendor's own id, which a friend hides a shop by");
+  assert.equal(offerFromRow({ ...product, vendor: { name: "No id" } }, { now }).vendorId, null);
   assert.equal(offer.url, "https://shop.nesnezeno.eco/product/matoka-namesti-miru---mix-balicek-eu1");
   assert.doesNotMatch(offer.url, /\/products\//);
   assert.equal(offerUrl("a b"), "https://shop.nesnezeno.eco/product/a%20b");
