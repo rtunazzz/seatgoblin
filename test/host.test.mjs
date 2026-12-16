@@ -12,6 +12,9 @@ import { preloadFile } from "./helpers/preload.mjs";
 import { guardSuite, OFFLINE, readChild, serveHub } from "./helpers/offline.mjs";
 import { stripTags } from "../src/html.mjs";
 import { renderHome, renderPlaces, renderWatch, sightLine } from "../src/host-page.mjs";
+import { D, SAMPLE, lookOf } from "../src/host-guide.mjs";
+import { offerEmbed } from "../src/embeds.mjs";
+import { pushMessage } from "../src/notify.mjs";
 import { readUsers, targetSpec, testedTarget, validateHosted } from "../src/host-store.mjs";
 import { browserSubscription, decrypt, vapidClaims } from "./helpers/push.mjs";
 
@@ -1085,6 +1088,29 @@ const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1";
 const SECURE = "https://alerts.test";
 
+/** The guide's pictures on a page: each one's text alternative, in order. */
+const pictureLabels = (body) => [...body.matchAll(/<svg class="pic[^"]*" viewBox="[^"]+" role="img" aria-label="([^"]+)">/g)].map((m) => m[1]);
+/** The drawings on a page: each one's size and what it holds. */
+const drawings = (body) => [...body.matchAll(/<svg class="pic[^"]*" viewBox="0 0 (\d+) (\d+)"[^>]*>([\s\S]*?)<\/svg>/g)].map(([, w, h, inner]) => ({ w: Number(w), h: Number(h), inner }));
+/** Every arrow of every drawing on a page lies inside its picture, tip to tail and side to side. */
+function fitsAll(body) {
+  const tails = { 0: [0, -28], 180: [0, 28], 90: [28, 0], "-90": [-28, 0] };
+  for (const { w, h, inner } of drawings(body)) {
+    for (const [, x, y, turn] of inner.matchAll(/class="ar" transform="translate\(([\d.]+) ([\d.]+)\) rotate\((-?\d+)\)"/g)) {
+      const [dx, dy] = tails[turn];
+      for (const [px, py] of [[0, 0], [dx, dy], [dy ? 10 : 0, dx ? 10 : 0], [dy ? -10 : 0, dx ? -10 : 0]]) {
+        assert.ok(Number(x) + px >= 0 && Number(x) + px <= w && Number(y) + py >= 0 && Number(y) + py <= h, `an arrow at ${x},${y} leaves a ${w}x${h} picture`);
+      }
+    }
+  }
+}
+/** No drawing on a page carries any of `words` (a friend's name, sign-in or the server's address). */
+function noOneIn(body, words) {
+  const drawings = body.match(/<svg class="pic[\s\S]*?<\/svg>/g) ?? [];
+  assert.ok(drawings.length, "there are drawings");
+  for (const drawing of drawings) for (const word of words) assert.ok(!drawing.includes(word), `${word} is in a drawing`);
+}
+
 /** Invite `name` on the https server and open their link: as `friend`, without alerts set up. */
 async function secureFriend(server, data, name) {
   const invited = await cli(["invite", "--dir", data, "--name", name, "--url", SECURE]);
@@ -1137,7 +1163,9 @@ test("page notifications: a computer and a phone each turned on, tested and conf
   page = await alice.page("/alerts?via=page&where=here");
   for (const state of ["install", "turn-on", "allow", "denied", "dismissed", "unsupported", "old", "inapp", "on"]) assert.match(page.body, new RegExp(`<div data-state="${state}" hidden>`), state);
   assert.match(page.body, /<p data-state="none">Notifications from this page need JavaScript/, "what shows without JavaScript");
-  assert.match(page.body, /Step 1 of 2<\/p><button class="primary" type="button" data-turn-on>[\s\S]*?Turn on notifications<\/button><p class="muted gap">Then click Allow when asked\.<\/p>/, "the step is the button, said once");
+  assert.match(page.body, /<ol class="guide"><li><div class="head"><span class="n" aria-hidden="true">1<\/span><div><p class="do"><span class="vh">Step 1: <\/span>Click <span class="key">[\s\S]*?Turn on notifications<\/span>\.<\/p><\/div><\/div><button class="primary" type="button" data-turn-on>/, "the first step's picture is the button itself");
+  assert.match(page.body, /<span class="vh">Step 2: <\/span>Click <span class="key">Allow<\/span>\.<\/p><\/div><\/div><svg class="pic wide" viewBox="[^"]+" role="img" aria-label="The browser asks under the address, at its left\. Allow is on the right\.">/, "Chrome's question");
+  assert.match(page.body, /aria-label="A SeatGoblin alert at the top right of your screen\."/, "a Mac shows it at the top right");
 
   // The service worker: from this server, for anyone, caching nothing.
   const sw = await request(server, "/sw.js");
@@ -1276,7 +1304,9 @@ test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, wh
   const alice = await secureFriend(server, data, "Alice");
   const guide = (await alice.page("/alerts", IPHONE)).body;
   assert.match(guide, /<div data-state="install" hidden><p>On an iPhone or iPad, notifications come through a SeatGoblin icon on your Home Screen\.[^<]*<\/p><a class="primary" href="\/alerts\/app">Start<\/a>/);
-  assert.match(guide, /Step 4 of 5<\/p><button class="primary" type="button" data-turn-on>[\s\S]*?<\/button><p class="muted gap">Then tap Allow when asked\.<\/p>/);
+  assert.match(guide, /<span class="vh">Step 4: <\/span>Tap <span class="key">[\s\S]*?Turn on notifications<\/span>\.<\/p><\/div><\/div><button class="primary" type="button" data-turn-on>/, "on from the icon, the steps go on from 4");
+  assert.match(guide, /<span class="vh">Step 5: <\/span>Tap <span class="key">Allow<\/span>\.<\/p><\/div><\/div><svg class="pic" [^>]*aria-label="Your iPhone asks to send notifications\. Allow is on the right\.">/);
+  assert.match(guide, /<p class="later">Then alerts arrive like this:<\/p><svg class="pic" [^>]*aria-label="A SeatGoblin alert on the lock screen\.">/);
   assert.doesNotMatch(guide, new RegExp(alice.token), "the sign-in link is not on the page");
   const start = await alice.page("/alerts/app", IPHONE);
   assert.deepEqual([start.status, start.headers.location, start.headers["referrer-policy"]], [303, `/i/${alice.token}?app`, "no-referrer"]);
@@ -1287,10 +1317,21 @@ test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, wh
   assert.equal(app.headers["referrer-policy"], "no-referrer");
   assert.match(app.body, new RegExp(`<link rel="manifest" href="/i/${alice.token}/manifest\\.webmanifest">`));
   assert.match(app.body, /<link rel="apple-touch-icon" href="\/icons\/apple-touch-icon-[0-9a-f]{12}\.png">/);
-  // All three on one screen: the share sheet covers the page.
-  assert.match(app.body, /<ol class="steps app"><li><p class="do">Tap <span class="key" role="img" aria-label="Menu"><svg[^>]*>.*?<\/svg><\/span> beside the address, then <span class="key"><svg[^>]*>.*?<\/svg>Share<\/span>\.<\/p>/);
-  assert.match(app.body, /<li><p class="do">Tap <span class="key"><svg[^>]*>.*?<\/svg>Add to Home Screen<\/span>\.<\/p><p class="muted">[^<]*Not in the list\? Tap View More, or Edit Actions at the bottom to add it\./);
-  assert.match(app.body, /<li><p class="do">Open <span class="key"><svg[^>]*>.*?<\/svg>SeatGoblin<\/span> from your Home Screen\.<\/p>/);
+  // All three on one screen, each with what the screen looks like: the share sheet covers the page.
+  assert.match(app.body, /<p class="lead">This makes SeatGoblin open like an app\. It's what lets an iPhone show its notifications\.<\/p>/);
+  assert.match(app.body, /<ol class="guide"><li><div class="head"><span class="n" aria-hidden="true">1<\/span><div><p class="do"><span class="vh">Step 1: <\/span>Tap <span class="key" role="img" aria-label="More"><svg[^>]*>.*?<\/svg><\/span> beside the address, then <span class="key"><svg[^>]*>.*?<\/svg>Share<\/span>\.<\/p><p class="muted">No <span class="key" role="img" aria-label="More">/, "Safari 26 leads with •••, and says where else Share may be");
+  assert.match(app.body, /<span class="vh">Step 2: <\/span>Tap <span class="key"><svg[^>]*>.*?<\/svg>Add to Home Screen<\/span>\.<\/p><p class="muted">[^<]*Not in the list\? Tap View More, or Edit Actions at the bottom to add it\./);
+  assert.match(app.body, /<span class="vh">Step 3: <\/span>Open <span class="key"><svg[^>]*>.*?<\/svg>SeatGoblin<\/span> from your Home Screen\.<\/p>/);
+  assert.deepEqual(pictureLabels(app.body), [
+    "The bar at the bottom of Safari, with ••• at the right of the address.", "The menu ••• opens, with Share.",
+    "The bar at the bottom of the browser, Share in its middle.", "The bar at the bottom of Safari. The three lines are at the left of the address.", "The menu the three lines open, Share at its top.",
+    "The list Share opens. Add to Home Screen is near the bottom; View More shows the rest.", "The Add to Home Screen screen: Add at the top right, Open as Web App on.",
+    "A Home Screen with the SeatGoblin icon among the apps.",
+  ], "each step's pictures in order, the other places Share hides folded in after the first");
+  assert.match(app.body, /<details class="other"><summary>Yours looks different\?<\/summary>/);
+  assert.equal(app.body.match(/<symbol id="sg-icon"/g).length, 1, "the icon is drawn once and reused");
+  noOneIn(app.body, ["Alice", alice.token, "alerts.test"]);
+  fitsAll(app.body);
   assert.doesNotMatch(app.body, /Next<\/button>|Step \d of/);
   assert.match(app.body, /display-mode: standalone/, "opened from the icon, it goes on by itself");
   const manifest = await request(server, `/i/${alice.token}/manifest.webmanifest`);
@@ -1328,12 +1369,107 @@ test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, wh
   const pad = browserSubscription("https://web.push.apple.com/apple/pad");
   await request(server, "/alerts/device", { method: "POST", cookie: `${alice.cookie}; seatgoblin-ipad=1`, form: { csrf: alice.csrf, endpoint: pad.endpoint, p256dh: pad.p256dh, auth: pad.auth }, headers: { Origin: SECURE, "User-Agent": IPAD } });
   assert.deepEqual(alice.user().devices.map((d) => d.label), ["iPad"]);
+  const ipadApp = (await request(server, `/i/${alice.token}?app`, { cookie: `${alice.cookie}; seatgoblin-ipad=1`, headers: { "User-Agent": IPAD, "Sec-Fetch-Site": "same-origin" } })).body;
+  assert.match(ipadApp, /<span class="vh">Step 1: <\/span>Tap <span class="key"><svg[^>]*>.*?<\/svg>Share<\/span> at the top right\.<\/p><p class="muted">[\s\S]*?<\/p><\/div><\/div><svg class="pic wide" [^>]*aria-label="The top of Safari on an iPad\. Share is at the right of the address\.">/, "an iPad's Share is at the top");
+  assert.match(ipadApp, /what lets an iPad show its notifications/);
 
   // After a re-invite, the old icon says to delete it and add a new one.
   await cli(["invite", "--dir", data, "--name", "Alice", "--url", SECURE]);
   const old = await request(server, `/i/${alice.token}?app`, { cookie: alice.cookie, headers: { "User-Agent": IPHONE } });
   assert.equal(old.status, 404);
   assert.match(old.body, /<h1>This icon no longer works<\/h1>[\s\S]*Delete this icon: press and hold it, then Remove App\./);
+});
+
+test("the guide reads where Share is, and which browser and system, from the User-Agent", () => {
+  const ios = (tail) => `Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ${tail}`;
+  assert.equal(lookOf(ios("Version/27.0 Mobile/15E148 Safari/604.1")).share, "menu");
+  assert.equal(lookOf(ios("Version/28.2 Mobile/15E148 Safari/604.1")).share, "menu", "a later Safari keeps the newest place");
+  assert.equal(lookOf(ios("Version/26.1 Mobile/15E148 Safari/604.1")).share, "more");
+  assert.equal(lookOf(ios("Version/17.4 Mobile/15E148 Safari/604.1")).share, "bar");
+  assert.equal(lookOf(ios("Mobile/15E148")).share, "menu", "no version, as opened from the icon: the newest");
+  assert.equal(lookOf(ios("CriOS/143.0 Mobile/15E148 Safari/604.1")).share, "chrome");
+  assert.equal(lookOf(ios("FxiOS/146.0 Mobile/15E148 Safari/605.1.15")).share, "firefox");
+  assert.equal(lookOf(ios("Version/18.0 EdgiOS/143.0 Mobile/15E148 Safari/605.1.15")).share, "edge");
+  const mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+  assert.deepEqual(lookOf(mac, true), { share: "top", ipad: true, browser: "safari", system: "mac" }, "an iPad marked by the page's cookie");
+  assert.deepEqual(lookOf(mac, false), { browser: "safari", system: "mac" });
+  const android = (tail) => `Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) ${tail}`;
+  assert.equal(lookOf(android("Chrome/155.0.0.0 Mobile Safari/537.36")).browser, "chrome");
+  for (const tail of ["SamsungBrowser/28.0 Chrome/130.0.0.0 Mobile Safari/537.36", "Chrome/143.0.0.0 Mobile Safari/537.36 EdgA/143.0", "Chrome/143.0.0.0 Mobile Safari/537.36 OPR/90.0"]) assert.equal(lookOf(android(tail)).browser, "other", tail);
+  assert.equal(lookOf("Mozilla/5.0 (Android 15; Mobile; rv:146.0) Gecko/146.0 Firefox/146.0").browser, "other");
+  assert.equal(lookOf("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0").system, "windows");
+  assert.equal(lookOf("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36").system, null);
+});
+
+test("each device's guide shows its own screens, and the sample alert reads as a real one", { timeout: 30_000 }, async (t) => {
+  const data = scratch(t);
+  const server = await serve(t, data, { url: SECURE });
+  const alice = await secureFriend(server, data, "Alice");
+  const ANDROID = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Mobile Safari/537.36";
+  const FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0";
+  const SAFARI = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+  const SAMSUNG = "Mozilla/5.0 (Linux; Android 15; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/28.0 Chrome/130.0.0.0 Mobile Safari/537.36";
+  const LINUX = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+  const SAFARI_27 = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.1 Mobile/15E148 Safari/604.1";
+  const SAFARI_18 = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
+  const CHROME_IOS = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/143.0.7499.92 Mobile/15E148 Safari/604.1";
+  const FIREFOX_IOS = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/146.0 Mobile/15E148 Safari/605.1.15";
+  const EDGE_IOS = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 EdgiOS/143.0.3650.70 Mobile/15E148 Safari/605.1.15";
+  const IPAD_SAFARI = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15";
+  // Each picture once: the question shows in the steps and again while it is asked.
+  const guide = async (route, agent) => {
+    const body = (await alice.page(route, agent)).body;
+    noOneIn(body, ["Alice", alice.token, "alerts.test"]);
+    return [...new Set(pictureLabels(body))];
+  };
+  assert.deepEqual(await guide("/alerts?via=page", ANDROID), ["Chrome asks under the address: Get notifications? Allow is on the right.", "A SeatGoblin alert among your notifications."], "Android: Chrome's question and an alert, no Home Screen");
+  assert.deepEqual(await guide("/alerts?via=page&where=here", FIREFOX), ["Firefox asks under the address, at its left. Allow is on the right.", "A SeatGoblin alert at the bottom right of your screen."]);
+  assert.deepEqual(await guide("/alerts?via=page&where=here", SAFARI), ["Safari asks under the address. Allow is on the right.", "A SeatGoblin alert at the top right of your screen."]);
+  assert.deepEqual(await guide("/alerts?via=page", IPHONE), ["Your iPhone asks to send notifications. Allow is on the right.", "A SeatGoblin alert on the lock screen."], "the iPhone's question and the lock screen");
+  assert.deepEqual(await guide("/alerts?via=page", SAMSUNG), ["Your browser asks under the address whether this page may send notifications. Allow is on the right.", "A SeatGoblin alert among your notifications."], "another Android browser: a plain question");
+  assert.doesNotMatch(drawings((await alice.page("/alerts?via=page", SAMSUNG)).body).map((d) => d.inner).join(""), /Chrome/, "and no browser named");
+  assert.deepEqual(await guide("/alerts?via=page&where=here", LINUX), ["The browser asks under the address, at its left. Allow is on the right.", "A SeatGoblin alert."], "where an alert appears is said only for a Mac or Windows");
+  for (const agent of [ANDROID, FIREFOX, SAFARI, LINUX, IPHONE]) {
+    const body = (await alice.page("/alerts?via=page&where=here", agent)).body;
+    fitsAll(body);
+    assert.doesNotMatch(body, /<rect class="bl"/, "a button's own colour isn't overridden");
+    for (const [use] of body.matchAll(/<use href="#sg-icon"[^>]*\/>(?!<rect class="ie")/g)) assert.fail(`an icon without its edge: ${use}`);
+  }
+  // The Home Screen steps by browser: Safari's place by its version first, the others folded; other browsers their own place.
+  const app = async (agent, ipad = false) => {
+    const body = (await request(server, `/i/${alice.token}?app`, { cookie: `${alice.cookie}${ipad ? "; seatgoblin-ipad=1" : ""}`, headers: { "User-Agent": agent, "Sec-Fetch-Site": "same-origin" } })).body;
+    noOneIn(body, ["Alice", alice.token, "alerts.test"]);
+    fitsAll(body);
+    const first = body.slice(body.indexOf('<span class="vh">Step 1: </span>'), body.indexOf('<span class="vh">Step 2: </span>'));
+    return { body, first, labels: pictureLabels(first) };
+  };
+  const safari27 = await app(SAFARI_27);
+  assert.match(safari27.first, /Step 1: <\/span>Tap <span class="key" role="img" aria-label="Menu">/);
+  assert.deepEqual(safari27.labels.slice(0, 2), ["The bar at the bottom of Safari. The three lines are at the left of the address.", "The menu the three lines open, Share at its top."]);
+  const safari18 = await app(SAFARI_18);
+  assert.match(safari18.first, /Step 1: <\/span>Tap <span class="key"><svg[^>]*><path d="[^"]+"\/><\/svg>Share<\/span> on the bar\.<\/p><p class="muted">No <span class="key">/);
+  assert.deepEqual(safari18.labels, ["The bar at the bottom of the browser, Share in its middle.", "The bar at the bottom of Safari. The three lines are at the left of the address.", "The menu the three lines open, Share at its top.", "The bar at the bottom of Safari, with ••• at the right of the address.", "The menu ••• opens, with Share."]);
+  const chrome = await app(CHROME_IOS);
+  assert.match(chrome.first, /Step 1: <\/span>Tap <span class="key">.*?Share<\/span> at the right of the address bar\.<\/p><\/div><\/div><svg/);
+  assert.deepEqual(chrome.labels, ["The top of Chrome. Share is at the right of the address bar."]);
+  assert.doesNotMatch(chrome.body, /Safari|Yours looks different/, "Chrome is never called Safari");
+  for (const [agent, words] of [[FIREFOX_IOS, /Tap <span class="key">.*?Share<\/span> in the address bar\./], [EDGE_IOS, /Open Edge's menu at the bottom of the screen, then tap <span class="key">.*?Share<\/span>\./]]) {
+    const other = await app(agent);
+    assert.match(other.first, words);
+    assert.deepEqual(other.labels, [], "a place no source shows is said in words, not drawn");
+    assert.doesNotMatch(other.body, /Safari|Yours looks different/);
+  }
+  const ipad = await app(IPAD_SAFARI, true);
+  assert.match(ipad.first, /Step 1: <\/span>Tap <span class="key">.*?Share<\/span> at the top right\.<\/p><p class="muted">No <span class="key">.*?<\/span> there\? Tap .*? beside the address at the bottom, then Share\.<\/p>/, "an iPad's hint for Split View or Slide Over");
+  assert.deepEqual(ipad.labels, ["The top of Safari on an iPad. Share is at the right of the address.", "The bar at the bottom of the browser, Share in its middle.", "The bar at the bottom of Safari. The three lines are at the left of the address.", "The menu the three lines open, Share at its top.", "The bar at the bottom of Safari, with ••• at the right of the address.", "The menu ••• opens, with Share."]);
+  // The guide's words draw the same Share as its pictures.
+  assert.ok(safari27.first.includes(`<path d="${D.share}"/>`));
+
+  // The lock screen's alert is a made-up offer exactly as a push shows it.
+  const offer = offerEmbed({ vendor: "Pekárna Na Rohu", name: "Surprise bag", url: "https://example.com/o", stock: 3, price: 89, originalPrice: 249, pickupDate: "2026-12-17", pickupWindow: "18:00 - 19:00", change: "new", shop: { provider: "nesnezeno", timezone: "Europe/Prague" } });
+  const pushed = pushMessage(offer, null, 3000);
+  assert.equal(pushed.title, SAMPLE.title);
+  assert.deepEqual(pushed.body.split("\n").filter(Boolean).slice(0, 2), SAMPLE.lines);
 });
 
 test("over plain http elsewhere than this machine, the page offers only the other ways", { timeout: 30_000 }, async (t) => {

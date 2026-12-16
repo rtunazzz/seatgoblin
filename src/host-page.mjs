@@ -11,6 +11,7 @@ import { MAX_AREAS, MAX_DAYS_AHEAD, MAX_RADIUS_KM, MAX_RESTAURANTS } from "./hos
 import { MIN_QUERY, MIN_RADIUS_KM, approximate, holds } from "./host-places.mjs";
 import { addDays, humanDate, localParts } from "./time.mjs";
 import { qrSvg } from "./qr.mjs";
+import { D, DEFS, GUIDE_STYLE, ICON, alertPicture, block, guideList, otherShares, pictures } from "./host-guide.mjs";
 
 /** A file of the checkout the host serves itself, under a path that changes with its bytes, so a browser keeps it for good. */
 function asset(file, type) {
@@ -127,9 +128,7 @@ details{margin-top:14px}summary{display:flex;align-items:center;min-height:44px;
 .handle{touch-action:none;cursor:grab}.handle::after{content:"";position:absolute;inset:9px;border-radius:50%;background:var(--accent);border:4px solid var(--field);box-shadow:0 1px 4px #0008}
 .area-map p{display:flex;justify-content:space-between;flex-wrap:wrap;gap:0 12px;margin-top:4px}.area-map .credit{margin:0}
 .steps{margin:0;padding:0 0 0 24px;display:flex;flex-direction:column;gap:22px}.steps strong{display:block;font-weight:600}.steps .muted{display:block;font-size:16px}
-.steps .done{color:var(--muted)}.steps.app{gap:14px}
-.steps.app .do{margin:0;font-size:18px}
-.steps.app .muted{font-size:15px}
+.steps .done{color:var(--muted)}
 .channel{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:10px}
 .channel code{align-self:stretch;padding:11px 12px;border-radius:10px;background:var(--code);overflow-wrap:anywhere;font:inherit;font-size:15px;user-select:all;-webkit-user-select:all}
 .fixes{margin:8px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
@@ -138,7 +137,7 @@ details{margin-top:14px}summary{display:flex;align-items:center;min-height:44px;
 .note{margin-top:32px;color:var(--muted);font-size:15px}
 .key{display:inline-flex;align-items:center;gap:5px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--field);font-weight:600;white-space:nowrap}
 .glyph{flex:none}.primary .glyph{margin-right:8px}
-.count{color:var(--muted);font-size:15px;font-weight:600}.do{margin-top:4px;font-size:20px;font-weight:700;line-height:1.6}
+.do{margin-top:4px;font-size:20px;font-weight:700;line-height:1.6}
 .here{margin-top:4px}.here .primary{margin-top:16px}
 .panel{margin:0 0 24px;padding:16px;border-radius:14px;background:var(--code)}.panel strong{display:block;font-size:19px;font-weight:700}.panel .primary{margin-top:14px}
 .devices{list-style:none;margin:4px 0 8px;padding:0}.devices li{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0 16px;padding:8px 0;border-bottom:1px solid var(--line)}
@@ -756,12 +755,12 @@ const invalid = (error, field) => (error?.field === field ? ` autofocus aria-inv
 const toast = (notice) => (notice ? `<p class="toast" role="status">${esc(notice)}</p>` : "");
 
 /** A screen; with `map`, Leaflet too, which its scripts wait for. */
-function shell({ nonce, title, header, body, scripts = [], head = "", map = false }) {
+function shell({ nonce, title, header, body, scripts = [], head = "", map = false, style = "" }) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#10231a" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#17301f" media="(prefers-color-scheme: dark)">
 <link rel="preload" href="${FONT.path}" as="font" type="font/woff2" crossorigin>${head}${map ? `<link rel="stylesheet" id="leaflet-css" href="${LEAFLET.css.path}" nonce="${nonce}">` : ""}
-<title>${esc(title)}</title><style nonce="${nonce}">${STYLE}</style></head><body>
+<title>${esc(title)}</title><style nonce="${nonce}">${STYLE}${style}</style></head><body>
 ${header}
 <main class="wrap">${body}</main>${map ? `\n<script nonce="${nonce}" id="leaflet" src="${LEAFLET.js.path}" async></script>` : ""}
 <script nonce="${nonce}">${[BUSY, ...scripts].join("\n")}</script>
@@ -1094,13 +1093,13 @@ function testStep(model, where) {
 // The buttons the guide names, drawn as the systems draw them, small, beside their words.
 const glyph = (inner, extra = "") => `<svg class="glyph" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>${inner}</svg>`;
 const GLYPHS = {
-  share: glyph(`<path d="M12 3 V15 M7.5 7.5 L12 3 L16.5 7.5 M8 10.5 H6 V21 H18 V10.5 H16"/>`),
+  share: glyph(`<path d="${D.share}"/>`),
   // Safari's page menu at the left of the address (iOS 27): three lines, the last one short.
-  menu: glyph(`<path d="M4 7 H20 M4 12 H20 M4 17 H13"/>`),
+  menu: glyph(`<path d="${D.menu}"/>`),
   more: glyph(`<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>`),
-  add: glyph(`<rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="M12 8 V16 M8 12 H16"/>`),
-  bell: glyph(`<path d="M6 16 V11 A6 6 0 0 1 18 11 V16 L19.5 18 H4.5 Z M10 21 H14"/>`),
-  app: `<svg class="glyph app" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect width="22" height="22" rx="5" fill="#10231A"/><g transform="translate(2.2 4.4) scale(0.0388)"><path d="M150 252 C103 243 60 224 34 228 C42 294 88 340 150 344 Z M362 252 C409 243 452 224 478 228 C470 294 424 340 362 344 Z" fill="#3FB36B"/><path d="M116 386 C104 284 160 208 256 208 C352 208 408 284 396 386 Z" fill="#7BE495"/><circle cx="204" cy="318" r="46" fill="#FBF8E9"/><circle cx="308" cy="318" r="46" fill="#FBF8E9"/><path d="M122 262 C122 176 182 116 256 116 C330 116 390 176 390 262 Z" fill="#F2C14E"/><rect x="48" y="384" width="416" height="38" rx="19" fill="#F2C14E"/></g></svg>`,
+  add: glyph(`<path d="${D.add}"/>`),
+  bell: glyph(`<path d="${D.bell}"/>`),
+  app: `<svg class="glyph app" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">${ICON}</svg>`,
 };
 /** A button's name as the friend will see it on screen: its drawing, then its words; a drawing alone (•••, the page menu) is named for screen readers. */
 const key = (glyphName, words) =>
@@ -1109,28 +1108,42 @@ const key = (glyphName, words) =>
 const DEVICES = { iphone: "iPhone or iPad", android: "Android phone", other: "computer" };
 const tap = (phone) => (phone === "other" ? "Click" : "Tap");
 
-/** The steps of turning on notifications on `phone`, as [what to do, how] in HTML. */
-function steps(phone) {
+/**
+ * Where Share is, by `share` (lookOf in host-guide): Safari's place by its
+ * version, else its others; its tab layout, which the browser doesn't tell,
+ * can move it, so the other places follow. Other browsers have one place.
+ */
+function firstStep(share) {
+  const button = key("share", "Share");
+  const beside = (glyphName) => `Tap ${key(glyphName)} beside the address, then ${button}.`;
+  return {
+    menu: [beside("menu"), `No ${key("menu")}? Tap ${button} on the bar, or ${key("more")} and then Share.`],
+    more: [beside("more"), `No ${key("more")}? Tap ${button} on the bar, or ${key("menu")} and then Share.`],
+    bar: [`Tap ${button} on the bar.`, `No ${button} there? Tap ${key("menu")} or ${key("more")} beside the address, then Share.`],
+    top: [`Tap ${button} at the top right.`, `No ${button} there? Tap ${key("menu")} or ${key("more")} beside the address at the bottom, then Share.`],
+    chrome: [`Tap ${button} at the right of the address bar.`, ""],
+    firefox: [`Tap ${button} in the address bar.`, ""],
+    edge: [`Open Edge's menu at the bottom of the screen, then tap ${button}.`, ""],
+  }[share];
+}
+
+/** The steps of turning on notifications on `phone`, as [what to do, how] in HTML; `look` places Share. */
+function steps(phone, look = {}) {
   const last = [
     [`${tap(phone)} ${key("bell", "Turn on notifications")}.`, phone === "iphone" ? "It's on the page that opens from the icon." : "It's on this page, below."],
     [`${tap(phone)} ${key("", "Allow")}.`, phone === "iphone" ? "Your iPhone asks whether SeatGoblin may send notifications." : "Your browser asks whether this page may send notifications."],
   ];
   if (phone !== "iphone") return last;
   return [
-    // Where Share is depends on the Safari version and its tab layout, which the browser doesn't tell; Chrome has Share on its bar.
-    [`Tap ${key("menu")} beside the address, then ${key("share", "Share")}.`, `No ${key("menu")}? Tap ${key("share", "Share")} on the bar, or ${key("more")} and then Share.`],
+    firstStep(look.share ?? "menu"),
     [`Tap ${key("add", "Add to Home Screen")}.`, "Not in the list? Tap View More, or Edit Actions at the bottom to add it. If you see Open as Web App, leave it on. Then tap Add."],
     [`Open ${key("app", "SeatGoblin")} from your Home Screen.`, "Find the new goblin icon and tap it. The setup goes on there."],
     ...last,
   ];
 }
 
-/** One step of `phone`'s guide: "Step 2 of 5" over what to do and how. */
-const step = (phone, n) => {
-  const all = steps(phone);
-  const [what, how] = all[n - 1];
-  return `<p class="count">Step ${n} of ${all.length}</p><p class="do">${what}</p><p class="muted gap">${how}</p>`;
-};
+/** Step `n` of `phone`'s guide on the page: its words and its pictures (or `pics`), which say what its "how" did. */
+const step = (phone, look, n, pics = pictures(phone, look)[n - 1]) => block(n, steps(phone, look)[n - 1][0], "", pics);
 
 /** What to check when a test went to `phone` and nothing arrived. */
 const TROUBLE = {
@@ -1199,7 +1212,7 @@ ${copyable("invite", link, "Copy link")}
 
 /** The friend's guide for this device, every state hidden until the script picks one; without it, what to do instead. */
 function guide(model) {
-  const { phone, inApp, publicKey, csrf, alerts, link } = model;
+  const { phone, look, inApp, publicKey, csrf, alerts, link } = model;
   const n = phone === "iphone" ? 4 : 1;
   // A way that works keeps working until a test arrives here.
   const way = alerts.page ? null : alerts.kind === "discord" ? "Discord" : alerts.kind === "ntfy" ? "the ntfy app" : null;
@@ -1208,11 +1221,11 @@ function guide(model) {
   const turnOn = `${button}${moves}`;
   const state = (name, inner) => `<div data-state="${name}" hidden>${inner}</div>`;
   const browser = phone === "android" ? "Chrome" : "Safari";
-  return `<div id="here" class="here" data-key="${esc(publicKey)}" data-csrf="${esc(csrf)}" data-phone="${phone}" data-devices="${esc(alerts.devices.map((device) => device.id).join(" "))}"${inApp ? ` data-inapp="${esc(link)}"` : ""}>
+  return `${DEFS}<div id="here" class="here" data-key="${esc(publicKey)}" data-csrf="${esc(csrf)}" data-phone="${phone}" data-devices="${esc(alerts.devices.map((device) => device.id).join(" "))}"${inApp ? ` data-inapp="${esc(link)}"` : ""}>
 <p data-state="none">Notifications from this page need JavaScript, which is off in this browser. Turn it on and reload, or use one of the other ways below.</p>
 ${state("install", `<p>On ${phone === "iphone" ? "an iPhone or iPad" : "this device"}, notifications come through a SeatGoblin icon on your Home Screen. Three steps here, then two more in it.</p><a class="primary" href="/alerts/app">Start</a>`)}
-${state("turn-on", `<p class="count">Step ${n} of ${steps(phone).length}</p>${button}<p class="muted gap">Then ${tap(phone).toLowerCase()} Allow when asked.</p>${moves}`)}
-${state("allow", step(phone, n + 1))}
+${state("turn-on", `${guideList([step(phone, look, n, [button]), step(phone, look, n + 1)])}${moves}<p class="later">Then alerts arrive like this:</p>${alertPicture(phone, look)}`)}
+${state("allow", guideList([step(phone, look, n + 1)]))}
 ${state("saving", `<p class="now">Turning on notifications…</p>`)}
 ${state("dismissed", `<p class="now">You closed the question without choosing.</p><p class="muted gap">Tap Turn on notifications again, then Allow.</p>${turnOn}`)}
 ${state("denied", `<p class="now">Notifications are blocked for this page.</p><p class="gap">${UNBLOCK[phone]}</p><p class="muted gap">In a private or incognito window they are always blocked: open your page in a normal window instead.</p>${turnOn}`)}
@@ -1331,7 +1344,7 @@ ${others("discord")}`;
   }
   const back = testing ? "" : alerts.confirmed ? `<a class="primary later" href="/">Done</a>` : `<p class="note"><a href="/">Back to watches</a></p>`;
   const scripts = [COPY, ...(model.guessed ? [IPAD] : []), ...(via === "page" && pushable ? [PUSH, GUIDE_STATE] : [])];
-  return shell({ nonce, title: "Notifications, SeatGoblin", header: bar("Notifications", "/"), body: `${toast(notice)}${topError(error)}${body}${back}`, scripts });
+  return shell({ nonce, title: "Notifications, SeatGoblin", header: bar("Notifications", "/"), body: `${toast(notice)}${topError(error)}${body}${back}`, scripts, style: via === "page" && pushable ? GUIDE_STYLE : "" });
 }
 
 /** A watch the friend opened that is no longer on their list. */
@@ -1364,12 +1377,14 @@ export function renderDeadInvite(nonce, current) {
  * what the Home Screen icon opens: `manifest` names it as the app's start.
  * Opened from the icon, it moves on by itself.
  */
-export function renderAppStart({ nonce, manifest: href }) {
+export function renderAppStart({ nonce, manifest: href, look }) {
   const head = `<link rel="manifest" href="${esc(href)}"><link rel="apple-touch-icon" href="${ICONS.touch.path}"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="SeatGoblin">`;
-  const body = `<p class="muted">Notifications on an iPhone or iPad come through a SeatGoblin icon on your Home Screen.</p>
-<ol class="steps app">${steps("iphone").slice(0, 3).map(([what, how]) => `<li><p class="do">${what}</p><p class="muted">${how}</p></li>`).join("")}</ol>
+  const pics = pictures("iphone", look);
+  const outside = steps("iphone", look).slice(0, 3).map(([what, how], i) => block(i + 1, what, how, i === 0 ? [...pics[0], otherShares(look.share)] : pics[i]));
+  const body = `<p class="lead">This makes SeatGoblin open like an app. It's what lets ${look.ipad ? "an iPad" : "an iPhone"} show its notifications.</p>
+${DEFS}${guideList(outside)}
 <p class="note">Already added? Open SeatGoblin from its icon. <a href="/alerts?via=page">Back to notifications</a></p>`;
-  return shell({ nonce, title: "SeatGoblin", header: `<header class="bar solo"><div class="wrap"><h1>Add SeatGoblin to your Home Screen</h1></div></header>`, body, head, scripts: [FROM_ICON] });
+  return shell({ nonce, title: "SeatGoblin", header: `<header class="bar solo"><div class="wrap"><h1>Add SeatGoblin to your Home Screen</h1></div></header>`, body, head, scripts: [FROM_ICON], style: GUIDE_STYLE });
 }
 
 /** A page opened with no sign-in, as from a Home Screen icon added from it: what to do instead. */
