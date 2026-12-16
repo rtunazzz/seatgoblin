@@ -11,8 +11,8 @@ import { fileURLToPath } from "node:url";
 import { preloadFile } from "./helpers/preload.mjs";
 import { guardSuite, OFFLINE, readChild, serveHub } from "./helpers/offline.mjs";
 import { stripTags } from "../src/html.mjs";
-import { renderHome, renderPlaces } from "../src/host-page.mjs";
-import { readUsers, validateHosted } from "../src/host-store.mjs";
+import { renderHome, renderPlaces, renderWatch, sightLine } from "../src/host-page.mjs";
+import { readUsers, testedTarget, validateHosted } from "../src/host-store.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PRELOAD = preloadFile(OFFLINE);
@@ -41,6 +41,8 @@ function scratch(t) {
 
 const feature = (lon, lat, properties) => ({ type: "Feature", geometry: { type: "Point", coordinates: [lon, lat] }, properties: { countrycode: "CZ", ...properties } });
 // Photon's answer to any words: two places in Prague, one with a name that is markup.
+// Photon's reverse answer for a spot in Nymburk: the nearest house, with its town.
+const NYMBURK = JSON.stringify({ features: [feature(15.0401, 50.1899, { type: "house", street: "Havlíčkova", housenumber: "538/7", district: "Všechlapský vrch", city: "Nymburk" })] });
 const PHOTON = JSON.stringify({
   type: "FeatureCollection",
   features: [
@@ -111,8 +113,12 @@ function request(server, route, { method = "GET", cookie, form, headers = {}, ho
   });
 }
 
-/** Invite `name` and open their link: their session cookie, CSRF value and token; with `alerts`, their own ntfy topic too. */
-async function friend(server, data, name, { alerts = true } = {}) {
+/**
+ * Invite `name` and open their link: their session cookie, CSRF value and
+ * token; with `alerts`, their own ntfy topic too, and with `confirm`, a test
+ * they said arrived.
+ */
+async function friend(server, data, name, { alerts = true, confirm = alerts } = {}) {
   const invited = await cli(["invite", "--dir", data, "--name", name, "--url", PUBLIC]);
   assert.equal(invited.code, 0, invited.stderr);
   const link = invited.stdout.trim();
@@ -127,14 +133,20 @@ async function friend(server, data, name, { alerts = true } = {}) {
   const session = cookie.split(";")[0];
   const page = await request(server, "/", { cookie: session });
   assert.equal(page.status, 200);
-  assert.match(page.body, /What do you want to watch\?/, "a first visit starts at the two choices");
+  assert.match(page.body, /Get notified when a table or food deal becomes available\./, "a first visit starts at the two choices");
   assert.doesNotMatch(page.body, /<form/, "and changes nothing");
   const csrf = (await request(server, "/add/food", { cookie: session })).body.match(/name="csrf" value="([^"]+)"/)[1];
   const dir = readUsers(data).find((entry) => entry.user.name === name).dir;
   const who = { token, cookie: session, csrf, dir, page: (route = "/") => request(server, route, { cookie: session }) };
   if (alerts) {
     const ntfy = await post(server, who, "/alerts/ntfy");
-    assert.deepEqual([ntfy.status, ntfy.headers.location], [303, "/alerts?done=ntfy"]);
+    assert.deepEqual([ntfy.status, ntfy.headers.location], [303, "/alerts?via=phone&done=ntfy"]);
+  }
+  if (confirm) {
+    // As if a test went to their topic, without spending the test's cooldown.
+    const sent = testedTarget(JSON.parse(fs.readFileSync(path.join(dir, "user.json"), "utf8")));
+    const confirmed = await post(server, who, "/alerts/confirm", { sent });
+    assert.deepEqual([confirmed.status, confirmed.headers.location], [303, "/alerts?via=phone"]);
   }
   return who;
 }
@@ -148,9 +160,13 @@ const restaurant = { url: "https://www.tablecheck.com/en/shops/sushi-ya/reserve"
 // A place as the address box picks it: its words and the coordinates they were picked for.
 const picked = (label, lat, lon) => ({ place: label, picked: label, "picked-at": `${lat},${lon}`, lat: String(lat), lon: String(lon) });
 const area = { ...picked("Karlín, Praha 8", 50.09617, 14.45907), radius: "3", price: "custom", "price-custom": "120" };
-const errorOf = (body) => body.match(/<p class="error" role="alert">([^<]*)</)?.[1];
-const focused = (body) => [...body.matchAll(/<(?:input|select) [^>]*id="([\w-]+)"[^>]* autofocus>/g)].map((m) => m[1]);
-const watchIds = async (who) => [...(await who.page()).body.matchAll(/href="\/edit\?id=([^"]+)"/g)].map((m) => decodeURIComponent(m[1]));
+const errorOf = (body) => body.match(/<p class="error[^"]*"(?: id="[\w-]+")? role="alert">([^<]*)</)?.[1];
+// The field the friend lands on: focused, marked invalid, and described by the error right under it.
+const focused = (body) => [...body.matchAll(/<(?:input|select) [^>]*id="([\w-]+)"[^>]* autofocus aria-invalid="true" aria-describedby="([\w-]+)-error">/g)].map((m) => {
+  assert.match(body, new RegExp(`<p class="error" id="${m[2]}-error" role="alert">`));
+  return m[1];
+});
+const watchIds = async (who) => [...(await who.page()).body.matchAll(/href="\/watch\?id=([^"]+)"/g)].map((m) => decodeURIComponent(m[1]));
 const configOf = (who) => JSON.parse(fs.readFileSync(path.join(who.dir, "config.json"), "utf8"));
 const unescape = (text) => text.replace(/&(lt|gt|quot|#39|amp);/g, (_, name) => ({ lt: "<", gt: ">", quot: '"', "#39": "'", amp: "&" })[name]);
 /** What a page's first form posts as a browser fills it: every named input, checked choices and the selected option. */
@@ -197,7 +213,9 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   // A custom box hidden by its pills has no browser limits: a leftover value can never block a save.
   assert.match(details.body, /<input class="input" id="ahead-custom" name="ahead-custom" inputmode="numeric" value="">/);
   assert.match(details.body, /<select id="timezone"/, "TableCheck has no time zone of its own");
-  assert.match(details.body, /You&#39;ll get an alert when Sushi Ya has a table for 2, any day, any time, in the next 30 days\./);
+  assert.match(details.body, /<p class="sentence" id="sentence" aria-live="polite">Table for 2, any day, any time, next 30 days<\/p>/);
+  assert.match(details.body, /<summary>Time zone: Asia\/Tokyo \(automatic\)<\/summary>/, "the zone in use is said without opening it");
+  assert.match(details.body, /Next, set up phone notifications\./, "while notifications aren't set up");
   const zoned = await alice.page(`/add/table?url=${encodeURIComponent("https://bookings.zenchef.com/results?rid=366142")}`);
   assert.match(zoned.body, /id="name" [^>]*value=""/, "a number names nothing");
   assert.doesNotMatch(zoned.body, /id="timezone"/, "Zenchef knows its own zone");
@@ -206,31 +224,83 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   let res = await post(server, alice, "/restaurants/add", restaurant);
   assert.deepEqual([res.status, res.headers.location], [303, "/alerts?done=first"]);
   const first = await alice.page("/");
-  assert.match(first.body, /Hi Alice/);
-  assert.match(first.body, /I&#39;m not checking yet: your alerts have nowhere to go\./);
-  assert.match(first.body, /<a class="dark" href="\/alerts">Set up alerts<\/a>/);
+  assert.match(first.body, /Hi Alice<\/h1><p>Not watching yet\./);
+  assert.match(first.body, /<div class="setup"><strong>One more step: get notifications on your phone<\/strong>[\s\S]*<a class="primary" href="\/alerts">Set up notifications<\/a><\/div><ul class="watches">/, "setup comes first, above the list");
+  assert.match(first.body, /<span class="now">Not being watched yet<\/span>/, "a friend with nowhere to send alerts is not polled");
+  assert.match(first.body, /<a class="outline wide later" href="\/add">Add a watch<\/a>/, "one filled button: the setup's");
+  // An edit is a save too: it leads on to the setup, never to a promised check that won't run.
+  const pending = formOf((await alice.page(`/edit?id=${encodeURIComponent((await watchIds(alice))[0])}`)).body);
+  assert.equal(pending.party, "2");
+  res = await post(server, alice, "/edit", pending);
+  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?done=first"]);
+  // Asked on a computer: the topic to copy, no browser link or code to scan that would look like success.
+  let alerts = await alice.page("/alerts?done=first");
+  assert.match(alerts.body, /<h2>One more step: get notifications on your phone<\/h2>/);
+  assert.match(alerts.body, /<button class="primary" type="submit" data-busy="Creating…">Create my topic<\/button>/);
+  assert.match(alerts.body, /<p class="note"><a href="\/">Back to watches<\/a><\/p>/, "no Done before the setup is");
   res = await post(server, alice, "/alerts/ntfy");
-  const alerts = await alice.page(res.headers.location);
-  assert.match(alerts.body, /Your alerts now go to your phone through ntfy\./);
+  alerts = await alice.page(res.headers.location);
+  assert.match(alerts.body, /Your topic is ready\./);
   const topic = alerts.body.match(/<code id="topic">(seatgoblin-[a-z2-7]{24})<\/code>/)[1];
-  assert.match(alerts.body, new RegExp(`href="ntfy://ntfy\\.sh/${topic}"`));
-  assert.match(alerts.body, new RegExp(`href="https://ntfy\\.sh/${topic}"`));
-  assert.match(alerts.body, /<svg class="qr"/);
-  assert.match((await alice.page("/")).body, /I&#39;m on it, Alice<\/h1><p>Not checked yet\. The first check is on its way\./);
+  assert.match(alerts.body, /On a computer\? Open your invite link on your phone/);
+  assert.doesNotMatch(alerts.body, new RegExp(`https://ntfy\\.sh/${topic}|ntfy://|<svg class="qr"`));
+  assert.doesNotMatch(alerts.body, /ntfy\.sh<|Use another server/, "ntfy.sh is ntfy's own default: no server to type");
+  // Each phone gets its own steps, by its User-Agent or by asking.
+  const iphone = (await request(server, "/alerts", { cookie: alice.cookie, headers: { "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" } })).body;
+  assert.match(iphone, /apps\.apple\.com/);
+  assert.doesNotMatch(iphone, /play\.google\.com|ntfy:\/\//, "no Android link and no open-in-app on an iPhone");
+  assert.match(iphone, /Copy it, then in ntfy tap \+ and paste it\./);
+  const android = (await request(server, "/alerts", { cookie: alice.cookie, headers: { "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8)" } })).body;
+  assert.match(android, new RegExp(`<a class="outline wide" href="ntfy://ntfy\\.sh/${topic}">Open my topic in ntfy</a>`));
+  assert.doesNotMatch(android, /apps\.apple\.com/);
+  assert.match((await alice.page("/alerts?phone=android")).body, /play\.google\.com/, "the switch works without JavaScript");
+  assert.match(alerts.body, /<a href="\/alerts\?via=phone&amp;phone=iphone">iPhone<\/a> or <a href="\/alerts\?via=phone&amp;phone=android">Android<\/a>/);
+  assert.match(alerts.body, /maxTouchPoints/, "an iPad naming itself a Mac is corrected by the script");
+  assert.doesNotMatch(android, /maxTouchPoints/);
+  assert.match((await alice.page("/")).body, /<strong>Finish setting up notifications<\/strong>/);
+  // Test, then say whether it arrived; nothing arrived says what to check.
+  // A phone picked by hand stays picked through each step.
+  res = await post(server, alice, "/alerts/test", { phone: "android" });
+  assert.equal(res.status, 303);
+  const sent = new URL(res.headers.location, PUBLIC).searchParams;
+  assert.deepEqual([...sent.keys()], ["via", "phone", "sent", "done"]);
+  assert.deepEqual([sent.get("via"), sent.get("phone"), sent.get("done")], ["phone", "android", "test"]);
+  const asked = (await alice.page(res.headers.location)).body;
+  assert.match(asked, /<strong>Test it<\/strong><p class="gap">Did it appear on your phone\?<\/p><form method="post" action="\/alerts\/confirm">/);
+  assert.match(asked, new RegExp(`<input type="hidden" name="phone" value="android"><input type="hidden" name="sent" value="${sent.get("sent")}">`));
+  assert.match(asked, /<a class="quiet gap" href="\/alerts\?via=phone&amp;phone=android&amp;trouble">Nothing arrived<\/a>/);
+  const trouble = (await alice.page("/alerts?via=phone&phone=android&trouble")).body;
+  assert.match(trouble, /you added the topic you copied, exactly\.[\s\S]*Notifications are allowed for ntfy/);
+  assert.match(trouble, /<input type="hidden" name="phone" value="android"><button class="primary" type="submit" data-busy="Sending…">Send another test/);
+  // A confirmation counts only for the target the test went to.
+  res = await post(server, alice, "/alerts/confirm", { sent: "another-target" });
+  assert.equal(res.status, 409);
+  assert.equal(errorOf(res.body), "Where notifications go changed since that test. Send a new one.");
+  assert.match((await alice.page("/")).body, /<strong>Finish setting up notifications<\/strong>/);
+  res = await post(server, alice, "/alerts/confirm", { sent: sent.get("sent"), phone: "android" });
+  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?via=phone&phone=android"]);
+  const set = (await alice.page(res.headers.location)).body;
+  assert.match(set, /<a class="primary later" href="\/">Done<\/a>/);
+  assert.equal(set.match(/Notifications (go|reach|are set)/g).length, 1, "the confirmed screen says it once");
+  assert.match((await alice.page("/")).body, /I&#39;m on it, Alice<\/h1><p>(Waiting for the first check|Checked [^<]*)\.<\/p>[\s\S]*<div class="where"><p>Notifications go to your phone\.<\/p><a href="\/alerts">Change<\/a><\/div>/);
+  assert.doesNotMatch((await alice.page("/add/food")).body, /Next, set up phone notifications/);
 
-  // The area, picked from the suggestions; a second save goes home.
+  // The area, picked from the suggestions: saved approximately, and the friend lands on it, told what comes next.
   res = await post(server, alice, "/offers/add", area);
-  assert.deepEqual([res.status, res.headers.location], [303, "/?done=added"]);
-  const listed = (await alice.page("/?done=added")).body;
-  assert.match(listed, /Saved\. You&#39;ll get an alert as soon as there&#39;s a match\./);
-  assert.match(listed, /<strong>Sushi &lt;Ya&gt;<\/strong><span>Table for 2, Fri, 18:00 to 21:00, in the next 14 days<\/span>/);
+  assert.match(res.headers.location, /^\/watch\?id=1\.[\w-]+&done=added$/);
+  const saved = (await alice.page(res.headers.location)).body;
+  assert.match(saved, /Saved\. The first check is (within a few minutes|within a minute|in about \d+ minutes)\. What&#39;s on sale nearby will show here, and you&#39;ll get an alert for each offer that goes on sale from then on\./);
+  // The same form sent again, as a page without its script can: it lands on what the first one saved.
+  const again = await post(server, alice, "/offers/add", area);
+  assert.deepEqual([again.status, again.headers.location], [303, res.headers.location]);
+  const listed = (await alice.page("/")).body;
+  assert.match(listed, /<strong>Sushi &lt;Ya&gt;<\/strong><span>Table for 2, Fri, 18:00 to 21:00, next 14 days<\/span>/);
   assert.match(listed, /<strong>Karlín, Praha 8<\/strong><span>Food within 3 km, up to 120 Kč<\/span>/);
-  assert.match(listed, /Alerts go to your phone/);
 
   const raw = configOf(alice);
   assert.deepEqual(Object.keys(raw), ["shops"]);
   const cfg = validateHosted(raw, alice.dir);
-  assert.deepEqual(cfg.shops.map((shop) => [shop.provider, shop.shop, shop.name, shop.booking.enabled]), [["tablecheck", "sushi-ya", "Sushi <Ya>", false], ["nesnezeno", "50.09617,14.45907", "Karlín, Praha 8", false]]);
+  assert.deepEqual(cfg.shops.map((shop) => [shop.provider, shop.shop, shop.name, shop.booking.enabled]), [["tablecheck", "sushi-ya", "Sushi <Ya>", false], ["nesnezeno", "50.1,14.46", "Karlín, Praha 8", false]], "no exact spot is stored");
   assert.deepEqual(raw.shops[0].targets, [{ days: 14, weekdays: ["fri"], after: "18:00", before: "21:00" }]);
   assert.deepEqual(raw.shops[1].filter, { maxPrice: 120 });
   const user = path.join(alice.dir, "user.json");
@@ -254,12 +324,14 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.match(editFood.body, /<form method="post" action="\/edit" data-kind="food" novalidate>/);
 
   res = await post(server, alice, "/edit", { id: tableId, name: "Sushi Ya", party: "4", weekdays: ["fri", "sat"], time: "dinner", ahead: "custom", "ahead-custom": "45" });
-  assert.deepEqual([res.status, res.headers.location], [303, "/?done=saved"]);
-  assert.match((await alice.page()).body, /<strong>Sushi Ya<\/strong><span>Table for 4, Fri or Sat, 17:00 to 22:00, in the next 45 days<\/span>/);
+  assert.match(res.headers.location, /^\/watch\?id=0\.[\w-]+&done=saved$/);
+  assert.notEqual(res.headers.location.split(/[=&]/)[1], encodeURIComponent(tableId), "an edit is another version");
+  assert.match((await alice.page(res.headers.location)).body, /Changes saved\. The next check is /);
+  assert.match((await alice.page()).body, /<strong>Sushi Ya<\/strong><span>Table for 4, Fri or Sat, 17:00 to 22:00, next 45 days<\/span>/);
   res = await post(server, alice, "/edit", { id: foodId, ...area, price: "any", radius: "custom", "radius-custom": "2,5" });
   assert.equal(res.status, 303, errorOf(res.body));
-  assert.deepEqual(configOf(alice).shops.map((shop) => shop.shop), ["https://www.tablecheck.com/en/shops/sushi-ya/reserve", "50.09617,14.45907"]);
-  assert.deepEqual(configOf(alice).shops[1], { provider: "nesnezeno", shop: "50.09617,14.45907", name: "Karlín, Praha 8", radius: 2.5, targets: [] }, "Any price takes the cap off");
+  assert.deepEqual(configOf(alice).shops.map((shop) => shop.shop), ["https://www.tablecheck.com/en/shops/sushi-ya/reserve", "50.1,14.46"]);
+  assert.deepEqual(configOf(alice).shops[1], { provider: "nesnezeno", shop: "50.1,14.46", name: "Karlín, Praha 8", radius: 2.5, targets: [] }, "Any price takes the cap off");
 
   // Stop watching: the entry's own id; an empty list leaves no config.
   for (let left = 2; left; left--) {
@@ -267,7 +339,7 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
     assert.deepEqual([res.status, res.headers.location], [303, "/?done=removed"]);
   }
   assert.equal(fs.existsSync(path.join(alice.dir, "config.json")), false);
-  assert.match((await alice.page("/?done=removed")).body, /Stopped watching\.[\s\S]*What do you want to watch\?/);
+  assert.match((await alice.page("/?done=removed")).body, /Stopped watching\.[\s\S]*<a class="choice table"/);
   const list = await cli(["list", "--dir", data]);
   assert.match(list.stdout, /^Alice\talerts: ntfy\t0 restaurants, 0 areas\tinvited /m);
 });
@@ -278,7 +350,7 @@ test("a refused form says why, keeps what was typed and lands on what to fix; th
   const alice = await friend(server, data, "Alice");
   assert.equal((await post(server, alice, "/restaurants/add", restaurant)).status, 303);
 
-  let res = await post(server, alice, "/restaurants/add", restaurant);
+  let res = await post(server, alice, "/restaurants/add", { ...restaurant, party: "3" });
   assert.equal(res.status, 400);
   assert.equal(errorOf(res.body), "You&#39;re already watching that restaurant.");
   assert.match(res.body, /value="Sushi &lt;Ya&gt;"/);
@@ -287,7 +359,7 @@ test("a refused form says why, keeps what was typed and lands on what to fix; th
     [{ name: "" , url: "https://bookings.zenchef.com/results?rid=366142" }, /^Give this restaurant a name/, "name"],
     [{ party: "21" }, /^People must be a whole number from 1 to 20\./, "party"],
     [{ ahead: "custom", "ahead-custom": "61" }, /^Days ahead must be a whole number from 1 to 60\./, "ahead-custom"],
-    [{ after: "21:00", before: "18:00" }, /^The earliest time must be before the latest time\./, "after"],
+    [{ after: "21:00", before: "18:00" }, /^End time must be after start time\./, "before"],
     [{ after: "7pm" }, /^Times must look like 18:30\./, "after"],
     [{ time: "brunch" }, /^Pick a time\./],
     [{ timezone: "Mars/Olympus" }, /^Pick a time zone from the list\./, "timezone"],
@@ -309,16 +381,18 @@ test("a refused form says why, keeps what was typed and lands on what to fix; th
     assert.equal(res.status, 400, url);
     assert.match(errorOf(res.body), message);
     assert.deepEqual(focused(res.body), ["url"]);
+    assert.equal(/<details open><summary>Which booking sites work\?/.test(res.body), /booking site this page|can&#39;t watch/.test(errorOf(res.body)), "a site refused opens the list of those that work");
     res = await post(server, alice, "/restaurants/add", { ...restaurant, url });
     assert.equal(res.status, 400, url);
     assert.match(errorOf(res.body), message, "a post skipping the link screen is refused the same");
   }
   for (const [fields, message, field] of [
-    [{ radius: "custom", "radius-custom": "26" }, "Distance must be more than 0 and at most 25 km.", "radius-custom"],
+    [{ radius: "custom", "radius-custom": "26" }, "Distance must be from 1 to 25 km.", "radius-custom"],
+    [{ radius: "custom", "radius-custom": "0,5" }, "Distance must be from 1 to 25 km.", "radius-custom"],
     [{ price: "custom", "price-custom": "12.5" }, "The highest price must be a whole number of crowns.", "price-custom"],
     [{ place: "", picked: "", "picked-at": "", lat: "", lon: "" }, "Type an address or area, or use your location.", "place"],
     [{ picked: "", "picked-at": "", lat: "", lon: "", place: "Ka" }, "Type at least 3 letters of an address or area.", "place"],
-    [{ place: "", picked: "", lat: "91", lon: "14" }, "Latitude and longitude must be numbers, like 50.0755 and 14.4378.", "lat"],
+    [{ place: "", picked: "", lat: "91", lon: "14" }, "Latitude and longitude must be numbers, like 50.08 and 14.44.", "lat"],
     // Typed words never picked, and coordinates: neither is dropped for the other.
     [{ picked: "", "picked-at": "", lat: "50.1", lon: "14.4" }, "You typed an address and coordinates. Clear the address to use the coordinates, or clear the coordinates to look the address up.", "place"],
     [{ pick: `50.1,14.4,${"x".repeat(81)}` }, "That place&#39;s name is too long. Pick another, or enter coordinates.", "place"],
@@ -372,7 +446,7 @@ test("an edit changes only what its form shows, refuses a duplicate, and a stale
   const before = {
     shops: [
       { provider: "zenchef", shop: "https://bookings.zenchef.com/results?rid=366142", name: "Bistro", partySize: 2, timezone: "Europe/Prague", targets: [{ days: 7, after: "19:00" }, { days: 3, weekdays: ["sun"] }] },
-      { provider: "nesnezeno", shop: "50.0755,14.4378", name: "Near home", radius: 3, targets: [], filter: { maxPrice: 120 } },
+      { provider: "nesnezeno", shop: "50.0755,14.4378", name: "Near home", radius: 0.5, targets: [], filter: { maxPrice: 120 } },
       { provider: "nesnezeno", shop: "49.1951,16.6068", name: "Near 49.1951, 16.6068", radius: 7.5, targets: [] },
       { provider: "tablecheck", shop: "https://www.tablecheck.com/en/shops/tokyo-bar/reserve", name: "Tokyo Bar", partySize: 2, timezone: "Asia/Tokyo", targets: [{ days: 14 }] },
     ],
@@ -382,8 +456,8 @@ test("an edit changes only what its form shows, refuses a duplicate, and a stale
   const idAt = async (i) => (await watchIds(alice))[i];
   const editForm = async (i) => formOf((await alice.page(`/edit?id=${encodeURIComponent(await idAt(i))}`)).body);
   const listed = (await alice.page()).body;
-  assert.match(listed, /<strong>Near home<\/strong><span>Food within 3 km, up to 120 Kč<\/span>/);
-  assert.match(listed, /<strong>Bistro<\/strong><span>Table for 2, any day, from 19:00, in the next 7 days<\/span>/);
+  assert.match(listed, /<strong>Near home<\/strong><span>Food within 0.5 km, up to 120 Kč<\/span>/, "an area saved before with a smaller distance still loads");
+  assert.match(listed, /<strong>Bistro<\/strong><span>Table for 2, any day, from 19:00, next 7 days<\/span>/);
   const brnoForm = (await alice.page(`/edit?id=${encodeURIComponent(await idAt(2))}`)).body;
   assert.match(brnoForm, /<input type="radio" name="radius" value="custom" checked>/);
   assert.match(brnoForm, /id="radius-custom" [^>]*value="7.5"/);
@@ -391,10 +465,18 @@ test("an edit changes only what its form shows, refuses a duplicate, and a stale
   let res = await post(server, alice, "/edit", { ...(await editForm(0)), party: "3", time: "custom", after: "19:00", before: "" });
   assert.equal(res.status, 303, errorOf(res.body));
   assert.deepEqual(configOf(alice).shops[0], { ...before.shops[0], partySize: 3 });
-  // The edit form as the page fills it, posted back: the area keeps its own name and spot.
+  // Saved again as it is, it is held to the smallest distance; given one, its spot is stored rounded, its own name kept.
+  res = await post(server, alice, "/edit", await editForm(1));
+  assert.equal(res.status, 400);
+  assert.equal(errorOf(res.body), "Distance must be from 1 to 25 km.");
+  assert.deepEqual(configOf(alice).shops[1], before.shops[1]);
   res = await post(server, alice, "/edit", { ...(await editForm(1)), radius: "5" });
   assert.equal(res.status, 303, errorOf(res.body));
-  assert.deepEqual(configOf(alice).shops[1], { ...before.shops[1], radius: 5 });
+  assert.deepEqual(configOf(alice).shops[1], { ...before.shops[1], shop: "50.08,14.44", radius: 5 });
+  // An area named after its exact spot is named after the rounded one.
+  res = await post(server, alice, "/edit", { ...(await editForm(2)), price: "custom", "price-custom": "90" });
+  assert.equal(res.status, 303, errorOf(res.body));
+  assert.deepEqual(configOf(alice).shops[2], { ...before.shops[2], shop: "49.2,16.61", name: "Near 49.2, 16.61", filter: { maxPrice: 90 } });
   // A zone the form shows, cleared, is gone.
   const tokyo = await editForm(3);
   assert.equal(tokyo.timezone, "Asia/Tokyo");
@@ -407,20 +489,22 @@ test("an edit changes only what its form shows, refuses a duplicate, and a stale
   assert.equal((await post(server, alice, "/edit", { ...tab2, radius: "10" })).status, 303);
   res = await post(server, alice, "/edit", { ...tab1, price: "150" });
   assert.equal(res.status, 404);
-  assert.deepEqual(configOf(alice).shops[1], { ...before.shops[1], radius: 10 });
+  assert.deepEqual(configOf(alice).shops[1], { ...before.shops[1], shop: "50.08,14.44", radius: 10 });
   assert.equal((await post(server, alice, "/remove", tab1)).status, 404, "nor does it stop the watch");
   assert.equal(configOf(alice).shops.length, 4);
 
   // Coordinates typed over a picked place are not that place.
-  res = await post(server, alice, "/edit", { ...(await editForm(1)), lat: "50.08" });
+  res = await post(server, alice, "/edit", { ...(await editForm(1)), lat: "50.1234" });
   assert.equal(res.status, 303, errorOf(res.body));
-  assert.deepEqual([configOf(alice).shops[1].shop, configOf(alice).shops[1].name], ["50.08,14.4378", "Near 50.08, 14.4378"]);
+  assert.deepEqual([configOf(alice).shops[1].shop, configOf(alice).shops[1].name], ["50.12,14.44", "Near 50.12, 14.44"], "a new spot is approximate");
 
-  // One area cannot become another.
-  res = await post(server, alice, "/edit", { id: await idAt(2), ...picked("Near 50.08, 14.4378", "50.08", "14.4378"), radius: "3", price: "any" });
+  // One area cannot become another, nor can a new one sit on one saved before: spots are compared rounded.
+  res = await post(server, alice, "/edit", { id: await idAt(2), ...picked("Near 50.1201, 14.4391", "50.1201", "14.4391"), radius: "3", price: "any" });
   assert.equal(res.status, 400);
   assert.equal(errorOf(res.body), "You&#39;re already watching that spot.");
-  assert.equal(configOf(alice).shops[2].shop, "49.1951,16.6068");
+  assert.equal(configOf(alice).shops[2].shop, "49.2,16.61");
+  res = await post(server, alice, "/offers/add", { ...picked("Brno", "49.1952", "16.6072"), radius: "3", price: "any" });
+  assert.equal(errorOf(res.body), "You&#39;re already watching that spot.");
 
   // Words changed after picking are looked up again, never saved with the old spot.
   const saved = fs.readFileSync(path.join(alice.dir, "config.json"), "utf8");
@@ -436,9 +520,32 @@ test("an edit changes only what its form shows, refuses a duplicate, and a stale
     await post(server, alice, "/remove", { id: "7|nowhere" }),
   ]) {
     assert.equal(response.status, 404);
-    assert.match(response.body, /That watch isn't on your list any more\./);
+    assert.match(response.body, /That watch was changed or stopped\./);
   }
   assert.equal(fs.readFileSync(path.join(alice.dir, "config.json"), "utf8"), saved);
+
+  // Two areas saved before, 300 m apart, round to one spot: each still takes
+  // an edit that leaves it where it is. The first is stored rounded; the
+  // second, as that spot is taken, keeps its own, so the list never holds one area twice.
+  const bob = await friend(server, data, "Bob");
+  const near = [
+    { provider: "nesnezeno", shop: "50.0812,14.4212", name: "Home", radius: 1, targets: [] },
+    { provider: "nesnezeno", shop: "50.0839,14.4241", name: "Work", radius: 2, targets: [] },
+  ];
+  fs.writeFileSync(path.join(bob.dir, "config.json"), JSON.stringify({ shops: near }));
+  const bobForm = async (i) => formOf((await bob.page(`/edit?id=${encodeURIComponent((await watchIds(bob))[i])}`)).body);
+  res = await post(server, bob, "/edit", { ...(await bobForm(1)), price: "100" });
+  assert.equal(res.status, 303, errorOf(res.body));
+  res = await post(server, bob, "/edit", { ...(await bobForm(0)), price: "100" });
+  assert.equal(res.status, 303, errorOf(res.body));
+  assert.deepEqual(configOf(bob).shops.map((shop) => shop.shop), ["50.0812,14.4212", "50.08,14.42"]);
+  validateHosted(configOf(bob), bob.dir);
+  // Moved, it is held to the rule for any spot: none another area rounds to.
+  res = await post(server, bob, "/edit", { ...(await bobForm(0)), ...picked("Vinohrady", "50.0751", "14.4412") });
+  assert.equal(res.status, 303, errorOf(res.body));
+  assert.equal(configOf(bob).shops[0].shop, "50.08,14.44");
+  res = await post(server, bob, "/edit", { ...(await bobForm(0)), ...picked("Old Town", "50.079", "14.418") });
+  assert.equal(errorOf(res.body), "You&#39;re already watching that spot.");
 });
 
 test("a stored link the page no longer takes still opens, says so, and can be stopped", { timeout: 30_000 }, async (t) => {
@@ -464,8 +571,8 @@ test("a stored link the page no longer takes still opens, says so, and can be st
 
 test("addresses are looked up through this server only, for signed-in friends, with and without JavaScript", { timeout: 30_000 }, async (t) => {
   const data = scratch(t);
-  let photon = (req, res) => res.writeHead(200, { "Content-Type": "application/json" }).end(PHOTON);
-  const server = await serve(t, data, { answer: (req, res) => (req.url.startsWith("/api/") ? photon(req, res) : accept(req, res)) });
+  let photon = (req, res) => res.writeHead(200, { "Content-Type": "application/json" }).end(req.url.startsWith("/reverse") ? NYMBURK : PHOTON);
+  const server = await serve(t, data, { answer: (req, res) => (/^\/(api\/|reverse\?)/.test(req.url) ? photon(req, res) : accept(req, res)) });
   const alice = await friend(server, data, "Alice");
 
   // The suggestions: Czech places only, as data the page's script puts in as text.
@@ -473,13 +580,15 @@ test("addresses are looked up through this server only, for signed-in friends, w
   let res = await alice.page("/places?q=Karlin");
   assert.equal(res.status, 200);
   assert.match(res.headers["content-type"], /^application\/json/);
-  assert.deepEqual(JSON.parse(res.body), { places: [{ label: "Karlín, Praha 8", lat: 50.09617, lon: 14.45907 }, { label: "<img src=x onerror=alert(1)>, Praha", lat: 50.09, lon: 14.45 }] });
+  assert.deepEqual(JSON.parse(res.body), { places: [{ label: "Karlín, Praha 8", lat: 50.1, lon: 14.46 }, { label: "<img src=x onerror=alert(1)>, Praha", lat: 50.09, lon: 14.45 }] });
   const asked = server.hub.requests.slice(sent);
   assert.deepEqual(asked.map((r) => [r.method, r.url]), [["GET", "/api/?q=Karlin&limit=12&bbox=12.09%2C48.55%2C18.87%2C51.06"]]);
   assert.equal((await request(server, "/places?q=Karlin")).status, 404, "no session, no lookup");
   assert.deepEqual(JSON.parse((await alice.page("/places?q=Ka")).body), { error: "Type at least 3 letters of an address or area." });
   const form = (await alice.page("/add/food")).body;
-  assert.match(form, /<input class="input" id="place" name="place" autocomplete="off" aria-describedby="place-status"/, "a plain text box without JavaScript");
+  assert.match(form, /<input class="input" id="place" name="place" autocomplete="off" aria-describedby="place-note"/, "a plain text box without JavaScript");
+  assert.match(form, /<p class="muted gap" id="place-note">Kept approximate, to about 1 km\.<\/p>/);
+  assert.match(form, /<input type="radio" name="radius" value="5" checked>/, "5 km unless the friend picks another");
   assert.match(form, /\["role", "combobox"\], \["aria-autocomplete", "list"\]/, "a combobox with it");
   assert.match(form, /href="https:\/\/www\.openstreetmap\.org\/copyright" hidden>© OpenStreetMap contributors/);
 
@@ -495,28 +604,43 @@ test("addresses are looked up through this server only, for signed-in friends, w
   const coordinates = [...res.body.matchAll(/<form [\s\S]*?<\/form>/g)].map(([html]) => html).filter((html) => html.includes('name="lat"'));
   assert.equal(coordinates.length, 1);
   assert.doesNotMatch(coordinates[0], /name="place"/, "typed coordinates are posted without the words");
-  const choice = res.body.match(/name="pick" value="([^"]+)" checked/)[1];
-  assert.equal(choice, "50.09617,14.45907,Karlín, Praha 8");
+  assert.doesNotMatch(res.body, /name="pick"[^>]* checked/, "of several places, none is picked for the friend");
+  const choice = res.body.match(/name="pick" required value="([^"]+)"/)[1];
+  assert.equal(choice, "50.1,14.46,Karlín, Praha 8");
   res = await post(server, alice, "/offers/add", { ...carried, pick: choice });
-  assert.deepEqual([res.status, res.headers.location], [303, "/?done=added"]);
-  assert.deepEqual(configOf(alice).shops, [{ provider: "nesnezeno", shop: "50.09617,14.45907", name: "Karlín, Praha 8", radius: 2.5, targets: [], filter: { maxPrice: 100 } }]);
-  // Coordinates typed instead.
+  assert.equal(res.status, 303, errorOf(res.body));
+  assert.deepEqual(configOf(alice).shops, [{ provider: "nesnezeno", shop: "50.1,14.46", name: "Karlín, Praha 8", radius: 2.5, targets: [], filter: { maxPrice: 100 } }]);
+  // Coordinates typed instead: kept approximate too.
   res = await post(server, alice, "/offers/add", { ...carried, place: "", lat: "50,0755", lon: "14,4378" });
   assert.equal(res.status, 303, errorOf(res.body));
-  assert.equal(configOf(alice).shops[1].name, "Near 50.0755, 14.4378");
+  assert.deepEqual([configOf(alice).shops[1].shop, configOf(alice).shops[1].name], ["50.08,14.44", "Near 50.08, 14.44"]);
+
+  // The browser's location, already rounded by the page, named by the town around it; the server rounds it again.
+  const before = server.hub.requests.length;
+  res = await alice.page("/places/reverse?lat=50.189912&lon=15.041234");
+  assert.deepEqual(JSON.parse(res.body), { place: { label: "Nymburk", lat: 50.19, lon: 15.04 } });
+  assert.deepEqual(server.hub.requests.slice(before).map((r) => r.url), ["/reverse?lat=50.19&lon=15.04"], "only the rounded spot is sent");
+  assert.equal((await request(server, "/places/reverse?lat=50.19&lon=15.04")).status, 404, "no session, no lookup");
+  assert.equal((await alice.page("/places/reverse?lat=north&lon=15")).status, 400);
+  res = await post(server, alice, "/offers/add", { ...picked("Nymburk", "50.19", "15.04"), radius: "5", price: "any" });
+  assert.equal(res.status, 303, errorOf(res.body));
+  assert.deepEqual(configOf(alice).shops[2], { provider: "nesnezeno", shop: "50.19,15.04", name: "Nymburk", radius: 5, targets: [] });
 
   // Lookup down: said plainly, with coordinates to type instead.
   photon = (req, res) => res.writeHead(503).end();
   res = await post(server, alice, "/offers/add", { place: "Smichov", radius: "3", price: "any" });
   assert.equal(res.status, 200);
   assert.equal(errorOf(res.body), "Address search isn&#39;t working right now. Enter coordinates instead, or try again later.");
-  assert.match(res.body, /<details open><summary>Enter coordinates instead/);
+  assert.match(res.body, /<details id="coordinates" open><summary>Can't find your area\?/);
   res = await alice.page("/places?q=Smichov");
   assert.deepEqual([res.status, JSON.parse(res.body).error], [503, "Address search isn't working right now. Enter coordinates instead, or try again later."]);
+  // A location that cannot be named: the page keeps its own "Near …", and saving never waits on it.
+  res = await alice.page("/places/reverse?lat=49.123456&lon=16.654321");
+  assert.deepEqual([res.status, JSON.parse(res.body).error], [503, "Address search isn't working right now. Enter coordinates instead, or try again later."]);
 
-  // Nothing the friend typed reaches the log or the server's output.
+  // Nothing the friend typed, and no spot of theirs, reaches the log or the server's output.
   const log = fs.readFileSync(path.join(data, "host.log"), "utf8") + server.output();
-  for (const words of ["Karlin", "Smichov"]) assert.ok(!log.includes(words), `the log names ${words}`);
+  for (const words of ["Karlin", "Smichov", "50.1899", "15.0412", "49.12", "16.65"]) assert.ok(!log.includes(words), `the log names ${words}`);
   assert.match(log, /"event":"place-lookup-failed".*"reason":"down"/);
 });
 
@@ -541,21 +665,59 @@ test("a carried field's name is escaped like its value", () => {
 });
 
 test("the header says only what the runner did", async () => {
-  const page = (status, { watches = [{ id: "0|x", kind: "table", name: "X", text: "" }], alerts = { kind: "ntfy" } } = {}) =>
+  const page = (status, { watches = [{ id: "0|x", kind: "table", name: "X", text: "" }], alerts = { kind: "ntfy", confirmed: true } } = {}) =>
     stripTags(renderHome({ nonce: "n", name: "Eva", watches, alerts, counts: { restaurants: 1, areas: 0 }, status: { now: 10 * 60_000, failed: false, stale: false, idle: false, check: null, ...status } }).match(/<header[\s\S]*?<\/header>/)[0]);
-  assert.equal(page({}, { watches: [] }), "Hi Eva I keep watch, so you don't have to.");
-  assert.equal(page({}, { alerts: { kind: null } }), "Hi Eva I'm not checking yet: your alerts have nowhere to go.");
-  assert.equal(page({}), "I'm on it, Eva Not checked yet. The first check is on its way.");
-  assert.equal(page({ failed: true }), "I'm on it, Eva The first check didn't go through. Trying again soon.");
-  const idle = "I'm on it, Eva Nothing to check yet: none of the days you picked falls within how far ahead you look.";
+  assert.equal(page({}, { watches: [] }), "Hi Eva Get notified when a table or food deal becomes available.");
+  assert.equal(page({}, { alerts: { kind: null } }), "Hi Eva Not watching yet.");
+  assert.equal(page({}, { alerts: { kind: "ntfy", confirmed: false } }), "Hi Eva Waiting for the first check.", "on it only once a test was confirmed");
+  assert.equal(page({}), "I'm on it, Eva Waiting for the first check.");
+  assert.equal(page({ failed: true }), "I'm on it, Eva Couldn't check yet. Retrying soon.");
+  const idle = "I'm on it, Eva No selected days in range. Try looking further ahead.";
   assert.equal(page({ idle: true }), idle);
   const check = { at: 7 * 60_000, partial: false };
   assert.equal(page({ check, idle: true }), idle, "a list with no date in range says so over an older check");
-  assert.equal(page({ check }), "I'm on it, Eva Checked 3 minutes ago");
-  assert.equal(page({ check: { ...check, at: 9.5 * 60_000 } }), "I'm on it, Eva Checked just now");
+  assert.equal(page({ check }), "I'm on it, Eva Checked 3 minutes ago.");
+  assert.equal(page({ check: { ...check, at: 9.5 * 60_000 } }), "I'm on it, Eva Checked just now.");
   assert.equal(page({ check: { ...check, partial: true } }), "I'm on it, Eva Checked 3 minutes ago; some sites weren't checked.");
   assert.equal(page({ check, stale: true }), "I'm on it, Eva Checked 3 minutes ago, before your latest change.");
   assert.equal(page({ check, failed: true }), "I'm on it, Eva Checked 3 minutes ago; the latest check didn't go through.");
+});
+
+test("what a watch sees is said only as its last answer said it, escaped, linked only to https pages", () => {
+  const now = Date.parse("2026-12-16T12:00:00Z");
+  const offer = (n, rest = {}) => ({ kind: "offer", vendor: `Pekárna <${n}>`, name: "Bag", price: 49 + n, originalPrice: 150, stock: 2, pickupDate: "2026-12-16", pickupWindow: "17:00 - 19:00", url: `https://shop.nesnezeno.eco/product/${n}`, ends: now + 3_600_000, ...rest });
+  const food = (sight) => ({ kind: "food", site: "Nesnězeno", sight: { at: now - 60_000, total: sight.items.length, timezone: "Europe/Prague", link: "https://shop.nesnezeno.eco", partial: false, ...sight } });
+  const table = (sight) => ({ kind: "table", site: "TableCheck", sight: sight && { at: now - 60_000, total: sight.items?.length ?? 0, timezone: "Asia/Tokyo", link: "https://www.tablecheck.com/en/shops/x/reserve", partial: false, ...sight } });
+  const fourteen = Array.from({ length: 14 }, (_, n) => offer(n));
+  assert.equal(sightLine(food({ items: fourteen }), now), "14 offers right now, from 49 Kč");
+  assert.equal(sightLine(food({ items: fourteen, old: true, at: now - 25 * 60_000 }), now), "14 offers, from 49 Kč, as of 25 minutes ago");
+  assert.equal(sightLine(food({ items: [offer(0, { ends: now - 1 })], total: 1 }), now), "Nothing on sale right now", "an ended pickup is not on sale");
+  assert.equal(sightLine(food({ items: [], partial: true }), now), "No offers found, but Nesnězeno didn't answer in full", "a partial answer is never nothing");
+  const slot = { kind: "slot", date: "2026-12-17", time: "19:00", party: 2, mode: null, ends: now + 86_400_000, url: "https://www.tablecheck.com/en/shops/x/reserve" };
+  assert.equal(sightLine(table({ items: [slot, slot] }), now), "2 tables free right now");
+  assert.equal(sightLine(table({ items: [] }), now), "Nothing free right now");
+  assert.equal(sightLine(table({ items: [], partial: true }), now), "No free table found, but not every date could be checked");
+  assert.equal(sightLine(table(null), now), "Waiting for the first check");
+  assert.equal(sightLine(table({ failed: true, at: undefined }), now), "TableCheck didn't answer last time");
+  assert.equal(sightLine(table({ failed: true, items: [slot] }), now), "TableCheck didn't answer last time", "a failure is said over an older answer");
+  assert.equal(sightLine(table({ idle: true, at: undefined }), now), "No selected days in range");
+  assert.equal(sightLine(table({ items: [slot] }), now, false), "Not being watched yet");
+
+  const screen = (watch) => renderWatch({ nonce: "n", now, alerts: { kind: "ntfy", confirmed: true }, watch: { id: "0.x", name: "Near <home>", text: "Food within 3 km, any price", ...watch } });
+  const many = Array.from({ length: 25 }, (_, n) => offer(n, n === 1 ? { url: "javascript:alert(1)" } : n === 2 ? { url: "http://shop.nesnezeno.eco/product/2" } : {}));
+  const html = screen(food({ items: many, total: 30 }));
+  assert.equal((html.match(/<li>/g) ?? []).length, 20, "the list is capped");
+  assert.match(html, /And 10 more\. <a href="https:\/\/shop\.nesnezeno\.eco" rel="noreferrer">See them on Nesnězeno<\/a>/);
+  assert.match(html, /<a href="https:\/\/shop\.nesnezeno\.eco\/product\/0" rel="noreferrer"><strong>Pekárna &lt;0&gt;<\/strong><span>Bag<\/span><span>49 Kč instead of 150 Kč\. Pick up today 17:00 to 19:00\. 2 left\.<\/span><\/a>/);
+  assert.doesNotMatch(html, /javascript:|http:\/\/shop/, "only https links");
+  assert.match(html, /<div class="item"><strong>Pekárna &lt;1&gt;/, "an item without an https link is text");
+  assert.doesNotMatch(html, /<[a-z]+ [^>]*>[^<]*<(?!\/|a |strong|span|div|li|p |p>|ul|h2|br|svg|path|header|main|script|style|meta|link|title|html|head|body|button|form|input)/);
+  const failed = screen(table({ failed: true, at: now - 30 * 60_000, items: [slot] }));
+  assert.match(failed, /TableCheck didn't answer the last check\. Retrying soon\.[\s\S]*What it showed 30 minutes ago:[\s\S]*<strong>Tomorrow at 19:00<\/strong><\/a>/, "one party per watch: no party on each row");
+  assert.doesNotMatch(failed, /<h2>/, "no heading over what the line below says");
+  assert.match(screen(table({ items: [{ ...slot, mode: "waitlist" }] })), /<strong>Tomorrow at 19:00<\/strong><span>Waitlist only\.<\/span>/);
+  assert.match(screen(table(null)), /Waiting for the first check\. Free tables will show here\./);
+  assert.match(renderWatch({ nonce: "n", now, alerts: { kind: null }, watch: { id: "0.x", name: "X", text: "t", ...table(null) } }), /Not being watched yet: notifications aren't set up\./);
 });
 
 test("one friend can neither read nor change another's data, and forged or foreign requests are refused", { timeout: 30_000 }, async (t) => {
@@ -570,7 +732,7 @@ test("one friend can neither read nor change another's data, and forged or forei
   const aliceId = path.basename(alice.dir);
 
   const [aliceWatch] = await watchIds(alice);
-  for (const route of ["/", "/alerts", "/alerts?via=discord", "/add", `/edit?id=${encodeURIComponent(aliceWatch)}`]) {
+  for (const route of ["/", "/alerts", "/alerts?via=discord", "/add", `/edit?id=${encodeURIComponent(aliceWatch)}`, `/watch?id=${encodeURIComponent(aliceWatch)}`]) {
     const page = (await bob.page(route)).body;
     for (const secret of ["Sushi &lt;Ya&gt;", "sushi-ya", "webhook-secret-token", aliceId, alice.csrf]) assert.ok(!page.includes(secret), `Bob's ${route} shows ${secret}`);
   }
@@ -585,14 +747,14 @@ test("one friend can neither read nor change another's data, and forged or forei
   }
 
   // Every post: Alice's CSRF value is no good with Bob's session, nor is none, nor another site's Origin.
-  for (const route of ["/alerts/ntfy", "/alerts/discord", "/alerts/test", "/restaurants/add", "/offers/add", "/edit", "/remove", "/switch"]) {
+  for (const route of ["/alerts/ntfy", "/alerts/discord", "/alerts/test", "/alerts/confirm", "/restaurants/add", "/offers/add", "/edit", "/remove", "/switch"]) {
     assert.equal((await request(server, route, { method: "POST", cookie: bob.cookie, form: { csrf: alice.csrf } })).status, 403, route);
     assert.equal((await request(server, route, { method: "POST", cookie: alice.cookie, form: {} })).status, 403, route);
     assert.equal((await request(server, route, { method: "POST", cookie: alice.cookie, form: { csrf: alice.csrf }, headers: { Origin: "https://evil.example" } })).status, 403, route);
     assert.equal((await request(server, route, { method: "POST", cookie: alice.cookie, form: { csrf: alice.csrf }, headers: { Origin: "null" } })).status, 403, route);
   }
   // No GET changes anything, whatever it carries.
-  for (const route of ["/alerts/ntfy", "/remove", `/edit?id=${encodeURIComponent(aliceWatch)}&name=x`, `/add/table?url=${encodeURIComponent("https://www.tablecheck.com/en/shops/get-place")}`, "/offers/add?place=Karlin"]) {
+  for (const route of ["/alerts/ntfy", "/alerts/confirm", "/remove", `/edit?id=${encodeURIComponent(aliceWatch)}&name=x`, `/add/table?url=${encodeURIComponent("https://www.tablecheck.com/en/shops/get-place")}`, "/offers/add?place=Karlin"]) {
     await request(server, route, { cookie: alice.cookie });
   }
   assert.deepEqual(aliceFiles(), before);
@@ -788,14 +950,21 @@ test("only Discord webhooks may be pasted, and a test alert goes to that friend'
   assert.equal((await post(server, alice, "/alerts/discord", { webhook: WEBHOOK })).status, 303);
   const page = (await alice.page("/alerts")).body;
   assert.match(page, /webhook ending in <code>…oken<\/code>/);
-  assert.match(page, /<a href="\/alerts\?via=discord" aria-current="page">Discord<\/a>/);
+  assert.match(page, /<a class="quiet" href="\/alerts\?via=phone">Use your phone instead<\/a>/);
+  assert.match(page, /Send a test notification[\s\S]*<a href="\/">Back to watches<\/a>/, "a new target needs its own confirmation");
+  // A test that went to her topic, answered in a tab opened before the switch, confirms nothing here.
+  const stale = await post(server, alice, "/alerts/confirm", { sent: testedTarget(JSON.parse(saved)) });
+  assert.equal(stale.status, 409);
+  assert.match((await alice.page("/alerts")).body, /Send a test notification/);
   assert.ok(!page.includes("webhook-secret-token"), "a pasted webhook is never shown back in full");
 
   const sent = server.hub.requests.length;
-  assert.deepEqual([(await post(server, alice, "/alerts/test")).headers.location], ["/alerts?done=test"]);
+  const tested = (await post(server, alice, "/alerts/test")).headers.location;
+  assert.match(tested, /^\/alerts\?via=discord&sent=[\w-]{43}&done=test$/);
+  assert.match((await alice.page(tested)).body, /Did it appear on your Discord channel\?/);
   const posts = server.hub.requests.slice(sent);
   assert.deepEqual(posts.map((r) => [r.method, r.url]), [["POST", "/api/webhooks/123456/webhook-secret-token"]]);
-  assert.equal(JSON.parse(posts[0].body).embeds[0].title, "Test alert from SeatGoblin");
+  assert.equal(JSON.parse(posts[0].body).embeds[0].title, "SeatGoblin test");
   assert.match(errorOf((await post(server, alice, "/alerts/test")).body), /few seconds/, "one test at a time");
 
   const bobSent = server.hub.requests.length;
@@ -803,11 +972,12 @@ test("only Discord webhooks may be pasted, and a test alert goes to that friend'
   const bobPosts = server.hub.requests.slice(bobSent);
   assert.deepEqual(bobPosts.map((r) => [r.url, JSON.parse(r.body).topic]), [["/", bobTopic]]);
 
-  // Back to ntfy: her own topic, the same as before.
+  // Back to ntfy: her own topic, the same as before, and confirmed as it was.
   const topic = JSON.parse(saved).ntfy;
   await post(server, alice, "/alerts/ntfy");
   assert.equal(JSON.parse(fs.readFileSync(userFile, "utf8")).ntfy, topic);
   assert.equal(JSON.parse(fs.readFileSync(userFile, "utf8")).discord, undefined);
+  assert.match((await alice.page("/alerts")).body, /<a class="primary later" href="\/">Done<\/a>/);
 
   // Nothing secret reaches the log or the server's output.
   const log = fs.readFileSync(path.join(data, "host.log"), "utf8") + server.output();
@@ -826,7 +996,7 @@ test("a test alert is one quick attempt that follows no redirect, and a failure 
   const sent = server.hub.requests.length;
   const res = await post(server, alice, "/alerts/test");
   assert.equal(res.status, 400);
-  assert.equal(errorOf(res.body), "The test alert didn&#39;t go through. Try again in a minute.");
+  assert.equal(errorOf(res.body), "The test didn&#39;t go through. Try again in a minute.");
   assert.deepEqual(server.hub.requests.slice(sent).map((r) => [r.method, r.url]), [["POST", "/"]]);
 });
 

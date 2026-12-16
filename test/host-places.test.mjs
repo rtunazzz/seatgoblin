@@ -1,7 +1,7 @@
 // The hosted address lookup in process, every request answered by a swapped fetch.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LookupRefusal, createPlaceLookup, placeLabel, placesFrom } from "../src/host-places.mjs";
+import { LookupRefusal, MIN_RADIUS_KM, approximate, areaName, createPlaceLookup, placeLabel, placesFrom } from "../src/host-places.mjs";
 import { against, json, rawResponse } from "./helpers/http.mjs";
 
 const feature = (lon, lat, properties) => ({ type: "Feature", geometry: { type: "Point", coordinates: [lon, lat] }, properties: { countrycode: "CZ", ...properties } });
@@ -23,8 +23,8 @@ const KARLIN = {
 
 test("places are Czech only, labelled to tell similar ones apart, without ones that would look the same", () => {
   assert.deepEqual(placesFrom(KARLIN), [
-    { label: "Karlín, Praha 8", lat: 50.09617, lon: 14.45907 },
-    { label: "Karlín, okres Hodonín", lat: 48.97433, lon: 16.97595 },
+    { label: "Karlín, Praha 8", lat: 50.1, lon: 14.46 },
+    { label: "Karlín, okres Hodonín", lat: 48.97, lon: 16.98 },
     { label: "Karlínské náměstí 7, Karlín, Praha", lat: 50.09, lon: 14.45 },
   ]);
   assert.deepEqual(placesFrom({ features: "nope" }), []);
@@ -41,7 +41,8 @@ function setup() {
   const events = [];
   const clock = { now: 1_000_000 };
   const log = { warn: (event, fields) => events.push({ event, ...fields }) };
-  return { events, clock, lookup: createPlaceLookup({ log, now: () => clock.now }) };
+  const places = createPlaceLookup({ log, now: () => clock.now });
+  return { events, clock, lookup: places.search, reverse: places.reverse };
 }
 
 const read = (url, init) => ({ url: new URL(String(url)), init });
@@ -151,4 +152,64 @@ test("after Photon says too many, nobody asks it again for its Retry-After, from
     const after = await against(() => json(KARLIN), () => lookup("bob", "Smíchov"), read);
     assert.equal(after.calls.length, 1, `asked again once the pause is over (${header})`);
   }
+});
+
+// Photon's reverse answers, as it gave them for two rounded spots: the nearest house, with its town around it.
+const HOUSE_IN = (properties) => ({ features: [feature(15.0401, 50.1899, { osm_key: "place", type: "house", street: "Havlíčkova", housenumber: "538/7", ...properties })] });
+const NYMBURK = HOUSE_IN({ district: "Všechlapský vrch", city: "Nymburk", county: "okres Nymburk" });
+const PRAGUE_8 = HOUSE_IN({ locality: "Karlín", district: "Praha 8", city: "Praha" });
+
+test("a spot's area is named by its town, or in a city by its quarter and district, never by a street", () => {
+  assert.equal(areaName(NYMBURK), "Nymburk");
+  assert.equal(areaName(PRAGUE_8), "Karlín, Praha 8");
+  assert.equal(areaName(HOUSE_IN({ locality: "Veveří", district: "Brno-střed", city: "Brno" })), "Veveří, Brno-střed");
+  assert.equal(areaName(HOUSE_IN({ district: "Lhota" })), "Lhota");
+  assert.equal(areaName(HOUSE_IN({ city: "Berlin", countrycode: "DE" })), "");
+  assert.equal(areaName(HOUSE_IN({ street: "Only a street" })), "");
+  assert.equal(areaName(null), "");
+});
+
+test("a location is rounded before it is asked about, named once per friend, and a failure names no spot", async () => {
+  const { reverse, events } = setup();
+  const { result, calls } = await against(() => json(NYMBURK), () => reverse("alice", 50.189912, 15.041234), read);
+  assert.deepEqual(result, { label: "Nymburk", lat: 50.19, lon: 15.04 });
+  assert.equal(`${calls[0].url.origin}${calls[0].url.pathname}`, "https://photon.komoot.io/reverse");
+  assert.deepEqual(Object.fromEntries(calls[0].url.searchParams), { lat: "50.19", lon: "15.04" }, "only the rounded spot leaves the server");
+  assert.equal(calls[0].init.redirect, "error");
+  assert.deepEqual(Object.keys(calls[0].init.headers), ["Accept"]);
+  const again = await against(() => json(NYMBURK), () => reverse("alice", 50.1901, 15.0399), read);
+  assert.deepEqual([again.result, again.calls.length], [result, 0], "the same rounded spot is cached for that friend");
+  // Nothing Czech there: no name, and the page keeps its own "Near …".
+  const abroad = await against(() => json(HOUSE_IN({ city: "Berlin", countrycode: "DE" })), () => reverse("alice", 52.52, 13.4), read);
+  assert.equal(abroad.result, null);
+  await against(() => new Response(null, { status: 502 }), () => assert.rejects(reverse("alice", 49.123456, 16.654321), refusal("down")), read);
+  await against(() => Promise.reject(new TypeError("fetch failed for 49.12,16.65")), () => assert.rejects(reverse("bob", 49.123456, 16.654321), refusal("down")), read);
+  assert.deepEqual(events.map((event) => event.reason), ["down", "TypeError"]);
+  assert.doesNotMatch(JSON.stringify(events), /49\.1|16\.6/, "the log names no spot");
+  await assert.rejects(reverse("alice", NaN, 15), refusal("invalid"));
+  await assert.rejects(reverse("alice", 91, 15), refusal("invalid"));
+});
+
+test("a reverse lookup shares the search's limits", async () => {
+  const { lookup, reverse } = setup();
+  await against(() => json(KARLIN), async () => {
+    for (let i = 0; i < 30; i++) await lookup("alice", `street ${i}`);
+    await assert.rejects(reverse("alice", 50.19, 15.04), refusal("limited"));
+  }, read);
+});
+
+test("a rounded spot is always within the smallest area of the point it came from", () => {
+  // Kilometres between two points on a sphere of the Earth's mean radius.
+  const km = (a, b) => {
+    const rad = Math.PI / 180;
+    const h = Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lon - a.lon) * rad) / 2) ** 2;
+    return 2 * 6371 * Math.asin(Math.sqrt(h));
+  };
+  let farthest = 0;
+  for (let i = 0; i < 100_000; i++) {
+    const point = { lat: Math.random() * 180 - 90, lon: Math.random() * 360 - 180 };
+    farthest = Math.max(farthest, km(point, { lat: approximate(point.lat), lon: approximate(point.lon) }));
+  }
+  assert.ok(farthest < MIN_RADIUS_KM, `a point rounded ${farthest} km away`);
+  assert.ok(farthest > 0.5, "rounding is to about a kilometre");
 });

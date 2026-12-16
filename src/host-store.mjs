@@ -39,6 +39,9 @@ export const usersDir = (data) => path.join(data, "users");
 const userFile = (dir) => path.join(dir, "user.json");
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 
+/** One version of a watch: a hash of everything its entry holds, so any change makes another. */
+export const watchKey = (shop) => createHash("sha256").update(JSON.stringify(shop)).digest("base64url").slice(0, 16);
+
 /** A token's anti-forgery value: only its holder can compute it. */
 export const csrfFor = (token) => createHash("sha256").update(`csrf\0${token}`).digest("base64url");
 
@@ -189,6 +192,35 @@ export function targetSpec(user, base) {
     }
   }
   return user.ntfy && allowedNtfy(user.ntfy, base) ? { ntfy: user.ntfy } : null;
+}
+
+// A target as a confirmation names it: a hash, so user.json holds no second copy of a webhook or topic.
+const targetId = (spec) => createHash("sha256").update(`target\0${JSON.stringify(spec)}`).digest("base64url");
+
+const storedTarget = (user) => (user.discord ? { discord: user.discord } : user.ntfy ? { ntfy: user.ntfy } : null);
+
+/**
+ * Whether `user` confirmed that a test reached where their alerts go now; a
+ * new topic or webhook is unconfirmed. With the ntfy `base`, a target off the
+ * allowlist is never confirmed; without it, only what is stored is read.
+ */
+export function confirmedTarget(user, base) {
+  const stored = storedTarget(user);
+  return Boolean(stored) && (base === undefined || targetSpec(user, base) !== null) && user.confirmed === targetId(stored);
+}
+
+/** Which target a test went to, so a confirmation counts only for that one; null without one. */
+export const testedTarget = (user) => {
+  const stored = storedTarget(user);
+  return stored && targetId(stored);
+};
+
+/**
+ * `user` with target `tested` confirmed, if it is still where their alerts go
+ * and on the allowlist; unchanged otherwise.
+ */
+export function confirmTarget(user, base, tested) {
+  return targetSpec(user, base) && tested && testedTarget(user) === tested ? { ...user, confirmed: tested } : user;
 }
 
 /** A hosted limit or rule a watch list breaks; `code` names which, for the page's plain words. */
