@@ -30,10 +30,6 @@ export const DEFS = `<svg width="0" height="0" class="vh" aria-hidden="true"><sy
 export const GUIDE_STYLE = `
 :root{--s-page:#e6e6eb;--s-ui:#fff;--s-row:#e9e9ee;--s-ink:#111;--s-sub:#6c6c70;--s-grey:#c9c9cf;--s-home:#cfdcd5;--s-dim:#0000001f}
 @media (prefers-color-scheme:dark){:root{--s-page:#1c1c1e;--s-ui:#2c2c2e;--s-row:#3a3a3c;--s-ink:#f2f2f7;--s-sub:#a1a1a6;--s-grey:#48484a;--s-home:#1d2823;--s-dim:#00000060}}
-.guide{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:36px}
-.guide .head{display:flex;gap:12px;align-items:flex-start}
-.guide .n{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--fill);font-size:15px;font-weight:600}
-.guide .muted{margin-top:4px}
 .pic{display:block;width:100%;max-width:360px;height:auto;margin-top:14px;border-radius:20px;background:var(--s-page);box-shadow:0 0 0 .5px var(--hair)}.pic.wide{max-width:460px}.pic+.pic{margin-top:10px}
 .pic text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:var(--s-ink)}
 .pic .s{fill:var(--s-sub)}.pic .w{fill:#fff}.pic text.bl{fill:#0a84ff}.ie{fill:none;stroke:var(--hair);stroke-width:1}

@@ -227,9 +227,10 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.match(details.body, /id="party" [^>]*max="20"/, "the form limits are the server's own");
   // A custom box hidden by its pills has no browser limits: a leftover value can never block a save.
   assert.match(details.body, /<input class="input" id="ahead-custom" name="ahead-custom" inputmode="numeric" value="">/);
-  assert.match(details.body, /<select id="timezone"/, "TableCheck has no time zone of its own");
+  assert.match(details.body, /<select class="gap" id="timezone"/, "TableCheck has no time zone of its own");
   assert.match(details.body, /<p class="sentence" id="sentence" aria-live="polite" hidden><\/p>/, "the script writes it as the form changes; without it there is none");
-  assert.match(details.body, /<summary>Time zone: Asia\/Tokyo \(automatic\)<\/summary>/, "the zone in use is said without opening it");
+  assert.match(details.body, /<summary>Restaurant not in Japan\?<\/summary>/, "Japan's zone goes unsaid, and can still be changed");
+  assert.match(details.body, /<a href="https:\/\/www\.tablecheck\.com\/en\/shops\/sushi-ya\/reserve" rel="noreferrer">Sushi Ya on TableCheck<\/a>/, "the link by its restaurant and site, not its address");
   assert.match(details.body, /Next, turn on notifications\./, "while notifications aren't set up");
   const zoned = await alice.page(`/add/table?url=${encodeURIComponent("https://bookings.zenchef.com/results?rid=366142")}`);
   assert.match(zoned.body, /id="name" [^>]*value=""/, "a number names nothing");
@@ -263,7 +264,7 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   alerts = await alice.page(res.headers.location);
   assert.match(alerts.body, /Your topic is ready\./);
   const topic = alerts.body.match(/<code id="topic">(seatgoblin-[a-z2-7]{24})<\/code>/)[1];
-  assert.match(alerts.body, /On a computer\? Open your invite link on your phone/);
+  assert.match(alerts.body, /Or open your invite link on your phone to set it up there\./);
   assert.doesNotMatch(alerts.body, new RegExp(`https://ntfy\\.sh/${topic}|ntfy://|<svg class="qr"`));
   assert.doesNotMatch(alerts.body, /ntfy\.sh<|Use another server/, "ntfy.sh is ntfy's own default: no server to type");
   // Each phone gets its own steps, by its User-Agent or by asking.
@@ -294,7 +295,7 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.match(asked, /<a class="back glass" href="\/alerts" aria-label="Back">/, "the question has only a way back");
   const trouble = (await alice.page("/alerts?place=ntfy&phone=android&trouble")).body;
   assert.match(trouble, /you added the topic you copied, exactly\.[\s\S]*Notifications are allowed for ntfy/);
-  assert.match(trouble, /<input type="hidden" name="phone" value="android"><input type="hidden" name="place" value="ntfy"><button class="primary" type="submit" data-busy="Sending…">Send another test/);
+  assert.match(trouble, /<input type="hidden" name="phone" value="android"><input type="hidden" name="place" value="ntfy"><button class="primary" type="submit" data-busy="Sending…">Send a test alert/);
   // A confirmation counts only for the target the test went to.
   res = await post(server, alice, "/alerts/confirm", { place: "ntfy", sent: "another-target" });
   assert.equal(res.status, 409);
@@ -421,7 +422,8 @@ test("a refused form says why, keeps what was typed and lands on what to fix; th
     [{ price: "custom", "price-custom": "12.5" }, "The highest price must be a whole number of crowns.", "price-custom"],
     [{ place: "", picked: "", "picked-at": "", lat: "", lon: "" }, "Type an address or area, or use your location.", "place"],
     [{ picked: "", "picked-at": "", lat: "", lon: "", place: "Ka" }, "Type at least 3 letters of an address or area.", "place"],
-    [{ place: "", picked: "", lat: "91", lon: "14" }, "Latitude and longitude must be numbers, like 50.08 and 14.44.", "lat"],
+    [{ place: "", picked: "", lat: "91", lon: "14" }, "Latitude goes from -90 to 90 and longitude from -180 to 180, like 50.08 and 14.44.", "lat"],
+    [{ place: "", picked: "", lat: "north", lon: "14" }, "Latitude and longitude must be numbers, like 50.08 and 14.44.", "lat"],
     // Typed words never picked, and coordinates: neither is dropped for the other.
     [{ picked: "", "picked-at": "", lat: "50.1", lon: "14.4" }, "You typed an address and coordinates. Clear the address to use the coordinates, or clear the coordinates to look the address up.", "place"],
     [{ pick: `50.1,14.4,${"x".repeat(81)}` }, "That place&#39;s name is too long. Pick another, or enter coordinates.", "place"],
@@ -452,7 +454,7 @@ test("a refused form says why, keeps what was typed and lands on what to fix; th
   res = await post(server, limits, "/restaurants/add", { ...long, ahead: "custom", "ahead-custom": "1", url: "https://www.tablecheck.com/en/shops/eleventh" });
   assert.equal(errorOf(res.body), "You can watch at most 10 restaurants. Stop one first.");
   assert.equal(configOf(limits).shops.length, 10);
-  assert.match((await limits.page("/add")).body, /<div class="r full"><span class="icn">[\s\S]*?<\/span><span class="t">Restaurant<span class="sub">You're watching the most this page allows \(10\)\./, "a full list offers no more restaurants");
+  assert.match((await limits.page("/add")).body, /<div class="r full"><span class="icn">[\s\S]*?<\/span><span class="t">Restaurant<span class="sub">You're watching 10 restaurants, the most you can\./, "a full list offers no more restaurants");
   assert.match((await limits.page()).body, /<a class="add glass" href="\/add\?from=tables" data-opens="add-sheet"[\s\S]*<div class="r full">[\s\S]*Restaurant/, "nor does the + sheet");
   assert.match((await limits.page()).body, /<p class="sub">Table for 2, any day, any time, today<\/p>/, "one day ahead is today, as the form says it");
   const shortId = (await watchIds(limits)).at(-1);
@@ -785,7 +787,7 @@ test("a stored link the page no longer takes still opens, says so, and can be st
   const page = await alice.page(`/edit?id=${encodeURIComponent(id)}`);
   assert.equal(page.status, 200);
   assert.equal(errorOf(page.body), "This page can&#39;t watch this link any more. You can stop watching it.");
-  assert.match(page.body, /TableCheck: <a href="http:\/\/www\.tablecheck\.com\/en\/shops\/plain-http\/reserve"/);
+  assert.match(page.body, /<a href="http:\/\/www\.tablecheck\.com\/en\/shops\/plain-http\/reserve" rel="noreferrer">[^<]* on TableCheck<\/a>/);
   assert.doesNotMatch(page.body, /id="timezone"/);
   let res = await post(server, alice, "/edit", formOf(page.body));
   assert.equal(res.status, 400);
@@ -1146,6 +1148,13 @@ test("one friend can neither read nor change another's data, and forged or forei
   // still holds a sign-in that stopped working: that one is told what to do.
   const unknown = await request(server, "/nowhere");
   assert.deepEqual([unknown.status, unknown.body], [404, "Not found\n"]);
+  // A browser opening one gets a page that says so, the same for an unknown path and an unknown or dead invite.
+  const html = { headers: { Accept: "text/html,application/xhtml+xml,*/*;q=0.8" } };
+  const shown = await request(server, "/nowhere", html);
+  assert.deepEqual([shown.status, shown.headers["content-type"]], [404, "text/html; charset=utf-8"]);
+  assert.match(shown.body, /<h1>This link doesn(&#39;|')t work<\/h1>/);
+  const unnonced = (body) => body.replace(/nonce="[^"]+"/g, "");
+  assert.equal(unnonced((await request(server, `/i/${"A".repeat(43)}`, html)).body), unnonced(shown.body));
   // A page opened with no sign-in at all (an icon added to the Home Screen from it) says what to do, and nothing else.
   const signedOut = await request(server, "/");
   assert.equal(signedOut.status, 404);
@@ -1160,6 +1169,7 @@ test("one friend can neither read nor change another's data, and forged or forei
   const revoked = await cli(["revoke", "--dir", data, "--name", "Bob"]);
   assert.equal(revoked.code, 0, revoked.stderr);
   assert.equal((await request(server, `/i/${bob.token}`)).body, unknown.body);
+  assert.equal(unnonced((await request(server, `/i/${bob.token}`, html)).body), unnonced(shown.body));
   assert.match((await bob.page()).body, /Open your invite link again/);
   assert.match((await post(server, bob, "/alerts/ntfy")).body, /Open your invite link again/);
   assert.equal((await cli(["revoke", "--dir", data, "--name", "Bob"])).code, 1);
@@ -1331,6 +1341,25 @@ test("a friend whose list the server can't read gets a plain page, a log that ca
   }
   assert.equal(readUsers(data).length, 2, "no second Broken");
   assert.equal((await cli(["revoke", "--dir", data, "--name", "Fine"])).code, 0, "a friend who can be read is found");
+});
+
+test("a request that fails gets a page that names nothing of the failure, or a plain answer for the page's script", { timeout: 30_000, skip: process.getuid?.() === 0 && "root writes a read-only directory" }, async (t) => {
+  const data = scratch(t);
+  const server = await serve(t, data);
+  const alice = await friend(server, data, "Alice");
+  fs.chmodSync(alice.dir, 0o500);
+  const fields = { csrf: alice.csrf, for: "always" };
+  const shown = await request(server, "/pause", { method: "POST", cookie: alice.cookie, form: fields, headers: { Accept: "text/html" } });
+  assert.deepEqual([shown.status, shown.headers["content-type"]], [500, "text/html; charset=utf-8"]);
+  assert.match(shown.body, /<h1>Something went wrong<\/h1>/);
+  assert.doesNotMatch(shown.body, new RegExp(`${data}|\\.mjs|EACCES|user\\.json`), "no path, source or reason");
+  const nonce = shown.headers["content-security-policy"].match(/'nonce-([^']+)'/)[1];
+  assert.ok(shown.body.includes(`<style nonce="${nonce}">`), "its style is allowed");
+  const plain = await request(server, "/pause", { method: "POST", cookie: alice.cookie, form: fields, headers: { Accept: "application/json" } });
+  assert.deepEqual([plain.status, plain.body], [500, "Something went wrong\n"]);
+  fs.chmodSync(alice.dir, 0o700);
+  assert.match(server.output(), /"event":"request-failed"/);
+  assert.equal(server.child.exitCode, null, "the server is still up");
 });
 
 test("the host unit restarts serve only on failure, and reads no .env", () => {
@@ -1538,6 +1567,18 @@ test("a test alert is one quick attempt that follows no redirect, and a failure 
   const page = (await bob.page(all.headers.location)).body;
   assert.equal(errorOf(page), "The test didn&#39;t reach ntfy. Open it below to check.");
   assert.match(page, /<span class="sub warn">Alerts aren't getting through<\/span>/);
+  assert.match(page, /<i class="dot"><\/i><span class="vh">, not getting through<\/span>/, "with every usual place failing, Alerts is marked");
+  // Food and Tables say so first.
+  await post(server, bob, "/offers/add", area);
+  const food = (await bob.page("/food")).body;
+  assert.match(food, /<div class="card setup"><strong>Alerts aren't getting through<\/strong><p class="sub">ntfy doesn(&#39;|')t accept them right now\. [^<]*<\/p><a class="btn" href="\/alerts">Open Alerts<\/a><\/div>/);
+  assert.match(food, /<i class="dot"><\/i><span class="vh">, not getting through<\/span>/);
+  // A test that reached some places and not others: one notice, and the place it missed is marked.
+  const carol = await friend(server, data, "Carol");
+  const mixed = (await carol.page("/alerts?done=sent&ok=This%20computer&failed=ntfy")).body;
+  assert.match(mixed, /<p class="toast" role="status">Test sent to this computer\. Check that it arrived\. <span class="warn">It didn(&#39;|')t reach ntfy\. Open it below to check\.<\/span><\/p>/);
+  assert.equal(errorOf(mixed), undefined, "no second notice");
+  assert.match(mixed, /<span class="t">ntfy<span class="sub warn">Alerts aren't getting through<\/span>/);
 });
 
 test("host help and bad options exit before serving", async () => {
@@ -1829,6 +1870,14 @@ test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, wh
   await alice.send("/offers/add", area);
   const ask = /<div class="card setup ask"><strong>Your alerts go to the ntfy app\. Want them on this iPhone too\?<\/strong><form method="post" action="\/alerts\/ask">[\s\S]*?value="yes">Also here<\/button><button [^>]*value="no">Just the ntfy app<\/button>/;
   assert.match((await alice.page("/", IPHONE)).body, ask);
+  // While everything is paused, Resume is the one thing asked: neither tab nor Alerts offers this device.
+  await alice.send("/pause", { for: "week" }, IPHONE);
+  const paused = (await alice.page("/", IPHONE)).body;
+  assert.match(paused, /<strong>Alerts paused /);
+  assert.doesNotMatch(paused, /class="card setup ask"/);
+  assert.doesNotMatch((await alice.page("/alerts", IPHONE)).body, /Get alerts on this iPhone/);
+  await alice.send("/pause", { for: "none" }, IPHONE);
+  assert.match((await alice.page("/", IPHONE)).body, ask, "and once resumed it is asked again");
   assert.doesNotMatch((await alice.page("/", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) GSA/400.0 Mobile/15E148 Safari/604.1")).body, /class="card setup ask"/);
   let res = await alice.send("/alerts/ask", { answer: "no", back: "tables" }, IPHONE);
   assert.deepEqual([res.status, res.headers.location], [303, "/tables"]);
