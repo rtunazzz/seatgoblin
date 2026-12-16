@@ -227,23 +227,38 @@ test("a round that fails after the sites answered fails no watch", async (t) => 
   assert.equal(runner.lastCheck(path.basename(dir), fs.readFileSync(path.join(dir, "config.json"), "utf8")).failed, true, "the check itself still failed");
 });
 
-test("a site that hangs on one friend's restaurant still asks the other friend's, and tells both", async (t) => {
-  const { data, runner } = setup(t);
+test("restaurants that hang on a site keep none of its others from being asked and alerting, whoever's they are and in any order", async (t) => {
   const days = [1, 2, 3, 4].map((d) => ({ date: localParts(Date.now() + d * 86_400_000, "Asia/Tokyo").date }));
-  user(data, "first", { discord: "https://discord.com/api/webhooks/1/first" }, [{ shop: "a-shop", name: "A Place", partySize: 2, targets: days }]);
-  user(data, "second", { discord: "https://discord.com/api/webhooks/2/second" }, [{ shop: "b-shop", name: "B Place", partySize: 2, targets: days }]);
-  const hour = hourOf(Date.now());
   const respond = (url) => {
-    if (url.includes("/available/timetable")) throw new DOMException("The operation timed out.", "TimeoutError");
+    if (url.includes("/available/timetable") && !url.includes("/fine-c/")) throw new DOMException("The operation timed out.", "TimeoutError");
     return answering(timetable)(url);
   };
+  const place = (shop) => ({ shop, name: shop, partySize: 2, targets: days });
+  const asked = (result, shop) => result.timetables.filter(({ url }) => url.includes(`/${shop}/`)).length;
+
+  // Three friends: both hanging ones are told, and the third is alerted.
+  const { data, runner } = setup(t);
+  for (const [n, shop] of [["1", "hang-a"], ["2", "hang-b"], ["3", "fine-c"]]) user(data, `friend${n}`, { discord: `https://discord.com/api/webhooks/${n}/token` }, [place(shop)]);
+  const hour = hourOf(Date.now());
   const told = [];
-  for (const h of [0, 1, 2, 3, 4]) {
+  for (const h of [0, 1, 2, 3]) {
     const result = await roundAt(runner, hour(h), respond);
-    if (h === 0) assert.deepEqual([...shopsAsked(result)].sort(), ["a-shop", "b-shop"]);
+    assert.equal(asked(result, "fine-c"), 4);
+    assert.ok(asked(result, "hang-a") && asked(result, "hang-b"));
     told.push(...result.discord.map((post) => post.embeds[0].title));
   }
-  assert.deepEqual(told.sort(), ["Can't check A Place", "Can't check B Place"]);
+  assert.ok(told.some((title) => title.startsWith("fine-c — ")), "the healthy one alerts");
+  assert.deepEqual(told.filter((title) => title.startsWith("Can't")).sort(), ["Can't check hang-a", "Can't check hang-b"]);
+
+  // One friend's three, in every order.
+  for (const order of [["hang-a", "hang-b", "fine-c"], ["hang-a", "fine-c", "hang-b"], ["hang-b", "hang-a", "fine-c"], ["hang-b", "fine-c", "hang-a"], ["fine-c", "hang-a", "hang-b"], ["fine-c", "hang-b", "hang-a"]]) {
+    const { data, runner } = setup(t);
+    const dir = user(data, "one", { discord: DISCORD }, order.map(place));
+    const result = await cycle(runner, respond);
+    assert.equal(asked(result, "fine-c"), 4, order.join());
+    assert.ok(sent(result).some((embed) => embed.title.startsWith("fine-c — ")), order.join());
+    assert.equal(runner.lastCheck(path.basename(dir), fs.readFileSync(path.join(dir, "config.json"), "utf8")).failed, false, order.join());
+  }
 });
 
 test("a watch that fails while it waits is told of only once it may alert, and a check that answers is no news", async (t) => {
@@ -1247,7 +1262,7 @@ test("an area's alert times hold what is found outside them, and what still fits
   products = [bag("p1", "v1", "10:00 - 12:00"), bag("p2", "v2", "16:00 - 18:00"), bag("p3", "v3", "18:00 - 20:00"), bag("p5", "v5", "12:00 - 13:00")];
   const early = await roundAt(runner, "2026-12-21T06:02:00Z", respond);
   assert.deepEqual(sent(early), [], "7:02 in Prague: before the alert times");
-  assert.deepEqual(Object.values(JSON.parse(fs.readFileSync(path.join(dir, "held.json"), "utf8")).held).map((ids) => ids.length), [3], "the area holds the three that fit");
+  assert.deepEqual(Object.values(JSON.parse(fs.readFileSync(path.join(dir, "held.json"), "utf8"))).map((ids) => ids.length), [3], "the area holds the three that fit");
   assert.equal(runner.sight(path.basename(dir), workArea()).items.length, 4, "the page shows everything");
 
   // A restart: a new runner over the same files.
@@ -1259,7 +1274,7 @@ test("an area's alert times hold what is found outside them, and what still fits
   assert.deepEqual(sent(opened).map((embed) => embed.title), ["2 offers near Work"], "one summary of what is still there and fits: p3's pickup is after 17:00");
   assert.match(sent(opened)[0].description, /Shop v1[\s\S]*Shop v2/);
   assert.equal(sent(opened)[0].url, "https://host.example/food");
-  assert.deepEqual(Object.values(JSON.parse(fs.readFileSync(path.join(dir, "held.json"), "utf8")).held).map((ids) => ids.length), [1], "p5, missed once, is held a minute more");
+  assert.deepEqual(Object.values(JSON.parse(fs.readFileSync(path.join(dir, "held.json"), "utf8"))).map((ids) => ids.length), [1], "p5, missed once, is held a minute more");
 
   products = [...products, bag("p4", "v4", "13:00 - 14:00")];
   const later = await roundAt(again, "2026-12-21T08:02:00Z", respond);
@@ -1359,7 +1374,7 @@ test("a paused restaurant's tables are held, not lost: on resuming they come as 
   assert.deepEqual((await cycle(runner, respond)).discord, []);
   assert.deepEqual((await cycle(runner, respond)).discord, [], "still paused");
   assert.deepEqual(events.filter((event) => event.event === "alert-held").map((event) => event.matches), [3, 2], "logged when held, not each round");
-  assert.deepEqual(Object.values(JSON.parse(fs.readFileSync(path.join(dir, "held.json"), "utf8")).held).map((ids) => ids.length), [3, 2]);
+  assert.deepEqual(Object.values(JSON.parse(fs.readFileSync(path.join(dir, "held.json"), "utf8"))).map((ids) => ids.length), [3, 2]);
 
   // Resumed while the third date doesn't answer, for two rounds minutes apart: those stay held.
   fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops }));
@@ -1531,14 +1546,73 @@ test("an area holding an offer another sent to some of its places releases it on
   assert.equal(sent(found).length, 1, "Home sends it to Discord");
   assert.match(sent(found)[0].footer.text, /^Home · /);
   assert.equal(found.ntfy.length, 0, "Work holds it");
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "held.json"), "utf8")).given, { "|2026-12-21|p1|10:00 - 12:00": ["discord"] });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "given.json"), "utf8")), { "|2026-12-21|p1|10:00 - 12:00": ["discord"] }, "Discord took it while Work holds it");
 
   const quiet = { debug() {}, info() {}, warn() {}, error() {} };
   const again = { ...createHostRunner({ data, ntfy: NTFY, origin: "https://host.example", log: quiet }), reached: [] };
   const back = await roundAt(again, "2026-12-21T08:00:00Z", respond);
   assert.deepEqual(sent(back), [], "Discord had it from Home");
   assert.equal(back.ntfy.length, 1, "ntfy gets it from Work");
-  assert.equal(fs.existsSync(path.join(dir, "held.json")), false, "nothing held, nothing kept of where it went");
+  assert.equal(fs.existsSync(path.join(dir, "held.json")) || fs.existsSync(path.join(dir, "given.json")), false, "nothing held, nothing kept of where it went");
+});
+
+test("an offer owed to a place for one area, while another holds it, reaches that place once, whatever happens to the first area", async (t) => {
+  const paused = "2026-12-21T08:00:00.000Z";
+  let took = 0;
+  const discordDown = (respond) => (url) => (url.startsWith("https://discord.com/") ? new Response(null, { status: 400 }) : respond(url));
+  const up = (respond) => (url) => (url.startsWith("https://discord.com/") && ++took ? new Response(null, { status: 204 }) : respond(url));
+  const cases = [
+    // Stopped or moved before Work's release, or after it while what Work left out is still owed; with a restart in between.
+    { change: "stopped", before: true }, { change: "moved to ntfy", before: true },
+    { change: "stopped" }, { change: "moved to ntfy" }, { change: "stopped", restart: true }, { change: "moved to ntfy", restart: true },
+    // Work alerting only Discord sends nothing at its release: the alert owed for Home is its own too.
+    { change: "stopped", restart: true, work: ["discord"] },
+  ];
+  for (const { change, before, restart, work } of cases) {
+    const name = JSON.stringify({ change, before, restart, work });
+    took = 0;
+    const { data } = setup(t);
+    const fresh = () => ({ ...createHostRunner({ data, ntfy: NTFY, origin: ORIGIN, log: { debug() {}, info() {}, warn() {}, error() {} } }), reached: [] });
+    let runner = fresh();
+    const workArea2 = () => workArea({ window: undefined, paused, ...(work && { alerts: work }) });
+    const dir = user(data, "split", { ntfy: on(ntfyTopic("split")), discord: on(DISCORD) }, [homeArea({ alerts: ["discord"] }), workArea2()]);
+    let products = [];
+    const respond = listing(() => products);
+    await roundAt(runner, "2026-12-21T06:00:00Z", respond);
+    products = [bag("p1", "v1", "10:00 - 12:00")];
+    let ntfy = 0;
+    const add = (result) => (ntfy += result.ntfy.length);
+    const edit = () => {
+      if (change === "stopped") fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [workArea2()] }));
+      else fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [homeArea({ alerts: ["ntfy"] }), workArea2()] }));
+    };
+    add(await roundAt(runner, "2026-12-21T06:02:00Z", discordDown(respond)));
+    assert.equal(fs.existsSync(path.join(dir, "given.json")), false, `${name}: Discord didn't take it`);
+    if (before) edit();
+    add(await roundAt(runner, "2026-12-21T08:00:00Z", discordDown(respond)));
+    if (restart) runner = fresh();
+    if (!before) edit();
+    for (const at of ["2026-12-21T08:02:00Z", "2026-12-21T08:04:00Z"]) add(await roundAt(runner, at, up(respond)));
+    assert.deepEqual({ discord: took, ntfy }, { discord: 1, ntfy: work ? 0 : 1 }, name);
+  }
+});
+
+test("three areas holding one offer until different times, with restarts between, send it once to each place", async (t) => {
+  const { data } = setup(t);
+  const fresh = () => ({ ...createHostRunner({ data, ntfy: NTFY, origin: ORIGIN, log: { debug() {}, info() {}, warn() {}, error() {} } }), reached: [] });
+  const gym = workArea({ shop: "50.079,14.439", label: "Gym", window: undefined, alerts: ["ntfy"], paused: "2026-12-21T09:00:00.000Z" });
+  user(data, "three", { ntfy: on(ntfyTopic("three")), discord: on(DISCORD) }, [homeArea({ alerts: ["discord"] }), workArea({ window: undefined, paused: "2026-12-21T08:00:00.000Z" }), gym]);
+  let products = [];
+  const respond = listing(() => products);
+  await roundAt(fresh(), "2026-12-21T06:00:00Z", respond);
+  products = [bag("p1", "v1", "10:00 - 12:00")];
+  const counts = { discord: 0, ntfy: 0 };
+  for (const at of ["2026-12-21T06:02:00Z", "2026-12-21T08:00:00Z", "2026-12-21T09:00:00Z", "2026-12-21T09:02:00Z"]) {
+    const result = await roundAt(fresh(), at, respond);
+    counts.discord += sent(result).length;
+    counts.ntfy += result.ntfy.length;
+  }
+  assert.deepEqual(counts, { discord: 1, ntfy: 1 });
 });
 
 test("two areas holding an offer until different times send it once to each place", async (t) => {
@@ -1566,7 +1640,7 @@ test("a new hold is on disk as soon as it is held, before the round's state", as
   });
   const sent = await notifier.send([{ title: "Bag" }], { shops: ["area"], items: [[{ kind: "offer", stateKey: "n/3km|p1", pickupDate: "2099-01-01", pickupWindow: "10:00 - 12:00" }]] });
   assert.deepEqual([...sent.held], [0]);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "held.json"), "utf8")), { held: { area: ["n/3km|p1"] } });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "held.json"), "utf8")), { area: ["n/3km|p1"] });
 });
 
 test("an alert two watches share stays owed while either alerts its place, and goes while either may alert", async (t) => {
@@ -1591,6 +1665,23 @@ test("an alert two watches share stays owed while either alerts its place, and g
   assert.deepEqual(took, [["place", "Bag"]], "Work may alert, though Home waits");
 });
 
+test("a watch that finds an offer still owed to one of its places leaves that place out and stands behind what is owed, on disk at once", async (t) => {
+  const dir = owedDir(t);
+  const offer = (prefix) => [{ kind: "offer", stateKey: `${prefix}|2099-01-01|p1|10:00 - 12:00`, pickupDate: "2099-01-01", pickupWindow: "10:00 - 12:00" }];
+  fs.writeFileSync(path.join(dir, "owed.json"), JSON.stringify([{ embed: { title: "Bag" }, shop: "home", to: ["place"], until: 4_000_000_000, taken: false, offers: ["|2099-01-01|p1|10:00 - 12:00"] }]));
+  const took = [];
+  const zone = { food: true, timezone: "Europe/Prague" };
+  const watches = new Map([["home", { name: "Home", ...zone }], ["work", { name: "Work", ...zone }], ["late", { name: "Late", ...zone, window: { weekdays: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], after: "18:00", before: "20:00" } }], ["far", { name: "Far", ...zone }]]);
+  const notifier = routedNotifier([fakeTarget("place", took), fakeTarget("other", took)], routes({ home: ["place"], work: ["place"], late: ["place"], far: ["other"] }), owedList(dir), { watches, holding: heldList(dir) });
+  const shopsOwed = () => JSON.parse(fs.readFileSync(path.join(dir, "owed.json"), "utf8")).map((entry) => entry.shops);
+  await notifier.send([{ title: "Bag" }, { title: "Bag" }], { shops: ["work", "late"], items: [offer("n/2km"), offer("n/3km")] });
+  assert.deepEqual(took, [], "the place it is owed to gets it no second time");
+  assert.deepEqual(shopsOwed(), [["home", "work"]], "Work stands behind it; an area whose alert times drop it doesn't");
+  await notifier.send([{ title: "Bag" }], { shops: ["far"], items: [offer("n/4km")] });
+  assert.deepEqual(took, [["other", "Bag"]]);
+  assert.deepEqual(shopsOwed(), [["home", "work"]], "nor one that alerts elsewhere");
+});
+
 test("held matches are kept per watch on disk; a watch stopped, or a match a complete answer lacks, is held no more", (t) => {
   const dir = owedDir(t);
   const file = path.join(dir, "held.json");
@@ -1599,7 +1690,7 @@ test("held matches are kept per watch on disk; a watch stopped, or a match a com
   assert.equal(held.hold("a", ["2", "3"]), 1, "only what wasn't held yet counts");
   held.hold("b", ["9"]);
   held.save();
-  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { held: { a: ["1", "2", "3"], b: ["9"] } });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { a: ["1", "2", "3"], b: ["9"] });
   const again = heldList(dir);
   assert.ok(again.has("a", ["x", "3"]) && !again.has("b", ["1"]), "read back after a restart, by watch");
   again.keep(new Set(["a"]));
@@ -1612,7 +1703,7 @@ test("held matches are kept per watch on disk; a watch stopped, or a match a com
   assert.ok(!again.has("a", ["2"]), "missed twice, a minute apart");
   again.drop("a", ["1"]);
   again.save();
-  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { held: { a: ["3"] } });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { a: ["3"] });
   again.drop("a", ["3"]);
   again.save();
   assert.equal(fs.existsSync(file), false, "nothing held, no file");
@@ -1622,6 +1713,27 @@ test("held matches are kept per watch on disk; a watch stopped, or a match a com
   assert.ok(area.has("n", ["nesnezeno:1,2/5km|2026-12-21|p1|10:00 - 12:00"]), "an area of a new size holds the same offers");
   fs.writeFileSync(file, "[\"a\"]");
   assert.equal(heldList(dir).has("a", ["a"]), false, "an unreadable file holds nothing");
+});
+
+test("the places that took a held offer are kept on disk at once, and let go with the last hold of it", (t) => {
+  const dir = owedDir(t);
+  const file = path.join(dir, "given.json");
+  const held = heldList(dir);
+  held.give("|p1", "discord");
+  assert.equal(fs.existsSync(file), false, "an offer no watch holds needs no record");
+  held.hold("work", ["n/3km|p1"]);
+  held.hold("gym", ["n/1km|p1"]);
+  held.save();
+  held.give("|p1", "discord");
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { "|p1": ["discord"] }, "written as it is taken");
+  const again = heldList(dir);
+  assert.deepEqual([...again.given("|p1")], ["discord"], "read back after a restart");
+  again.drop("work", ["n/3km|p1"]);
+  again.save();
+  assert.ok(fs.existsSync(file), "Gym still holds it");
+  again.drop("gym", ["n/1km|p1"]);
+  again.save();
+  assert.equal(fs.existsSync(file), false);
 });
 
 test("what a place is owed of a waiting watch stays owed until the watch may alert again", async (t) => {

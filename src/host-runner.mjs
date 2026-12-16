@@ -90,44 +90,46 @@ export function owedList(dir) {
 // What each watch (`shopId`) held while it waited, by match id: what of it is
 // still found once the watch may alert again comes as one summary. Kept in the
 // friend's directory, so a restart in between changes nothing. Beside it, by
-// offer (`offerOf`), the places another watch already sent a held offer to.
+// offer (`offerId`), the places that took a held offer from another watch.
 const HELD_FILE = "held.json";
+const GIVEN_FILE = "given.json";
 
 /** A friend's held matches as their last run left them; `save` writes them when they changed. */
 export function heldList(dir) {
   const file = path.join(dir, HELD_FILE);
-  let read = {};
-  try {
-    read = JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {}
-  const object = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
-  // A file from before `given` is the held map alone.
-  const stored = object(read).held ? object(read) : { held: object(read) };
-  const strings = (list) => (Array.isArray(list) ? list.filter((one) => typeof one === "string") : null);
-  const sets = (value) => new Map(Object.entries(object(value)).filter(([, list]) => strings(list)).map(([key, list]) => [key, new Set(strings(list))]));
-  const held = sets(stored.held);
-  const given = sets(stored.given);
+  const givenFile = path.join(dir, GIVEN_FILE);
+  const read = (from) => {
+    try {
+      const value = JSON.parse(fs.readFileSync(from, "utf8"));
+      return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+    } catch {
+      return {};
+    }
+  };
+  const sets = (value) => new Map(Object.entries(value).filter(([, list]) => Array.isArray(list)).map(([key, list]) => [key, new Set(list.filter((one) => typeof one === "string"))]));
+  const held = sets(read(file));
+  const given = sets(read(givenFile));
   // When a complete answer first lacked a held match; as for a seen table, a second absence GONE_AFTER_MS later ends its hold.
   const missing = new Map();
   const offers = () => new Set([...held.values()].flatMap((ids) => [...ids].map((id) => id.slice(id.indexOf("|")))));
-  const listed = (map) => Object.fromEntries([...map].filter(([, ids]) => ids.size).map(([key, ids]) => [key, [...ids]]));
-  const text = () => {
-    const still = offers();
-    const sent = listed(new Map([...given].filter(([offer]) => still.has(offer))));
-    const out = listed(held);
-    return Object.keys(out).length ? JSON.stringify({ held: out, ...(Object.keys(sent).length && { given: sent }) }) : "{}";
+  const text = (map) => JSON.stringify(Object.fromEntries([...map].filter(([, ids]) => ids.size).map(([key, ids]) => [key, [...ids]])));
+  const saved = { [file]: text(held), [givenFile]: text(given) };
+  const write = (to, map) => {
+    const now = text(map);
+    if (now === saved[to]) return;
+    if (now !== "{}") writeFileAtomic(to, `${now}\n`);
+    else fs.rmSync(to, { force: true });
+    saved[to] = now;
   };
-  let saved = text();
   return {
-    /** The places another watch already sent `offer` to while one held it. */
+    /** The places that took `offer` from another watch while one held it. */
     given: (offer) => given.get(offer) ?? new Set(),
-    /** `places` got `offer` now; how many of them hadn't. What no watch holds is let go at `save`. */
-    give(offer, places) {
+    /** `place` took `offer`: while a watch holds it, its release leaves that place out, after a restart too. */
+    give(offer, place) {
+      if (!offers().has(offer)) return;
       if (!given.has(offer)) given.set(offer, new Set());
-      const mine = given.get(offer);
-      const before = mine.size;
-      for (const place of places) mine.add(place);
-      return mine.size - before;
+      given.get(offer).add(place);
+      write(givenFile, given);
     },
     /** Hold `ids` of watch `shop`; how many of them weren't held yet. */
     hold(shop, ids) {
@@ -163,13 +165,10 @@ export function heldList(dir) {
     /** Forget every watch not in `watched`, as one stopped holds nothing. */
     keep: (watched) => [...held.keys()].forEach((shop) => watched.has(shop) || held.delete(shop)),
     save() {
+      write(file, held);
       const still = offers();
       for (const offer of given.keys()) if (!still.has(offer)) given.delete(offer);
-      const now = text();
-      if (now === saved) return;
-      if (now !== "{}") writeFileAtomic(file, `${now}\n`);
-      else fs.rmSync(file, { force: true });
-      saved = now;
+      write(givenFile, given);
     },
   };
 }
@@ -205,12 +204,13 @@ export const friendOf = (user) => ({
   paused: validPause(user.paused) ? user.paused : undefined,
 });
 
-/** The offer an alert is about, by what names it on the site: its match id after its watch's prefix. Null for anything else. */
-const offerOf = (alert) => {
-  const item = alert.items?.length === 1 ? alert.items[0] : null;
-  const id = item && !isSlot(item) && matchId(item);
+/** The offer `item` is, by what names it on the site: its match id after its watch's prefix. Null for a table. */
+const offerId = (item) => {
+  const id = !isSlot(item) && matchId(item);
   return id ? id.slice(id.indexOf("|")) : null;
 };
+/** The offer an alert is about, or null. */
+const offerOf = (alert) => (alert.items?.length === 1 ? offerId(alert.items[0]) : null);
 /** The watches an owed alert stands for. */
 const watchesOf = (entry) => entry.shops ?? [entry.shop];
 
@@ -267,6 +267,11 @@ export function routedNotifier(targets, route, owed, { log, result, watches, fri
         expires: mine.map((entry) => entry.expires),
         accepted: (j) => {
           const entry = mine[j];
+          try {
+            for (const offer of entry.offers ?? []) holding?.give(offer, target.name);
+          } catch (err) {
+            log?.error("held-not-saved", { error: err.code ?? err.message });
+          }
           entry.to = entry.to.filter((name) => name !== target.name);
           entry.taken = true;
           if (owed.list.includes(entry)) {
@@ -300,22 +305,46 @@ export function routedNotifier(targets, route, owed, { log, result, watches, fri
   };
 
   /**
-   * `alerts` after their verdicts: what goes now, what a watch held coming
-   * back as one summary per set of places; `held` gets the indexes held. An
-   * offer several watches find goes once to each place, naming every watch
-   * that sends it there; one watch holding an offer another sends now to all
-   * its places has had it alerted.
+   * Every watch in `stands` (offer to `shopId`s) that alerts a place one of
+   * `entries` about that offer is owed to stands behind it too, so the
+   * entry stays owed while any of them is watched. Whether any joined.
    */
-  function judged(alerts, held) {
+  const join = (entries, stands) => {
+    let joined = false;
+    for (const entry of entries) {
+      for (const shop of (entry.offers ?? []).flatMap((offer) => stands.get(offer) ?? [])) {
+        if (watchesOf(entry).includes(shop) || !entry.to.some((place) => route(shop).has(place))) continue;
+        entry.shops = [...watchesOf(entry), shop];
+        joined = true;
+      }
+    }
+    return joined;
+  };
+
+  /**
+   * `alerts` after their verdicts: what goes now, what a watch held coming
+   * back as one summary per set of places; `held` gets the indexes held, and
+   * `stands` the watches each offer was found by that may alert it. An offer
+   * several watches find goes once to each place, naming every watch that
+   * sends it there; one already on its way to a place, or taken there while
+   * a watch held it, doesn't go there again. One watch holding an offer
+   * another sends now to all its places has had it alerted.
+   */
+  function judged(alerts, held, stands) {
     const now = Date.now();
     const mates = friend();
     // A post about no one watch is the watcher's own (Check failed and the like), written for whoever runs it: the runner tells a friend what they need.
     alerts = alerts.filter((alert) => alert.shop !== null);
     // A notice about a watch has no matches to judge.
     const said = alerts.map((alert) => (alert.items ? verdict(alert.items, watches.get(alert.shop), mates, now) : "send"));
-    // Each alert's places: an offer's leave out those another watch already sent it to while this one held it.
     const offers = alerts.map(offerOf);
-    const to = alerts.map((alert, i) => new Set([...route(alert.shop)].filter((place) => !offers[i] || !holding.given(offers[i]).has(place))));
+    alerts.forEach((alert, i) => offers[i] && said[i] !== "drop" && stands.set(offers[i], [...(stands.get(offers[i]) ?? []), alert.shop]));
+    // Each alert's places: an offer's leave out those it is owed to already, and those that took it while a watch held it.
+    const to = alerts.map((alert, i) => {
+      if (!offers[i]) return route(alert.shop);
+      const had = new Set([...holding.given(offers[i]), ...owed.list.filter((entry) => entry.offers?.includes(offers[i])).flatMap((entry) => entry.to)]);
+      return new Set([...route(alert.shop)].filter((place) => !had.has(place)));
+    });
     const going = new Map();
     alerts.forEach((alert, i) => {
       if (offers[i] && said[i] === "send") going.set(offers[i], new Set([...(going.get(offers[i]) ?? []), ...to[i]]));
@@ -333,8 +362,6 @@ export function routedNotifier(targets, route, owed, { log, result, watches, fri
       if (added) log?.info("alert-held", { shop: alert.shop, matches: added });
       fresh += added;
     });
-    // What goes now is on record for any watch that holds it, so its release leaves those places out.
-    for (const [offer, places] of going) fresh += holding.give(offer, places);
     // A new hold is on disk before anything of this round is, so a crash can't turn it into single alerts.
     if (fresh) {
       try {
@@ -394,7 +421,8 @@ export function routedNotifier(targets, route, owed, { log, result, watches, fri
     async send(embeds, { buttons = [], expires = [], shops = [], items: about = [] } = {}) {
       let posts = embeds.map((embed, index) => ({ embed, button: buttons[index] ?? null, expires: expires[index] ?? null, shop: shops[index] ?? null, items: about[index] ?? null, index }));
       const held = new Set();
-      if (watches) posts = judged(posts, held);
+      const stands = new Map();
+      if (watches) posts = judged(posts, held, stands);
       // An alert is of use until what it names ends, and at most as long as a push service keeps one.
       const until = Math.floor(Date.now() / 1000) + ALERT_TTL;
       const items = posts.map(({ embed, button, expires: ends, shop, shops: about, to, items: named }) => ({
@@ -403,10 +431,16 @@ export function routedNotifier(targets, route, owed, { log, result, watches, fri
         ...(about?.length > 1 && { shops: about }),
         // An offer's shop, so what is owed of it is dropped if the friend hides it.
         ...(named?.length === 1 && named[0].vendorId && { vendor: named[0].vendorId }),
+        // The offers it names, so no other watch sends one where it is owed, nor where it was taken.
+        ...(named?.some(offerId) && { offers: named.map(offerId).filter(Boolean) }),
       }));
       const alerts = items.filter((item) => item.shop !== null && item.to.length);
+      // A watch that found an offer and alerts a place it is owed to relies on that alert there: it stays owed while any of them is watched.
+      const joined = join(owed.list, stands);
+      join(alerts, stands);
       // An alert on disk is safe: what its places didn't take yet goes again, after a restart too.
       let kept = new Set();
+      if (joined && !alerts.length) save();
       if (alerts.length) {
         owed.list.push(...alerts);
         owed.list.splice(0, owed.list.length - MAX_OWED);
