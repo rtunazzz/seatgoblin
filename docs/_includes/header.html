@@ -1,13 +1,15 @@
-<header class="site-header">
-  <a class="brand" href="{{ '/' | relative_url }}">
-    <img src="{{ '/assets/icon.svg' | relative_url }}" alt="" width="30" height="30">
-    <span>SeatGoblin</span>
-  </a>
-  <nav class="top-nav">
-    <a href="{{ '/start/' | relative_url }}">Docs</a>
-    <a href="{{ '/providers/' | relative_url }}">Providers</a>
-    <a href="{{ '/blog/' | relative_url }}">Blog</a>
-    <a href="{{ '/research/' | relative_url }}">Research</a>
-    <a href="https://github.com/rtunazzz/seatgoblin">GitHub</a>
-  </nav>
+<header class="site-header{% if page.url == '/' %} over-hero{% endif %}">
+  <div class="wrap">
+    <a class="brand" href="{{ '/' | relative_url }}">
+      <img src="{{ '/assets/icon.svg' | relative_url }}" alt="" width="40" height="40">
+      <span>SeatGoblin</span>
+    </a>
+    <nav class="top-nav" aria-label="Site">
+      <a href="{{ '/start/' | relative_url }}">Docs</a>
+      <a href="{{ '/providers/' | relative_url }}">Providers</a>
+      <a href="{{ '/blog/' | relative_url }}">Blog</a>
+      <a href="{{ '/research/' | relative_url }}">Research</a>
+      <a href="https://github.com/rtunazzz/seatgoblin">GitHub</a>
+    </nav>
+  </div>
 </header>
