@@ -703,14 +703,16 @@ export function createHostRunner({ data, ntfy, push, origin, log }) {
    */
   function forget(id, watched, owed, holding, failing) {
     const gone = (shop) => !watched.has(shop);
-    const owes = owed.list.filter((entry) => watchesOf(entry).every(gone));
+    const owes = owed.list.filter((entry) => watchesOf(entry).some(gone));
     const told = [...failing.told].filter(gone);
     for (const shop of failing.streak.keys()) if (gone(shop)) failing.streak.delete(shop);
     holding.keep(watched);
     quietly(id, () => {
       holding.save();
       if (owes.length) {
-        owed.list = owed.list.filter((entry) => !owes.includes(entry));
+        // Still owed for the watches that share it.
+        for (const entry of owes) entry.shops = watchesOf(entry).filter((shop) => !gone(shop));
+        owed.list = owed.list.filter((entry) => watchesOf(entry).length);
         owed.save();
       }
       if (told.length) {

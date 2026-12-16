@@ -1597,6 +1597,30 @@ test("an offer owed to a place for one area, while another holds it, reaches tha
   }
 });
 
+test("an offer owed for an area since stopped waits with the paused area that shares it", async (t) => {
+  const { data, runner } = setup(t);
+  const work = workArea({ window: undefined, paused: "2026-12-21T08:00:00.000Z", alerts: ["discord"] });
+  const dir = user(data, "split", { discord: on(DISCORD) }, [homeArea({ alerts: ["discord"] }), work]);
+  let products = [];
+  let down = true;
+  let took = 0;
+  const respond = (url) => {
+    if (!url.startsWith("https://discord.com/")) return listing(() => products)(url);
+    if (!down) took++;
+    return new Response(null, { status: down ? 400 : 204 });
+  };
+  await roundAt(runner, "2026-12-21T06:00:00Z", respond);
+  products = [bag("p1", "v1", "10:00 - 12:00")];
+  await roundAt(runner, "2026-12-21T06:02:00Z", respond);
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [work] }));
+  down = false;
+  await roundAt(runner, "2026-12-21T06:04:00Z", respond);
+  assert.equal(took, 0, "Work, the only watch left, is paused");
+  await roundAt(runner, "2026-12-21T08:02:00Z", respond);
+  await roundAt(runner, "2026-12-21T08:04:00Z", respond);
+  assert.equal(took, 1);
+});
+
 test("three areas holding one offer until different times, with restarts between, send it once to each place", async (t) => {
   const { data } = setup(t);
   const fresh = () => ({ ...createHostRunner({ data, ntfy: NTFY, origin: ORIGIN, log: { debug() {}, info() {}, warn() {}, error() {} } }), reached: [] });
