@@ -127,7 +127,7 @@ test("the packed package installs offline and its bins keep state in the working
       assert.equal(fs.statSync(path.join(consumer, "node_modules", ".bin", name)).mode & 0o111, 0o111, `${name} is not linked`);
       assert.notEqual(fs.statSync(path.join(installed, file)).mode & 0o111, 0, `${file} lost its executable bit`);
     }
-    // Every file named outright ships: the font and Leaflet are read when the host starts.
+    // Every file named outright ships: Leaflet and the icons are read when the host starts.
     for (const file of manifest.files.filter((file) => !file.includes("*"))) assert.equal(fs.existsSync(path.join(installed, file)), true, `${file} is not shipped`);
   });
 

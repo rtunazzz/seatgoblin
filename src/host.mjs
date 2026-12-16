@@ -18,8 +18,8 @@ import { createHostRunner, pushSpec } from "./host-runner.mjs";
 import { loadPushKeys, subscription } from "./webpush.mjs";
 import { LookupRefusal, MIN_QUERY, MIN_RADIUS_KM, approximate, createPlaceLookup, validCoordinates } from "./host-places.mjs";
 import {
-  AHEAD, ASSETS, PRICES, SERVICE_WORKER, TILES, RADII, TIMES, manifest, renderAlerts, renderAppStart, renderChoose, renderContinue, renderDeadInvite,
-  renderDeadIcon, renderFood, renderGone, renderHome, renderMissingWatch, renderPlaces, renderSignedOut, renderSwitch, renderTable, renderTableLink, renderWatch, summary,
+  AHEAD, ASSETS, PHOTOS, PRICES, SERVICE_WORKER, TILES, RADII, TIMES, manifest, renderAlerts, renderAppStart, renderChoose, renderContinue, renderDeadInvite,
+  renderDeadIcon, renderFood, renderGone, renderMissingWatch, renderPlaces, renderSignedOut, renderSwitch, renderTable, renderTableLink, renderTabs, summary,
 } from "./host-page.mjs";
 import {
   HostedRefusal, LINK_PROVIDERS, MAX_AREAS, MAX_DAYS_AHEAD, MAX_DEVICES, MAX_RADIUS_KM, MAX_RESTAURANTS, addDevice, confirmDevice, confirmTarget, confirmedTarget,
@@ -210,16 +210,17 @@ function plainError(err) {
 }
 
 /**
- * A response; a screen with a `map` may show OpenStreetMap's tiles, and only
- * those come from another site; one with `icons` names this host's app icon.
+ * A response; a screen with a `map` may show OpenStreetMap's tiles, one with
+ * `photos` Nesnězeno's offer photos, and only those come from another site;
+ * one with `icons` names this host's app icon.
  */
-function respond(status, body, { nonce, map, icons, type = "text/html; charset=utf-8", referrer = "same-origin", headers = {} } = {}) {
-  const sources = `${nonce ? `style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; ` : ""}${map ? `img-src ${TILES}; ` : icons ? "img-src 'self'; " : ""}`;
+function respond(status, body, { nonce, map, photos, icons, type = "text/html; charset=utf-8", referrer = "same-origin", headers = {} } = {}) {
+  const sources = `${nonce ? `style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; ` : ""}${map ? `img-src ${TILES}; ` : photos ? `img-src ${PHOTOS}; ` : icons ? "img-src 'self'; " : ""}`;
   return new Response(body, {
     status,
     headers: {
       "Cache-Control": "no-store",
-      "Content-Security-Policy": `default-src 'none'; ${sources}font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+      "Content-Security-Policy": `default-src 'none'; ${sources}connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
       // Not no-referrer on the page: under it a browser sends every form post
       // with Origin "null", and the Origin check below needs the real one.
       // same-origin still sends nothing to another site.
@@ -231,10 +232,10 @@ function respond(status, body, { nonce, map, icons, type = "text/html; charset=u
   });
 }
 
-/** A rendered screen, with a fresh nonce for its style and script; `map` when it shows one. */
-function screen(status, render, model = {}, map = false) {
+/** A rendered screen, with a fresh nonce for its style and script; `map` or `photos` when it shows them. */
+function screen(status, render, model = {}, { map = false, photos = false } = {}) {
   const nonce = randomBytes(16).toString("base64");
-  return respond(status, render({ ...model, nonce }), { nonce, map });
+  return respond(status, render({ ...model, nonce }), { nonce, map, photos });
 }
 
 const json = (status, body) => respond(status, JSON.stringify(body), { type: "application/json; charset=utf-8" });
@@ -339,12 +340,7 @@ function watchesView(entry, raw) {
   return raw.shops.map((shop, i) => {
     const kind = isFood(shop) ? "food" : "table";
     const site = PROVIDERS[shop.provider ?? detectProvider(String(shop.shop))]?.label ?? "The site";
-    const watch = { id: idOf(shop, i), kind, name: shop.name || shop.shop, text: summary(kind, fieldsOf(shop)), site, sight: runner.sight(entry.id, shop) };
-    if (kind === "food") {
-      const [lat, lon] = String(shop.shop).split(",").map(Number);
-      watch.area = { lat, lon, radius: shop.radius };
-    }
-    return watch;
+    return { id: idOf(shop, i), kind, name: shop.name || shop.shop, text: summary(kind, fieldsOf(shop)), site, sight: runner.sight(entry.id, shop) };
   });
 }
 
@@ -549,9 +545,9 @@ function merged(old, built) {
 }
 
 /** The screen of a form, as first shown or with a refusal. */
-function formScreen(status, entry, token, { kind, id, fields, error, link }) {
-  const model = { csrf: csrfFor(token), id, fields, error, confirmed: confirmed(entry.user) };
-  if (kind === "food") return screen(status, renderFood, model, true);
+function formScreen(status, entry, token, { kind, id, fields, error, link, name }) {
+  const model = { csrf: csrfFor(token), id, fields, error, name, confirmed: confirmed(entry.user) };
+  if (kind === "food") return screen(status, renderFood, model, { map: true });
   return screen(status, renderTable, {
     ...model,
     site: link.api.label,
@@ -596,7 +592,7 @@ async function save(entry, token, fields, { kind, raw, index }) {
   if (kind === "table" && old) {
     const stored = storedLink(old);
     link = stored.link;
-    if (stored.refused) return formScreen(400, entry, token, { kind, id, fields, error: stored.refused, link });
+    if (stored.refused) return formScreen(400, entry, token, { kind, id, fields, error: stored.refused, link, name: old.name });
   } else if (kind === "table") {
     try {
       link = restaurantLink(field(fields, "url"));
@@ -605,8 +601,8 @@ async function save(entry, token, fields, { kind, raw, index }) {
       return screen(400, renderTableLink, { url: field(fields, "url"), error: err, sites: SITES });
     }
   }
-  // Until a test is confirmed, every save leads on to finishing the setup.
-  const saved = (shop, at, key) => (confirmed(entry.user) ? done(`/watch?id=${encodeURIComponent(idOf(shop, at))}`, key) : done("/alerts", "first"));
+  // Until a test is confirmed, every save leads on to finishing the setup; after it, to the tab the watch is on.
+  const saved = (shop, at, key) => (confirmed(entry.user) ? done(`/${tabOf(kind)}?watch=${encodeURIComponent(idOf(shop, at))}`, key) : done("/alerts", "first"));
   let shop;
   try {
     const built = kind === "table" ? restaurantFrom(fields, link) : offerFrom(fields);
@@ -631,7 +627,7 @@ async function save(entry, token, fields, { kind, raw, index }) {
     saveWatchList(entry.dir, { ...raw, shops: old ? raw.shops.with(index, shop) : [...raw.shops, shop] });
   } catch (err) {
     const error = err instanceof Invalid ? { message: err.message, field: err.field } : { message: plainError(err) };
-    return formScreen(400, entry, token, { kind, id, fields, error, link });
+    return formScreen(400, entry, token, { kind, id, fields, error, link, name: old?.name });
   }
   log.info("watch-list-saved", { user: entry.id, change: old ? `${kind}-edited` : `${kind}-added` });
   return saved(shop, old ? index : raw.shops.length, old ? "saved" : "added");
@@ -651,6 +647,7 @@ function alertsScreen(status, entry, token, { request, form, via, notice, error,
   return screen(status, renderAlerts, {
     csrf: csrfFor(token),
     alerts,
+    counts: counts(readWatchList(entry.dir)),
     via: WAYS.includes(via) && (via !== "page" || pushable) ? via : own,
     ...phoneOf(request, form),
     pushable,
@@ -714,34 +711,49 @@ function firstCheck() {
   return minutes <= 1 ? "within a minute" : `in about ${minutes} minutes`;
 }
 
-const notice = (request, watch) => {
-  const key = new URL(request.url).searchParams.get("done") ?? "";
+const notice = (request, watches = []) => {
+  const params = new URL(request.url).searchParams;
+  const key = params.get("done") ?? "";
   if (!Object.hasOwn(NOTICES, key)) return null;
   if (typeof NOTICES[key] !== "function") return NOTICES[key];
+  // The watch the change was to, named in the address.
+  const watch = watches.find((w) => w.id === params.get("watch"));
   return watch ? NOTICES[key](watch) : null;
 };
 
+/** The tab a kind of watch is on. */
+const tabOf = (kind) => (kind === "food" ? "food" : "tables");
+
+/** Food and Tables: `tab` shown, or the one a friend watching only one kind lands on. */
+function tabsScreen(entry, token, request, tab) {
+  const raw = readWatchList(entry.dir);
+  const watches = watchesView(entry, raw);
+  const params = new URL(request.url).searchParams;
+  return screen(200, renderTabs, {
+    tab: tab ?? (watches.some((w) => w.kind === "food") || !watches.length ? "food" : "tables"),
+    watches,
+    area: params.get("area"),
+    counts: counts(raw),
+    alerts: alertsView(entry.user),
+    csrf: csrfFor(token),
+    publicKey: pushKeys.publicKey,
+    status: checkStatus(entry),
+    now: Date.now(),
+    every: runner.interval,
+    notice: notice(request, watches),
+  }, { photos: true });
+}
+
 const ROUTES = {
-  "GET /": (entry, token, request) => {
-    const raw = readWatchList(entry.dir);
-    return screen(200, renderHome, {
-      name: entry.user.name,
-      watches: watchesView(entry, raw),
-      counts: counts(raw),
-      alerts: alertsView(entry.user),
-      csrf: csrfFor(token),
-      publicKey: pushKeys.publicKey,
-      status: checkStatus(entry),
-      notice: notice(request),
-    });
+  "GET /": (entry, token, request) => tabsScreen(entry, token, request),
+  "GET /food": (entry, token, request) => tabsScreen(entry, token, request, "food"),
+  "GET /tables": (entry, token, request) => tabsScreen(entry, token, request, "tables"),
+  // A watch's own screen was folded into the tabs: an old link lands there.
+  "GET /watch": () => respond(303, "", { headers: { Location: "/" } }),
+  "GET /add": (entry, token, request) => {
+    const from = new URL(request.url).searchParams.get("from");
+    return screen(200, renderChoose, { counts: counts(readWatchList(entry.dir)), from: ["tables", "alerts"].includes(from) ? from : "food" });
   },
-  "GET /watch": (entry, token, request) => {
-    const id = new URL(request.url).searchParams.get("id") ?? "";
-    const watch = watchesView(entry, readWatchList(entry.dir)).find((w) => w.id === id);
-    if (!watch) return missing();
-    return screen(200, renderWatch, { watch, alerts: alertsView(entry.user), now: Date.now(), notice: notice(request, watch) }, watch.kind === "food");
-  },
-  "GET /add": (entry) => screen(200, renderChoose, { counts: counts(readWatchList(entry.dir)) }),
   // The link first; once it names a restaurant, its details.
   "GET /add/table": (entry, token, request) => {
     const params = new URL(request.url).searchParams;
@@ -763,9 +775,9 @@ const ROUTES = {
     const index = indexOf(raw, id);
     if (index === -1) return missing();
     const shop = raw.shops[index];
-    if (isFood(shop)) return formScreen(200, entry, token, { kind: "food", id, fields: fieldsOf(shop) });
+    if (isFood(shop)) return formScreen(200, entry, token, { kind: "food", id, fields: fieldsOf(shop), name: shop.name });
     const { link, refused } = storedLink(shop);
-    return formScreen(200, entry, token, { kind: "table", id, fields: fieldsOf(shop), link, error: refused });
+    return formScreen(200, entry, token, { kind: "table", id, fields: fieldsOf(shop), link, error: refused, name: shop.name });
   },
   "GET /alerts": (entry, token, request) => {
     const params = new URL(request.url).searchParams;
@@ -861,7 +873,8 @@ const ROUTES = {
   // A device the server dropped, no longer reported on the page.
   "POST /alerts/lost/dismiss": (entry, token, request, form) => {
     if (!dismissLost(entry.dir, token)) return gone();
-    return respond(303, "", { headers: { Location: form.get("back") === "alerts" ? alertsPath("page", form) : "/" } });
+    const back = form.get("back");
+    return respond(303, "", { headers: { Location: back === "alerts" ? alertsPath("page", form) : back === "tables" ? "/tables" : "/food" } });
   },
   "POST /alerts/device/remove": (entry, token, request, form) => {
     const removed = updateDevice(entry.dir, token, form.get("device") ?? "", () => null);
@@ -899,10 +912,10 @@ const ROUTES = {
     const raw = readWatchList(entry.dir);
     const index = indexOf(raw, form.get("id"));
     if (index === -1) return missing();
-    raw.shops.splice(index, 1);
+    const [shop] = raw.shops.splice(index, 1);
     saveWatchList(entry.dir, raw);
     log.info("watch-list-saved", { user: entry.id, change: "removed" });
-    return done("/", "removed");
+    return done(`/${tabOf(isFood(shop) ? "food" : "table")}`, "removed");
   },
   // A friend's own topic, made once: switching back from Discord or the page keeps the one their phone follows.
   "POST /alerts/ntfy": (entry, token, request, form) => {
@@ -1029,7 +1042,7 @@ async function handle(request) {
   if (request.method === "GET" && pathname === "/sw.js" && pushable) {
     return new Response(SERVICE_WORKER, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": "default-src 'none'; img-src 'self'", "X-Content-Type-Options": "nosniff" } });
   }
-  // The font and the map's script and style are the same for everyone, and each path changes with its file.
+  // The map's script and style are the same for everyone, and each path changes with its file.
   const asset = request.method === "GET" && ASSETS.find((file) => file.path === pathname);
   if (asset) return new Response(asset.bytes, { headers: { "Content-Type": asset.type, "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" } });
   const route = ROUTES[`${request.method} ${pathname}`];

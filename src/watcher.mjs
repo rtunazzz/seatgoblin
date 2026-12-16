@@ -10,6 +10,7 @@ import {
   bookingPay,
   checkoutMode,
   isSlot,
+  matchId,
   mergePartySlots,
   mergePendingSlots,
   passesFilters,
@@ -80,7 +81,7 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
   let pausedLogged = false;
   // The retry of alerts that failed: `took` holds, by `alertKey`, the names of
   // the targets that took each alert, so a retry repeats nothing there;
-  // `items` what each alert names, as [shopId, itemId]. An alert's memory ends
+  // `items` what each alert names, as [shopId, matchId]. An alert's memory ends
   // when one of those is no longer found or pending while its shop answered
   // completely, so one that leaves and comes back is new.
   const { took, items } = retry;
@@ -380,11 +381,6 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
     return found.length;
   }
 
-  /** What an alert names: a seating, or an offer's observation. */
-  function itemId(item) {
-    return isSlot(item) ? JSON.stringify(slotIdentity(item.shop, item.date, item.seconds, item.mode, item.epochKey ? item.epoch : undefined)) : item.stateKey;
-  }
-
   /**
    * The retry memory of each of `embeds`, which alert `named[i]`: the set of
    * the targets that took it. A target that answers after its alert's memory
@@ -393,7 +389,7 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
   function remember(embeds, buttons, named) {
     return embeds.map((e, i) => {
       const key = alertKey(e, buttons[i]);
-      items.set(key, named[i].map((item) => [shopId(item.shop), itemId(item)]));
+      items.set(key, named[i].map((item) => [shopId(item.shop), matchId(item)]));
       if (!took.has(key)) took.set(key, new Set());
       return took.get(key);
     });
@@ -401,7 +397,7 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
 
   /** End the retry memory of alerts that name something no longer in `found` of a shop that answered completely. */
   function forgetGone(found) {
-    const present = new Set(found.map(itemId));
+    const present = new Set(found.map(matchId));
     for (const [key, named] of items) {
       if (!named.some(([shop, id]) => answered.has(shop) && !present.has(id))) continue;
       items.delete(key);

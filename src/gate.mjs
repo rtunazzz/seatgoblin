@@ -88,6 +88,9 @@ export function slotIdentity(shop, date, seconds, mode, epoch) {
   return { provider: shop.provider, shop: shop.shop, date, seconds, mode: mode || null, ...(epoch !== undefined && { epoch }) };
 }
 
+/** What an alert, and the page's opening time, names: a seating, or an offer's observation. */
+export const matchId = (item) => (isSlot(item) ? JSON.stringify(slotIdentity(item.shop, item.date, item.seconds, item.mode, item.epochKey ? item.epoch : undefined)) : item.stateKey);
+
 /** The seating a found or pending slot names, for `sameSeating`. */
 export const seatingOf = (slot) => slotIdentity(slot.shop, slot.date, slot.seconds, slot.mode, slot.epoch);
 
