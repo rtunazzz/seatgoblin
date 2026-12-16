@@ -33,8 +33,10 @@ const sessionDir = (shop) => (shop.provider === "tabelog" ? shop.dir : undefined
 const askedTarget = ({ api, target }) => (target && !api.features.window ? { date: target.date } : target);
 
 // What one request answers: the provider asked the same thing (jobs.mjs) for
-// the same target and party, with the same session directory.
-const requestKey = (job) => canonical([job.request, askedTarget(job), job.size, sessionDir(job.shop) ?? null]);
+// the same target and party, with the same session directory and, for an
+// offer provider, the same channels already known, so each watcher's answer
+// is the one its own request would give.
+const requestKey = (job) => canonical([job.request, askedTarget(job), job.size, sessionDir(job.shop) ?? null, [...(job.channels ?? [])].sort()]);
 
 /**
  * Ask the providers for `jobs`, which may come from several watchers. A job of
@@ -50,19 +52,17 @@ export async function poll(jobs, { now, retryAt, log }) {
   jobs.forEach((job, i) => {
     if (retryAt.get(job.shop.provider) > now) return;
     const key = requestKey(job);
-    if (!requests.has(key)) requests.set(key, { job, indexes: [], channels: new Set() });
-    const request = requests.get(key);
-    request.indexes.push(i);
-    // An offer provider is asked with the channels every watcher asking
-    // already knows; they come back in its values, so none forgets one.
-    for (const id of job.channels ?? []) request.channels.add(id);
+    if (!requests.has(key)) requests.set(key, { job, indexes: [] });
+    requests.get(key).indexes.push(i);
   });
   const asked = [...requests.values()];
-  // Each provider may share state across one cycle's requests, never across cycles.
-  const contexts = Object.fromEntries(Object.entries(PROVIDERS).map(([name, api]) => [name, api.createContext?.()]));
+  const askedOf = (provider) => asked.filter(({ job }) => job.shop.provider === provider).map(({ job }) => job.request);
+  // Each provider may share state across one cycle's requests, never across
+  // cycles; its context is made knowing every request it will be asked.
+  const contexts = Object.fromEntries(Object.entries(PROVIDERS).map(([name, api]) => [name, api.createContext?.(askedOf(name))]));
   // Alongside the request goes the session directory it was keyed by, never another.
-  const answers = await mapLimit(asked, AVAILABILITY_CONCURRENCY, ({ job, channels }) =>
-    job.api.availability(job.request, askedTarget(job), { context: contexts[job.shop.provider], now, dir: sessionDir(job.shop), channels: [...channels] }));
+  const answers = await mapLimit(asked, AVAILABILITY_CONCURRENCY, ({ job }) =>
+    job.api.availability(job.request, askedTarget(job), { context: contexts[job.shop.provider], now, dir: sessionDir(job.shop), channels: job.channels }));
 
   // The longest Retry-After each provider asked for in this cycle.
   const retryAfter = new Map();
@@ -72,6 +72,11 @@ export async function poll(jobs, { now, retryAt, log }) {
     if (ms > 0) retryAfter.set(job.shop.provider, Math.max(retryAfter.get(job.shop.provider) ?? 0, ms));
     for (const index of indexes) results[index] = answers[i];
   });
+  // What sharing saved: the checks wanted, and by provider the requests made,
+  // as counted by a context that counts its `fetches`, else one per distinct ask.
+  const made = {};
+  for (const { job } of asked) made[job.shop.provider] = contexts[job.shop.provider]?.fetches ?? (made[job.shop.provider] ?? 0) + 1;
+  if (jobs.length) log.info("poll", { checks: jobs.length, deferred: results.filter((r) => !r).length, requests: made });
   for (const [provider, ms] of retryAfter) {
     const deferMs = Math.min(ms, MAX_BACKOFF);
     retryAt.set(provider, Date.now() + deferMs);

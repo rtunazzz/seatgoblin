@@ -62,6 +62,9 @@ function open({ file }, { send, claim: wrap = (claim) => claim, alerts: wrapAler
   return { watcher, posts, events, stateFile, titles: () => posts.map((post) => post.title) };
 }
 
+// A poll log that keeps nothing.
+const quiet = { info() {}, warn() {} };
+
 const timetable = (times) => json({
   data: { slots: { [date]: Object.fromEntries(times.map(([time, meal]) => [at(time), { available: true, seconds: parseClock(time), meal }])) } },
 });
@@ -72,7 +75,7 @@ const timetable = (times) => json({
  * `respond` answers every request, shop photos included.
  */
 async function cycle(watchers, respond, { now = Date.now(), retryAt = new Map() } = {}) {
-  const log = { warn: (event, data) => deferred.push({ event, ...data }) };
+  const log = { ...quiet, warn: (event, data) => deferred.push({ event, ...data }) };
   const deferred = [];
   const { result, calls } = await against(respond, async () => {
     const jobs = watchers.map(({ watcher }) => watcher.jobs(now));
@@ -112,18 +115,18 @@ test("two watchers of one shop share one request and each alerts by its own filt
   assert.equal(dinner.posts.length + lunch.posts.length, 2);
 });
 
-test("two watchers of one Nesnězeno area keep their own silent baseline and restocks, with every known channel", async (t) => {
+test("two watchers of one Nesnězeno area share its reads but each keeps its own baseline, restocks and channels", async (t) => {
   const area = { provider: "nesnezeno", shop: "50.0755,14.4378", name: "Prague", targets: [] };
   const pickup = localParts(Date.now() + 86_400_000, "Europe/Prague").date;
   const product = { ...fixture("nesnezeno-products.json").data[0], pickup_date: pickup };
   const channelProduct = { ...product, id: "channel-only", slug: "channel-only", vendor: { ...product.vendor, name: "Channel shop" } };
-  const offerKey = (id) => `nesnezeno:50.0755,14.4378|${pickup}|${id}|${product.pickup_intervals}`;
-  const channels = "nesnezeno:50.0755,14.4378|channels";
+  const offerKey = (id) => `nesnezeno:50.0755,14.4378/10km|${pickup}|${id}|${product.pickup_intervals}`;
+  const channels = "nesnezeno:50.0755,14.4378/10km|channels";
 
   // One watcher already knows the area, a channel discovery no longer lists,
   // and a stock of 1 for both offers; the other starts fresh.
   const old = setup(t, { shops: [area] });
-  writeState(old.dir, { values: { "nesnezeno:50.0755,14.4378|baseline": true, [channels]: ["10095"], [offerKey(product.id)]: 1, [offerKey("channel-only")]: 1 } });
+  writeState(old.dir, { values: { "nesnezeno:50.0755,14.4378/10km|baseline": true, [channels]: ["10095"], [offerKey(product.id)]: 1, [offerKey("channel-only")]: 1 } });
   const known = open(old);
   const fresh = open(setup(t, { shops: [area] }));
 
@@ -143,17 +146,17 @@ test("two watchers of one Nesnězeno area keep their own silent baseline and res
   assert.equal(first.calls.filter((url) => url.includes("channelId=10095")).length, 1, "the channel one watcher knows is asked once");
   assert.equal(known.posts.length, 2, "both offers restocked");
   assert.deepEqual(fresh.posts, [], "the first scan is a silent baseline");
-  for (const { stateFile } of [known, fresh]) {
-    const { values } = JSON.parse(fs.readFileSync(stateFile, "utf8"));
-    assert.deepEqual(values[channels], ["10095"], "each keeps every channel the shared answer covered");
-    assert.equal(values[offerKey(product.id)], 3);
-    assert.equal(values[offerKey("channel-only")], 3);
-  }
+  const values = (watcher) => JSON.parse(fs.readFileSync(watcher.stateFile, "utf8")).values;
+  assert.deepEqual(values(known)[channels], ["10095"]);
+  assert.deepEqual(values(fresh)[channels], [], "a channel only the other remembers is not this watcher's");
+  for (const watcher of [known, fresh]) assert.equal(values(watcher)[offerKey(product.id)], 3);
+  assert.equal(values(known)[offerKey("channel-only")], 3);
+  assert.equal(values(fresh)[offerKey("channel-only")], undefined);
 
   stock = 5;
   await cycle([fresh, known], respond);
   assert.equal(known.posts.length, 4);
-  assert.equal(fresh.posts.length, 2, "the fresh watcher alerts restocks past its baseline");
+  assert.equal(fresh.posts.length, 1, "the fresh watcher alerts restocks past its baseline");
 });
 
 test("a Retry-After from one watcher's shop defers the provider for both", async (t) => {
@@ -311,7 +314,7 @@ test("one request per Tabelog shop and session directory, and only Tabelog is ha
   const job = (provider, dir) => ({ shop: { provider, shop: "s", dir }, request: { provider, shop: "s", partySize: 2 }, target, size: 2, api });
   const results = await poll(
     [job("tabelog", "/a"), job("tabelog", "/b"), job("tabelog", "/a"), job("tablecheck", "/a"), job("tablecheck", "/b")],
-    { now: Date.now(), retryAt: new Map(), log: {} },
+    { now: Date.now(), retryAt: new Map(), log: quiet },
   );
   assert.deepEqual(asked, [["tabelog", "/a"], ["tabelog", "/b"], ["tablecheck", undefined]]);
   assert.equal(results[0], results[2], "one config directory, one answer");
@@ -331,7 +334,7 @@ test("asks that differ only in their time window share a request, unless the pro
   const answer = (url) => json(String(url).includes("initial_vacancy")
     ? { date_with_status: { dateList: [{ year: Number(date.slice(0, 4)), month: Number(date.slice(5, 7)), day: Number(date.slice(8)), available: 2 }] } }
     : { members: 2, selection: {} });
-  const three = await against(answer, () => poll(windows.map(tabelogJob), { now: Date.now(), retryAt: new Map(), log: {} }));
+  const three = await against(answer, () => poll(windows.map(tabelogJob), { now: Date.now(), retryAt: new Map(), log: quiet }));
   // One shop's calendar (it reads both of Tabelog's paths) and one vacancy read: what a single window asks.
   assert.deepEqual(three.calls.map((url) => (url.includes("initial_vacancy") ? "calendar" : "vacancy")), ["calendar", "calendar", "vacancy"]);
   assert.equal(new Set(three.result).size, 1, "one answer, read by each window");
@@ -343,7 +346,7 @@ test("asks that differ only in their time window share a request, unless the pro
   const japanese = { ...tablecheck, locale: "ja" };
   const { result: read, calls } = await against(
     (url) => (url.includes("/available/timetable") ? timetable([["11:00", "lunch"], ["19:00", "dinner"]]) : noPage()),
-    () => poll([...windows.map((target) => tablecheckJob(target)), tablecheckJob(windows[0], japanese)], { now: Date.now(), retryAt: new Map(), log: {} }),
+    () => poll([...windows.map((target) => tablecheckJob(target)), tablecheckJob(windows[0], japanese)], { now: Date.now(), retryAt: new Map(), log: quiet }),
   );
   assert.deepEqual(timetableCalls(calls).map((url) => new URL(url).pathname.split("/")[1]).sort(), ["en", "ja"]);
   assert.deepEqual(read.map((answer) => answer.value?.slots.length), [2, 2, 2, 2]);
@@ -351,7 +354,7 @@ test("asks that differ only in their time window share a request, unless the pro
   // Hot Pepper's request reads the window: each is its own ask, and is handed it.
   const asked = [];
   const hotpepper = { ...PROVIDERS.hotpepper, availability: async (request, target) => (asked.push(target), { status: "ok", slots: [] }) };
-  await poll(windows.map((target) => ({ shop: { provider: "hotpepper", shop: "s" }, request: { provider: "hotpepper", shop: "s" }, target, size: 2, api: hotpepper })), { now: Date.now(), retryAt: new Map(), log: {} });
+  await poll(windows.map((target) => ({ shop: { provider: "hotpepper", shop: "s" }, request: { provider: "hotpepper", shop: "s" }, target, size: 2, api: hotpepper })), { now: Date.now(), retryAt: new Map(), log: quiet });
   assert.deepEqual(asked, windows);
 });
 

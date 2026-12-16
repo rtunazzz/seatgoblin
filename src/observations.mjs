@@ -1,8 +1,11 @@
 import { isSlot } from "./gate.mjs";
 
-// Persistent observations for dateless offers. The complete scan replaces
-// silent state immediately; alerts keep their old value until delivered.
+// Persistent observations for dateless offers. A complete scan replaces
+// silent state immediately; a partial one (`coverage: "partial"`) updates what
+// it saw but forgets nothing and is never the first baseline. Alerts keep
+// their old value until delivered.
 export function observeScan(state, result, { eligible = () => true, today } = {}) {
+  const complete = result.coverage !== "partial";
   const baseline = state.getValue(result.baselineKey) === true;
   const found = [];
 
@@ -16,11 +19,13 @@ export function observeScan(state, result, { eligible = () => true, today } = {}
     }
   }
 
-  for (const key of state.valueKeys(`${result.prefix}|`)) {
-    if (key !== result.baselineKey && !Object.hasOwn(result.values, key)) state.deleteValue(key);
+  if (complete) {
+    for (const key of state.valueKeys(`${result.prefix}|`)) {
+      if (key !== result.baselineKey && !Object.hasOwn(result.values, key)) state.deleteValue(key);
+    }
   }
   for (const [key, value] of Object.entries(result.values)) state.setValue(key, value);
-  state.setValue(result.baselineKey, true);
+  if (complete) state.setValue(result.baselineKey, true);
 
   // A failed delivery must not turn an unseen change into the new baseline.
   for (const item of found) {

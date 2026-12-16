@@ -216,6 +216,15 @@ watcher.
   per minute per broad area), serialize requests, and honor that header.
 * Ignore malformed inactive rows such as `pickup_date: "Invalid date"` or `pickup_intervals: "-"`; they were seen only in unfiltered results.
 
+## Reading several areas from one answer
+
+Probed 16 December 2026 in central Prague, to let nearby areas share one discovery read:
+
+* A 10 km answer (1362 rows, two pages) filtered by each row's own coordinates held exactly the rows of separate 3 km answers around two points inside it (875 and 838 rows, none missing, none extra).
+* Every `Product` and `Channel` row carried `latitude` and `longitude` (strings on products, numbers on channels), as did the products of the one channel read.
+* `distance` is the haversine distance on a 6371 km sphere to 0.00001 km (6378.137 km is off by 3 m).
+* A decimal `radius` is honoured as given: 2.5 km returned 718 rows, farthest at 2.497 km, the same rows as the 3 km answer's within 2.5 km.
+
 ## Watcher implications
 
 A practical Czech watcher fetches one or two broad product pages,

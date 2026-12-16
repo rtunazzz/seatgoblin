@@ -9,9 +9,11 @@
 // expansion through `targets`. `availability(request, target, options)` sees
 // only what identifies the request (jobs.mjs), so its answer is the same for
 // every config that asks, except a Tabelog read with a config's saved session;
-// the watcher reads it against each shop. Options carry the cycle's `context`,
-// `now`, for Tabelog alone the config's `dir` (where it finds that session), and
-// Nesnězeno's known `channels`.
+// the watcher reads it against each shop. `createContext(requests)` is made
+// once a cycle with every request that provider will be asked in it, and may
+// count its HTTP requests in `fetches` for the cycle's log. Options carry the
+// cycle's `context`, `now`, for Tabelog alone the config's `dir` (where it
+// finds that session), and Nesnězeno's known `channels`.
 import * as tablecheck from "./tablecheck.mjs";
 import * as tabelog from "./tabelog.mjs";
 import * as pocketconcierge from "./pocketconcierge.mjs";

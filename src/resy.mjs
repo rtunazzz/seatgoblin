@@ -2,7 +2,7 @@
 // /3/book. The public client key is only an app identifier, so it can be
 // overridden when Resy rotates it.
 import { loadSession as readSession } from "./auth.mjs";
-import { memoAsync, rateLimitError, USER_AGENT } from "./http.mjs";
+import { memoAsync, memoCycle, rateLimitError, USER_AGENT } from "./http.mjs";
 import {
   ambiguous,
   availabilityDisabled,
@@ -285,8 +285,17 @@ function find(shop, id, date) {
   return call("/4/find", { query: { lat: 0, long: 0, day: date, party_size: shop.partySize, venue_id: id } });
 }
 
-async function findVenues(shop, target) {
-  const body = await find(shop, await venueId(shop), target.date);
+/**
+ * Per-cycle state: one find per venue, date and party, however the venue's
+ * link was written or its fallback time zone picked; each reads it alone.
+ */
+export function createContext() {
+  return { find: memoCycle((key, shop, id, date) => find(shop, id, date)) };
+}
+
+async function findVenues(shop, target, context) {
+  const id = await venueId(shop);
+  const body = await (context ? context.find(`${id}\0${target.date}\0${shop.partySize}`, shop, id, target.date) : find(shop, id, target.date));
   if (!Array.isArray(body?.results?.venues)) throw providerSchema();
   for (const entry of body.results.venues) {
     if (!record(entry) || !record(entry.venue)) throw availabilityIncomplete();
@@ -295,8 +304,8 @@ async function findVenues(shop, target) {
   return body.results.venues;
 }
 
-export async function availability(shop, target) {
-  const venues = await findVenues(shop, target);
+export async function availability(shop, target, { context } = {}) {
+  const venues = await findVenues(shop, target, context);
   if (venues.some((entry) => entry.slots === null)) return { status: "disabled", slots: [] };
   return {
     status: "ok",
