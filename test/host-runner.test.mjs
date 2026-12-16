@@ -253,6 +253,111 @@ test("each watch's page sees what its last answer matched, by the alerts' own ru
   assert.deepEqual(runner.sight(id(seer), edited), failed);
 });
 
+test("a match's opening time is known only from a complete answer before it that lacked it, and an offer keeps its photo", async (t) => {
+  const { data, runner } = setup(t);
+  const tomorrow = localParts(Date.now() + 86_400_000, "Europe/Prague").date;
+  const product = { __typename: "Product", id: "bag", slug: "bag", name: "Bag", currency: "CZK", pickup_date: tomorrow, pickup_intervals: "10:00 - 12:00",
+    stock_quantity: 3, price_formatted: "4900", regular_price_formatted: "15000", vendor: { name: "Pekárna" }, thumbnail: "https://ecommerce-assets.service.munch.eco/preview/bag.jpg" };
+  const area = { provider: "nesnezeno", shop: "50.08,14.44", name: "Karlín", radius: 3, targets: [] };
+  const table = fakeShop();
+  const dir = user(data, "seer", { discord: DISCORD }, [table, area]);
+  let times = [["11:00", "lunch"]];
+  let down = false;
+  const respond = (url) => (url.includes("/products/discover")
+    ? json({ meta: { page: 1, total_found: 1 }, data: [product] })
+    : answering(() => (down ? new Response(null, { status: 500 }) : json({ data: { slots: slots(...times) } })))(url));
+  const opened = () => Object.fromEntries(runner.sight(path.basename(dir), table).items.map((item) => [item.time, item.opened]));
+
+  await cycle(runner, respond);
+  assert.deepEqual(opened(), { "11:00": null }, "the first answer can't tell when anything opened");
+  assert.equal(runner.sight(path.basename(dir), area).items[0].image, product.thumbnail);
+  times = [["11:00", "lunch"], ["19:00", "dinner"]];
+  await cycle(runner, respond);
+  const at = runner.sight(path.basename(dir), table).at;
+  assert.deepEqual(opened(), { "11:00": null, "19:00": at }, "new since a complete answer: opened at this round");
+  await cycle(runner, respond);
+  assert.deepEqual(opened(), { "11:00": null, "19:00": at }, "a match still there keeps its time");
+  down = true;
+  await cycle(runner, respond);
+  down = false;
+  times = [["11:00", "lunch"], ["19:00", "dinner"], ["21:00", "dinner"]];
+  await cycle(runner, respond);
+  assert.deepEqual(opened(), { "11:00": null, "19:00": at, "21:00": null }, "after a failed round, when it opened is not known");
+  // A round long after the one before (a backoff, a Retry-After) can't date what appeared meanwhile.
+  await cycle(runner, respond);
+  times = [["11:00", "lunch"], ["19:00", "dinner"], ["21:00", "dinner"], ["22:00", "dinner"]];
+  const realNow = Date.now;
+  Date.now = () => realNow() + 3_600_000;
+  try {
+    await cycle(runner, respond);
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(opened()["22:00"], null, "an hour since the last answer: no time");
+});
+
+test("a date the rolling window reaches for the first time holds no openings: only a date the answer before asked too", async (t) => {
+  const { data, runner } = setup(t);
+  const shop = { shop: "rolling", name: "Rolling", partySize: 2, targets: [{ days: 3 }] };
+  const dir = user(data, "roller", { discord: DISCORD }, [shop]);
+  const now = Date.now();
+  const day = (n) => localParts(now + n * 86_400_000, "Asia/Tokyo").date;
+  let open = {};
+  // Every date asked is listed, so each answer is complete.
+  const respond = answering(() => json({ data: { slots: Object.fromEntries([0, 1, 2, 3, 4].map((n) => [day(n), Object.fromEntries((open[n] ?? []).map((time) => [epochAt(day(n), time, "Asia/Tokyo") / 1000, { available: true, seconds: parseClock(time), meal: "dinner" }]))])) } }));
+  const round = async (shift) => {
+    const { calls } = await against((request) => respond(request.url), () => runner.cycle(now + shift * 86_400_000), (url) => ({ url: String(url) }));
+    return calls;
+  };
+  const opened = () => Object.fromEntries(runner.sight(path.basename(dir), shop).items.map((item) => [`${item.date} ${item.time}`, item.opened]));
+  await round(0);
+  open = { 2: ["19:00"] };
+  await round(0);
+  const at = runner.sight(path.basename(dir), shop).at;
+  assert.deepEqual(opened(), { [`${day(2)} 19:00`]: at }, "new on a date asked before: opened");
+  // A day later the window ends a day later too, on a date never asked before.
+  open = { 2: ["19:00", "20:00"], 3: ["18:00"] };
+  await round(1);
+  assert.deepEqual(opened(), { [`${day(2)} 19:00`]: at, [`${day(2)} 20:00`]: runner.sight(path.basename(dir), shop).at, [`${day(3)} 18:00`]: null });
+});
+
+test("a round in which some of a restaurant's dates answered and some didn't dates what is new on the answered ones, and nothing in the round after it", async (t) => {
+  const { data, runner } = setup(t);
+  const day = (n) => localParts(Date.now() + n * 86_400_000, "Asia/Tokyo").date;
+  const shop = { shop: "split", name: "Split", partySize: 2, targets: [{ date: day(1) }, { date: day(2) }] };
+  const dir = user(data, "splitter", { discord: DISCORD }, [shop]);
+  let open = { 1: ["19:00"], 2: ["19:00"] };
+  let down = null;
+  // Each request answers for its own date, or fails when that date is down.
+  const respond = answering((url) => {
+    const asked = new URL(url).searchParams.get("reservation[start_date]");
+    const n = [1, 2].find((m) => day(m) === asked);
+    if (n === down) return new Response(null, { status: 500 });
+    return json({ data: { slots: { [asked]: Object.fromEntries((open[n] ?? []).map((time) => [epochAt(asked, time, "Asia/Tokyo") / 1000, { available: true, seconds: parseClock(time), meal: "dinner" }])) } } });
+  });
+  const sight = () => runner.sight(path.basename(dir), shop);
+  const opened = () => Object.fromEntries(sight().items.map((item) => [`${item.date === day(1) ? 1 : 2} ${item.time}`, item.opened]));
+  await cycle(runner, respond);
+  await cycle(runner, respond);
+  // Day 2 fails; day 1 answers with a new table.
+  open = { 1: ["19:00", "20:00"], 2: ["19:00"] };
+  down = 2;
+  await cycle(runner, respond);
+  const split = sight();
+  assert.equal(split.partial, true);
+  assert.equal(opened()["1 20:00"], split.at, "new on a date that answered, after a complete answer: opened");
+  // Both answer again: what day 2 shows new may have come while it was down.
+  open = { 1: ["19:00", "20:00"], 2: ["19:00", "21:00"] };
+  down = null;
+  await cycle(runner, respond);
+  assert.equal(sight().partial, false);
+  assert.equal(opened()["2 21:00"], null, "after a partial round, when it opened is not known");
+  assert.equal(opened()["1 20:00"], split.at, "a table still there keeps its time");
+  open = { 1: ["19:00", "20:00"], 2: ["19:00", "21:00", "22:00"] };
+  await cycle(runner, respond);
+  assert.equal(opened()["2 22:00"], sight().at, "complete again: dated again");
+});
+
 test("a list with no date in range asks nothing and says so, until it has one", async (t) => {
   const { data, runner } = setup(t);
   const today = weekdayOf(localParts(Date.now(), "Asia/Tokyo").date);

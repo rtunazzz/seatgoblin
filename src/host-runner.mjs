@@ -11,7 +11,7 @@ import { createWatcher } from "./watcher.mjs";
 import { nextBackoff, poll } from "./poll.mjs";
 import { buildTargets, createNotifier, pushMessage } from "./notify.mjs";
 import { PROVIDERS } from "./providers.mjs";
-import { isSlot, shopId } from "./gate.mjs";
+import { isSlot, matchId, shopId } from "./gate.mjs";
 import { fmtClock } from "./time.mjs";
 import { offerEnds } from "./embeds.mjs";
 import { dropDevice, loadHosted, markFailing, readUsers, targetSpec, watchKey } from "./host-store.mjs";
@@ -58,14 +58,17 @@ export function pushSpec(spec, push, { ttl = ALERT_TTL, gone, failed, delivered 
 // The most matches kept of one watch's answer; the page says how many more there were.
 const MAX_SEEN = 200;
 
-/** A match as the page lists it: only what it shows, and when it stops being on offer. */
-function seenItem(item) {
+/**
+ * A match as the page lists it: only what it shows, and when it stops being
+ * on offer; a table also when it `opened`, or null when that isn't known.
+ */
+function seenItem(item, opened) {
   const shop = item.shop;
   if (isSlot(item)) {
-    return { kind: "slot", date: item.date, time: fmtClock(item.seconds), party: item.party, mode: item.mode ?? null, ends: item.epoch * 1000, url: item.url || PROVIDERS[shop.provider].shopUrl(shop) };
+    return { kind: "slot", date: item.date, time: fmtClock(item.seconds), party: item.party, mode: item.mode ?? null, ends: item.epoch * 1000, url: item.url || PROVIDERS[shop.provider].shopUrl(shop), opened };
   }
-  const { vendor, name, price, originalPrice, stock, pickupDate, pickupWindow, url } = item;
-  return { kind: "offer", vendor, name, price, originalPrice, stock, pickupDate, pickupWindow, url, ends: (offerEnds(item) ?? 0) * 1000 };
+  const { vendor, name, price, originalPrice, stock, pickupDate, pickupWindow, url, image } = item;
+  return { kind: "offer", vendor, name, price, originalPrice, stock, pickupDate, pickupWindow, url, image: image ?? null, ends: (offerEnds(item) ?? 0) * 1000 };
 }
 
 /**
@@ -74,9 +77,10 @@ function seenItem(item) {
  * `link`, and `partial` when part of it went unanswered or the site answered
  * only in part), `failed` when its latest
  * round got no answer, `idle` when it had nothing to ask. A watch whose
- * requests were all deferred keeps its earlier sight.
+ * requests were all deferred keeps its earlier sight. `gap` is the longest
+ * time between two answers that still dates a table's opening.
  */
-function sights(entry, jobs, results, outcome, at) {
+function sights(entry, jobs, results, outcome, at, gap) {
   const next = new Map();
   entry.cfg.shops.forEach((shop, i) => {
     const key = entry.keys[i];
@@ -88,10 +92,25 @@ function sights(entry, jobs, results, outcome, at) {
     if (outcome.empty || !mine.length) return next.set(key, { idle: true });
     if (!answered) return mine.some((r) => r?.status === "rejected") ? failed() : before && next.set(key, before);
     const items = outcome.current.filter((item) => shopId(item.shop) === shopId(shop)).sort((a, b) => (isSlot(a) ? a.epoch - b.epoch : 0));
+    // A table missing from the last complete, successful answer, on a date
+    // that answer asked too, opened since then, if that answer was a round
+    // ago and not a long gap (a backoff, or Retry-After); one that was there
+    // keeps its time, which may be unknown. A date the window rolled onto
+    // asks for the first time, so what it holds is no opening. Without such
+    // an answer before (a first round, after a restart or an edit), no time
+    // is known. The party is part of the watch's version, so it never changes here.
+    const complete = before?.opened && !before.partial && !before.failed && at - before.at <= gap;
+    const asked = new Set(jobs.flatMap((job) => (job.target && shopId(job.shop) === shopId(shop) ? [job.target.date] : [])));
+    const opened = new Map(items.filter(isSlot).map((item) => {
+      const id = matchId(item);
+      return [id, before?.opened?.has(id) ? before.opened.get(id) : complete && before.asked.has(item.date) ? at : null];
+    }));
     next.set(key, {
       at,
-      items: items.slice(0, MAX_SEEN).map(seenItem),
+      items: items.slice(0, MAX_SEEN).map((item) => seenItem(item, opened.get(matchId(item)) ?? null)),
       total: items.length,
+      opened,
+      asked,
       timezone: shop.timezone,
       link: PROVIDERS[shop.provider].shopUrl(shop),
       partial: answered < mine.length || outcome.partialShops.has(shopId(shop)),
@@ -229,7 +248,7 @@ export function createHostRunner({ data, ntfy, push, log }) {
           if (error) throw error;
           result = await watcher.interpret(jobs, own, now);
         } finally {
-          sights(entry, jobs, own, result, (at = Date.now()));
+          sights(entry, jobs, own, result, (at = Date.now()), 2 * interval());
         }
         await watcher.handle(result.found);
         entry.backoff = 0;
@@ -279,6 +298,10 @@ export function createHostRunner({ data, ntfy, push, log }) {
     sight(id, shop) {
       const sight = users.get(id)?.sights.get(watchKey(shop));
       return sight ? { ...sight, old: Boolean(sight.at) && Date.now() - sight.at > 2 * interval() } : null;
+    },
+    /** The pause between rounds now, in ms: how old a friend's page may get before it asks again. */
+    get interval() {
+      return interval();
     },
     /** When the next round starts, or null while one runs: a watch saved now is first checked then. */
     get nextRound() {

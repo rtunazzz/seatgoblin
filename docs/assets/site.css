@@ -1,4 +1,4 @@
-/* The hosted page's palette and type (src/host-page.mjs); fonts/ holds the original font. */
+/* The docs site's palette and type; Gabarito's license is gabarito-OFL.txt beside it. */
 @font-face {
   font-family: Gabarito;
   src: url("gabarito.woff2") format("woff2");

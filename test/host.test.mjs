@@ -10,8 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { preloadFile } from "./helpers/preload.mjs";
 import { guardSuite, OFFLINE, readChild, serveHub } from "./helpers/offline.mjs";
-import { stripTags } from "../src/html.mjs";
-import { renderHome, renderPlaces, renderWatch, sightLine } from "../src/host-page.mjs";
+import { PHOTOS, fit, renderChoose, renderPlaces, renderTabs, stateLine } from "../src/host-page.mjs";
 import { D, SAMPLE, lookOf } from "../src/host-guide.mjs";
 import { offerEmbed } from "../src/embeds.mjs";
 import { pushMessage } from "../src/notify.mjs";
@@ -137,7 +136,7 @@ async function friend(server, data, name, { alerts = true, confirm = alerts } = 
   const session = cookie.split(";")[0];
   const page = await request(server, "/", { cookie: session });
   assert.equal(page.status, 200);
-  assert.match(page.body, /Get notified when a table or food deal becomes available\./, "a first visit starts at the two choices");
+  assert.match(page.body, /What should SeatGoblin watch for you\?<\/p><ul class="choices"><li><a class="r" href="\/add\/food">[\s\S]*<a class="r" href="\/add\/table">/, "a first visit starts at the two choices");
   assert.doesNotMatch(page.body, /<form/, "and changes nothing");
   const csrf = (await request(server, "/add/food", { cookie: session })).body.match(/name="csrf" value="([^"]+)"/)[1];
   const dir = readUsers(data).find((entry) => entry.user.name === name).dir;
@@ -170,7 +169,12 @@ const focused = (body) => [...body.matchAll(/<(?:input|select) [^>]*id="([\w-]+)
   assert.match(body, new RegExp(`<p class="error" id="${m[2]}-error" role="alert">`));
   return m[1];
 });
-const watchIds = async (who) => [...(await who.page()).body.matchAll(/href="\/watch\?id=([^"]+)"/g)].map((m) => decodeURIComponent(m[1]));
+// Each watch's Edit link, in the order of the list: the id starts with its place in it.
+const watchIds = async (who) => [...(await who.page()).body.matchAll(/<a class="edit" href="\/edit\?id=([^"]+)"/g)].map((m) => decodeURIComponent(m[1])).sort((a, b) => parseInt(a) - parseInt(b));
+// The tab a page shows, and the heading and line of each watch on it.
+const tabOf = (body) => body.match(/<a class="tab" href="\/(\w+)" data-to="\w+" aria-current="page">/)?.[1];
+const headings = (body) => [...body.matchAll(/<h2>([^<]*)<\/h2><a class="edit"[^>]*>Edit<\/a><\/div><p class="sub">([^<]*)<\/p>/g)].map((m) => `${m[1]}: ${m[2]}`);
+const topicOf = (body) => body.match(/<code id="topic">([^<]+)<\/code>/)?.[1];
 const configOf = (who) => JSON.parse(fs.readFileSync(path.join(who.dir, "config.json"), "utf8"));
 const unescape = (text) => text.replace(/&(lt|gt|quot|#39|amp);/g, (_, name) => ({ lt: "<", gt: ">", quot: '"', "#39": "'", amp: "&" })[name]);
 /** What a page's first form posts as a browser fills it: every named input, checked choices and the selected option. */
@@ -197,11 +201,17 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.equal(home.headers["x-content-type-options"], "nosniff");
   assert.equal(home.headers["referrer-policy"], "same-origin");
   const csp = home.headers["content-security-policy"];
-  assert.match(csp, /^default-src 'none'; style-src 'nonce-[^']+'; script-src 'nonce-[^']+'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'$/);
-  assert.match(home.body, /Hi Alice/);
-  assert.match(home.body, /<meta name="theme-color" content="#10231a" media="\(prefers-color-scheme: light\)"><meta name="theme-color" content="#17301f" media="\(prefers-color-scheme: dark\)">/);
-  assert.match(home.body, /<a class="choice table" href="\/add\/table">/);
-  assert.match(home.body, /<a class="choice food" href="\/add\/food">/);
+  assert.match(csp, /^default-src 'none'; style-src 'nonce-[^']+'; script-src 'nonce-[^']+'; img-src https:\/\/ecommerce-assets\.service\.munch\.eco; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'$/, "offer photos, from Nesnězeno's image host only");
+  // The status bar is the page's own colour, in either scheme.
+  assert.match(home.body, /<meta name="theme-color" content="#ffffff" media="\(prefers-color-scheme: light\)"><meta name="theme-color" content="#000000" media="\(prefers-color-scheme: dark\)">/);
+  assert.equal(tabOf(home.body), "food");
+  assert.match(home.body, /<a class="add glass" href="\/add\?from=food" data-opens="add-sheet" aria-label="Add a watch">/, "+ is a link before it is a sheet");
+  // Without the sheet, Add goes back to the tab it was opened from; an unknown one is Food.
+  assert.match((await alice.page("/add?from=tables")).body, /<a class="back glass" href="\/tables" aria-label="Back">/);
+  assert.match((await alice.page("/add?from=../x")).body, /<a class="back glass" href="\/food" aria-label="Back">/);
+  // A watch's own screen is gone: a link kept from it lands on the tabs.
+  const old = await alice.page("/watch?id=0.x");
+  assert.deepEqual([old.status, old.headers.location], [303, "/"]);
   assert.equal(fs.statSync(path.join(data, "host.log")).mode & 0o777, 0o600);
 
   // The restaurant: its link first, then its details, named by the link.
@@ -228,10 +238,13 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   let res = await post(server, alice, "/restaurants/add", restaurant);
   assert.deepEqual([res.status, res.headers.location], [303, "/alerts?done=first"]);
   const first = await alice.page("/");
-  assert.match(first.body, /Hi Alice<\/h1><p>Not watching yet\./);
-  assert.match(first.body, /<div class="setup"><strong>One more step: turn on notifications<\/strong>[\s\S]*<a class="primary" href="\/alerts">Set up notifications<\/a><\/div><ul class="watches">/, "setup comes first, above the list");
-  assert.match(first.body, /<span class="now">Not being watched yet<\/span>/, "a friend with nowhere to send alerts is not polled");
-  assert.match(first.body, /<a class="outline wide later" href="\/add">Add a watch<\/a>/, "one filled button: the setup's");
+  assert.equal(tabOf(first.body), "tables", "a friend watching only restaurants lands on Tables");
+  assert.match(first.body, /<div class="card setup"><strong>One more step: turn on notifications<\/strong><p class="sub">Nothing is watched until you do\.<\/p><a class="btn" href="\/alerts">Set up notifications<\/a><\/div><section class="sec rest"/, "setup comes first, above the list");
+  assert.match(first.body, /<p class="state">Not watched until notifications are set up\.<\/p>/, "a friend with nowhere to send alerts is not polled");
+  assert.doesNotMatch(first.body, /class="status/, "no check to speak of yet");
+  assert.match(first.body, /<i class="dot"><\/i><span class="vh">, not set up<\/span>/, "Alerts is marked until it is set up");
+  // The empty Food tab says what it does and adds the first area.
+  assert.match(first.body, /<div class="empty"><h2>Food nearby<\/h2><p class="sub">[^<]+<\/p><a class="btn" href="\/add\/food">Add a food area<\/a><\/div>/);
   // An edit is a save too: it leads on to the setup, never to a promised check that won't run.
   const pending = formOf((await alice.page(`/edit?id=${encodeURIComponent((await watchIds(alice))[0])}`)).body);
   assert.equal(pending.party, "2");
@@ -241,7 +254,7 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   let alerts = await alice.page("/alerts?done=first");
   assert.match(alerts.body, /<h2>Get notifications in the ntfy app<\/h2>/);
   assert.match(alerts.body, /<button class="primary" type="submit" data-busy="Creating…">Create my topic<\/button>/);
-  assert.match(alerts.body, /<p class="note"><a href="\/">Back to watches<\/a><\/p>/, "no Done before the setup is");
+  assert.equal(tabOf(alerts.body), "alerts");
   res = await post(server, alice, "/alerts/ntfy");
   alerts = await alice.page(res.headers.location);
   assert.match(alerts.body, /Your topic is ready\./);
@@ -284,22 +297,25 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   res = await post(server, alice, "/alerts/confirm", { sent: sent.get("sent"), phone: "android" });
   assert.deepEqual([res.status, res.headers.location], [303, "/alerts?via=ntfy&phone=android"]);
   const set = (await alice.page(res.headers.location)).body;
-  assert.match(set, /<a class="primary later" href="\/">Done<\/a>/);
+  assert.doesNotMatch(set, /not set up/, "Alerts is unmarked once a test arrived");
   assert.equal(set.match(/Notifications (go|reach|are set)/g).length, 1, "the confirmed screen says it once");
-  assert.match((await alice.page("/")).body, /I&#39;m on it, Alice<\/h1><p>(Waiting for the first check|Checked [^<]*)\.<\/p>[\s\S]*<div class="where"><p>Notifications go to the ntfy app\.<\/p><a href="\/alerts">Change<\/a><\/div>/);
+  const watching = (await alice.page("/")).body;
+  assert.match(watching, /<p class="checked sub">(Waiting for the first check|Checked .*?)\.<\/p>/);
+  assert.doesNotMatch(watching, /class="card setup"/);
   assert.doesNotMatch((await alice.page("/add/food")).body, /Next, turn on notifications/);
 
   // The area, picked from the suggestions: saved approximately, and the friend lands on it, told what comes next.
   res = await post(server, alice, "/offers/add", area);
-  assert.match(res.headers.location, /^\/watch\?id=1\.[\w-]+&done=added$/);
+  assert.match(res.headers.location, /^\/food\?watch=1\.[\w-]+&done=added$/, "back on the tab the area is on");
   const saved = (await alice.page(res.headers.location)).body;
   assert.match(saved, /Saved\. The first check is (within a few minutes|within a minute|in about \d+ minutes)\. What&#39;s on sale nearby will show here, and you&#39;ll get an alert for each offer that goes on sale from then on\./);
   // The same form sent again, as a page without its script can: it lands on what the first one saved.
   const again = await post(server, alice, "/offers/add", area);
   assert.deepEqual([again.status, again.headers.location], [303, res.headers.location]);
   const listed = (await alice.page("/")).body;
-  assert.match(listed, /<strong>Sushi &lt;Ya&gt;<\/strong><span>Table for 2, Fri, 18:00 to 21:00, next 14 days<\/span>/);
-  assert.match(listed, /<strong>Karlín, Praha 8<\/strong><span>Food within 3 km, up to 120 Kč<\/span>/);
+  assert.equal(tabOf(listed), "food", "with an area, Food comes first");
+  assert.deepEqual(headings(listed), ["Karlín, Praha 8: Within 3 km, up to 120 Kč", "Sushi &lt;Ya&gt;: Table for 2, Fri, 18:00 to 21:00, next 14 days"]);
+  assert.doesNotMatch(listed, /class="chips"/, "one area needs no chips");
 
   const raw = configOf(alice);
   assert.deepEqual(Object.keys(raw), ["shops"]);
@@ -328,22 +344,22 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.match(editFood.body, /<form method="post" action="\/edit" data-kind="food" novalidate autocomplete="off">/, "after Back the browser restores none of it, so it shows what was saved");
 
   res = await post(server, alice, "/edit", { id: tableId, name: "Sushi Ya", party: "4", weekdays: ["fri", "sat"], time: "dinner", ahead: "custom", "ahead-custom": "45" });
-  assert.match(res.headers.location, /^\/watch\?id=0\.[\w-]+&done=saved$/);
+  assert.match(res.headers.location, /^\/tables\?watch=0\.[\w-]+&done=saved$/);
   assert.notEqual(res.headers.location.split(/[=&]/)[1], encodeURIComponent(tableId), "an edit is another version");
   assert.match((await alice.page(res.headers.location)).body, /Changes saved\. The next check is /);
-  assert.match((await alice.page()).body, /<strong>Sushi Ya<\/strong><span>Table for 4, Fri or Sat, 17:00 to 22:00, next 45 days<\/span>/);
+  assert.ok(headings((await alice.page()).body).includes("Sushi Ya: Table for 4, Fri or Sat, 17:00 to 22:00, next 45 days"));
   res = await post(server, alice, "/edit", { id: foodId, ...area, price: "any", radius: "custom", "radius-custom": "2,5" });
   assert.equal(res.status, 303, errorOf(res.body));
   assert.deepEqual(configOf(alice).shops.map((shop) => shop.shop), ["https://www.tablecheck.com/en/shops/sushi-ya/reserve", "50.1,14.46"]);
   assert.deepEqual(configOf(alice).shops[1], { provider: "nesnezeno", shop: "50.1,14.46", name: "Karlín, Praha 8", radius: 2.5, targets: [] }, "Any price takes the cap off");
 
   // Stop watching: the entry's own id; an empty list leaves no config.
-  for (let left = 2; left; left--) {
+  for (const tab of ["tables", "food"]) {
     res = await post(server, alice, "/remove", { id: (await watchIds(alice))[0] });
-    assert.deepEqual([res.status, res.headers.location], [303, "/?done=removed"]);
+    assert.deepEqual([res.status, res.headers.location], [303, `/${tab}?done=removed`], "back on the tab it was on");
   }
   assert.equal(fs.existsSync(path.join(alice.dir, "config.json")), false);
-  assert.match((await alice.page("/?done=removed")).body, /Stopped watching\.[\s\S]*<a class="choice table"/);
+  assert.match((await alice.page("/food?done=removed")).body, /Stopped watching\.[\s\S]*What should SeatGoblin watch for you\?/);
   const list = await cli(["list", "--dir", data]);
   assert.match(list.stdout, /^Alice\talerts: ntfy\t0 restaurants, 0 areas\tinvited /m);
 });
@@ -427,8 +443,9 @@ test("a refused form says why, keeps what was typed and lands on what to fix; th
   res = await post(server, limits, "/restaurants/add", { ...long, ahead: "custom", "ahead-custom": "1", url: "https://www.tablecheck.com/en/shops/eleventh" });
   assert.equal(errorOf(res.body), "You can watch at most 10 restaurants. Stop one first.");
   assert.equal(configOf(limits).shops.length, 10);
-  assert.match((await limits.page("/add")).body, /<div class="choice table full">/, "a full list offers no more restaurants");
-  assert.match((await limits.page()).body, /<span>Table for 2, any day, any time, today<\/span>/, "one day ahead is today, as the form says it");
+  assert.match((await limits.page("/add")).body, /<div class="r full"><span class="icn">[\s\S]*?<\/span><span class="t">Restaurant<span class="sub">You're watching the most this page allows \(10\)\./, "a full list offers no more restaurants");
+  assert.match((await limits.page()).body, /<a class="add glass" href="\/add\?from=tables" data-opens="add-sheet"[\s\S]*<div class="r full">[\s\S]*Restaurant/, "nor does the + sheet");
+  assert.match((await limits.page()).body, /<p class="sub">Table for 2, any day, any time, today<\/p>/, "one day ahead is today, as the form says it");
   const shortId = (await watchIds(limits)).at(-1);
   res = await post(server, limits, "/edit", { ...long, id: shortId });
   assert.equal(res.status, 400);
@@ -460,8 +477,9 @@ test("an edit changes only what its form shows, refuses a duplicate, and a stale
   const idAt = async (i) => (await watchIds(alice))[i];
   const editForm = async (i) => formOf((await alice.page(`/edit?id=${encodeURIComponent(await idAt(i))}`)).body);
   const listed = (await alice.page()).body;
-  assert.match(listed, /<strong>Near home<\/strong><span>Food within 0.5 km, up to 120 Kč<\/span>/, "an area saved before with a smaller distance still loads");
-  assert.match(listed, /<strong>Bistro<\/strong><span>Table for 2, any day, from 19:00, next 7 days<\/span>/);
+  assert.ok(headings(listed).includes("Near home: Within 0.5 km, up to 120 Kč"), "an area saved before with a smaller distance still loads");
+  assert.ok(headings(listed).includes("Bistro: Table for 2, any day, from 19:00, next 7 days"));
+  assert.match(listed, /<nav class="chips" aria-label="Areas"><a class="chip" href="\/food" data-show="" aria-current="true">All<\/a><a class="chip" href="\/food\?area=1\.[\w-]+" data-show="1\.[\w-]+" aria-current="false">Near home<\/a>/, "two areas: chips to show one");
   const brnoForm = (await alice.page(`/edit?id=${encodeURIComponent(await idAt(2))}`)).body;
   assert.match(brnoForm, /<input type="radio" name="radius" value="custom" checked>/);
   assert.match(brnoForm, /id="radius-custom" [^>]*value="7.5"/);
@@ -569,7 +587,7 @@ test("a stored link the page no longer takes still opens, says so, and can be st
   assert.equal(res.status, 400);
   assert.equal(errorOf(res.body), "This page can&#39;t watch this link any more. You can stop watching it.");
   res = await post(server, alice, "/remove", formOf(page.body));
-  assert.deepEqual([res.status, res.headers.location], [303, "/?done=removed"]);
+  assert.deepEqual([res.status, res.headers.location], [303, "/tables?done=removed"]);
   assert.deepEqual(configOf(alice).shops, [kept]);
 });
 
@@ -648,31 +666,17 @@ test("addresses are looked up through this server only, for signed-in friends, w
   assert.match(log, /"event":"place-lookup-failed".*"reason":"down"/);
 });
 
-test("the font is served to anyone on this host, cacheable, from a path that changes with it", { timeout: 30_000 }, async (t) => {
-  const data = scratch(t);
-  const server = await serve(t, data);
-  const alice = await friend(server, data, "Alice", { alerts: false });
-  const font = (await alice.page()).body.match(/src:url\((\/fonts\/gabarito-[0-9a-f]{12}\.woff2)\) format\("woff2"\);font-weight:500 700/)[1];
-  const res = await request(server, font);
-  assert.equal(res.status, 200);
-  assert.equal(res.headers["content-type"], "font/woff2");
-  assert.equal(res.headers["cache-control"], "public, max-age=31536000, immutable");
-  assert.deepEqual(res.bytes, fs.readFileSync(path.join(root, "fonts/gabarito.woff2")));
-  assert.equal((await request(server, "/fonts/gabarito-000000000000.woff2")).status, 404);
-  assert.equal((await request(server, font, { headers: { Host: "attacker.example" } })).status, 400);
-});
-
 test("only the screens that show an area load Leaflet, from this host, and may load OpenStreetMap's tiles", { timeout: 30_000 }, async (t) => {
   const data = scratch(t);
   const server = await serve(t, data);
   const alice = await friend(server, data, "Alice");
-  const POLICY = (tiles) => new RegExp(`^default-src 'none'; style-src 'nonce-([^']+)'; script-src 'nonce-\\1'; ${tiles ? "img-src https://tile\\.openstreetmap\\.org; " : ""}font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'$`);
+  const POLICY = (tiles) => new RegExp(`^default-src 'none'; style-src 'nonce-([^']+)'; script-src 'nonce-\\1'; ${tiles ? "img-src https://tile\\.openstreetmap\\.org; " : ""}connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'$`);
   const leaflet = (body) => [...body.matchAll(/<(?:script|link)\b[^>]*leaflet[^>]*>/g)].map(([tag]) => tag);
 
   await post(server, alice, "/restaurants/add", restaurant);
   await post(server, alice, "/offers/add", area);
   const [tableId, foodId] = await watchIds(alice);
-  for (const route of ["/", "/add", "/add/table", `/add/table?url=${encodeURIComponent(restaurant.url)}`, "/alerts", `/watch?id=${encodeURIComponent(tableId)}`, `/edit?id=${encodeURIComponent(tableId)}`]) {
+  for (const route of ["/add", "/add/table", `/add/table?url=${encodeURIComponent(restaurant.url)}`, "/alerts", `/edit?id=${encodeURIComponent(tableId)}`]) {
     const res = await alice.page(route);
     assert.match(res.headers["content-security-policy"], POLICY(false), route);
     assert.deepEqual(leaflet(res.body), [], `${route} loads no map`);
@@ -683,7 +687,8 @@ test("only the screens that show an area load Leaflet, from this host, and may l
   assert.match(places.headers["content-security-policy"], POLICY(false));
 
   const assets = {};
-  for (const route of ["/add/food", `/edit?id=${encodeURIComponent(foodId)}`, `/watch?id=${encodeURIComponent(foodId)}`]) {
+  for (const route of ["/", "/food", "/tables"]) assert.deepEqual(leaflet((await alice.page(route)).body), [], `${route} loads no map`);
+  for (const route of ["/add/food", `/edit?id=${encodeURIComponent(foodId)}`]) {
     const res = await alice.page(route);
     const nonce = res.headers["content-security-policy"].match(POLICY(true))?.[1];
     assert.ok(nonce, `${route}: ${res.headers["content-security-policy"]}`);
@@ -705,8 +710,6 @@ test("only the screens that show an area load Leaflet, from this host, and may l
   assert.match(form, /<p class="error" id="away" role="status" hidden>Your location may be outside this area now\.<\/p>/);
   assert.match(form, /const rough = \(n\) => Math\.round\(n \* 100\) \/ 100;/, "the page rounds as the server does");
   assert.match(form, /function holds\(spot, km, here\)/);
-  const watch = (await alice.page(`/watch?id=${encodeURIComponent(foodId)}`)).body;
-  assert.match(watch, /<div class="area-map" id="area-map" data-lat="50.1" data-lon="14.46" data-km="3" hidden><div class="map" aria-hidden="true"><\/div><p class="muted"><span><\/span>/, "the saved spot and distance, with no instruction");
 
   // Leaflet's own files, byte for byte, cacheable for good under paths that change with them.
   for (const [route, file, type] of [[assets.js, "leaflet.js", "text/javascript; charset=utf-8"], [assets.css, "leaflet.css", "text/css; charset=utf-8"]]) {
@@ -727,60 +730,159 @@ test("a carried field's name is escaped like its value", () => {
   assert.doesNotMatch(html, /<[bi]>/);
 });
 
-test("the header says only what the runner did", async () => {
-  const page = (status, { watches = [{ id: "0|x", kind: "table", name: "X", text: "" }], alerts = { kind: "ntfy", confirmed: true } } = {}) =>
-    stripTags(renderHome({ nonce: "n", name: "Eva", watches, alerts: { devices: [], lost: [], ...alerts }, counts: { restaurants: 1, areas: 0 }, status: { now: 10 * 60_000, failed: false, stale: false, idle: false, check: null, ...status } }).match(/<header[\s\S]*?<\/header>/)[0]);
-  assert.equal(page({}, { watches: [] }), "Hi Eva Get notified when a table or food deal becomes available.");
-  assert.equal(page({}, { alerts: { kind: null } }), "Hi Eva Not watching yet.");
-  assert.equal(page({}, { alerts: { kind: "ntfy", confirmed: false } }), "Hi Eva Waiting for the first check.", "on it only once a test was confirmed");
-  assert.equal(page({}), "I'm on it, Eva Waiting for the first check.");
-  assert.equal(page({ failed: true }), "I'm on it, Eva Couldn't check yet. Retrying soon.");
-  const idle = "I'm on it, Eva No selected days in range. Try looking further ahead.";
-  assert.equal(page({ idle: true }), idle);
+// Food and Tables as the server renders them for `model`, at `now`, alerts confirmed unless it says otherwise.
+const NOW = Date.parse("2026-12-16T12:00:00Z");
+const tabs = (model = {}) => renderTabs({
+  nonce: "n", tab: "food", watches: [], area: null, counts: { restaurants: 0, areas: 0 }, csrf: "c", publicKey: "k", now: NOW, notice: null,
+  ...model,
+  alerts: { kind: "ntfy", confirmed: true, devices: [], lost: [], page: false, ...model.alerts },
+  status: { now: 10 * 60_000, failed: false, stale: false, idle: false, check: null, ...model.status },
+});
+const offerItem = (n, rest = {}) => ({ kind: "offer", vendor: `Pekárna <${n}>`, name: "Bag", price: 49 + n, originalPrice: 150, stock: 2, pickupDate: "2026-12-16", pickupWindow: "17:00 - 19:00", url: `https://shop.nesnezeno.eco/product/${n}`, image: `${PHOTOS}/preview/${n}.jpg`, ends: NOW + 3_600_000, ...rest });
+const slotItem = (rest = {}) => ({ kind: "slot", date: "2026-12-17", time: "19:00", party: 2, mode: null, ends: NOW + 86_400_000, url: "https://www.tablecheck.com/en/shops/x/reserve", opened: null, ...rest });
+const areaWatch = (id, sight, rest = {}) => ({ id, kind: "food", name: `Near <${id}>`, text: "Within 3 km, any price", site: "Nesnězeno", sight: sight && { at: NOW - 60_000, total: sight.items?.length ?? 0, timezone: "Europe/Prague", link: "https://shop.nesnezeno.eco", partial: false, ...sight }, ...rest });
+const tableWatch = (id, sight, rest = {}) => ({ id, kind: "table", name: `Bistro ${id}`, text: "Table for 2, any day, any time, next 30 days", site: "TableCheck", sight: sight && { at: NOW - 60_000, total: sight.items?.length ?? 0, timezone: "Asia/Tokyo", link: "https://www.tablecheck.com/en/shops/x/reserve", partial: false, ...sight }, ...rest });
+
+test("the status line says only what the runner did, once there is something to check and somewhere to send it", () => {
+  const html = (status, model = {}) => tabs({ watches: [tableWatch("0.x", null)], ...model, status }).match(/<p class="checked sub">(.*?)<\/p>/)?.[1];
+  const line = (status, model) => html(status, model)?.replace(/<[^>]+>/g, "");
+  assert.equal(line({}, { watches: [] }), undefined, "nothing watched: the choices say it all");
+  assert.equal(line({}, { alerts: { kind: null, confirmed: false } }), undefined, "nowhere to send alerts: the setup card says it all");
+  assert.equal(line({}, { alerts: { kind: "ntfy", confirmed: false } }), "Waiting for the first check.");
+  assert.equal(line({ failed: true }), "Couldn't check yet. Retrying soon.");
+  const idle = "No selected days in range. Try looking further ahead.";
+  assert.equal(line({ idle: true }), idle);
   const check = { at: 7 * 60_000, partial: false };
-  assert.equal(page({ check, idle: true }), idle, "a list with no date in range says so over an older check");
-  assert.equal(page({ check }), "I'm on it, Eva Checked 3 minutes ago.");
-  assert.equal(page({ check: { ...check, at: 9.5 * 60_000 } }), "I'm on it, Eva Checked just now.");
-  assert.equal(page({ check: { ...check, partial: true } }), "I'm on it, Eva Checked 3 minutes ago; some sites weren't checked.");
-  assert.equal(page({ check, stale: true }), "I'm on it, Eva Checked 3 minutes ago, before your latest change.");
-  assert.equal(page({ check, failed: true }), "I'm on it, Eva Checked 3 minutes ago; the latest check didn't go through.");
+  assert.equal(line({ check, idle: true }), idle, "a list with no date in range says so over an older check");
+  assert.equal(line({ check }), "Checked 3 minutes ago.");
+  assert.equal(line({ check: { ...check, at: 9.5 * 60_000 } }), "Checked just now.");
+  assert.equal(line({ check: { ...check, partial: true } }), "Checked 3 minutes ago; some sites weren't checked.");
+  assert.equal(line({ check, stale: true }), "Checked 3 minutes ago, before your latest change.");
+  assert.equal(line({ check, failed: true }), "Checked 3 minutes ago; the latest check didn't go through.");
+  // The age is kept true by the page's script, from when it was.
+  assert.equal(html({ check }), `Checked <span data-since="${7 * 60_000}">3 minutes ago</span>.`);
+  assert.equal(line({ check: { ...check, at: 10 * 60_000 - 30 * 3_600_000 } }), "Checked 30 hours ago.");
+  assert.equal(line({ check: { ...check, at: 10 * 60_000 - 3 * 86_400_000 } }), "Checked 3 days ago.");
+  assert.equal(line({ check: { ...check, at: 11 * 60_000 } }), "Checked.", "a clock set back gives no age, never \"just now\"");
 });
 
-test("what a watch sees is said only as its last answer said it, escaped, linked only to https pages", () => {
-  const now = Date.parse("2026-12-16T12:00:00Z");
-  const offer = (n, rest = {}) => ({ kind: "offer", vendor: `Pekárna <${n}>`, name: "Bag", price: 49 + n, originalPrice: 150, stock: 2, pickupDate: "2026-12-16", pickupWindow: "17:00 - 19:00", url: `https://shop.nesnezeno.eco/product/${n}`, ends: now + 3_600_000, ...rest });
-  const food = (sight) => ({ kind: "food", site: "Nesnězeno", area: { lat: 50.08, lon: 14.44, radius: 3 }, sight: { at: now - 60_000, total: sight.items.length, timezone: "Europe/Prague", link: "https://shop.nesnezeno.eco", partial: false, ...sight } });
-  const table = (sight) => ({ kind: "table", site: "TableCheck", sight: sight && { at: now - 60_000, total: sight.items?.length ?? 0, timezone: "Asia/Tokyo", link: "https://www.tablecheck.com/en/shops/x/reserve", partial: false, ...sight } });
-  const fourteen = Array.from({ length: 14 }, (_, n) => offer(n));
-  assert.equal(sightLine(food({ items: fourteen }), now), "14 offers right now, from 49 Kč");
-  assert.equal(sightLine(food({ items: fourteen, old: true, at: now - 25 * 60_000 }), now), "14 offers, from 49 Kč, as of 25 minutes ago");
-  assert.equal(sightLine(food({ items: [offer(0, { ends: now - 1 })], total: 1 }), now), "Nothing on sale right now", "an ended pickup is not on sale");
-  assert.equal(sightLine(food({ items: [], partial: true }), now), "No offers found, but Nesnězeno didn't answer in full", "a partial answer is never nothing");
-  const slot = { kind: "slot", date: "2026-12-17", time: "19:00", party: 2, mode: null, ends: now + 86_400_000, url: "https://www.tablecheck.com/en/shops/x/reserve" };
-  assert.equal(sightLine(table({ items: [slot, slot] }), now), "2 tables free right now");
-  assert.equal(sightLine(table({ items: [] }), now), "Nothing free right now");
-  assert.equal(sightLine(table({ items: [], partial: true }), now), "No free table found, but not every date could be checked");
-  assert.equal(sightLine(table(null), now), "Waiting for the first check");
-  assert.equal(sightLine(table({ failed: true, at: undefined }), now), "TableCheck didn't answer last time");
-  assert.equal(sightLine(table({ failed: true, items: [slot] }), now), "TableCheck didn't answer last time", "a failure is said over an older answer");
-  assert.equal(sightLine(table({ idle: true, at: undefined }), now), "No selected days in range");
-  assert.equal(sightLine(table({ items: [slot] }), now, false), "Not being watched yet");
+test("a watch's line says only what its last answer said", () => {
+  const offers = (sight) => areaWatch("0.x", sight);
+  const tables = (sight) => tableWatch("0.x", sight);
+  assert.equal(stateLine(offers({ items: [offerItem(0)] }), NOW), "", "its offers say it all");
+  const text = (html) => html.replace(/<[^>]+>/g, "");
+  assert.equal(stateLine(offers({ items: [offerItem(0)], old: true, at: NOW - 25 * 60_000 }), NOW), `As of <span data-since="${NOW - 25 * 60_000}">25 minutes ago</span>.`);
+  assert.equal(stateLine(offers({ items: [offerItem(0)], old: true, at: NOW + 60_000 }), NOW), "", "no age from a clock set back");
+  assert.equal(stateLine(offers({ items: [offerItem(0, { ends: NOW - 1 })], total: 1 }), NOW), "Nothing on sale right now. You'll get an alert when something is.", "an ended pickup is not on sale");
+  assert.equal(stateLine(offers({ items: [], partial: true }), NOW), "No offers found, but Nesnězeno didn't answer in full.", "a partial answer is never nothing");
+  assert.equal(stateLine(offers({ items: [offerItem(0)], partial: true }), NOW), "Nesnězeno didn't answer in full, so there may be more.");
+  assert.equal(stateLine(tables({ items: [] }), NOW), "Nothing free right now. You'll get an alert when a table opens.");
+  assert.equal(stateLine(tables({ items: [], partial: true }), NOW), "No free table found, but not every date could be checked.");
+  assert.equal(stateLine(tables(null), NOW), "Waiting for the first check.");
+  assert.equal(stateLine(tables({ failed: true, at: undefined }), NOW), "TableCheck didn't answer. Retrying soon.");
+  assert.equal(text(stateLine(tables({ failed: true, at: NOW - 30 * 60_000, items: [slotItem()] }), NOW)), "TableCheck didn't answer the last check. This is from 30 minutes ago.", "a failure is said over an older answer");
+  assert.equal(stateLine({ ...tables({ failed: true, at: undefined }), site: "<b>" }, NOW), "&lt;b&gt; didn't answer. Retrying soon.", "the site's name is escaped");
+  assert.equal(stateLine(tables({ idle: true, at: undefined }), NOW), "No selected days in range. Try looking further ahead.");
+  assert.equal(stateLine(tables({ items: [slotItem()] }), NOW, false), "Not watched until notifications are set up.");
+});
 
-  const screen = (watch) => renderWatch({ nonce: "n", now, alerts: { kind: "ntfy", confirmed: true }, watch: { id: "0.x", name: "Near <home>", text: "Food within 3 km, any price", ...watch } });
-  const many = Array.from({ length: 25 }, (_, n) => offer(n, n === 1 ? { url: "javascript:alert(1)" } : n === 2 ? { url: "http://shop.nesnezeno.eco/product/2" } : {}));
-  const html = screen(food({ items: many, total: 30 }));
-  assert.equal((html.match(/<li>/g) ?? []).length, 20, "the list is capped");
-  assert.match(html, /And 10 more\. <a href="https:\/\/shop\.nesnezeno\.eco" rel="noreferrer">See them on Nesnězeno<\/a>/);
-  assert.match(html, /<a href="https:\/\/shop\.nesnezeno\.eco\/product\/0" rel="noreferrer"><strong>Pekárna &lt;0&gt;<\/strong><span>Bag<\/span><span>49 Kč instead of 150 Kč\. Pick up today 17:00 to 19:00\. 2 left\.<\/span><\/a>/);
-  assert.doesNotMatch(html, /javascript:|http:\/\/shop/, "only https links");
-  assert.match(html, /<div class="item"><strong>Pekárna &lt;1&gt;/, "an item without an https link is text");
-  assert.doesNotMatch(html, /<[a-z]+ [^>]*>[^<]*<(?!\/|a |strong|span|div|li|p |p>|ul|h2|br|svg|path|header|main|script|style|meta|link|title|html|head|body|button|form|input)/);
-  const failed = screen(table({ failed: true, at: now - 30 * 60_000, items: [slot] }));
-  assert.match(failed, /TableCheck didn't answer the last check\. Retrying soon\.[\s\S]*What it showed 30 minutes ago:[\s\S]*<strong>Tomorrow at 19:00<\/strong><\/a>/, "one party per watch: no party on each row");
-  assert.doesNotMatch(failed, /<h2>/, "no heading over what the line below says");
-  assert.match(screen(table({ items: [{ ...slot, mode: "waitlist" }] })), /<strong>Tomorrow at 19:00<\/strong><span>Waitlist only\.<\/span>/);
-  assert.match(screen(table(null)), /Waiting for the first check\. Free tables will show here\./);
-  assert.match(renderWatch({ nonce: "n", now, alerts: { kind: null }, watch: { id: "0.x", name: "X", text: "t", ...table(null) } }), /Not being watched yet: notifications aren't set up\./);
+test("Food shows each area's offers, escaped, linked only to https pages, with photos only from Nesnězeno's image host", () => {
+  const many = Array.from({ length: 25 }, (_, n) => offerItem(n, {
+    1: { url: "javascript:alert(1)" }, 2: { url: "http://shop.nesnezeno.eco/product/2" }, 3: { image: "https://elsewhere.example/3.jpg" }, 4: { image: null }, 5: { image: `${PHOTOS.replace("https", "http")}/5.jpg` },
+  }[n]));
+  const html = tabs({ watches: [areaWatch("0.a", { items: many, total: 30 }), areaWatch("1.b", { items: [offerItem(90)] })], counts: { areas: 2, restaurants: 0 } });
+  const food = html.match(/<section class="tabview" data-view="food"[\s\S]*?<\/section><section class="tabview"/)[0];
+  // The first area's first offer is large and loads at once; the rest load as they scroll in.
+  assert.match(food, /<a class="hero" href="https:\/\/shop\.nesnezeno\.eco\/product\/0" rel="noreferrer" data-opens="offer-sheet" data-sheet="[^"]*"><span class="photo"><svg class="ph"[^>]*>[\s\S]*?<\/svg><img src="https:\/\/ecommerce-assets\.service\.munch\.eco\/preview\/0\.jpg" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer"><\/span>/);
+  assert.equal((food.match(/<a class="hero"/g) ?? []).length, 1, "one large card on the tab");
+  assert.equal((food.match(/<li>/g) ?? []).length, 19 + 1, "the first area shows 20 offers in all; the second its one");
+  assert.match(food, /And 10 more\. <a href="https:\/\/shop\.nesnezeno\.eco" rel="noreferrer">See them on Nesnězeno<\/a>/);
+  assert.doesNotMatch(food, /javascript:|http:\/\/shop|elsewhere\.example|http:\/\/ecommerce/, "only https links, and photos only from the one host");
+  assert.match(food, /<div class="item"><span class="photo">(?:(?!<\/span>)[\s\S])*<\/span><span class="line"><strong>Pekárna &lt;1&gt;/, "an offer without an https link is text");
+  const photos = [...food.matchAll(/<img src="([^"]+)" alt="" loading="(\w+)"/g)];
+  assert.equal(photos.length, 18, "no photo for the three that have none from the host");
+  assert.ok(photos.slice(1).every(([, , loading]) => loading === "lazy"));
+  assert.doesNotMatch(html, /<[0-9]/, "every vendor's name is escaped");
+  // Each area: its heading, Edit beside it, and its chip.
+  assert.match(food, /<h2>Near &lt;0\.a&gt;<\/h2><a class="edit" href="\/edit\?id=0\.a" aria-label="Edit Near &lt;0\.a&gt;">Edit<\/a>/);
+  assert.match(food, /<nav class="chips" aria-label="Areas"><a class="chip" href="\/food" data-show="" aria-current="true">All<\/a><a class="chip" href="\/food\?area=0\.a" data-show="0\.a" aria-current="false">/);
+  // An area picked by its chip, without the script: the other is hidden, and the large card is the picked one's.
+  const picked = tabs({ watches: [areaWatch("0.a", { items: [offerItem(0)] }), areaWatch("1.b", { items: [offerItem(90)] })], area: "1.b" });
+  assert.match(picked, /<section class="sec" id="w-0\.a" data-group="0\.a" hidden>/);
+  assert.match(picked, /<a class="hero" href="https:\/\/shop\.nesnezeno\.eco\/product\/90"/);
+  assert.match(picked, /aria-current="true">Near &lt;1\.b&gt;<\/a>/);
+  // An area with nothing found still shows its heading, its line and Edit.
+  const quiet = tabs({ watches: [areaWatch("0.a", { items: [] })] });
+  assert.match(quiet, /<h2>Near &lt;0\.a&gt;<\/h2><a class="edit"[^>]*>Edit<\/a><\/div><p class="sub">Within 3 km, any price<\/p><p class="state">Nothing on sale right now\./);
+  assert.doesNotMatch(quiet, /class="chips"/, "one area needs no chips");
+  assert.match(quiet, /<a class="btn" href="\/add\/table">Add a restaurant<\/a>/, "the empty Tables tab adds the first restaurant");
+});
+
+test("Food and Tables carry the server's clock and the round's length, for the script that keeps them current; no other screen has that script", () => {
+  const html = tabs({ watches: [tableWatch("0.x", { items: [slotItem({ opened: NOW - 60_000 })] })], every: 125_000, status: { now: NOW, check: { at: NOW - 60_000, partial: false } } });
+  assert.match(html, new RegExp(`<div hidden data-now="${NOW}" data-every="125000"></div>`));
+  const script = html.match(/<script nonce="n">([\s\S]*?)<\/script>/)[1];
+  assert.doesNotThrow(() => new Function(script), "the page's script parses");
+  assert.match(script, /const ago = function ago\(ms\)/, "ages are counted by the server's own words");
+  assert.match(script, /fetch\("\/" \+ shown\(\), \{ cache: "no-store" \}\)/, "it asks for the tab shown");
+  assert.match(script, /res\.status === 404\) return location\.reload\(\)/, "a friend signed out meanwhile gets the page that says so");
+  // What lands is fitted to the tab and area of that moment, read after the answer, not before the asking.
+  const after = script.slice(script.indexOf("await fetch("));
+  assert.match(after, /fit\(main, shown\(\), chosen\(\)\);[\s\S]*replaceWith\(document\.adoptNode\(main\)\)/);
+  assert.match(after, /alike\(document, held\)\[nth\]\?\.focus\(/, "focus stays on the same item");
+  assert.match(after, /data-to="alerts"/, "the Alerts dot is refreshed with the rest");
+  assert.match(script, /views\(\)\.some\(\(v\) => v\.dataset\.view === event\.target\.closest\("\[data-to\]"\)\?\.dataset\.to\) && refresh\(\)/, "tapping Alerts refreshes nothing");
+  assert.match(script, /document\.addEventListener\("submit"/, "a form that arrives with a refresh takes no second press either");
+  assert.match(script, /dialog\[open\]/, "never under an open sheet");
+  assert.match(script, /visibilityState !== "visible"/, "nor in the background");
+  assert.equal((html.match(/<span data-since="/g) ?? []).length, 3, "each age shown can count on: the check line twice (one per tab), and the opening");
+  assert.doesNotMatch(renderChoose({ nonce: "n", counts: { areas: 0, restaurants: 0 }, from: "food" }), /data-every|DOMParser/);
+});
+
+test("content asked for one tab and area and landing after the friend tapped another shows the one they are at now", () => {
+  // The page's own nodes, as far as fit reads them.
+  const node = (dataset, hidden = false) => ({ dataset, hidden, attrs: {}, setAttribute(name, value) { this.attrs[name] = value; } });
+  const root = (nodes) => ({ querySelectorAll: (selector) => nodes[selector] ?? [] });
+  // Rendered for Tables with area a picked; the friend has since gone to Food, all areas.
+  const views = [node({ view: "food" }, true), node({ view: "tables" })];
+  const chips = [node({ show: "" }), node({ show: "a" }), node({ show: "b" })];
+  const groups = [node({ group: "a" }), node({ group: "b" }, true)];
+  fit(root({ "[data-view]": views, ".chip": chips, "[data-group]": groups }), "food", "");
+  assert.deepEqual(views.map((v) => v.hidden), [false, true]);
+  assert.deepEqual(chips.map((c) => c.attrs["aria-current"]), ["true", "false", "false"]);
+  assert.deepEqual(groups.map((g) => g.hidden), [false, false]);
+  fit(root({ "[data-view]": views, ".chip": chips, "[data-group]": groups }), "food", "b");
+  assert.deepEqual(chips.map((c) => c.attrs["aria-current"]), ["false", "false", "true"]);
+  assert.deepEqual(groups.map((g) => g.hidden), [true, false]);
+  // The area was stopped or edited on another device: all of them, never a blank page.
+  fit(root({ "[data-view]": views, ".chip": chips, "[data-group]": groups }), "food", "gone");
+  assert.deepEqual(chips.map((c) => c.attrs["aria-current"]), ["true", "false", "false"]);
+  assert.deepEqual(groups.map((g) => g.hidden), [false, false]);
+});
+
+test("Tables leads with the table that opened last, when the runner saw it open, else the soonest", () => {
+  const lead = (html) => html.match(/<a class="next" href="([^"]+)"[\s\S]*?<\/section>/)?.[0];
+  const soon = slotItem({ url: "https://www.tablecheck.com/en/shops/x/reserve?soon", ends: NOW + 3_600_000, date: "2026-12-16", time: "21:30" });
+  const late = slotItem({ url: "https://www.tablecheck.com/en/shops/x/reserve?late", date: "2026-12-18" });
+  const unknown = lead(tabs({ tab: "tables", watches: [tableWatch("0.x", { items: [late, soon] })] }));
+  assert.match(unknown, /\?soon"/);
+  assert.doesNotMatch(unknown, /Opened/, "never a time it doesn't know");
+  const opened = lead(tabs({ tab: "tables", watches: [tableWatch("0.x", { items: [soon, { ...late, opened: NOW - 5 * 60_000 }] }), tableWatch("1.y", { items: [{ ...soon, url: "https://www.tablecheck.com/en/shops/y/reserve", opened: NOW - 9 * 60_000 }] })] }));
+  assert.match(opened, /\?late" rel="noreferrer" data-opens="table-sheet" data-sheet="[^"]*"><span class="when">Friday 18 December<\/span><b class="num">19:00<\/b><span class="who"><span><strong>Bistro 0\.x<\/strong>Table for 2<\/span><em>Book<\/em><\/span><\/a><p class="sub fresh">Opened <span data-since="\d+">5 minutes ago<\/span><\/p>/);
+  // A known opening leads only while it is recent, and never from a clock set back; else the soonest.
+  for (const when of [NOW - 25 * 3_600_000, NOW + 60_000]) {
+    const card = lead(tabs({ tab: "tables", watches: [tableWatch("0.x", { items: [soon, { ...late, opened: when }] })] }));
+    assert.match(card, /\?soon"/);
+    assert.doesNotMatch(card, /Opened/);
+  }
+  // Each time links to the provider's own page, named in the sheet; one without an https link is text.
+  const html = tabs({ tab: "tables", watches: [tableWatch("0.x", { items: [slotItem({ url: "http://www.tablecheck.com/x" }), slotItem({ time: "20:00", mode: "waitlist" })] })] });
+  assert.match(html, /<li><span>Tomorrow<\/span><div><span class="time">19:00<\/span><a class="time" href="https:\/\/www\.tablecheck\.com\/en\/shops\/x\/reserve" rel="noreferrer" aria-label="Tomorrow, 20:00, waitlist" data-opens="table-sheet" data-sheet="[^"]*Book on TableCheck[^"]*">20:00<small>waitlist<\/small><\/a><\/div><\/li>/);
+  assert.doesNotMatch(html, /http:\/\/www/);
+  assert.equal(tabOf(html), "tables");
+  assert.match(html, /<a class="btn" href="\/add\/food">Add a food area<\/a>/, "the empty Food tab adds the first area");
+  // Nothing found, or not checked yet: the heading, its line and Edit all the same.
+  assert.match(tabs({ tab: "tables", watches: [tableWatch("0.x", null)] }), /<h2>Bistro 0\.x<\/h2><a class="edit" href="\/edit\?id=0\.x" aria-label="Edit Bistro 0\.x">Edit<\/a><\/div><p class="sub">Table for 2, any day, any time, next 30 days<\/p><p class="state">Waiting for the first check\.<\/p>/);
 });
 
 test("one friend can neither read nor change another's data, and forged or foreign requests are refused", { timeout: 30_000 }, async (t) => {
@@ -795,7 +897,7 @@ test("one friend can neither read nor change another's data, and forged or forei
   const aliceId = path.basename(alice.dir);
 
   const [aliceWatch] = await watchIds(alice);
-  for (const route of ["/", "/alerts", "/alerts?via=discord", "/add", `/edit?id=${encodeURIComponent(aliceWatch)}`, `/watch?id=${encodeURIComponent(aliceWatch)}`]) {
+  for (const route of ["/", "/alerts", "/alerts?via=discord", "/add", `/edit?id=${encodeURIComponent(aliceWatch)}`, "/food", "/tables"]) {
     const page = (await bob.page(route)).body;
     for (const secret of ["Sushi &lt;Ya&gt;", "sushi-ya", "webhook-secret-token", aliceId, alice.csrf]) assert.ok(!page.includes(secret), `Bob's ${route} shows ${secret}`);
   }
@@ -805,7 +907,7 @@ test("one friend can neither read nor change another's data, and forged or forei
   }
   assert.deepEqual(aliceFiles(), before);
   assert.equal(readUsers(data).find((entry) => entry.user.name === "Bob").user.discord, undefined);
-  for (const route of [`/users/${aliceId}/config.json`, `/${aliceId}`, "/config.json", "/../users", "/fonts/OFL.txt", "/fonts/gabarito.woff2"]) {
+  for (const route of [`/users/${aliceId}/config.json`, `/${aliceId}`, "/config.json", "/../users"]) {
     assert.equal((await request(server, route, { cookie: bob.cookie })).status, 404, route);
   }
 
@@ -908,7 +1010,8 @@ test("an invite link opened while signed in as someone else asks before switchin
   assert.equal(prompt.headers["referrer-policy"], "strict-origin");
   assert.match(prompt.body, /You&#39;re signed in as Bob/);
   assert.match(prompt.body, /<form method="post" action="\/switch">/);
-  assert.equal((await bob.page()).body.match(/Hi (\w+)/)[1], "Bob");
+  const [aliceTopic, bobTopic] = [topicOf((await alice.page("/alerts")).body), topicOf((await bob.page("/alerts")).body)];
+  assert.notEqual(aliceTopic, bobTopic);
 
   // Only the button switches, with Bob's own CSRF value and a link that works.
   const invite = prompt.body.match(/name="invite" value="([^"]+)"/)[1];
@@ -917,7 +1020,8 @@ test("an invite link opened while signed in as someone else asks before switchin
   const switched = await post(server, bob, "/switch", { invite });
   assert.deepEqual([switched.status, switched.headers.location], [303, "/"]);
   const cookie = switched.headers["set-cookie"][0].split(";")[0];
-  assert.match((await request(server, "/", { cookie })).body, /Hi Alice/);
+  assert.equal(topicOf((await request(server, "/alerts", { cookie })).body), aliceTopic);
+  assert.equal(topicOf((await bob.page("/alerts")).body), bobTopic, "Bob's own browser is still Bob's");
   // A switch to a link that stopped working leaves Bob signed in, and says so.
   const dead = await post(server, bob, "/switch", { invite: bob.token.replace(/^./, (c) => (c === "A" ? "B" : "A")) });
   assert.equal(dead.status, 404);
@@ -1018,7 +1122,7 @@ test("only Discord webhooks may be pasted, and a test alert goes to that friend'
   const page = (await alice.page("/alerts")).body;
   assert.match(page, /webhook ending in <code>…oken<\/code>/);
   assert.match(page, /Other ways to get alerts: <a href="\/alerts\?via=ntfy">the ntfy app<\/a>/);
-  assert.match(page, /Send a test notification[\s\S]*<a href="\/">Back to watches<\/a>/, "a new target needs its own confirmation");
+  assert.match(page, /Send a test notification[\s\S]*<span class="vh">, not set up<\/span>/, "a new target needs its own confirmation");
   // A test that went to her topic, answered in a tab opened before the switch, confirms nothing here.
   const stale = await post(server, alice, "/alerts/confirm", { sent: testedTarget(JSON.parse(saved)) });
   assert.equal(stale.status, 409);
@@ -1044,7 +1148,7 @@ test("only Discord webhooks may be pasted, and a test alert goes to that friend'
   await post(server, alice, "/alerts/ntfy");
   assert.equal(JSON.parse(fs.readFileSync(userFile, "utf8")).ntfy, topic);
   assert.equal(JSON.parse(fs.readFileSync(userFile, "utf8")).discord, undefined);
-  assert.match((await alice.page("/alerts")).body, /<a class="primary later" href="\/">Done<\/a>/);
+  assert.doesNotMatch((await alice.page("/alerts")).body, /not set up/);
 
   // Nothing secret reaches the log or the server's output.
   const log = fs.readFileSync(path.join(data, "host.log"), "utf8") + server.output();
@@ -1148,7 +1252,7 @@ test("page notifications: a computer and a phone each turned on, tested and conf
   let page = await alice.page("/alerts");
   assert.match(page.headers["content-security-policy"], /manifest-src 'self'; worker-src 'self'/);
   assert.match(page.body, /<h2>Where do you want alerts\?<\/h2>/);
-  assert.match(page.body, /href="\/alerts\?via=page&amp;where=here"><strong>This computer<\/strong>/);
+  assert.match(page.body, /<a class="r" href="\/alerts\?via=page&amp;where=here"><span class="t">This computer<span class="sub">/);
   assert.match(page.body, /Other ways to get alerts: <a href="\/alerts\?via=ntfy">the ntfy app<\/a> or <a href="\/alerts\?via=discord">Discord<\/a>/);
   // "My phone": a code and a link that open this friend's own page there, signed in, at this step.
   page = await alice.page("/alerts?via=page&where=phone");
@@ -1204,14 +1308,15 @@ test("page notifications: a computer and a phone each turned on, tested and conf
   assert.throws(() => decrypt(pushes[0].bytes, browserSubscription()), "no one else can read it");
   page = await alice.page(added.next);
   assert.match(page.body, /<strong>A test is on its way to Chrome on Mac<\/strong><p class="gap">Did it arrive\? It can take a few seconds\.<\/p><form method="post" action="\/alerts\/device\/confirm">/);
-  assert.doesNotMatch(page.body, /class="devices"|Something not working|Other ways to get alerts|Add another device/, "the question is the whole screen until it is answered");
+  assert.doesNotMatch(page.body, /class="devices"|Something not working|Other ways to get alerts|Add another device|class="dock"|id="add-sheet"/, "the question is the whole screen until it is answered");
+  assert.match(page.body, /<a class="back glass" href="\/alerts\?via=page" aria-label="Back">/, "with only a way back");
   assert.match((await alice.page("/alerts?via=page")).body, /<strong>Chrome on Mac<span class="muted this" hidden> \(this device\)<\/span><\/strong><span class="muted">Not tested yet<\/span>/);
   assert.match((await alice.page("/")).body, /<strong>Finish setting up notifications<\/strong>/, "unfinished until the friend says it arrived");
   const trouble = (await alice.page(`/alerts?via=page&device=${added.device}&trouble`)).body;
   assert.match(trouble, /Nothing arrived on Chrome on Mac\?[\s\S]*Focus or Do Not Disturb is off\./);
   res = await alice.send("/alerts/device/confirm", { device: added.device });
   assert.deepEqual([res.status, res.headers.location], [303, "/alerts?via=page"]);
-  assert.match((await alice.page("/")).body, /<div class="where"><p>Notifications go to Chrome on Mac\.<\/p>/);
+  assert.doesNotMatch((await alice.page("/")).body, /class="card setup"|not set up/);
 
   // And a phone, from the code: its own row, its own test.
   const iphone = browserSubscription("https://web.push.apple.com/apple/iphone");
@@ -1222,7 +1327,7 @@ test("page notifications: a computer and a phone each turned on, tested and conf
   assert.equal(JSON.parse(decrypt(pushes[0].bytes, iphone)).title, "SeatGoblin test");
   assert.equal(vapidClaims(pushes[0].headers.authorization).claims.aud, "https://web.push.apple.com");
   await alice.send("/alerts/device/confirm", { device: phone }, IPHONE);
-  assert.match((await alice.page("/")).body, /Notifications go to Chrome on Mac and iPhone\./);
+  assert.equal([...(await alice.page("/alerts?via=page")).body.matchAll(/<span class="muted">Test arrived<\/span>/g)].length, 2, "both devices, each confirmed");
   // One test per device on request, at most one every few seconds.
   assert.match(errorOf((await alice.send("/alerts/device/test", { device: phone })).body), /few seconds/);
   // Removing one leaves the other.
@@ -1285,11 +1390,14 @@ test("page notifications: a computer and a phone each turned on, tested and conf
   await Bun.sleep(15_100);
   res = await carol.send("/alerts/device/test", { device: "dying" });
   assert.deepEqual(carol.user().devices.map((d) => d.label), ["Chrome on Mac"]);
-  const stopped = /<strong>Notifications stopped on iPhone<\/strong><p>It doesn't accept them any more\. Your alerts still go to Chrome on Mac\.<\/p>/;
+  const stopped = /<strong>Notifications stopped on iPhone<\/strong><p class="sub">It doesn't accept them any more\. Your alerts still go to Chrome on Mac\.<\/p>/;
   assert.match((await carol.page("/")).body, stopped);
   assert.match((await carol.page("/alerts?via=page")).body, stopped);
-  res = await carol.send("/alerts/lost/dismiss", { back: "home" });
-  assert.deepEqual([res.status, res.headers.location], [303, "/"]);
+  // Dismissed from a tab, the friend stays on it.
+  const tabsPage = (await carol.page("/")).body;
+  assert.match(tabsPage, /data-view="food"[\s\S]*name="back" value="food"[\s\S]*data-view="tables"[\s\S]*name="back" value="tables"/);
+  res = await carol.send("/alerts/lost/dismiss", { back: "tables" });
+  assert.deepEqual([res.status, res.headers.location], [303, "/tables"]);
   assert.doesNotMatch((await carol.page("/")).body, /Notifications stopped/);
 
   for (const sub of [mac, iphone, dying]) {
@@ -1339,6 +1447,7 @@ test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, wh
   assert.equal(manifest.headers["cache-control"], "no-store");
   const parsed = JSON.parse(manifest.body);
   assert.deepEqual([parsed.start_url, parsed.scope, parsed.display, parsed.name], [`/i/${alice.token}?app`, "/", "standalone", "SeatGoblin"]);
+  assert.equal(parsed.background_color, "#10231a", "Android's launch screen is the icon's own ground, never a white flash in dark mode");
   for (const icon of parsed.icons) assert.equal((await request(server, icon.src)).headers["content-type"], "image/png");
   assert.equal((await request(server, `/i/${"x".repeat(43)}/manifest.webmanifest`)).status, 404);
   assert.equal((await request(server, `/i/${alice.token}/other`)).status, 404);

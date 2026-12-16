@@ -13,8 +13,6 @@
   "files": [
     "src/*.mjs",
     "tools/*.mjs",
-    "fonts/gabarito.woff2",
-    "fonts/OFL.txt",
     "vendor/leaflet/leaflet.js",
     "vendor/leaflet/leaflet.css",
     "vendor/leaflet/LICENSE",

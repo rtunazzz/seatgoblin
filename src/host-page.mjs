@@ -9,17 +9,16 @@ import { escapeHTML as esc } from "./html.mjs";
 import { MAX_PARTY, WEEKDAYS } from "./targets.mjs";
 import { MAX_AREAS, MAX_DAYS_AHEAD, MAX_RADIUS_KM, MAX_RESTAURANTS } from "./host-store.mjs";
 import { MIN_QUERY, MIN_RADIUS_KM, approximate, holds } from "./host-places.mjs";
-import { addDays, humanDate, localParts } from "./time.mjs";
+import { addDays, localParts } from "./time.mjs";
 import { qrSvg } from "./qr.mjs";
 import { D, DEFS, GUIDE_STYLE, ICON, alertPicture, block, guideList, otherShares, pictures } from "./host-guide.mjs";
+import { STYLE } from "./host-style.mjs";
 
 /** A file of the checkout the host serves itself, under a path that changes with its bytes, so a browser keeps it for good. */
 function asset(file, type) {
   const bytes = fs.readFileSync(new URL(`../${file}`, import.meta.url));
   return { bytes, type, path: `/${file.replace(/(\.\w+)$/, `-${createHash("sha256").update(bytes).digest("hex").slice(0, 12)}$1`)}` };
 }
-/** Gabarito (SIL OFL, fonts/OFL.txt). */
-export const FONT = asset("fonts/gabarito.woff2", "font/woff2");
 // Leaflet 1.9.4 (BSD-2-Clause, vendor/leaflet/LICENSE), its dist files byte for byte from npm's
 // leaflet-1.9.4.tgz, integrity sha512-nxS1ynzJOmOlHp+iL3FyWqK89GtNL8U8rvlMOsQdTTssxZwCXh8N2NB3GDQOL+YR3XnWyZAxwQixURb+FA74PA==.
 // Only the screens with a map load it.
@@ -31,9 +30,14 @@ export const ICONS = {
   touch: asset("icons/apple-touch-icon.png", "image/png"),
   badge: asset("icons/badge.png", "image/png"),
 };
-export const ASSETS = [FONT, LEAFLET.js, LEAFLET.css, ...Object.values(ICONS)];
+export const ASSETS = [LEAFLET.js, LEAFLET.css, ...Object.values(ICONS)];
 /** Where a map's tiles come from: OpenStreetMap's own, asked by the friend's browser. */
 export const TILES = "https://tile.openstreetmap.org";
+/**
+ * Where Nesnězeno's offer photos come from, asked by the friend's browser as
+ * the tiles are; a photo anywhere else is not shown.
+ */
+export const PHOTOS = "https://ecommerce-assets.service.munch.eco";
 
 // The presets each choice offers; "custom" opens a field for any other value.
 export const TIMES = { any: ["", ""], lunch: ["11:00", "15:00"], dinner: ["17:00", "22:00"] };
@@ -44,129 +48,24 @@ const DAY_NAMES = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", 
 // The zone a restaurant on a site without one of its own is read in, unless the friend picks another.
 export const DEFAULT_ZONE = "Asia/Tokyo";
 
-// One colour, one variable: the dark scheme only redefines them.
-const STYLE = `
-@font-face{font-family:Gabarito;src:url(${FONT.path}) format("woff2");font-weight:500 700;font-display:swap}
-:root{color-scheme:light dark;--ground:#fbfcfa;--text:#17211c;--muted:#4f5e56;--line:#dde5df;--control:#6f8479;--field:#fff;--accent:#1d7a45;--on-accent:#fff;--chosen:#10231a;--on-chosen:#fff;--header:#10231a;--on-header:#fff;--header-muted:#c4d6cb;--gold:#f2c14e;--focus:#8a5d00;--table:#c9f3d6;--table-muted:#2f4238;--food:#fbe7b2;--food-muted:#4a3f1d;--toast:#d9f5e2;--danger:#a3221a;--code:#e8eee9}
-@media (prefers-color-scheme:dark){:root{--ground:#0e1512;--text:#e4ece7;--muted:#a3b5aa;--line:#24332c;--control:#5c7267;--field:#152019;--accent:#7be495;--on-accent:#10231a;--chosen:#7be495;--on-chosen:#10231a;--header:#17301f;--focus:#f2c14e;--table:#1f4a30;--table-muted:#c4d6cb;--food:#4a3b12;--food-muted:#e8d9b0;--toast:#1f4a30;--danger:#ff9b8f;--code:#1a2620}.map .leaflet-tile-pane{filter:brightness(.6) contrast(1.2) saturate(.6)}}
-*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--ground);color:var(--text);font:500 17px/1.45 Gabarito,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-a{color:var(--accent);text-underline-offset:2px}
-button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:disabled{cursor:default;opacity:.7}
-:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-.wrap{max-width:600px;margin:0 auto;padding:0 20px}
-h1,h2{margin:0;font-weight:700;line-height:1.15}
-p{margin:0}
-.top{background:var(--header);color:var(--on-header);border-bottom:10px solid var(--gold)}
-.top .wrap{display:flex;justify-content:space-between;align-items:flex-end;gap:8px;padding-top:24px}
-.top div{padding-bottom:22px;min-width:0}.top h1{font-size:30px;overflow-wrap:anywhere}.top p{margin-top:8px;color:var(--header-muted);font-size:16px}
-.goblin{display:block;flex:none;width:140px;height:64px;margin-bottom:-7px}
-.bar{border-bottom:4px solid var(--gold)}.bar .wrap{display:flex;align-items:center;gap:4px;padding:10px 8px}.bar h1{font-size:21px;overflow-wrap:anywhere}.bar.solo .wrap{padding:10px 20px}
-.back{flex:none;width:44px;height:44px;display:grid;place-items:center;color:var(--text);border-radius:10px}
-main.wrap{padding-top:20px;padding-bottom:48px}
-.lead{margin:8px 0 16px;color:var(--muted)}.muted{color:var(--muted);font-size:15px}.site{overflow-wrap:anywhere}
-.toast{margin:0 0 16px;padding:12px 14px;border-radius:10px;background:var(--toast);font-weight:600}
-.error{margin:6px 0 0;color:var(--danger);font-weight:600}.error.top-error{margin:0 0 16px}
-[aria-invalid=true]{border-color:var(--danger)!important;outline:2px solid var(--danger);outline-offset:1px}
-.setup{margin:0 0 20px;padding:16px;border-radius:14px;background:var(--code)}.setup strong{display:block;font-size:19px;font-weight:700}.setup p{margin-top:4px;color:var(--muted)}.setup .primary{margin-top:14px}
-.watches{list-style:none;margin:0;padding:0}
-.watch{display:flex;align-items:center;gap:14px;min-height:76px;padding:14px 0;border-bottom:1px solid var(--line);color:var(--text);text-decoration:none}
-.watch .what{flex:1;min-width:0}.watch strong{display:block;font-size:18px;font-weight:600;overflow-wrap:anywhere}.watch .what span{display:block;color:var(--muted);font-size:15px}
-.watch .what .now{margin-top:2px;color:var(--text);font-weight:600}.watch .go{flex:none;color:var(--accent)}
-.now{font-weight:600}
-.seen{list-style:none;margin:8px 0 0;padding:0}.seen li{border-bottom:1px solid var(--line)}
-.seen a,.seen .item{display:block;padding:12px 0;color:var(--text);text-decoration:none}.seen strong{display:block;font-weight:600;overflow-wrap:anywhere}.seen span{display:block;color:var(--muted);font-size:15px;overflow-wrap:anywhere}
-.seen a strong{color:var(--accent)}
-.tile{flex:none;width:46px;height:46px;border-radius:12px;display:grid;place-items:center}
-.tile.table,.choice.table{background:var(--table)}.tile.food,.choice.food{background:var(--food)}
-.primary{display:flex;align-items:center;justify-content:center;width:100%;min-height:54px;margin-top:20px;padding:8px 18px;border:0;border-radius:12px;background:var(--accent);color:var(--on-accent);font-size:18px;font-weight:600;text-decoration:none;text-align:center}
-.outline{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 18px;border:2px solid var(--accent);border-radius:10px;background:var(--field);color:var(--accent);font-weight:600;text-decoration:none}
-.outline.wide{display:flex;width:100%;min-height:52px;margin-top:12px}
-.quiet{display:inline-flex;align-items:center;min-height:44px;padding:0;border:0;background:none;color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:2px}
-.stop{display:block;width:100%;min-height:48px;margin-top:8px;border:0;background:none;color:var(--danger);font-weight:600}
-.where{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 8px}.where p{color:var(--muted);font-size:15px}.where a{display:inline-flex;align-items:center;min-height:44px;font-weight:600;text-decoration:none}
-.choices{display:flex;flex-direction:column;gap:12px}
-.choice{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:20px;border-radius:16px;color:var(--text);text-decoration:none}
-.choice strong{font-size:21px;font-weight:700}.choice.table span{color:var(--table-muted)}.choice.food span{color:var(--food-muted)}
-.choice.full{opacity:.75}
-h2{margin:4px 0 14px;font-size:22px}
-.fields{display:flex;flex-direction:column;gap:22px}
-label.big{display:block;font-size:22px;line-height:1.2;font-weight:700}
-.label,legend{display:block;margin:0 0 8px;padding:0;font-weight:600}
-fieldset{margin:0;padding:0;border:0;min-width:0}
-.input,select{width:100%;height:50px;padding:0 14px;border:2px solid var(--control);border-radius:12px;background:var(--field)}
-.input.big{height:54px}
-.pills{display:grid;gap:6px}.c2{grid-template-columns:repeat(2,minmax(0,1fr))}.c4{grid-template-columns:repeat(4,minmax(0,1fr))}.c5{grid-template-columns:repeat(5,minmax(0,1fr))}.c7{grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
-.pill{position:relative}.pill input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
-.pill span{display:flex;align-items:center;justify-content:center;gap:3px;height:48px;padding:0 2px;border:2px solid var(--control);border-radius:10px;background:var(--field);font-size:15px;font-weight:600;text-align:center;line-height:1.1;cursor:pointer}
-.pill input:checked+span{background:var(--chosen);border-color:var(--chosen);color:var(--on-chosen)}
-.pill input:checked+span::before{content:"✓";content:"✓" / "";flex:none}
-.pill input:focus-visible+span{outline:3px solid var(--focus);outline-offset:2px}
-.custom{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}.custom label{font-size:15px}.custom .input{display:block;margin-top:4px;height:48px}
-.custom.one{grid-template-columns:minmax(0,1fr)}
-fieldset:has(input[value=custom]:not(:checked)) .custom{display:none}
-.stepper{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.stepper span{display:flex;align-items:center;gap:8px}
-.stepper button{width:48px;height:48px;border:2px solid var(--control);border-radius:12px;background:var(--field);font-size:24px;line-height:1}
-.stepper input{width:64px;height:48px;border:2px solid var(--control);border-radius:12px;background:var(--field);text-align:center;font-size:22px;font-weight:700}
-.sentence{margin:24px 0 0;padding-top:16px;border-top:1px solid var(--line);font-size:18px}
-.next{margin-top:20px;color:var(--muted);font-size:15px}
-.sentence+.primary,.next+.primary{margin-top:12px}
-details{margin-top:14px}summary{display:flex;align-items:center;min-height:44px;color:var(--accent);font-weight:600;cursor:pointer}.help>details{margin:0 0 0 14px;padding-left:12px;border-left:2px solid var(--line)}.help>details summary{font-weight:500}
-.combo{position:relative}
-.combo ul{list-style:none;margin:6px 0 0;padding:4px;border:2px solid var(--control);border-radius:12px;background:var(--field)}
-.combo li{padding:11px 10px;min-height:44px;border-radius:8px;cursor:pointer}
-.combo li[aria-selected=true]{background:var(--chosen);color:var(--on-chosen)}
-.credit{display:block;margin:6px 4px 2px;font-size:14px;color:var(--muted)}
-.results{display:flex;flex-direction:column;gap:6px;margin:0 0 6px}
-.results .pill span{justify-content:flex-start;padding:0 14px;min-height:52px;height:auto;font-size:16px;text-align:left}
-.locate{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:10px}
-.status{margin-top:6px}
-.area-map{margin:12px 0 16px}
-.map{height:min(60vw,280px);border:2px solid var(--line);border-radius:12px;isolation:isolate;background:var(--code)}
-.map .area{stroke:var(--accent);stroke-width:3;fill:var(--accent);fill-opacity:.12}.map .you{stroke:var(--field);stroke-width:3;fill:var(--text);fill-opacity:1}
-.handle{touch-action:none;cursor:grab}.handle::after{content:"";position:absolute;inset:9px;border-radius:50%;background:var(--accent);border:4px solid var(--field);box-shadow:0 1px 4px #0008}
-.area-map p{display:flex;justify-content:space-between;flex-wrap:wrap;gap:0 12px;margin-top:4px}.area-map .credit{margin:0}
-.steps{margin:0;padding:0 0 0 24px;display:flex;flex-direction:column;gap:22px}.steps strong{display:block;font-weight:600}.steps .muted{display:block;font-size:16px}
-.steps .done{color:var(--muted)}
-.channel{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:10px}
-.channel code{align-self:stretch;padding:11px 12px;border-radius:10px;background:var(--code);overflow-wrap:anywhere;font:inherit;font-size:15px;user-select:all;-webkit-user-select:all}
-.fixes{margin:8px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
-.phones{margin-top:28px}
-.gap{margin-top:10px}.later{margin-top:28px}h2.later{margin-top:28px}
-.note{margin-top:32px;color:var(--muted);font-size:15px}
-.key{display:inline-flex;align-items:center;gap:5px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--field);font-weight:600;white-space:nowrap}
-.glyph{flex:none}.primary .glyph{margin-right:8px}
-.do{margin-top:4px;font-size:20px;font-weight:700;line-height:1.6}
-.here{margin-top:4px}.here .primary{margin-top:16px}
-.panel{margin:0 0 24px;padding:16px;border-radius:14px;background:var(--code)}.panel strong{display:block;font-size:19px;font-weight:700}.panel .primary{margin-top:14px}
-.devices{list-style:none;margin:4px 0 8px;padding:0}.devices li{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0 16px;padding:8px 0;border-bottom:1px solid var(--line)}
-.devices .what{min-width:0}.devices strong{display:block;font-weight:600;overflow-wrap:anywhere}.devices .acts{display:flex;gap:18px}
-.quiet.danger{color:var(--danger)}
-.choices.two{margin-top:4px}.choice.plain{background:var(--code);padding:18px 20px}.choice.plain strong{font-size:20px}.choice.plain span{color:var(--muted)}
-.qr-box{width:min(100%,232px);margin:4px 0 14px;padding:10px;border-radius:12px;background:#fff}.qr{display:block;width:100%;height:auto}
-.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-[hidden]{display:none!important}
-@media (min-width:700px){main.wrap{padding-top:28px}}
-/* Pills get too tight for their words and a checkmark below this: four go two to a row, five three, the days four. */
-@media (max-width:439px){.c4{grid-template-columns:repeat(2,minmax(0,1fr))}.c5{grid-template-columns:repeat(3,minmax(0,1fr))}.c7{grid-template-columns:repeat(4,minmax(0,1fr))}}
-@media (max-width:359px){.wrap{padding:0 14px}.bar.solo .wrap{padding:10px 14px}.goblin{width:110px;height:50px;margin-bottom:-6px}.top h1{font-size:26px}.pill span{font-size:14px}}
-`;
-
-const GOBLIN = `<svg class="goblin" viewBox="30 204 452 206" aria-hidden="true"><path d="M150 252 C103 243 60 224 34 228 C42 294 88 340 150 344 Z M362 252 C409 243 452 224 478 228 C470 294 424 340 362 344 Z" fill="#3FB36B"/><path d="M116 386 C104 284 160 208 256 208 C352 208 408 284 396 386 Z" fill="#7BE495"/><g fill="#FBF8E9"><circle cx="204" cy="318" r="46"/><circle cx="308" cy="318" r="46"/></g><g fill="#10231A"><circle cx="215" cy="325" r="21"/><circle cx="319" cy="325" r="21"/></g><path d="M84 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z M117 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z M150 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z M334 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z M367 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z M400 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z" fill="#3FB36B"/></svg>`;
-const icon = (kind, size) => kind === "food"
-  ? `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8 H19 L18 20 H6 Z M9 8 V6 A3 3 0 0 1 15 6 V8"/></svg>`
-  : `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 9 H21 M12 9 V19 M8 19 H16"/></svg>`;
-const NEXT = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5 L16 12 L9 19"/></svg>`;
-const BACK = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5 L8 12 L15 19"/></svg>`;
+const MARK = `<span class="mark"><svg viewBox="30 204 452 206" aria-hidden="true"><path d="M150 252 C103 243 60 224 34 228 C42 294 88 340 150 344 Z M362 252 C409 243 452 224 478 228 C470 294 424 340 362 344 Z" fill="#3FB36B"/><path d="M116 410 C104 284 160 208 256 208 C352 208 408 284 396 410 Z" fill="#7BE495"/><g fill="#FBF8E9"><circle cx="204" cy="318" r="46"/><circle cx="308" cy="318" r="46"/></g><g fill="#10231A"><circle cx="215" cy="325" r="21"/><circle cx="319" cy="325" r="21"/></g></svg></span>`;
+/** A line drawing on a 24 grid. */
+const draw = (d, size = 24, width = 1.8) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+const BAG = "M4 10.5H20L18.6 20H5.4ZM8.5 10.5V8.2A3.5 3.5 0 0 1 15.5 8.2V10.5";
+const TABLE = "M3.5 9H20.5M12 9V19M8.5 19H15.5";
+const BELL = "M6.2 16.5V10.8A5.8 5.8 0 0 1 17.8 10.8V16.5L19.3 18.2H4.7ZM10 21H14";
+const icon = (kind, size = 24) => draw(kind === "food" ? BAG : TABLE, size);
+const CHEVRON = draw("M9 5 L16 12 L9 19", 15, 2.6).replace("<svg", '<svg class="ch"');
+const BACK = draw("M15 5 L8 12 L15 19", 22, 2.4);
+const PLUS = draw("M12 5V19M5 12H19", 26, 2);
 
 /**
  * What a watch is, in words: "Table for 2, Fri or Sat, 17:00 to 22:00, next
- * 30 days" or "Food within 3 km, up to 150 Kč". Empty while its times are no
+ * 30 days" or "Within 3 km, up to 150 Kč". Empty while its times are no
  * range. The page's script runs this same source, with its own DAY_NAMES.
  */
 function describe(w) {
-  if (w.kind === "food") return `Food within ${w.radius || "?"} km${w.price ? `, up to ${w.price} Kč` : ", any price"}`;
+  if (w.kind === "food") return `Within ${w.radius || "?"} km${w.price ? `, up to ${w.price} Kč` : ", any price"}`;
   if (w.after && w.before && w.after >= w.before) return "";
   const picked = Object.keys(DAY_NAMES).filter((day) => w.weekdays.includes(day)).map((day) => DAY_NAMES[day]);
   const days = picked.length === 0 || picked.length === 7 ? "any day" : picked.join(", ").replace(/, (\w+)$/, " or $1");
@@ -498,12 +397,6 @@ input.form.addEventListener("input", redraw);
 input.form.addEventListener("change", redraw);
 withLeaflet(redraw);`;
 
-// A watch's area, to look at.
-const VIEW_MAP = `
-${AREA_MAP}
-const wrap = document.getElementById("area-map");
-withLeaflet(() => areaMap(wrap)({ lat: Number(wrap.dataset.lat), lon: Number(wrap.dataset.lon) }, Number(wrap.dataset.km)));`;
-
 /** The box a map draws into, hidden until it does, with OpenStreetMap's credit and at most one instruction. */
 const mapBox = (data, instruction = "") => `<div class="area-map" id="area-map"${data} hidden><div class="map" aria-hidden="true"></div><p class="muted"><span>${instruction}</span><a class="credit" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></p></div>`;
 
@@ -520,20 +413,21 @@ for (const button of document.querySelectorAll("[data-copy]")) {
 }`;
 
 // A posted form's buttons say what they are doing and take no second press;
-// a page brought back from the history gets them back.
+// a page brought back from the history gets them back. Delegated, so a form
+// that arrives with a refresh is held too.
 const BUSY = `
-for (const form of document.querySelectorAll("form[method=post]")) {
-  form.addEventListener("submit", (event) => {
-    const pressed = event.submitter;
-    setTimeout(() => {
-      for (const button of form.querySelectorAll("button")) button.disabled = true;
-      if (pressed?.dataset.busy) {
-        pressed.dataset.label = pressed.textContent;
-        pressed.textContent = pressed.dataset.busy;
-      }
-    });
+document.addEventListener("submit", (event) => {
+  const form = event.target;
+  if (event.defaultPrevented || !form.matches("form[method=post]")) return;
+  const pressed = event.submitter;
+  setTimeout(() => {
+    for (const button of form.querySelectorAll("button")) button.disabled = true;
+    if (pressed?.dataset.busy) {
+      pressed.dataset.label = pressed.textContent;
+      pressed.textContent = pressed.dataset.busy;
+    }
   });
-}
+});
 addEventListener("pageshow", () => {
   for (const button of document.querySelectorAll("form[method=post] button")) {
     button.disabled = false;
@@ -682,7 +576,7 @@ if (here) {
   }
 }`;
 
-// Opened from its Home Screen icon, the app goes on to the next step, or Home once this device is set up.
+// Opened from its Home Screen icon, the app goes on to the next step, or Food or Tables once this device is set up.
 const FROM_ICON = `
 if (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches) {
   let known = null;
@@ -732,8 +626,9 @@ export const manifest = (start) => JSON.stringify({
   start_url: start,
   scope: "/",
   display: "standalone",
+  // Android's launch screen: the icon on its own ground, in either scheme, as a
+  // manifest has one colour for both. iOS draws no launch screen from it.
   background_color: "#10231a",
-  theme_color: "#10231a",
   icons: [
     { src: ICONS.small.path, sizes: "192x192", type: "image/png", purpose: "any maskable" },
     { src: ICONS.large.path, sizes: "512x512", type: "image/png", purpose: "any maskable" },
@@ -754,46 +649,308 @@ const fieldError = (error, field) => (error?.field === field ? `<p class="error"
 const invalid = (error, field) => (error?.field === field ? ` autofocus aria-invalid="true" aria-describedby="${field}-error"` : "");
 const toast = (notice) => (notice ? `<p class="toast" role="status">${esc(notice)}</p>` : "");
 
-/** A screen; with `map`, Leaflet too, which its scripts wait for. */
-function shell({ nonce, title, header, body, scripts = [], head = "", map = false, style = "" }) {
+// The app's own behaviour on top of plain links: the collapsing title, sheets
+// that rise and follow a finger down, Food and Tables switching in place, the
+// area chips, and photos that fail leaving their placeholder.
+const APP = `
+const root = document.documentElement;
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+const small = document.querySelector(".bar span");
+const scrolled = () => root.classList.toggle("scrolled", scrollY > 34);
+addEventListener("scroll", scrolled, { passive: true });
+scrolled();
+// A photo that fails leaves its placeholder, whenever it was put on the page.
+const unphoto = () => document.querySelectorAll(".photo img").forEach((img) => img.getAttribute("src") && img.complete && !img.naturalWidth && (img.hidden = true));
+document.addEventListener("error", (event) => event.target.matches?.(".photo img") && (event.target.hidden = true), true);
+unphoto();
+const ease = "cubic-bezier(.32,.72,0,1)";
+// A sheet takes the focus itself, so no ring is drawn on its first row for a tap.
+const open = (sheet) => {
+  sheet.classList.remove("leaving");
+  sheet.style.transform = "";
+  sheet.showModal();
+  // showModal focused its first button, scrolling a sheet taller than the screen to it.
+  sheet.focus({ preventScroll: true });
+  sheet.scrollTop = 0;
+  if (!still.matches) sheet.animate([{ transform: "translateY(105%)" }, { transform: "none" }], { duration: 420, easing: ease });
+};
+const shut = async (sheet) => {
+  if (!sheet.open || sheet.classList.contains("leaving")) return;
+  sheet.classList.add("leaving");
+  if (!still.matches) await sheet.animate([{ transform: sheet.style.transform || "none" }, { transform: "translateY(105%)" }], { duration: 260, easing: "cubic-bezier(.4,0,1,1)" }).finished;
+  sheet.close();
+  sheet.classList.remove("leaving");
+  sheet.style.transform = "";
+  document.dispatchEvent(new Event("sheetclosed"));
+};
+// A sheet follows a finger down from its handle or photo, or from anywhere
+// while its content is scrolled to the top; otherwise its content scrolls.
+for (const sheet of document.querySelectorAll("dialog")) {
+  let from = null, handle = false, ours = false, dragging = false, y = 0, t0 = 0;
+  const start = (clientY, target, time) => {
+    from = clientY;
+    handle = Boolean(target.closest(".grab, .photo"));
+    ours = dragging = false;
+    y = 0;
+    t0 = time;
+  };
+  // Whether this step of the gesture is the sheet's. Its first vertical step
+  // decides, before a browser starts scrolling it; the sheet moves past 6 px.
+  const move = (clientY) => {
+    if (from === null) return false;
+    y = clientY - from;
+    if (!ours) {
+      if (!y) return false;
+      if (!handle && (y < 0 || sheet.scrollTop > 0)) {
+        from = null;
+        return false;
+      }
+      ours = true;
+    }
+    if (!dragging && Math.abs(y) <= 6) return true;
+    dragging = true;
+    sheet.style.transform = "translateY(" + (y > 0 ? y : y / 6) + "px)";
+    return true;
+  };
+  const end = (time) => {
+    if (from === null) return;
+    from = null;
+    if (!dragging) return;
+    // Far enough, a third of a short sheet at most, or fast enough.
+    if (y > Math.min(110, sheet.offsetHeight / 3) || (y > 30 && y / (time - t0) > 0.5)) return shut(sheet);
+    const now = sheet.style.transform;
+    sheet.style.transform = "";
+    if (now && !still.matches) sheet.animate([{ transform: now }, { transform: "none" }], { duration: 300, easing: ease });
+  };
+  sheet.addEventListener("touchstart", (event) => start(event.touches[0].clientY, event.target, event.timeStamp), { passive: true });
+  sheet.addEventListener("touchmove", (event) => move(event.touches[0].clientY) && event.preventDefault(), { passive: false });
+  sheet.addEventListener("touchend", (event) => end(event.timeStamp));
+  sheet.addEventListener("touchcancel", (event) => end(event.timeStamp));
+  sheet.addEventListener("pointerdown", (event) => event.pointerType !== "touch" && start(event.clientY, event.target, event.timeStamp));
+  sheet.addEventListener("pointermove", (event) => {
+    if (event.pointerType !== "touch" && move(event.clientY) && dragging && !sheet.hasPointerCapture(event.pointerId)) sheet.setPointerCapture(event.pointerId);
+  });
+  sheet.addEventListener("pointerup", (event) => event.pointerType !== "touch" && end(event.timeStamp));
+  sheet.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    shut(sheet);
+  });
+  // A tap on the dimmed page above it closes it.
+  sheet.addEventListener("click", (event) => {
+    if (event.target !== sheet || dragging) return;
+    const box = sheet.getBoundingClientRect();
+    if (event.clientY < box.top || event.clientX < box.left || event.clientX > box.right) shut(sheet);
+  });
+}
+// Left for another page, a sheet is closed when the friend comes back.
+addEventListener("pagehide", () => document.querySelectorAll("dialog[open]").forEach((sheet) => sheet.close()));
+// A link that opens a sheet still goes where it says without this script, or with a modifier key.
+document.addEventListener("click", (event) => {
+  const opener = event.target.closest("[data-opens]");
+  if (!opener || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const sheet = document.getElementById(opener.dataset.opens);
+  if (!sheet) return;
+  event.preventDefault();
+  const fill = JSON.parse(opener.dataset.sheet || "{}");
+  for (const el of sheet.querySelectorAll("[data-fill]")) {
+    el.textContent = fill[el.dataset.fill] ?? "";
+    el.hidden = !el.textContent;
+  }
+  const go = sheet.querySelector("[data-go]");
+  if (go) go.href = opener.href;
+  const pic = sheet.querySelector("[data-pic]");
+  if (pic) {
+    pic.hidden = !fill.pic;
+    if (fill.pic) pic.src = fill.pic;
+    else pic.removeAttribute("src");
+  }
+  open(sheet);
+});
+const tabs = document.querySelector(".tabs");
+const views = () => [...document.querySelectorAll("[data-view]")];
+const shown = () => views().find((v) => !v.hidden)?.dataset.view;
+const chosen = () => document.querySelector('.chip[aria-current="true"]')?.dataset.show ?? "";
+const fit = ${fit};
+// The bar's small title and the window's follow the view shown.
+const named = () => {
+  const view = views().find((v) => !v.hidden);
+  small.textContent = view.querySelector("h1").textContent;
+  document.title = view.dataset.title;
+};
+const kept = {};
+for (const tab of tabs?.querySelectorAll("[data-to]") ?? []) {
+  tab.addEventListener("click", (event) => {
+    const view = views().find((v) => v.dataset.view === tab.dataset.to);
+    if (!view || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    event.preventDefault();
+    if (!view.hidden) return scrollTo({ top: 0, behavior: still.matches ? "auto" : "smooth" });
+    kept[shown()] = scrollY;
+    fit(document, view.dataset.view, chosen());
+    const all = [...tabs.querySelectorAll("[data-to]")];
+    for (const t of all) t === tab ? t.setAttribute("aria-current", "page") : t.removeAttribute("aria-current");
+    tabs.dataset.at = String(all.indexOf(tab));
+    named();
+    history.replaceState(null, "", tab.href);
+    scrollTo(0, kept[view.dataset.view] ?? 0);
+    scrolled();
+  });
+}
+document.addEventListener("click", (event) => {
+  const chip = event.target.closest(".chip");
+  if (!chip) return;
+  event.preventDefault();
+  fit(document, shown(), chip.dataset.show);
+  history.replaceState(null, "", chip.href);
+});`;
+
+/**
+ * Shows in `root` the view of `tab` and the offers of area `area` ("" for all,
+ * as is an area no longer there: stopped, or edited, on another device),
+ * with the chips saying so: in the page when a tab or chip is tapped, and in
+ * content that arrives for the page while the friend has moved on.
+ */
+export function fit(root, tab, area) {
+  const groups = [...root.querySelectorAll("[data-group]")];
+  const at = groups.some((group) => group.dataset.group === area) ? area : "";
+  for (const view of root.querySelectorAll("[data-view]")) view.hidden = view.dataset.view !== tab;
+  for (const chip of root.querySelectorAll(".chip")) chip.setAttribute("aria-current", String(chip.dataset.show === at));
+  for (const group of groups) group.hidden = Boolean(at) && group.dataset.group !== at;
+}
+
+/**
+ * Food and Tables kept current: every age on them counts on as time passes,
+ * by the server's clock, and the page asks for itself again once it is older
+ * than a round, whenever it comes back to the front or a tab is tapped. The
+ * tab, area, scroll position and focus the friend has when the answer lands
+ * stay; never under an open sheet (it waits for the sheet to close) or a form
+ * being used, nor while the page is in the background. Offline it keeps what
+ * it shows, ages counting; signed out, it reloads to say so.
+ */
+const FRESH = `
+const ago = ${ago};
+// Replaced with the rest of the page at each refresh, so it is looked up each time.
+const clock = () => document.querySelector("[data-now]");
+let skew = Number(clock().dataset.now) - Date.now();
+let loaded = Date.now();
+let asking = false, waiting = false;
+const tick = () => {
+  for (const el of document.querySelectorAll("[data-since]")) {
+    const words = ago(Date.now() + skew - Number(el.dataset.since));
+    if (words) el.textContent = words;
+  }
+};
+// The items like this one: the same kind, going to the same place, saying the same.
+const alike = (root, el) => [...root.querySelectorAll(el.tagName)].filter((other) => other.getAttribute("href") === el.getAttribute("href") && other.textContent === el.textContent);
+const refresh = async () => {
+  if (asking || document.visibilityState !== "visible" || Date.now() - loaded < Number(clock().dataset.every)) return;
+  if (document.querySelector("dialog[open]")) return (waiting = true);
+  if (document.activeElement?.closest("form")) return;
+  asking = true;
+  let html = null;
+  try {
+    const res = await fetch("/" + shown(), { cache: "no-store" });
+    // Signed out or let go: the page itself says so.
+    if (res.status === 404) return location.reload();
+    if (res.ok && !res.redirected) html = await res.text();
+  } catch {} finally {
+    asking = false;
+  }
+  if (!html || document.activeElement?.closest("form")) return;
+  // A sheet opened while it was asked: what came back waits for it to close.
+  if (document.querySelector("dialog[open]")) return (waiting = true);
+  const next = new DOMParser().parseFromString(html, "text/html");
+  const main = next.querySelector("main");
+  if (!main?.querySelector("[data-now]")) return;
+  // The tab, area and place the friend is at now, which taps while it was asked may have changed.
+  fit(main, shown(), chosen());
+  const held = document.querySelector("main").contains(document.activeElement) ? document.activeElement : null;
+  // Two days can have the same time and link: its place among those tells them apart.
+  const nth = held ? alike(document, held).indexOf(held) : 0;
+  const y = scrollY;
+  document.querySelector("main").replaceWith(document.adoptNode(main));
+  const add = next.getElementById("add-sheet");
+  if (add) document.getElementById("add-sheet").replaceChildren(...[...add.childNodes].map((node) => document.adoptNode(node)));
+  const alerts = next.querySelector('.tab[data-to="alerts"]');
+  if (alerts) tabs.querySelector('[data-to="alerts"]').replaceChildren(...[...alerts.childNodes].map((node) => document.adoptNode(node)));
+  named();
+  scrollTo(0, y);
+  // Focus stays on the same item, where a screen reader was.
+  if (held) alike(document, held)[nth]?.focus({ preventScroll: true });
+  scrolled();
+  unphoto();
+  skew = Number(clock().dataset.now) - Date.now();
+  loaded = Date.now();
+  tick();
+};
+setInterval(() => document.visibilityState === "visible" && tick(), 20_000);
+document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && (tick(), refresh()));
+addEventListener("pageshow", (event) => event.persisted && (tick(), refresh()));
+document.addEventListener("sheetclosed", () => {
+  if (!waiting) return;
+  waiting = false;
+  refresh();
+});
+// Alerts is another page, with nothing to refresh here.
+tabs.addEventListener("click", (event) => views().some((v) => v.dataset.view === event.target.closest("[data-to]")?.dataset.to) && refresh());`;
+
+/** A screen's head: its theme colour is its ground, so the status bar is part of the page in either scheme. */
+function shell({ nonce, title, small, body, scripts = [], head = "", map = false, style = "", grouped = false, back = null, dock = "", sheets = "" }) {
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#10231a" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#17301f" media="(prefers-color-scheme: dark)">
-<link rel="preload" href="${FONT.path}" as="font" type="font/woff2" crossorigin>${head}${map ? `<link rel="stylesheet" id="leaflet-css" href="${LEAFLET.css.path}" nonce="${nonce}">` : ""}
+<html lang="en"${grouped ? ` class="grouped"` : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="${grouped ? "#f2f2f7" : "#ffffff"}" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">${head}${map ? `<link rel="stylesheet" id="leaflet-css" href="${LEAFLET.css.path}" nonce="${nonce}">` : ""}
 <title>${esc(title)}</title><style nonce="${nonce}">${STYLE}${style}</style></head><body>
-${header}
-<main class="wrap">${body}</main>${map ? `\n<script nonce="${nonce}" id="leaflet" src="${LEAFLET.js.path}" async></script>` : ""}
-<script nonce="${nonce}">${[BUSY, ...scripts].join("\n")}</script>
+<div class="bar" aria-hidden="true"><span>${esc(small ?? "")}</span></div>${back ? `<a class="back glass" href="${esc(back)}" aria-label="Back">${BACK}</a>` : ""}
+<div class="app${dock ? " docked" : ""}${back ? " pushed" : ""}"><main>${body}</main></div>
+${dock}${sheets}${map ? `<script nonce="${nonce}" id="leaflet" src="${LEAFLET.js.path}" async></script>` : ""}
+<script nonce="${nonce}">${[BUSY, APP, ...scripts].join("\n")}</script>
 </body></html>`;
 }
 
-/** The big green header with the goblin peeking over its gold edge. */
-const top = (title, lead) => `<header class="top"><div class="wrap"><div><h1>${esc(title)}</h1>${lead ? `<p>${esc(lead)}</p>` : ""}</div>${GOBLIN}</div></header>`;
-/** An inner screen's header: back, and where you are. */
-const bar = (title, back) => `<header class="bar"><div class="wrap"><a class="back" href="${esc(back)}" aria-label="Back">${BACK}</a><h1>${esc(title)}</h1></div></header>`;
+/** A screen under a large title; `back` makes it a pushed one, with a back button and no tab bar. */
+const titled = (h1, inner, extra = "") => `<div class="title"><h1>${esc(h1)}</h1>${extra}</div>${inner}`;
+
+/** A pushed screen: a form or a step, with a way back. */
+const pushed = ({ nonce, title, h1, back, body, scripts, map, head, style }) =>
+  shell({ nonce, title: `${title}, SeatGoblin`, small: h1, back, grouped: true, body: titled(h1, `<div class="wrap">${body}</div>`), scripts, map, head, style });
+
+const TABS = [["food", "/food", BAG, "Food"], ["tables", "/tables", TABLE, "Tables"], ["alerts", "/alerts", BELL, "Alerts"]];
+
+/** The floating tab bar, `tab` current, and +; `unset` marks Alerts while notifications are not set up. */
+const dock = (tab, unset) => `<div class="dock"><nav class="tabs glass" aria-label="Screens" data-at="${TABS.findIndex(([name]) => name === tab)}"><i class="lens"></i>${TABS.map(([name, href, d, label]) =>
+  `<a class="tab" href="${href}" data-to="${name}"${name === tab ? ` aria-current="page"` : ""}>${draw(d)}${label}${name === "alerts" && unset ? `<i class="dot"></i><span class="vh">, not set up</span>` : ""}</a>`).join("")}</nav><a class="add glass" href="/add?from=${tab}" data-opens="add-sheet" aria-label="Add a watch">${PLUS}</a></div>`;
 
 /** The pills of one choice; `options` are [value, label]. */
 const pills = (name, options, chosen, cols, type = "radio") => `<div class="pills c${cols}">${options.map(([value, label]) =>
   `<label class="pill"><input type="${type}" name="${name}" value="${esc(value)}"${(Array.isArray(chosen) ? chosen.includes(value) : chosen === value) ? " checked" : ""}><span>${esc(label)}</span></label>`).join("")}</div>`;
 
-function choices(model) {
-  const full = (kind) => (kind === "food" ? model.counts.areas >= MAX_AREAS : model.counts.restaurants >= MAX_RESTAURANTS);
-  const choice = (kind, href, title, text) => full(kind)
-    ? `<div class="choice ${kind} full">${icon(kind, 40)}<strong>${title}</strong><span>You're watching the most this page allows (${kind === "food" ? MAX_AREAS : MAX_RESTAURANTS}). Stop one to add another.</span></div>`
-    : `<a class="choice ${kind}" href="${href}">${icon(kind, 40)}<strong>${title}</strong><span>${text}</span></a>`;
-  return `<div class="choices">
-${choice("table", "/add/table", "Restaurant table", "When a table becomes available.")}
-${choice("food", "/add/food", "Discounted food nearby", "Surplus food from Nesnězeno.")}
-</div>`;
+/** The two kinds of watch, food first, each its own box; one at its limit says so instead. */
+function choices(counts) {
+  const full = (kind) => (kind === "food" ? counts.areas >= MAX_AREAS : counts.restaurants >= MAX_RESTAURANTS);
+  const choice = (kind, href, title, text) => {
+    const head = `<span class="icn">${icon(kind, 22)}</span>`;
+    if (full(kind)) return `<li><div class="r full">${head}<span class="t">${title}<span class="sub">You're watching the most this page allows (${kind === "food" ? MAX_AREAS : MAX_RESTAURANTS}). Stop one to add another.</span></span></div></li>`;
+    return `<li><a class="r" href="${href}">${head}<span class="t">${title}<span class="sub">${text}</span></span>${CHEVRON}</a></li>`;
+  };
+  return `<ul class="choices">${choice("food", "/add/food", "Food nearby", "Discounts around a place")}${choice("table", "/add/table", "Restaurant", "A free table on the days you want")}</ul>`;
 }
 
-/** How long ago, in words. */
+/** The + sheet: both choices, on every tab. */
+const addSheet = (counts) => `<dialog id="add-sheet" tabindex="-1" aria-labelledby="add-title"><i class="grab"></i><div class="sheet"><h2 id="add-title">New watch</h2>${choices(counts)}</div></dialog>`;
+
+/** How long ago, in words; null when it is in the future, as after the clock was set back. The page's script runs this too. */
 function ago(ms) {
+  if (!(ms >= 0)) return null;
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 1) return "just now";
   if (minutes < 120) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
-  return `${Math.floor(minutes / 60)} hours ago`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours} hours ago` : `${Math.floor(hours / 24)} days ago`;
 }
+/** How long ago `at` was, kept true by the page's script as time passes; null as `ago` is. */
+const age = (at, now) => {
+  const words = ago(now - at);
+  return words && `<span data-since="${at}">${words}</span>`;
+};
 
 /** "a", "a and b", "a, b and c". */
 const and = (items) => items.join(", ").replace(/, ([^,]*)$/, " and $1");
@@ -803,25 +960,25 @@ const destination = (alerts) => (alerts.kind === "discord" ? "your Discord chann
 /** The way alerts go while page notifications wait for a test to arrive, or null. */
 const waiting = (alerts) => (alerts.devices.length && !alerts.page && alerts.kind ? (alerts.kind === "discord" ? "Discord" : "the ntfy app") : null);
 
-/** What the header says of the friend's checks: only what the runner actually did. */
-function checkLine({ alerts, watches, status }) {
-  if (!watches.length) return "Get notified when a table or food deal becomes available.";
-  if (!alerts.kind) return "Not watching yet.";
+/** What the title says of the friend's checks, in HTML: only what the runner actually did. */
+function checkLine({ status }) {
   const { check, failed, stale, idle, now } = status;
   if (idle) return "No selected days in range. Try looking further ahead.";
   if (!check) return failed ? "Couldn't check yet. Retrying soon." : "Waiting for the first check.";
-  const when = `Checked ${ago(now - check.at)}`;
+  const since = age(check.at, now);
+  const when = since ? `Checked ${since}` : "Checked";
   if (failed) return `${when}; the latest check didn't go through.`;
   if (stale) return `${when}, before your latest change.`;
   return check.partial ? `${when}; some sites weren't checked.` : `${when}.`;
 }
 
-// The most matches one watch's screen lists.
+// The most matches one watch shows.
 const MAX_SHOWN = 20;
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const crowns = (n) => `${Math.round(n * 100) / 100} Kč`;
 /** A link only to an https page: anything else from a provider stays text. */
 const httpsUrl = (url) => (typeof url === "string" && URL.canParse(url) && new URL(url).protocol === "https:" ? url : null);
+/** An offer's photo only from Nesnězeno's own image host: any other is dropped. */
+const photoUrl = (url) => (httpsUrl(url) && new URL(url).origin === PHOTOS ? url : null);
 
 /** A sight's matches still on offer at `now`, and how many it found in all. */
 function live(sight, now) {
@@ -829,133 +986,210 @@ function live(sight, now) {
   return { items, count: items.length + sight.total - sight.items.length };
 }
 
-/** "Today", "Tomorrow" or "Fri, Dec 19", in the watch's own time zone. */
-function day(date, timezone, now) {
+const DATES = {
+  short: new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }),
+  long: new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }),
+};
+/** "Today", "Tomorrow", or "Fri 18 Dec" (`long`: "Friday 18 December"), in the watch's own time zone. */
+function day(date, timezone, now, length = "short") {
   const today = localParts(now, timezone).date;
-  return date === today ? "Today" : date === addDays(today, 1) ? "Tomorrow" : humanDate(date, timezone);
+  return date === today ? "Today" : date === addDays(today, 1) ? "Tomorrow" : DATES[length].format(new Date(`${date}T12:00:00Z`));
 }
+/** A clock as the page shows it: 7:30, 18:00. */
+const clock = (text) => text.replace(/^0(\d)/, "$1");
 
 /**
- * What a watch sees, in one line: only what its last answer of this exact
- * version said, and that it is not watched at all while alerts have nowhere to go.
+ * The one line a watch shows beside or instead of its matches, in HTML: only
+ * what its last answer of this exact version said, and that it is not watched
+ * at all while alerts have nowhere to go. Empty when its matches say it all.
  */
-export function sightLine({ kind, site, sight }, now, watching = true) {
-  if (!watching) return "Not being watched yet";
-  if (sight?.failed) return `${site} didn't answer last time`;
-  if (sight?.idle) return "No selected days in range";
-  if (!sight?.at) return "Waiting for the first check";
-  const { items, count } = live(sight, now);
-  const [fresh, old] = sight.old ? ["", `, as of ${ago(now - sight.at)}`] : [" right now", ""];
-  if (kind === "food") {
-    if (count) return `${plural(count, "offer")}${fresh}${items.length ? `, from ${crowns(Math.min(...items.map((item) => item.price)))}` : ""}${old}`;
-    return sight.partial ? `No offers found, but ${site} didn't answer in full${old}` : `Nothing on sale${fresh}${old}`;
-  }
-  if (count) return `${plural(count, "table")} free${fresh}${old}`;
-  return sight.partial ? `No free table found, but not every date could be checked${old}` : `Nothing free${fresh}${old}`;
+export function stateLine({ kind, site: name, sight }, now, watching = true) {
+  const site = esc(name);
+  if (!watching) return "Not watched until notifications are set up.";
+  if (sight?.idle) return "No selected days in range. Try looking further ahead.";
+  if (!sight?.at) return sight?.failed ? `${site} didn't answer. Retrying soon.` : "Waiting for the first check.";
+  const food = kind === "food";
+  const since = age(sight.at, now);
+  const old = sight.failed ? `${site} didn't answer the last check.${since ? ` This is from ${since}.` : ""}` : sight.old && since ? `As of ${since}.` : "";
+  const words = (...parts) => parts.filter(Boolean).join(" ");
+  if (live(sight, now).count) return words(sight.partial && (food ? `${site} didn't answer in full, so there may be more.` : "Not every date could be checked, so there may be more."), old);
+  if (sight.partial) return words(food ? `No offers found, but ${site} didn't answer in full.` : "No free table found, but not every date could be checked.", old);
+  return words(food ? "Nothing on sale right now. You'll get an alert when something is." : "Nothing free right now. You'll get an alert when a table opens.", old);
 }
 
-function seenItem(item, timezone, now) {
+/** What a sheet shows of a link's match, as data the page's script reads: text only, set with textContent. */
+const sheetData = (data) => ` data-sheet="${esc(JSON.stringify(data))}"`;
+
+/** A photo, or its placeholder when there is none or it fails. */
+const PH = draw(BAG, 28).replace("<svg", `<svg class="ph"`);
+const photo = (url, eager) => `<span class="photo">${PH}${url ? `<img src="${esc(url)}" alt="" loading="${eager ? "eager" : "lazy"}" decoding="async" referrerpolicy="no-referrer">` : ""}</span>`;
+
+/** One offer: its photo, shop, price, and when pickup ends; `hero` large. */
+function offer(item, watch, now, hero) {
   const url = httpsUrl(item.url);
-  const [title, lines] = item.kind === "offer"
-    ? [item.vendor, [item.name, `${crowns(item.price)}${item.originalPrice > item.price ? ` instead of ${crowns(item.originalPrice)}` : ""}. Pick up ${day(item.pickupDate, timezone, now).toLowerCase()} ${item.pickupWindow.replace(" - ", " to ")}. ${item.stock} left.`]]
-    : [`${day(item.date, timezone, now)} at ${item.time}`, item.mode === "waitlist" ? ["Waitlist only."] : []];
-  const inner = `<strong>${esc(title)}</strong>${lines.map((line) => `<span>${esc(line)}</span>`).join("")}`;
-  return `<li>${url ? `<a href="${esc(url)}" rel="noreferrer">${inner}</a>` : `<div class="item">${inner}</div>`}</li>`;
+  const pic = photoUrl(item.image);
+  const [from, to] = String(item.pickupWindow).split(" - ").map(clock);
+  const when = day(item.pickupDate, watch.sight.timezone, now);
+  const until = when === "Today" ? `Until ${to}` : `${when} until ${to}`;
+  const was = item.originalPrice > item.price ? crowns(item.originalPrice) : "";
+  const inner = `${photo(pic, hero)}<span class="line"><strong>${esc(item.vendor)}</strong><span class="price num">${esc(crowns(item.price))}</span><span class="sub">${esc(until)}${item.stock === 1 ? `, <span class="low">last one</span>` : ""}</span>${was ? `<s class="num"><span class="vh">usually </span>${esc(was)}</s>` : ""}</span>`;
+  const cls = hero ? "hero" : "item";
+  if (!url) return `<div class="${cls}">${inner}</div>`;
+  const data = { shop: item.vendor, what: item.name, pickup: `Pick up ${when === "Today" || when === "Tomorrow" ? when.toLowerCase() : `on ${when}`}`, window: `${from} to ${to}`, price: crowns(item.price), was, left: String(item.stock), pic: pic ?? "", go: `Open in ${watch.site}` };
+  return `<a class="${cls}" href="${esc(url)}" rel="noreferrer" data-opens="offer-sheet"${sheetData(data)}>${inner}</a>`;
 }
 
-/** A sight's matches, capped, with how many more there are and where to see them. */
-function seenList(watch, sight, now) {
-  const { items, count } = live(sight, now);
-  if (!count) return "";
-  const shown = items.slice(0, MAX_SHOWN);
-  const site = httpsUrl(sight.link);
-  const more = count - shown.length;
-  const rest = more ? `<p class="muted gap">And ${more} more.${site ? ` <a href="${esc(site)}" rel="noreferrer">See them on ${esc(watch.site)}</a>` : ""}</p>` : "";
-  return `<ul class="seen">${shown.map((item) => seenItem(item, sight.timezone, now)).join("")}</ul>${rest}`;
+/** "And 12 more", linked to the site's own page of them. */
+function more(watch, shown, count) {
+  const rest = count - shown;
+  if (rest <= 0) return "";
+  const site = httpsUrl(watch.sight.link);
+  return `<p class="more sub">And ${rest} more.${site ? ` <a href="${esc(site)}" rel="noreferrer">See them on ${esc(watch.site)}</a>` : ""}</p>`;
 }
 
-/** The devices that stopped taking notifications, until they are back or the friend dismisses them; `back` is where dismissing lands. */
+/** A watch's heading: its name, what it looks for, and Edit, which opens its form. */
+const heading = (watch) => `<div class="top2"><h2>${esc(watch.name)}</h2><a class="edit" href="/edit?id=${encodeURIComponent(watch.id)}" aria-label="Edit ${esc(watch.name)}">Edit</a></div><p class="sub">${esc(watch.text)}</p>`;
+
+/** A view's empty screen: what it does, and one way to add the first. */
+const empty = (title, text, href, action) => `<div class="empty"><h2>${title}</h2><p class="sub">${text}</p><a class="btn" href="${href}">${action}</a></div>`;
+
+/** Food: each area's offers, photo first, the first area's first offer large. */
+function foodView(model, watching) {
+  const { watches, area, now } = model;
+  const areas = watches.filter((w) => w.kind === "food");
+  if (!watches.length) return `<div class="empty"><p class="sub">What should SeatGoblin watch for you?</p>${choices(model.counts)}</div>`;
+  if (!areas.length) return empty("Food nearby", "Shops near a place you choose put surplus food on sale at a discount on Nesnězeno. SeatGoblin tells you as soon as something goes on sale.", "/add/food", "Add a food area");
+  const shown = areas.some((w) => w.id === area) ? area : "";
+  const chips = areas.length < 2 ? "" : `<nav class="chips" aria-label="Areas">${[["", "All", "/food"], ...areas.map((w) => [w.id, w.name, `/food?area=${encodeURIComponent(w.id)}`])].map(([id, name, href]) =>
+    `<a class="chip" href="${esc(href)}" data-show="${esc(id)}" aria-current="${id === shown}">${esc(name)}</a>`).join("")}</nav>`;
+  let hero = true;
+  const sections = areas.map((watch) => {
+    const { items, count } = watching && watch.sight?.at ? live(watch.sight, now) : { items: [], count: 0 };
+    const list = items.slice(0, MAX_SHOWN);
+    const big = hero && list.length && !(shown && shown !== watch.id) ? list.shift() : null;
+    if (big) hero = false;
+    const state = stateLine(watch, now, watching);
+    const offers = `${big ? offer(big, watch, now, true) : ""}${list.length ? `<ul class="list">${list.map((item) => `<li>${offer(item, watch, now, false)}</li>`).join("")}</ul>` : ""}`;
+    return `<section class="sec" id="w-${esc(watch.id)}" data-group="${esc(watch.id)}"${shown && shown !== watch.id ? " hidden" : ""}>${heading(watch)}${state ? `<p class="state${offers ? " first" : ""}">${state}</p>` : ""}${offers}${more(watch, items.length ? Math.min(items.length, MAX_SHOWN) : 0, count)}</section>`;
+  });
+  return `${chips}${sections.join("")}`;
+}
+
+/** One time, linked to its booking page, which opens in a sheet first. */
+function time(item, watch, now) {
+  const url = httpsUrl(item.url);
+  const wait = item.mode === "waitlist";
+  const inner = `${esc(item.time)}${wait ? "<small>waitlist</small>" : ""}`;
+  if (!url) return `<span class="time">${inner}</span>`;
+  const data = { name: watch.name, day: day(item.date, watch.sight.timezone, now, "long"), time: item.time, party: String(item.party), note: wait ? "Waitlist only." : "", go: `Book on ${watch.site}` };
+  return `<a class="time" href="${esc(url)}" rel="noreferrer" aria-label="${esc(`${day(item.date, watch.sight.timezone, now)}, ${item.time}${wait ? ", waitlist" : ""}`)}" data-opens="table-sheet"${sheetData(data)}>${inner}</a>`;
+}
+
+// How long a table's opening still leads Tables: past it, the soonest table matters more.
+const FRESH_MS = 86_400_000;
+
+/**
+ * Tables: the day and time first. The large card is the table that opened
+ * most recently, when the runner saw it open within FRESH_MS, else the soonest.
+ */
+function tablesView(model, watching) {
+  const { watches, now } = model;
+  const restaurants = watches.filter((w) => w.kind === "table");
+  if (!restaurants.length) {
+    return watches.length ? empty("Restaurant tables", "Paste a restaurant's booking link and pick your days. SeatGoblin tells you as soon as a table opens.", "/add/table", "Add a restaurant") : `<div class="empty"><p class="sub">What should SeatGoblin watch for you?</p>${choices(model.counts)}</div>`;
+  }
+  const found = restaurants.map((watch) => ({ watch, ...(watching && watch.sight?.at ? live(watch.sight, now) : { items: [], count: 0 }) }));
+  const all = found.flatMap(({ watch, items }) => items.filter((item) => httpsUrl(item.url)).map((item) => ({ watch, item })));
+  const opened = all.filter(({ item }) => Number.isFinite(item.opened) && item.opened <= now && now - item.opened < FRESH_MS);
+  const lead = opened.length ? opened.reduce((a, b) => (b.item.opened > a.item.opened ? b : a)) : all.reduce((a, b) => (!a || b.item.ends < a.item.ends ? b : a), null);
+  let card = "";
+  if (lead) {
+    const { watch, item } = lead;
+    const data = { name: watch.name, day: day(item.date, watch.sight.timezone, now, "long"), time: item.time, party: String(item.party), note: item.mode === "waitlist" ? "Waitlist only." : "", go: `Book on ${watch.site}` };
+    card = `<section class="sec"><a class="next" href="${esc(item.url)}" rel="noreferrer" data-opens="table-sheet"${sheetData(data)}><span class="when">${esc(data.day)}</span><b class="num">${esc(item.time)}</b><span class="who"><span><strong>${esc(watch.name)}</strong>Table for ${esc(item.party)}${item.mode === "waitlist" ? ", waitlist" : ""}</span><em>Book</em></span></a>${opened.includes(lead) ? `<p class="sub fresh">Opened ${age(item.opened, now)}</p>` : ""}</section>`;
+  }
+  const sections = found.map(({ watch, items, count }) => {
+    const list = items.slice(0, MAX_SHOWN);
+    const days = [];
+    for (const item of list) {
+      if (days.at(-1)?.date !== item.date) days.push({ date: item.date, items: [] });
+      days.at(-1).items.push(item);
+    }
+    const state = stateLine(watch, now, watching);
+    const times = days.length ? `<ul class="days num">${days.map((d) => `<li><span>${esc(day(d.date, watch.sight.timezone, now))}</span><div>${d.items.map((item) => time(item, watch, now)).join("")}</div></li>`).join("")}</ul>` : "";
+    return `<section class="sec rest" id="w-${esc(watch.id)}">${heading(watch)}${state ? `<p class="state${times ? " first" : ""}">${state}</p>` : ""}${times}${more(watch, list.length, count)}</section>`;
+  });
+  return `${card}${sections.join("")}`;
+}
+
+/** The devices that stopped taking notifications, until they are back or the friend dismisses them; `back` is where dismissing lands: a tab, or "alerts". */
 function lostBlock({ alerts, csrf }, back) {
   if (!alerts.lost.length || !alerts.kind) return "";
   const names = and(alerts.lost.map((entry) => entry.label));
-  return `<div class="setup"><strong>Notifications stopped on ${esc(names)}</strong><p>${alerts.lost.length === 1 ? "It doesn't" : "They don't"} accept them any more. Your alerts still go to ${esc(destination(alerts))}.</p><a class="primary" href="/alerts?via=page">Turn them on again</a>${form("/alerts/lost/dismiss", csrf, `${hidden("back", back)}${button("quiet gap", "Dismiss", "Saving…")}`)}</div>`;
+  return `<div class="card setup"><strong>Notifications stopped on ${esc(names)}</strong><p class="sub">${alerts.lost.length === 1 ? "It doesn't" : "They don't"} accept them any more. Your alerts still go to ${esc(destination(alerts))}.</p><a class="btn" href="/alerts?via=page">Turn them on again</a>${form("/alerts/lost/dismiss", csrf, `${hidden("back", back)}${button("quiet gap", "Dismiss", "Saving…")}`)}</div>`;
 }
 
-/** The unfinished notification setup, as the most prominent thing on Home. */
-function setupBlock(model) {
+/** The unfinished notification setup, as the most prominent thing on the tab `tab`. */
+function setupBlock(model, tab) {
   const { alerts } = model;
-  if (alerts.confirmed) return `${lostBlock(model, "home")}<div class="where"><p>Notifications go to ${esc(destination(alerts))}.</p><a href="/alerts">Change</a></div>`;
+  if (alerts.confirmed) return lostBlock(model, tab);
   const [title, text, action] = alerts.kind
     ? ["Finish setting up notifications", "Send a test and confirm it arrived.", "Finish setup"]
     : alerts.lost.length
       ? [`Notifications stopped: ${and(alerts.lost.map((entry) => entry.label))} ${alerts.lost.length === 1 ? "doesn't" : "don't"} accept them any more`, "Nothing is watched until you turn them on again.", "Turn them on again"]
       : ["One more step: turn on notifications", "Nothing is watched until you do.", "Set up notifications"];
-  return `<div class="setup"><strong>${esc(title)}</strong><p>${text}</p><a class="primary" href="/alerts">${action}</a></div>`;
+  return `<div class="card setup"><strong>${esc(title)}</strong><p class="sub">${text}</p><a class="btn" href="/alerts">${action}</a></div>`;
 }
 
-/** One watch: what it looks for, what it sees now, and a way to change it. */
-export function renderWatch(model) {
-  const { nonce, watch, now, notice, alerts } = model;
-  const { sight } = watch;
-  const food = watch.kind === "food";
-  let seen;
-  if (!alerts.kind) {
-    seen = `<p>Not being watched yet: notifications aren't set up.</p><a class="primary" href="/alerts">Set up notifications</a>`;
-  } else if (sight?.idle) {
-    seen = `<p>No selected days in range. Try looking further ahead.</p>`;
-  } else if (!sight?.at && !sight?.failed) {
-    seen = `<p>Waiting for the first check. ${food ? "What's on sale nearby" : "Free tables"} will show here.</p>`;
-  } else {
-    const failed = sight.failed ? `<p class="error top-error">${esc(watch.site)} didn't answer the last check. Retrying soon.</p>` : "";
-    const answer = !sight.at ? ""
-      : `${sight.failed ? `<p>What it showed ${esc(ago(now - sight.at))}:</p>` : `<p class="now">${esc(sightLine(watch, now))}.</p>`}${seenList(watch, sight, now)}${
-        sight.partial && live(sight, now).count ? `<p class="muted gap">${food ? `${esc(watch.site)} didn't answer in full` : "Not every date could be checked"}, so there may be more.</p>` : ""}${
-        sight.failed ? "" : `<p class="muted gap">Checked ${esc(ago(now - sight.at))}.</p>`}`;
-    seen = `${failed}${answer}`;
-  }
-  const area = food ? mapBox(` data-lat="${watch.area.lat}" data-lon="${watch.area.lon}" data-km="${watch.area.radius}"`) : "";
-  const body = `${toast(notice)}<p class="lead">${esc(watch.text)}. On ${esc(watch.site)}.</p>${area}
-${seen}
-<a class="outline wide later" href="/edit?id=${encodeURIComponent(watch.id)}">Change or stop this watch</a>`;
-  return shell({ nonce, title: `${watch.name}, SeatGoblin`, header: bar(watch.name, "/"), body, map: food, scripts: food ? [VIEW_MAP] : [] });
-}
+/** An offer's sheet and a table's, filled by the page's script from the link pressed. */
+const SHEETS = `<dialog id="offer-sheet" tabindex="-1" aria-labelledby="offer-shop"><i class="grab"></i><span class="photo">${PH}<img alt="" decoding="async" referrerpolicy="no-referrer" data-pic hidden></span><div class="sheet"><h2 id="offer-shop" data-fill="shop"></h2><p class="sub" data-fill="what"></p><dl class="facts num"><div><dt data-fill="pickup"></dt><dd data-fill="window"></dd></div><div><dt>Price</dt><dd><s data-fill="was"></s><span data-fill="price"></span></dd></div><div><dt>Left</dt><dd data-fill="left"></dd></div></dl><a class="btn" href="/" rel="noreferrer" data-go data-fill="go"></a></div></dialog>
+<dialog id="table-sheet" tabindex="-1" aria-labelledby="table-name"><i class="grab"></i><div class="sheet top"><h2 id="table-name" data-fill="name"></h2><p class="sub" data-fill="note"></p><dl class="facts num"><div><dt>Day</dt><dd data-fill="day"></dd></div><div><dt>Time</dt><dd data-fill="time"></dd></div><div><dt>People</dt><dd data-fill="party"></dd></div></dl><a class="btn" href="/" rel="noreferrer" data-go data-fill="go"></a></div></dialog>`;
 
-/** Home: the friend's watches, or the two choices when there are none. */
-export function renderHome(model) {
-  const { name, watches, alerts } = model;
-  let body = toast(model.notice);
-  if (!watches.length) {
-    body += choices(model);
-  } else {
-    body += `${setupBlock(model)}<ul class="watches">${watches.map((w) => `<li><a class="watch" href="/watch?id=${encodeURIComponent(w.id)}"><span class="tile ${w.kind}">${icon(w.kind, 26)}</span><span class="what"><strong>${esc(w.name)}</strong><span>${esc(w.text)}</span><span class="now">${esc(sightLine(w, model.status.now, Boolean(alerts.kind)))}</span></span><span class="go">${NEXT}</span></a></li>`).join("")}</ul>
-<a class="${alerts.confirmed ? "primary" : "outline wide later"}" href="/add">Add a watch</a>`;
-  }
-  body += `<p class="note">Keep your invite link private. You'll need it to get back here.</p>`;
-  // Devices are kept working from Home too, and one the server dropped can come back.
+/**
+ * Food and Tables, one page: `tab` is the one shown, and the page's script
+ * switches between them in place. Each has the friend's watches of its kind
+ * with what they found, an Edit beside each, and its empty screen.
+ */
+export function renderTabs(model) {
+  const { nonce, tab, watches, alerts, notice, now, every } = model;
+  const watching = Boolean(alerts.kind);
+  // Until alerts have somewhere to go, the setup card says it all.
+  const status = watches.length && alerts.kind ? `<p class="checked sub">${checkLine(model)}</p>` : "";
+  const view = (name, title, mark, inner) => `<section class="tabview" data-view="${name}" data-title="${title}, SeatGoblin"${tab === name ? "" : " hidden"}>${titled(title, "", mark)}${status}${tab === name ? toast(notice) : ""}${watches.length ? setupBlock(model, name) : ""}${inner}</section>`;
+  const body = `${view("food", "Food", MARK, foodView(model, watching))}${view("tables", "Tables", "", tablesView(model, watching))}`;
+  // Devices are kept working from here too, and one the server dropped can come back.
   const page = alerts.page || alerts.devices.length > 0;
-  if (page) body += holderOf(model);
-  return shell({ nonce: model.nonce, title: "Your alerts, SeatGoblin", header: top(watches.length && alerts.confirmed ? `I'm on it, ${name}` : `Hi ${name}`, checkLine(model)), body, scripts: page ? [PUSH] : [] });
+  return shell({
+    nonce,
+    title: `${tab === "food" ? "Food" : "Tables"}, SeatGoblin`,
+    small: tab === "food" ? "Food" : "Tables",
+    // When this was rendered by the server's clock, and how often the runner looks again.
+    body: `${body}<div hidden data-now="${now}" data-every="${every}"></div>${page ? holderOf(model) : ""}`,
+    dock: dock(tab, !alerts.confirmed),
+    sheets: `${SHEETS}${addSheet(model.counts)}`,
+    scripts: [FRESH, ...(page ? [PUSH] : [])],
+  });
 }
 
-/** Add: the two kinds of watch. */
+/** Add: the two kinds of watch, for a browser without the + sheet; back to the tab it was opened from. */
 export function renderChoose(model) {
-  return shell({ nonce: model.nonce, title: "Add a watch, SeatGoblin", header: bar("Add a watch", "/"), body: choices(model) });
+  return pushed({ nonce: model.nonce, title: "New watch", h1: "New watch", back: `/${model.from}`, body: choices(model.counts) });
 }
 
 /** A restaurant's first step: paste its booking page link. */
 export function renderTableLink({ nonce, url = "", error, sites }) {
   const body = `<form method="get" action="/add/table">
-<label class="big" for="url">Which restaurant?</label>
-<p class="lead">Paste the restaurant's booking link.</p>
-<input class="input big" id="url" name="url" type="url" inputmode="url" autocomplete="off" placeholder="https://" required value="${esc(url)}"${invalid(error, "url")}>${fieldError(error, "url")}
+<p class="lead">Open the restaurant on its booking site and copy the link from the address bar.</p>
+<label class="label" for="url">Booking link</label>
+<input class="input" id="url" name="url" type="url" inputmode="url" autocomplete="off" placeholder="https://" required value="${esc(url)}"${invalid(error, "url")}>${fieldError(error, "url")}
 <button class="primary" type="submit">Continue</button>
 </form>
 <details${error?.sites ? " open" : ""}><summary>Which booking sites work?</summary><p class="muted">${esc(sites.join(", "))}.</p></details>`;
-  return shell({ nonce, title: "Restaurant table, SeatGoblin", header: bar("Restaurant table", "/add"), body });
+  return pushed({ nonce, title: "New restaurant", h1: "New restaurant", back: "/tables", body });
 }
 
 /** The quiet line above a save button while notifications are not set up. */
-const nextStep = (confirmed) => (confirmed ? "" : `<p class="next">Next, turn on notifications.</p>`);
+const nextStep = (confirmed) => (confirmed ? "" : `<p class="next-step">Next, turn on notifications.</p>`);
 
 /** A restaurant's details, to add (`id` absent) or edit. */
 export function renderTable(model) {
@@ -984,7 +1218,8 @@ ${topError(error)}<div class="fields">
 ${nextStep(confirmed)}${button("primary", editing ? "Save changes" : "Start watching", "Saving…")}
 ${editing ? `<button class="stop" type="submit" formaction="/remove">Stop watching</button>` : ""}`;
   const body = form(editing ? "/edit" : "/restaurants/add", csrf, inner, ` data-kind="table" novalidate`);
-  return shell({ nonce, title: "Restaurant table, SeatGoblin", header: bar("Restaurant table", editing ? `/watch?id=${encodeURIComponent(id)}` : `/add/table?change=${encodeURIComponent(v("url"))}`), body, scripts: [LIVE] });
+  const h1 = editing ? model.name || v("name") || "Restaurant" : "New restaurant";
+  return pushed({ nonce, title: h1, h1, back: editing ? "/tables" : `/add/table?change=${encodeURIComponent(v("url"))}`, body, scripts: [LIVE] });
 }
 
 /** "Can't find your area?": typed coordinates, open when a search came to nothing or they are already in use. */
@@ -1018,7 +1253,8 @@ ${editing ? `<button class="stop" type="submit" formaction="/remove">Stop watchi
   // Not restored by the browser after Back: it would bring back some fields and not
   // others, after the script has drawn them. A page from the back/forward cache is whole.
   const body = form(editing ? "/edit" : "/offers/add", csrf, inner, ` data-kind="food" novalidate autocomplete="off"`);
-  return shell({ nonce, title: "Discounted food, SeatGoblin", header: bar("Discounted food", editing ? `/watch?id=${encodeURIComponent(id)}` : "/add"), body, scripts: [PLACES, FORM_MAP], map: true });
+  const h1 = editing ? model.name || "Food area" : "New food area";
+  return pushed({ nonce, title: h1, h1, back: "/food", body, scripts: [PLACES, FORM_MAP], map: true });
 }
 
 /**
@@ -1046,7 +1282,7 @@ ${button("outline locate", "Use these coordinates", "Saving…")}`))}`;
 ${button("primary", id !== undefined ? "Save changes" : "Start watching", "Saving…")}`)}
 <div class="later">${again}</div>`;
   }
-  return shell({ nonce, title: "Pick a place, SeatGoblin", header: bar("Pick a place", id !== undefined ? `/edit?id=${encodeURIComponent(id)}` : "/add/food"), body });
+  return pushed({ nonce, title: "Pick a place", h1: "Pick a place", back: id !== undefined ? `/edit?id=${encodeURIComponent(id)}` : "/add/food", body });
 }
 
 const STORES = {
@@ -1183,10 +1419,10 @@ function deviceTest(model, device) {
   const kind = device.kind ?? "other";
   const send = (cls, label) => form("/alerts/device/test", csrf, `${keep}${hidden("device", device.id)}${button(cls, label, "Sending…")}`);
   if (trouble) {
-    return `<div class="panel"><strong>Nothing arrived on ${esc(device.label)}?</strong><span class="muted">Check that:</span><ul class="fixes">${TROUBLE[kind].map((fix) => `<li>${esc(fix)}</li>`).join("")}</ul>${send("primary", "Send another test")}</div>`;
+    return `<div class="card panel"><strong>Nothing arrived on ${esc(device.label)}?</strong><span class="muted">Check that:</span><ul class="fixes">${TROUBLE[kind].map((fix) => `<li>${esc(fix)}</li>`).join("")}</ul>${send("primary", "Send another test")}</div>`;
   }
   if (tested !== device.id) return "";
-  return `<div class="panel"><strong>A test is on its way to ${esc(device.label)}</strong><p class="gap">Did it arrive? It can take a few seconds.</p>${form("/alerts/device/confirm", csrf, `${keep}${hidden("device", device.id)}${button("primary", "Yes, I got it", "Saving…")}`)}
+  return `<div class="card panel"><strong>A test is on its way to ${esc(device.label)}</strong><p class="gap">Did it arrive? It can take a few seconds.</p>${form("/alerts/device/confirm", csrf, `${keep}${hidden("device", device.id)}${button("primary", "Yes, I got it", "Saving…")}`)}
 <a class="quiet gap" href="${esc(again("page"))}&amp;device=${esc(device.id)}&amp;trouble">Nothing arrived</a></div>`;
 }
 
@@ -1253,6 +1489,9 @@ ${item("My browser can't do it", "Use Chrome, Edge, Firefox or Safari, or one of
 </details>`;
 }
 
+/** One choice of several, a box of its own. */
+const option = (href, label, text) => `<li><a class="r" href="${esc(href)}"><span class="t">${esc(label)}<span class="sub">${esc(text)}</span></span>${CHEVRON}</a></li>`;
+
 /** Page notifications: the friend's devices, and turning them on for this one or another. */
 function pageWay(model) {
   const { alerts, phone, detected, asked, where, first, pushable, again } = model;
@@ -1269,12 +1508,12 @@ function pageWay(model) {
     : "";
   let setup;
   if (where === "another") {
-    const pick = (kind, label, text) => `<a class="choice plain" href="/alerts?via=page&amp;where=phone&amp;phone=${kind}"><strong>${label}</strong><span>${text}</span></a>`;
-    setup = `<h2>Which device?</h2><div class="choices two">${pick("iphone", "iPhone or iPad", "Scan a code with it.")}${pick("android", "Android phone", "Scan a code with it.")}${pick("other", "Computer", "Open a link on it.")}</div>`;
+    const pick = (kind, label, text) => option(`/alerts?via=page&where=phone&phone=${kind}`, label, text);
+    setup = `<h2>Which device?</h2><ul class="choices">${pick("iphone", "iPhone or iPad", "Scan a code with it.")}${pick("android", "Android phone", "Scan a code with it.")}${pick("other", "Computer", "Open a link on it.")}</ul>`;
   } else if ((asked && phone !== detected) || where === "phone") {
     setup = elsewhere(model, asked ? phone : "phone");
   } else if (phone === "other" && !where && !alerts.devices.length) {
-    setup = `<h2>Where do you want alerts?</h2><div class="choices two"><a class="choice plain" href="${esc(again("page"))}&amp;where=here"><strong>This computer</strong><span>While your browser is open.</span></a><a class="choice plain" href="${esc(again("page"))}&amp;where=phone"><strong>My phone</strong><span>Scan a code to set it up there.</span></a></div>`;
+    setup = `<h2>Where do you want alerts?</h2><ul class="choices">${option(`${again("page")}&where=here`, "This computer", "While your browser is open.")}${option(`${again("page")}&where=phone`, "My phone", "Scan a code to set it up there.")}</ul>`;
   } else {
     // Once this device is on, the list above says so.
     setup = `${alerts.devices.length ? `<h2 class="later" data-when-on="no">This ${phone === "other" ? "computer" : "device"}</h2>` : ""}${guide(model)}`;
@@ -1307,7 +1546,7 @@ export function renderAlerts(input) {
   // A test just sent, or nothing arrived: the question is the whole screen until it is answered.
   const testing = via === "page" && model.device && (model.trouble || model.tested === model.device.id);
   if (testing) {
-    body = `${deviceTest(model, model.device)}<p class="note"><a href="${esc(again("page"))}">Back to notifications</a></p>`;
+    body = deviceTest(model, model.device);
   } else if (via === "page") {
     body = `${pageWay(model)}${others("page")}`;
   } else if (via === "ntfy") {
@@ -1342,33 +1581,43 @@ ${others("ntfy")}`;
 ${button(alerts.kind === "discord" ? "outline wide" : "primary", "Use this webhook", "Saving…")}${offPage}`)}
 ${others("discord")}`;
   }
-  const back = testing ? "" : alerts.confirmed ? `<a class="primary later" href="/">Done</a>` : `<p class="note"><a href="/">Back to watches</a></p>`;
   const scripts = [COPY, ...(model.guessed ? [IPAD] : []), ...(via === "page" && pushable ? [PUSH, GUIDE_STATE] : [])];
-  return shell({ nonce, title: "Notifications, SeatGoblin", header: bar("Notifications", "/"), body: `${toast(notice)}${topError(error)}${body}${back}`, scripts, style: via === "page" && pushable ? GUIDE_STYLE : "" });
+  // The question is the whole screen, with only a way back, until it is answered.
+  return shell({
+    nonce,
+    title: "Alerts, SeatGoblin",
+    small: "Alerts",
+    grouped: true,
+    body: titled("Alerts", `<div class="wrap alerts">${toast(notice)}${topError(error)}${body}</div>`),
+    ...(testing ? { back: again("page") } : { dock: dock("alerts", !alerts.confirmed), sheets: addSheet(input.counts) }),
+    scripts,
+    style: via === "page" && pushable ? GUIDE_STYLE : "",
+  });
 }
+
+/** A short screen of its own: the goblin, what happened, and what to do. */
+const shortPage = (nonce, title, lead, inner = "", head = "") =>
+  shell({ nonce, title: "SeatGoblin", small: title, head, body: `<div class="plain">${MARK}<h1>${esc(title)}</h1>${lead ? `<p class="sub">${esc(lead)}</p>` : ""}${inner}</div>` });
 
 /** A watch the friend opened that is no longer on their list. */
 export function renderMissingWatch(nonce) {
-  return shell({ nonce, title: "SeatGoblin", header: bar("Not on your list", "/"), body: `<p class="lead">That watch was changed or stopped.</p><a class="primary" href="/">See your watches</a>` });
+  return shortPage(nonce, "Not on your list", "That watch was changed or stopped.", `<a class="btn" href="/">See your watches</a>`);
 }
-
-/** A short page of its own, in the home screen's look. */
-const shortPage = (nonce, title, lead, inner = "", head = "") => shell({ nonce, title: "SeatGoblin", header: top(title, lead), body: inner, head });
 
 /** On to `href`: by itself when `refresh`, else when the friend presses the link. */
 export function renderContinue(nonce, href, refresh = true) {
-  return shortPage(nonce, "SeatGoblin", null, `<a class="primary" href="${esc(href)}">Continue</a>`, refresh ? `<meta http-equiv="refresh" content="0;url=${esc(href)}">` : "");
+  return shortPage(nonce, "SeatGoblin", null, `<a class="btn" href="${esc(href)}">Continue</a>`, refresh ? `<meta http-equiv="refresh" content="0;url=${esc(href)}">` : "");
 }
 
 /** An invite link opened in a browser already signed in as someone else: nothing changes unless they ask. */
 export function renderSwitch({ nonce, csrf, current, next, invite }) {
-  return shortPage(nonce, `This link is ${next}'s`, `You're signed in as ${current}.`, `${form("/switch", csrf, `${hidden("invite", invite)}${button("primary", `Switch to ${next}`)}`)}
+  return shortPage(nonce, `This link is ${next}'s`, `You're signed in as ${current}.`, `${form("/switch", csrf, `${hidden("invite", invite)}${button("btn", `Switch to ${next}`)}`)}
 <p class="note"><a href="/">Stay as ${esc(current)}</a></p>`);
 }
 
 /** A switch to a link that stopped working: the friend stays who they are. */
 export function renderDeadInvite(nonce, current) {
-  return shortPage(nonce, "That invite link no longer works", `You're still signed in as ${current}.`, `<a class="primary" href="/">Back to your watches</a>`);
+  return shortPage(nonce, "That invite link no longer works", `You're still signed in as ${current}.`, `<a class="btn" href="/">Back to your watches</a>`);
 }
 
 /**
@@ -1384,19 +1633,19 @@ export function renderAppStart({ nonce, manifest: href, look }) {
   const body = `<p class="lead">This makes SeatGoblin open like an app. It's what lets ${look.ipad ? "an iPad" : "an iPhone"} show its notifications.</p>
 ${DEFS}${guideList(outside)}
 <p class="note">Already added? Open SeatGoblin from its icon. <a href="/alerts?via=page">Back to notifications</a></p>`;
-  return shell({ nonce, title: "SeatGoblin", header: `<header class="bar solo"><div class="wrap"><h1>Add SeatGoblin to your Home Screen</h1></div></header>`, body, head, scripts: [FROM_ICON], style: GUIDE_STYLE });
+  return pushed({ nonce, title: "Add to Home Screen", h1: "Add SeatGoblin to your Home Screen", back: "/alerts?via=page", body, head, scripts: [FROM_ICON], style: GUIDE_STYLE });
 }
 
 /** A page opened with no sign-in, as from a Home Screen icon added from it: what to do instead. */
 export function renderSignedOut(nonce) {
   return shortPage(nonce, "Open your invite link", "This browser isn't signed in.", `<p>Open the invite link you were sent to get to your page.</p>
-<p class="muted gap">Opened this from a SeatGoblin icon on your Home Screen? That icon can't sign you in. Delete it (press and hold it, then Remove App), open your invite link in Safari, and add SeatGoblin again from Notifications.</p>`);
+<p class="muted gap">Opened this from a SeatGoblin icon on your Home Screen? That icon can't sign you in. Delete it (press and hold it, then Remove App), open your invite link in Safari, and add SeatGoblin again from Alerts.</p>`);
 }
 
 /** The Home Screen icon of an invite link that was replaced or revoked. */
 export function renderDeadIcon(nonce) {
   return shortPage(nonce, "This icon no longer works", "Its invite link was replaced.", `<p>Delete this icon: press and hold it, then Remove App.</p>
-<p class="muted gap">Then open your new invite link in Safari and add SeatGoblin again from Notifications. If you have no new link, ask for one.</p>`);
+<p class="muted gap">Then open your new invite link in Safari and add SeatGoblin again from Alerts. If you have no new link, ask for one.</p>`);
 }
 
 /** For a browser whose sign-in was replaced or revoked. */
