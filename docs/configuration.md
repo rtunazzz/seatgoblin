@@ -103,7 +103,7 @@ The window follows the global `timezone`. If that is unset and every shop's prov
 
 Some providers need a slower pace. Their page gives the minimum, which also holds the burst and jitter.
 
-When every check in a cycle fails, the watcher posts "Check failed" and backs off: one minute, doubling up to 15 minutes, or what the provider's `Retry-After` asks, up to 15 minutes. When only one provider is rate-limited, only that provider waits.
+When every check in a cycle fails, the watcher posts "Check failed" and backs off: one minute, doubling up to 15 minutes, or what the provider's `Retry-After` asks, up to 15 minutes. When only one provider is rate-limited, only that provider waits. A provider that times out three times in a row is asked nothing more that cycle (`provider-skipped` in the log), so one hanging site holds back no other; what it wasn't asked is unchecked, as while a provider waits, and never reads as gone.
 
 ## Notifications
 

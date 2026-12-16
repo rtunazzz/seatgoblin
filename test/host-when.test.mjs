@@ -105,7 +105,7 @@ test("one verdict per alert: a hidden shop or an offer outside the times is drop
 
 test("a summary stands for what was held: one alert, its lines, and a link to the friend's page", () => {
   const items = [offer("2026-12-21", "15:00 - 18:00"), offer("2026-12-21", "10:00 - 12:00", { vendor: "Kavárna", price: 89.5 })];
-  const one = summaryAlert([{ name: "Work", items }], "https://alerts.example.com");
+  const one = summaryAlert([{ names: ["Work"], items }], "https://alerts.example.com");
   assert.equal(one.embed.title, "2 offers near Work");
   assert.match(one.embed.description, /^\*\*Pekárna\*\* · 49 Kč · Mon, Dec 21 15:00–18:00\n\*\*Kavárna\*\* · 89\.5 Kč · Mon, Dec 21 10:00–12:00$/);
   assert.equal(one.embed.url, "https://alerts.example.com/food");
@@ -114,18 +114,18 @@ test("a summary stands for what was held: one alert, its lines, and a link to th
   assert.equal(one.expires, Date.parse("2026-12-21T17:00:00Z") / 1000, "until the last pickup ends");
 
   const many = Array.from({ length: 11 }, (_, i) => offer("2026-12-21", "15:00 - 18:00", { vendor: `Shop ${i}` }));
-  const two = summaryAlert([{ name: "Work", items: many.slice(0, 6) }, { name: "Home", items: many.slice(6) }]);
+  const two = summaryAlert([{ names: ["Work"], items: many.slice(0, 6) }, { names: ["Home"], items: many.slice(6) }]);
   assert.equal(two.embed.title, "11 offers in 2 areas");
   assert.match(two.embed.description, /^Work: \*\*Shop 0\*\*/);
   assert.match(two.embed.description, /\nAnd 3 more\.$/);
   assert.equal(two.embed.url, "https://shop.nesnezeno.eco", "without the page's address, the site");
   // Names go in as words, never as markup: no link, bold or heading of their own.
-  const odd = summaryAlert([{ name: "# Work", items: [offer("2026-12-21", "15:00 - 18:00", { vendor: "**Pek_árna** [x](https://evil.example)" })] }, { name: "Home <t:1:R>", items: [offer("2026-12-21", "15:00 - 18:00")] }]);
+  const odd = summaryAlert([{ names: ["# Work"], items: [offer("2026-12-21", "15:00 - 18:00", { vendor: "**Pek_árna** [x](https://evil.example)" })] }, { names: ["Home <t:1:R>"], items: [offer("2026-12-21", "15:00 - 18:00")] }]);
   assert.equal(odd.embed.description, "Work: **Pekárna x(https://evil.example)** · 49 Kč · Mon, Dec 21 15:00–18:00\nHome t:1:R: **Pekárna** · 49 Kč · Mon, Dec 21 15:00–18:00");
 
   const shop = { provider: "tablecheck", shop: "little-grill", name: "Little Grill", timezone: "Asia/Tokyo" };
   const slot = (date, seconds) => ({ kind: "slot", date, seconds, epoch: Date.parse(`${date}T10:00:00Z`) / 1000 + seconds, shop });
-  const tables = summaryAlert([{ name: "Little Grill", items: [slot("2026-12-24", 64800), slot("2026-12-24", 70200), slot("2026-12-25", 64800)] }], "https://alerts.example.com");
+  const tables = summaryAlert([{ names: ["Little Grill"], items: [slot("2026-12-24", 64800), slot("2026-12-24", 70200), slot("2026-12-25", 64800)] }], "https://alerts.example.com");
   assert.equal(tables.embed.title, "3 tables at Little Grill");
   assert.equal(tables.embed.description, "Thu, Dec 24 · 18:00, 19:30\nFri, Dec 25 · 18:00");
   assert.equal(tables.embed.url, "https://alerts.example.com/tables");

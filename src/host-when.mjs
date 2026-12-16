@@ -116,27 +116,30 @@ export const crowns = (n) => `${Math.round(n * 100) / 100} Kč`;
 const plain = (name) => String(name).replace(/[*_~`|[\]<>\\]/g, "").replace(/^[#>\s-]+/, "");
 
 /**
- * The one alert that stands for `alerts`, each `{ name, items }`, all of one
- * kind and going to the same places: what is still on of what was held, with
+ * The one alert that stands for `alerts`, each `{ names, items }` (the watches
+ * that found them: an offer two areas found names both), all of one kind and
+ * going to the same places: what is still on of what was held, with
  * a link to the friend's page at `origin` (else the site). Returns `{ embed,
  * button, expires }`.
  */
 export function summaryAlert(alerts, origin) {
   const shop = alerts[0].items[0].shop;
   const food = !isSlot(alerts[0].items[0]);
-  const names = [...new Set(alerts.map((alert) => alert.name))];
+  const names = [...new Set(alerts.flatMap((alert) => alert.names))];
   const several = names.length > 1;
   const lines = [];
   let count = 0;
-  for (const { name, items } of alerts) {
+  for (const alert of alerts) {
+    const { items } = alert;
+    const name = and(alert.names.map(plain));
     if (food) {
-      for (const offer of items) lines.push(`${several ? `${plain(name)}: ` : ""}**${plain(offer.vendor)}** · ${crowns(offer.price)} · ${humanDate(offer.pickupDate, offer.shop.timezone)} ${offer.pickupWindow.replace(" - ", "–")}`);
+      for (const offer of items) lines.push(`${several ? `${name}: ` : ""}**${plain(offer.vendor)}** · ${crowns(offer.price)} · ${humanDate(offer.pickupDate, offer.shop.timezone)} ${offer.pickupWindow.replace(" - ", "–")}`);
       count += items.length;
       continue;
     }
     const days = new Map();
     for (const slot of items) days.set(slot.date, [...(days.get(slot.date) ?? []), fmtClock(slot.seconds)]);
-    for (const [date, times] of days) lines.push(`${several ? `**${plain(name)}** ` : ""}${humanDate(date, items[0].shop.timezone)} · ${[...new Set(times)].join(", ")}`);
+    for (const [date, times] of days) lines.push(`${several ? `**${name}** ` : ""}${humanDate(date, items[0].shop.timezone)} · ${[...new Set(times)].join(", ")}`);
     count += items.length;
   }
   const title = food
@@ -152,4 +155,31 @@ export function summaryAlert(alerts, origin) {
     button: linkButton("See them", url),
     expires: ends.every(Number.isFinite) ? Math.max(...ends) : null,
   };
+}
+
+/**
+ * What a friend is told of their watches `names`: that their checks keep
+ * failing (`kind` "down"), that the site says their page doesn't exist
+ * ("missing"), or that they work again ("back"). Linked to the friend's Food
+ * or Tables page at `origin`.
+ */
+export function failingAlert(kind, names, food, origin) {
+  const who = and(names.map(plain));
+  const several = names.length > 1;
+  const page = food ? "Food" : "Tables";
+  const url = `${origin}/${food ? "food" : "tables"}`;
+  const [title, description, color] = {
+    down: [
+      `Can't check ${who}`,
+      `${several ? "Their sites haven't" : "Its site hasn't"} answered the last few checks, so ${food ? "an offer" : "a table"} there may come without an alert. SeatGoblin keeps trying and tells you when it works again.`,
+      COLORS.warn,
+    ],
+    missing: [
+      `${who}: page not found`,
+      `The site says ${several ? "these restaurants' pages don't" : "this restaurant's page doesn't"} exist, so nothing there can be alerted. Check ${several ? "their links" : "its link"} on ${page}: stop the watch and add it again with the right one.`,
+      COLORS.warn,
+    ],
+    back: [`${who} ${several ? "work" : "works"} again`, `${several ? "Their" : "Its"} checks are answered again, so alerts come as before.`, COLORS.info],
+  }[kind];
+  return { embed: embed({ title, url, description, color }), button: linkButton(`Open ${page}`, url) };
 }

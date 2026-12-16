@@ -286,4 +286,9 @@ test("a friend's devices: one record per browser, a capped list, a new one off u
   assert.equal(reinvited.channelChanged, true);
   const after = findUser(data, reinvited.token).user;
   assert.deepEqual([after.devices, after.lost], [[], undefined]);
+  // Or a Discord webhook: it goes too, and the operator hears that alerts were reset.
+  saveUser(dir, { ...after, devices: undefined, discord: { url: "https://discord.com/api/webhooks/1/theirs", on: true, confirmed: true } });
+  const third = inviteUser(data, "Alice");
+  assert.equal(third.channelChanged, true);
+  assert.equal(findUser(data, third.token).user.discord, undefined, "no alert reaches whoever added the webhook");
 });

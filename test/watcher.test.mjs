@@ -14,7 +14,7 @@ import { createWatcher } from "../src/watcher.mjs";
 import { poll } from "../src/poll.mjs";
 import { PROVIDERS } from "../src/providers.mjs";
 import { slotKey } from "../src/gate.mjs";
-import { epochAt, localParts, parseClock } from "../src/time.mjs";
+import { addDays, epochAt, localParts, parseClock } from "../src/time.mjs";
 import { against, fixture, json } from "./helpers/http.mjs";
 import { writeAlerts, writeState } from "./helpers/state.mjs";
 
@@ -319,6 +319,35 @@ test("one request per Tabelog shop and session directory, and only Tabelog is ha
   assert.deepEqual(asked, [["tabelog", "/a"], ["tabelog", "/b"], ["tablecheck", undefined]]);
   assert.equal(results[0], results[2], "one config directory, one answer");
   assert.equal(results[3], results[4]);
+});
+
+test("a provider that times out three times in a row is asked nothing more this cycle; its other checks are unanswered, not empty, and the others are asked", async () => {
+  const asked = [];
+  const timeout = () => Object.assign(new Error("The operation timed out."), { name: "TimeoutError" });
+  const api = (provider, answer) => ({ features: {}, availability: async (request, target) => (asked.push([provider, target.date]), answer()) });
+  const hanging = api("tabelog", () => { throw timeout(); });
+  const fine = api("tablecheck", () => ({ status: "ok", slots: [] }));
+  const job = (provider, day, a) => ({ shop: { provider, shop: "s" }, request: { provider, shop: "s", partySize: 2 }, target: { date: addDays(date, day) }, size: 2, api: a });
+  const warned = [];
+  const results = await poll([...[0, 1, 2, 3, 4, 5, 6].map((day) => job("tabelog", day, hanging)), job("tablecheck", 0, fine)], {
+    now: Date.now(), retryAt: new Map(), log: { info() {}, warn: (event, fields) => warned.push({ event, ...fields }) },
+  });
+  // Four ask at once, so all four were on their way before the third timed out.
+  assert.equal(asked.filter(([provider]) => provider === "tabelog").length, 4);
+  assert.deepEqual(results.slice(0, 4).map((r) => r.status), ["rejected", "rejected", "rejected", "rejected"]);
+  assert.deepEqual(results.slice(4, 7), [null, null, null], "not asked, as a deferred check");
+  assert.equal(results[7].status, "fulfilled");
+  assert.deepEqual(warned, [{ event: "provider-skipped", provider: "tabelog", requests: 3, timeouts: 3 }]);
+
+  // An answer between timeouts starts the count again.
+  asked.length = 0;
+  let n = 0;
+  const flaky = api("tabelog", () => {
+    if (++n % 3 === 0) return { status: "ok", slots: [] };
+    throw timeout();
+  });
+  await poll([0, 1, 2, 3, 4, 5, 6].map((day) => job("tabelog", day, flaky)), { now: Date.now(), retryAt: new Map(), log: quiet });
+  assert.equal(asked.length, 7);
 });
 
 test("asks that differ only in their time window share a request, unless the provider reads the window", async () => {

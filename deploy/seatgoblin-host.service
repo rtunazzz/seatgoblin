@@ -1,0 +1,26 @@
+# A user systemd unit (systemctl --user) for hosting friends: `host serve`.
+#
+# --dir is the data directory (keep it outside the checkout), --url the
+# address your proxy serves. Hosted mode needs no .env and reads none: there
+# is no EnvironmentFile, and Bun's own .env loading is off (--no-env-file).
+#
+#   source checkout:   ExecStart=%h/.bun/bin/bun --no-env-file %h/seatgoblin/tools/cli.mjs host serve --dir %h/seatgoblin-host --url https://alerts.example.com
+#   installed package: ExecStart=%h/.bun/bin/bun --no-env-file %h/.bun/bin/seatgoblin-cli host serve --dir %h/seatgoblin-host --url https://alerts.example.com
+#
+# Both name bun by path: a user unit's PATH does not hold ~/.bun/bin. For a
+# system-wide Bun put what `which bun` prints there. systemd does not expand ~.
+[Unit]
+Description=SeatGoblin for friends (alerts only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.bun/bin/bun --no-env-file %h/seatgoblin/tools/cli.mjs host serve --dir %h/seatgoblin-host --url https://alerts.example.com
+Restart=on-failure
+SuccessExitStatus=130 143
+RestartSec=10
+UMask=0077
+
+[Install]
+WantedBy=default.target

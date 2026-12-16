@@ -16,6 +16,7 @@ import { against, json } from "./helpers/http.mjs";
 import { writeState } from "./helpers/state.mjs";
 
 const NTFY = "https://ntfy.example";
+const ORIGIN = "https://alerts.example";
 const date = localParts(Date.now() + 86_400_000, "Asia/Tokyo").date;
 const at = (time) => epochAt(date, time, "Asia/Tokyo") / 1000;
 const slots = (...times) => ({ [date]: Object.fromEntries(times.map(([time, meal]) => [at(time), { available: true, seconds: parseClock(time), meal }])) });
@@ -38,7 +39,7 @@ function setup(t) {
     }
     events.push({ level, event, ...fields });
   }]));
-  const runner = createHostRunner({ data, ntfy: NTFY, log });
+  const runner = createHostRunner({ data, ntfy: NTFY, origin: ORIGIN, log });
   return { data, events, runner: { ...runner, reached } };
 }
 
@@ -100,7 +101,7 @@ test("two users of one shop share the requests they have in common, and each is 
   assert.equal(second.ntfy.length + second.discord.length, 0, "each remembers what it alerted");
 });
 
-test("one user's failing place or failing check leaves the others alone, and only they hear of it", async (t) => {
+test("one user's failing place or failing check leaves the others alone, and one failed check tells no one", async (t) => {
   const { data, events, runner } = setup(t);
   user(data, "mute", { ntfy: ntfyTopic("mute") }, [fakeShop()]);
   const broken = user(data, "broken", { discord: "https://discord.com/api/webhooks/9/broken" }, [fakeShop()]);
@@ -113,12 +114,10 @@ test("one user's failing place or failing check leaves the others alone, and onl
   const to = (url) => posts.filter((post) => post.url.startsWith(url)).map((post) => JSON.parse(post.body).embeds[0].title);
   assert.equal(to(DISCORD).length, 1);
   assert.match(to(DISCORD)[0], /2 tables/, "the fine user's tables go out");
-  assert.deepEqual(to("https://discord.com/api/webhooks/9/broken"), ["Check failed"], "the broken user hears of their own failure");
+  assert.deepEqual(to("https://discord.com/api/webhooks/9/broken"), [], "one failed check is no news to its friend");
   const failed = events.filter((event) => event.event === "check-failed").map((event) => readUsers(data).find((u) => u.id === event.user).user.name);
   assert.deepEqual(failed, ["broken"], "a place that refuses an alert fails no check");
   assert.ok(readUsers(data).find((u) => u.user.name === "mute").user.ntfy.failing, "the refusing topic is marked, so its row says so");
-  // Its error named the state file; the post names no path of the server's.
-  for (const dir of [data, fs.realpathSync(data)]) assert.ok(!posts.some((post) => post.body.includes(dir)), "a post names the data directory");
   assert.ok(events.some((event) => event.event === "check-failed" && String(event.error).includes("state.json")), "the log keeps the whole error");
 });
 
@@ -135,6 +134,57 @@ test("a failing user backs off on their own, an edit keeps the backoff, and the 
   assert.deepEqual([...shopsAsked(next)], ["fake-shop"], "the failed user waits out their backoff");
   fs.writeFileSync(path.join(broken, "config.json"), JSON.stringify({ shops: [fakeShop({ after: "10:00" }, "broken-shop")] }));
   assert.deepEqual([...shopsAsked(await cycle(runner, respond))], ["fake-shop"], "an edit does not cut the backoff short");
+});
+
+test("a friend hears of a watch that fails three checks in a row once, in plain words, and once it works again, across a restart", async (t) => {
+  const { data, runner } = setup(t);
+  const dir = user(data, "linked", { discord: DISCORD }, [{ ...fakeShop({}, "gone-shop"), name: "Gone Grill" }, fakeShop()]);
+  const start = Date.now();
+  const hour = (h) => new Date(start + h * 3600_000).toISOString();
+  let gone = true;
+  const respond = (url) => (gone && url.includes("/gone-shop/") ? new Response(null, { status: 404 }) : answering(timetable)(url));
+  // What isn't a table alert ("Name — when").
+  const notices = (result) => sent(result).filter((embed) => !embed.title.includes(" — "));
+
+  assert.deepEqual(notices(await roundAt(runner, hour(0), respond)), [], "one failed check is no news");
+  assert.deepEqual(notices(await roundAt(runner, hour(1), respond)), []);
+  const told = notices(await roundAt(runner, hour(2), respond));
+  assert.deepEqual(told.map((embed) => [embed.title, embed.url]), [["Gone Grill: page not found", `${ORIGIN}/tables`]], "the third says the page is missing and names the watch");
+  assert.match(told[0].description, /Check its link on Tables/);
+  assert.doesNotMatch(told[0].description, /HTTP|404|Error/, "no error text");
+  const gonePage = runner.sight(path.basename(dir), { ...fakeShop({}, "gone-shop"), name: "Gone Grill" });
+  assert.deepEqual([gonePage.failed, gonePage.missing], [true, true], "Tables can say the page is missing");
+  assert.deepEqual(notices(await roundAt(runner, hour(3), respond)), [], "told once per streak");
+
+  // A restart neither tells again nor forgets to tell it works again.
+  const restarted = { ...createHostRunner({ data, ntfy: NTFY, origin: ORIGIN, log: { debug() {}, info() {}, warn() {}, error() {} } }), reached: [] };
+  for (const h of [4, 5, 6]) assert.deepEqual(notices(await roundAt(restarted, hour(h), respond)), []);
+  gone = false;
+  assert.deepEqual(notices(await roundAt(restarted, hour(7), respond)).map((embed) => embed.title), ["Gone Grill works again"]);
+  assert.deepEqual(notices(await roundAt(restarted, hour(8), respond)), []);
+  assert.equal(fs.existsSync(path.join(dir, "failing.json")), false);
+});
+
+test("a watch that fails while it waits is told of only once it may alert, and a check that answers is no news", async (t) => {
+  const { data, runner } = setup(t);
+  const shop = { ...fakeShop(), name: "Night Owl" };
+  const dir = user(data, "sleeper", { discord: DISCORD }, [{ ...shop, paused: true }]);
+  const start = Date.now();
+  const hour = (h) => new Date(start + h * 3600_000).toISOString();
+  let down = true;
+  const respond = (url) => (down && url.includes("/available/timetable") ? new Response(null, { status: 500 }) : answering(timetable)(url));
+  for (const h of [0, 1, 2, 3, 4]) assert.deepEqual(sent(await roundAt(runner, hour(h), respond)), [], "nothing while the only watch is paused");
+  // It opens still failing: told at its next check.
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [shop] }));
+  const told = sent(await roundAt(runner, hour(5), respond));
+  assert.deepEqual(told.map((embed) => embed.title), ["Can't check Night Owl"]);
+  assert.match(told[0].description, /may come without an alert/);
+  // Paused again and answered meanwhile: it works again is told once it opens.
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [{ ...shop, paused: true }] }));
+  down = false;
+  assert.deepEqual(sent(await roundAt(runner, hour(6), respond)), []);
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [shop] }));
+  assert.deepEqual(sent(await roundAt(runner, hour(7), respond)).map((embed) => embed.title).filter((title) => !title.startsWith("Night Owl —")), ["Night Owl works again"]);
 });
 
 test("each user's last check is kept for their page, against the list on disk now: a failure is of the list it failed on", async (t) => {
@@ -239,7 +289,7 @@ test("each watch's page sees what its last answer matched, by the alerts' own ru
   fs.writeFileSync(path.join(seer, "config.json"), JSON.stringify({ shops: [edited, area] }));
   await cycle(runner, (url) => (url.includes("/available/timetable") ? new Response(null, { status: 500 }) : respond(url)));
   assert.equal(runner.sight(id(seer), table), null, "the old version's sight is gone");
-  assert.deepEqual(runner.sight(id(seer), edited), { failed: true, idle: false, old: false }, "a failed first answer is no answer");
+  assert.deepEqual(runner.sight(id(seer), edited), { failed: true, missing: false, idle: false, old: false }, "a failed first answer is no answer");
   assert.equal(runner.sight(id(seer), area).failed, undefined, "the other watch answered");
 
   await cycle(runner, respond);
@@ -378,12 +428,12 @@ test("a list with no date in range asks nothing and says so, until it has one", 
 test("a user's unreadable files refuse only that user, and a watcher that failed to open is tried again", async (t) => {
   const { data, events, runner } = setup(t);
   const nulled = user(data, "nulled", { discord: DISCORD }, [fakeShop({}, "nulled-shop")]);
-  fs.writeFileSync(path.join(nulled, "user.json"), "null");
   const dirConfig = user(data, "dir-config", { discord: DISCORD });
   fs.mkdirSync(path.join(dirConfig, "config.json"));
   const stale = user(data, "stale", { discord: "https://discord.com/api/webhooks/5/stale" }, [fakeShop({}, "stale-shop")]);
   fs.writeFileSync(path.join(stale, "state.json"), "{broken");
   user(data, "fine", { discord: DISCORD }, [fakeShop()]);
+  fs.writeFileSync(path.join(nulled, "user.json"), "null");
 
   const first = await cycle(runner);
   assert.deepEqual([...shopsAsked(first)], ["fake-shop"]);
@@ -466,9 +516,10 @@ test("a re-invite's new topic is off until a test arrives on it, and switching a
   const next = await cycle(runner, answering(() => json({ data: { slots: slots(["11:30", "lunch"]) } })));
   assert.deepEqual([next.ntfy.length, next.discord.length], [0, 1]);
   // A re-invite replaces the topic and turns it off: nobody follows the new one yet.
+  // The webhook goes: whoever had the old link may have pasted it.
   inviteUser(data, "rotating");
   assert.deepEqual(readUsers(data)[0].user.ntfy.on, false);
-  assert.equal(readUsers(data)[0].user.discord.on, true, "Discord is the friend's own and stays");
+  assert.equal(readUsers(data)[0].user.discord, undefined);
 });
 
 const on = (url) => ({ url, on: true, confirmed: true });
@@ -516,7 +567,7 @@ test("a friend's file from before places keeps working: the one way they had is 
   // The first change writes the file whole, in the new form.
   inviteUser(data, "legacy");
   const written = JSON.parse(fs.readFileSync(path.join(legacy, "user.json"), "utf8"));
-  assert.deepEqual([typeof written.discord, written.confirmed, written.page], ["object", undefined, undefined]);
+  assert.deepEqual([typeof written.ntfy, written.confirmed, written.page], ["object", undefined, undefined]);
 });
 
 test("a failing place delays, drops and repeats nothing on the others, across retries and a restart", async (t) => {
@@ -1304,6 +1355,87 @@ for (const [what, before, after] of [
     assert.doesNotMatch(JSON.stringify(sent(opened)), /Shop v2/);
   });
 }
+
+test("stopping the only watch forgets what it held and was owed: added again, it alerts as any new one", async (t) => {
+  const { data, runner } = setup(t);
+  const area = workArea();
+  const dir = user(data, "quitter", { discord: DISCORD }, [area]);
+  let products = [];
+  const respond = listing(() => products);
+  await roundAt(runner, "2026-12-21T06:00:00Z", respond);
+  products = [bag("p1", "v1", "10:00 - 12:00")];
+  await roundAt(runner, "2026-12-21T06:02:00Z", respond);
+  assert.ok(fs.existsSync(path.join(dir, "held.json")));
+  fs.rmSync(path.join(dir, "config.json"));
+  await roundAt(runner, "2026-12-21T06:04:00Z", respond);
+  assert.equal(fs.existsSync(path.join(dir, "held.json")), false, "the stopped area holds nothing");
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [area] }));
+  assert.deepEqual(sent(await roundAt(runner, "2026-12-21T06:06:00Z", respond)), [], "its first look is silent");
+  assert.deepEqual(sent(await roundAt(runner, "2026-12-21T08:00:00Z", respond)), [], "and nothing comes when its alert times start");
+
+  // What Discord refused of it is owed no more once it stops.
+  products = [...products, bag("p2", "v2", "10:00 - 12:00")];
+  const down = (url) => (url.startsWith("https://discord.com/") ? new Response(null, { status: 503 }) : respond(url));
+  await roundAt(runner, "2026-12-21T08:02:00Z", down);
+  assert.ok(fs.existsSync(path.join(dir, "owed.json")));
+  fs.rmSync(path.join(dir, "config.json"));
+  await roundAt(runner, "2026-12-21T08:04:00Z", respond);
+  assert.equal(fs.existsSync(path.join(dir, "owed.json")), false, "the stopped area is owed nothing");
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [area] }));
+  assert.deepEqual(sent(await roundAt(runner, "2026-12-21T08:06:00Z", respond)), [], "added again, nothing old comes");
+});
+
+const homeArea = (more) => workArea({ shop: "50.081,14.441", label: "Home", window: undefined, ...more });
+
+test("two areas that find the same offer alert it once to each place, naming both, and both have it as seen", async (t) => {
+  const { data, runner } = setup(t);
+  user(data, "overlap", { discord: DISCORD }, [homeArea(), workArea({ window: undefined })]);
+  let products = [];
+  const respond = listing(() => products);
+  await roundAt(runner, "2026-12-21T06:00:00Z", respond);
+  products = [bag("p1", "v1", "10:00 - 12:00")];
+  const found = sent(await roundAt(runner, "2026-12-21T06:02:00Z", respond));
+  assert.equal(found.length, 1, "one alert for the one offer");
+  assert.match(found[0].footer.text, /^Home and Work · /);
+  assert.deepEqual(sent(await roundAt(runner, "2026-12-21T06:04:00Z", respond)), [], "both have it as seen");
+});
+
+test("two areas holding the same offers bring them in one summary naming both; one area held while the other sends has it as sent", async (t) => {
+  const { data, runner } = setup(t);
+  const paused = "2026-12-21T08:00:00.000Z";
+  const dir = user(data, "overlap", { discord: DISCORD }, [homeArea({ paused }), workArea({ window: undefined, paused })]);
+  let products = [];
+  const respond = listing(() => products);
+  await roundAt(runner, "2026-12-21T06:00:00Z", respond);
+  products = [bag("p1", "v1", "10:00 - 12:00"), bag("p2", "v2", "10:00 - 12:00")];
+  assert.deepEqual(sent(await roundAt(runner, "2026-12-21T06:02:00Z", respond)), []);
+  const back = sent(await roundAt(runner, "2026-12-21T08:00:00Z", respond));
+  assert.deepEqual(back.map((embed) => embed.title), ["2 offers in 2 areas"]);
+  assert.match(back[0].description, /^Home and Work: \*\*Shop v1\*\*.*\nHome and Work: \*\*Shop v2\*\*/);
+  assert.deepEqual(sent(await roundAt(runner, "2026-12-21T08:02:00Z", respond)), []);
+
+  // Work paused again: Home alone sends p3, and Work, resuming, has it as sent.
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [homeArea(), workArea({ window: undefined, paused: "2026-12-21T09:00:00.000Z" })] }));
+  products = [...products, bag("p3", "v3", "10:00 - 12:00")];
+  const one = sent(await roundAt(runner, "2026-12-21T08:04:00Z", respond));
+  assert.equal(one.length, 1);
+  assert.match(one[0].footer.text, /^Home · /);
+  assert.equal(fs.existsSync(path.join(dir, "held.json")), false, "Work holds nothing Home sent everywhere it alerts");
+  assert.deepEqual(sent(await roundAt(runner, "2026-12-21T09:00:00Z", respond)), [], "nothing comes again when Work resumes");
+});
+
+test("two areas with different places send the offer they share once to each place, naming the areas that alert there", async (t) => {
+  const { data, runner } = setup(t);
+  user(data, "split", { ntfy: on(ntfyTopic("split")), discord: on(DISCORD) }, [homeArea(), workArea({ window: undefined, alerts: ["discord"] })]);
+  let products = [];
+  const respond = listing(() => products);
+  await roundAt(runner, "2026-12-21T06:00:00Z", respond);
+  products = [bag("p1", "v1", "10:00 - 12:00")];
+  const found = await roundAt(runner, "2026-12-21T06:02:00Z", respond);
+  assert.equal(found.ntfy.length, 1, "ntfy has it once, from Home");
+  assert.equal(sent(found).length, 1, "Discord has it once");
+  assert.match(sent(found)[0].footer.text, /^Home and Work · /);
+});
 
 test("a new hold is on disk as soon as it is held, before the round's state", async (t) => {
   const dir = owedDir(t);

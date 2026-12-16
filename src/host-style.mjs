@@ -118,9 +118,9 @@ button.r{width:100%;border:0;background:none;text-align:left;color:var(--accent)
 .outline{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border:0;border-radius:22px;background:var(--fill);color:var(--accent);font-weight:600;text-decoration:none}
 .outline.wide,.locate{display:flex;width:100%;min-height:50px;border-radius:25px;margin-top:12px}
 .quiet,.stop{display:inline-flex;align-items:center;min-height:44px;padding:0;border:0;background:none;color:var(--accent);font-weight:500;text-decoration:none;border-radius:8px}
-.stop{display:flex;justify-content:center;width:100%;margin-top:8px;color:var(--danger)}.quiet.danger{color:var(--danger)}
+.stop{display:flex;justify-content:center;width:100%;margin-top:8px;color:var(--danger)}
 
-.lead{margin:0 0 16px;color:var(--muted)}.gap{margin-top:10px}.later{margin-top:28px}h2.later{margin-top:32px}
+.lead{margin:0 0 16px;color:var(--muted)}.gap{margin-top:10px}.later{margin-top:28px}
 .note{margin-top:32px;color:var(--muted);font-size:15px;line-height:20px}.now{font-weight:600}
 .error{margin:6px 0 0;color:var(--danger);font-weight:500;font-size:15px;line-height:20px}.error.top-error{margin:0 0 16px}
 [aria-invalid=true]{box-shadow:inset 0 0 0 2px var(--danger)!important}
@@ -128,7 +128,6 @@ button.r{width:100%;border:0;background:none;text-align:left;color:var(--accent)
 
 /* Forms: fields on boxes, choices as chips. */
 .fields{display:flex;flex-direction:column;gap:26px}
-label.big{display:block;margin-bottom:6px;font-size:22px;line-height:28px;font-weight:700}
 fieldset{margin:0;padding:0;border:0;min-width:0}
 .input,select{display:block;width:100%;height:50px;padding:0 16px;border:0;border-radius:14px;background:var(--raised);box-shadow:inset 0 0 0 .5px var(--hair);font-size:17px}
 .input::placeholder{color:var(--muted)}
