@@ -968,8 +968,8 @@ ${dock}${sheets}${map ? `<script nonce="${nonce}" id="leaflet" src="${LEAFLET.js
 const titled = (h1, inner, extra = "") => `<div class="title"><h1>${esc(h1)}</h1>${extra}</div>${inner}`;
 
 /** A pushed screen: a form or a step, with a way back. */
-const pushed = ({ nonce, title, h1, back, body, scripts, map, head, style }) =>
-  shell({ nonce, title: `${title}, SeatGoblin`, small: h1, back, grouped: true, body: titled(h1, `<div class="wrap">${body}</div>`), scripts, map, head, style });
+const pushed = ({ nonce, title, h1, small = h1, back, body, scripts, map, head, style }) =>
+  shell({ nonce, title: `${title}, SeatGoblin`, small, back, grouped: true, body: titled(h1, `<div class="wrap">${body}</div>`), scripts, map, head, style });
 
 const TABS = [["food", "/food", BAG, "Food"], ["tables", "/tables", TABLE, "Tables"], ["alerts", "/alerts", BELL, "Alerts"]];
 
@@ -1184,7 +1184,8 @@ function tablesView(model, watching) {
 function lostBlock({ alerts, csrf, pushable }, back) {
   if (!alerts.lost.length || !alerts.watching) return "";
   const names = and(alerts.lost.map((entry) => entry.label));
-  const still = alerts.usual.length ? ` Your alerts still go to ${and(alerts.usual.map(inSentence))}.` : "";
+  const working = alerts.places.filter((place) => place.on && !place.failing).map((place) => inSentence(place.name));
+  const still = working.length ? ` Your alerts still go to ${and(working)}.` : "";
   return `<div class="card setup"><strong>Notifications stopped on ${esc(names)}</strong><p class="sub">${alerts.lost.length === 1 ? "It doesn't" : "They don't"} accept them any more.${esc(still)}</p>${pushable ? `<a class="btn" href="/alerts?via=page">Turn them on again</a>` : ""}${form("/alerts/lost/dismiss", csrf, `${hidden("back", back)}${button("quiet gap", "Dismiss", "Saving…")}`)}</div>`;
 }
 
@@ -1204,8 +1205,10 @@ function setupBlock(model, tab) {
   }
   if (!alerts.confirmed) return `<div class="card setup"><strong>Finish setting up notifications</strong><p class="sub">Send a test and confirm it arrived.</p><a class="btn" href="/alerts">Finish setup</a></div>`;
   if (!alerts.usual.length) return offBlock(true);
-  const failing = alerts.failing ? `<div class="card setup"><strong>Alerts aren't getting through</strong><p class="sub">${esc(`${and(alerts.usual.map(inSentence))} ${alerts.usual.length === 1 ? "doesn't" : "don't"} accept them right now. Open Alerts to send a test or turn on another place.`)}</p><a class="btn" href="/alerts">Open Alerts</a></div>` : "";
-  return `${model.paused ? pausedBlock(model, tab) : ""}${failing}${lostBlock(model, tab)}`;
+  // One card at a time: a pause first, as Resume is what is asked; then nothing getting through.
+  if (model.paused) return pausedBlock(model, tab);
+  if (alerts.failing) return `<div class="card setup"><strong>Alerts aren't getting through</strong><p class="sub">${esc(`${and(alerts.usual.map((name, i) => (i ? inSentence(name) : name)))} ${alerts.usual.length === 1 ? "doesn't" : "don't"} accept them right now. Open Alerts to send a test or turn on another place.`)}</p><a class="btn" href="/alerts">Open Alerts</a></div>`;
+  return lostBlock(model, tab);
 }
 
 /** Everything paused: until when, and Resume; `back` is the tab or "alerts". */
@@ -1316,15 +1319,22 @@ export function renderTable(model) {
   const dates = fields.getAll("dates");
   const dateInput = (name, label, value, id = name, first = true) => `<label>${label}<input class="input" id="${id}" name="${name}" type="date" min="${today}" max="${addDays(today, MAX_DAYS_AHEAD - 1)}" value="${esc(value)}"${first ? invalid(error, id) : ""}></label>`;
   // Japan's unless chosen: said only once another was chosen, and asked as a question until then.
-  const zone = timezones
-    ? `<details${error?.field === "timezone" ? " open" : ""}><summary>${v("timezone") ? `Time zone: ${esc(v("timezone"))}` : "Restaurant not in Japan?"}</summary><p class="muted">Pick its time zone, so the days and times you choose are the restaurant's own.</p>
-<select class="gap" id="timezone" name="timezone" aria-label="Time zone"${invalid(error, "timezone")}><option value="">Japan (${DEFAULT_ZONE})</option>${timezones.map((tz) => `<option${tz === v("timezone") ? " selected" : ""}>${esc(tz)}</option>`).join("")}</select>${fieldError(error, "timezone")}</details>`
+  const zoneOptions = (first) => `<option value="">${esc(first)}</option>${timezones.map((tz) => `<option${tz === v("timezone") ? " selected" : ""}>${esc(tz)}</option>`).join("")}`;
+  // A site whose restaurants are mostly in one country assumes it, asked as a question and named once another is chosen; any other site's zone is asked outright.
+  const usual = timezones && model.usualZone;
+  const zone = usual
+    ? `<details${error?.field === "timezone" ? " open" : ""}><summary>${v("timezone") ? `Time zone: ${esc(v("timezone"))}` : `Restaurant not in ${esc(usual.country)}?`}</summary><p class="muted">Pick its time zone, so the days and times you choose are the restaurant's own.</p>
+<select class="gap" id="timezone" name="timezone" aria-label="Time zone"${invalid(error, "timezone")}>${zoneOptions(`${usual.country} (${usual.timezone})`)}</select>${fieldError(error, "timezone")}</details>`
+    : "";
+  const asked = timezones && !usual
+    ? `<div><label class="label" for="timezone">Where is the restaurant?</label><select id="timezone" name="timezone"${error?.field === "timezone" ? invalid(error, "timezone") : model.zoneInUse ? ` aria-describedby="timezone-now"` : ""}>${zoneOptions("Pick its time zone")}</select>${fieldError(error, "timezone")}
+<p class="muted gap"${model.zoneInUse ? ` id="timezone-now">Until you pick one, its days follow ${esc(model.zoneInUse)} time.` : ">So the days and times you choose are the restaurant's own."}</p></div>`
     : "";
   const inner = `${editing ? hidden("id", id) : hidden("url", v("url"))}
 ${topError(error)}<div class="fields">
 <div><p class="muted site"><a href="${esc(link)}" rel="noreferrer">${esc(model.name || v("name") || "This restaurant")} on ${esc(site)}</a></p>${editing ? "" : `<a class="quiet" href="/add/table?change=${encodeURIComponent(v("url"))}">Change link</a>`}</div>
 <div><label class="label" for="name">Restaurant name</label><input class="input" id="name" name="name" maxlength="80" autocomplete="off" value="${esc(v("name"))}"${invalid(error, "name")}>${fieldError(error, "name")}</div>
-<div><div class="stepper"><label class="label" for="party">People</label><span><button type="button" data-step="-1" aria-label="One person fewer" hidden>−</button><input id="party" name="party" type="number" inputmode="numeric" min="1" max="${MAX_PARTY}" required value="${esc(v("party"))}"${invalid(error, "party")}><button type="button" data-step="1" aria-label="One person more" hidden>+</button></span></div>${fieldError(error, "party")}</div>
+${asked}<div><div class="stepper"><label class="label" for="party">People</label><span><button type="button" data-step="-1" aria-label="One person fewer" hidden>−</button><input id="party" name="party" type="number" inputmode="numeric" min="1" max="${MAX_PARTY}" required value="${esc(v("party"))}"${invalid(error, "party")}><button type="button" data-step="1" aria-label="One person more" hidden>+</button></span></div>${fieldError(error, "party")}</div>
 <fieldset class="days-f"><legend>Days</legend>${pills("weekdays", WEEKDAYS.map((day) => [day, DAY_NAMES[day]]), fields.getAll("weekdays"), 7, "checkbox")}<p class="muted gap">Leave blank for any day.</p></fieldset>
 <fieldset><legend>Time</legend>${pills("time", timeOptions, v("time"), 4)}
 <div class="custom"><label>From<input class="input" id="after" name="after" type="time" value="${esc(v("after"))}"${invalid(error, "after")}></label><label>Until<input class="input" id="before" name="before" type="time" value="${esc(v("before"))}"${invalid(error, "before")}></label></div>${fieldError(error, "after")}${fieldError(error, "before")}</fieldset>
@@ -1658,7 +1668,7 @@ function ntfySteps(model, place) {
   const install = block(1, "Install ntfy", phone === "other" ? `${STORES.iphone} or ${STORES.android}` : STORES[phone], []);
   const [how, then] = place ? topicStep(alerts, phone) : ["", form("/alerts/ntfy", csrf, `${keep}${button("primary", "Create my topic", "Creating…")}`)];
   const topic = block(2, place ? "Add your topic" : "Get your topic", how, [then]);
-  const test = !place ? block(3, "Send a test alert", "Once you have your topic.", []) : place.confirmed ? "" : block(3, "Send a test alert", "", [firstTest(model, place)]);
+  const test = !place ? block(3, "Send a test alert", "Once you have your topic.", [], true) : place.confirmed ? "" : block(3, "Send a test alert", "", [firstTest(model, place)]);
   const phones = [["iphone", "iPhone"], ["android", "Android"], ["other", "a computer"]].filter(([key]) => key !== phone);
   return `${guideList([install, topic, test])}
 <p class="muted phones">Another phone or a computer? Show the steps for ${phones.map(([key, label]) => `<a href="/alerts?place=ntfy&amp;phone=${key}">${label}</a>`).join(" or ")}.</p>`;
@@ -1705,6 +1715,9 @@ function mainView(model) {
   const { csrf, alerts, pushable } = model;
   const { here } = alerts;
   const thisOne = here.name.replace(/^This /, "this ");
+  // A device that stopped, with the steps that turn it on again: the one way to this device's steps on the screen.
+  const again = lostBlock(model, "alerts");
+  const toSteps = (html) => html.includes(`href="/alerts?via=page"`);
   let lead = "";
   if (!alerts.watching && alerts.lost.length) {
     lead = `<div class="card setup"><strong>${esc(`Notifications stopped: ${and(alerts.lost.map((entry) => entry.label))} ${alerts.lost.length === 1 ? "doesn't" : "don't"} accept them any more`)}</strong><p class="sub">Nothing is watched until you turn them on again.</p>${pushable ? `<a class="btn" href="/alerts?via=page">Turn them on again</a>` : ""}</div>`;
@@ -1717,18 +1730,18 @@ function mainView(model) {
     lead = `<div class="card setup"><strong>Finish setting up notifications</strong><p class="sub">Open a place below, send a test and confirm it arrived.</p></div>`;
   } else if (!alerts.usual.length) {
     lead = offBlock(false);
-  } else if (pushable && !here.id && here.asked !== "no" && !here.twin && !model.paused) {
+  } else if (pushable && !here.id && here.asked !== "no" && !here.twin && !model.paused && !toSteps(again)) {
     lead = `<div class="card setup"><strong>Get alerts on ${esc(thisOne)}</strong><p class="sub">Right on its screen, as notifications.</p><a class="btn" href="/alerts?via=page">Turn on notifications</a></div>`;
   }
   // This browser, not one of the friend's devices yet nor its twin, keeps its place at the top when it isn't the card above.
-  const own = pushable && !here.id && !here.twin && !lead.includes(`href="/alerts?via=page"`) ? setupRow("/alerts?via=page", here.name, "Notifications on this device") : "";
+  const own = pushable && !here.id && !here.twin && !toSteps(lead) && !toSteps(again) ? setupRow("/alerts?via=page", here.name, "Notifications on this device") : "";
   const kinds = new Set(alerts.places.map((place) => place.kind));
   const rows = `${own}${alerts.places.map((place) => placeRow(place, csrf)).join("")}${kinds.has("ntfy") ? "" : setupRow("/alerts?place=ntfy", "ntfy", "An app for your phone")}${kinds.has("discord") ? "" : setupRow("/alerts?place=discord", "Discord", "A channel of yours")}${pushable ? `<li><a class="r" href="/alerts?via=page&amp;where=another"><span class="t new">Add a phone or computer</span>${CHEVRON}</a></li>` : ""}`;
   const switches = alerts.places.some((place) => place.on || place.confirmed);
   const test = alerts.usual.length ? `<section class="gs"><ul class="box">${`<li>${form("/alerts/test", csrf, button("r", "Send a test alert", "Sending…"))}</li>`}</ul></section>` : "";
   const on = alerts.usual.length && alerts.confirmed;
   const pause = on && model.watching && !model.paused ? `<section class="gs"><h3>Pause alerts</h3><ul class="box">${PAUSES.map(([value, label]) => `<li>${form("/pause", csrf, button("r", label, "Saving…", ` name="for" value="${value}"`))}</li>`).join("")}</ul><p class="foot">For everything you watch. Food and Tables stay current, and what's still there when alerts resume comes in one alert.</p></section>` : "";
-  return `${on && model.paused ? pausedBlock(model, "alerts") : ""}${lostBlock(model, "alerts")}${lead}<section class="gs"><h3>Send to</h3><ul class="box" data-off="${alerts.usual.length ? 0 : 1}">${rows}</ul>${switches ? `<p class="foot">Used for everything you watch. You can choose other places when you edit an area or restaurant.</p>` : ""}</section>${test}${pause}`;
+  return `${on && model.paused ? pausedBlock(model, "alerts") : ""}${again}${lead}<section class="gs"><h3>Send to</h3><ul class="box" data-off="${alerts.usual.length ? 0 : 1}">${rows}</ul>${switches ? `<p class="foot">Used for everything you watch. You can choose other places when you edit an area or restaurant.</p>` : ""}</section>${test}${pause}`;
 }
 
 /** Alerts: every place alerts can go, a place's own screen (`place`), or the steps of this device's notifications or another's (`via` "page"). */
@@ -1761,7 +1774,8 @@ export function renderAlerts(input) {
     body = test ?? (id === "ntfy" ? ntfyView(model, place) : id === "discord" ? discordView(model, place) : deviceView(model, place));
   }
   const scripts = [COPY, ...(input.guessed ? [IPAD] : []), ...(via === "page" && pushable ? [PUSH, GUIDE_STATE] : [])];
-  return pushed({ nonce, title: h1, h1, back: "/alerts", body: `<div class="alerts">${top}${body}</div>`, scripts, style: via === "page" && pushable ? GUIDE_STYLE : "" });
+  // The title that stays as the page scrolls: short enough for a small screen.
+  return pushed({ nonce, title: h1, h1, small: via === "page" ? "Notifications" : h1, back: "/alerts", body: `<div class="alerts">${top}${body}</div>`, scripts, style: via === "page" && pushable ? GUIDE_STYLE : "" });
 }
 
 /**

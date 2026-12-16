@@ -393,6 +393,8 @@ test("a refused form says why, keeps what was typed and lands on what to fix; th
     [{ after: "7pm" }, /^Times must look like 18:30\./, "after"],
     [{ time: "brunch" }, /^Pick a time\./],
     [{ timezone: "Mars/Olympus" }, /^Pick a time zone from the list\./, "timezone"],
+    // Resy has no zone of its own and no usual one: it is asked, and must be answered.
+    [{ url: "https://resy.com/cities/new-york-ny/venues/corner-bistro" }, /^Pick the restaurant&#39;s time zone: the city or region it is in\./, "timezone"],
   ]) {
     res = await post(server, alice, "/restaurants/add", { ...restaurant, url: "https://www.tablecheck.com/en/shops/other", ...fields });
     assert.equal(res.status, 400, JSON.stringify(fields));
@@ -467,6 +469,35 @@ test("a refused form says why, keeps what was typed and lands on what to fix; th
   res = await post(server, alice, "/restaurants/add", { ...restaurant, url: "https://www.tablecheck.com/en/shops/le-petit-bistro/reserve", name: "" });
   assert.equal(res.status, 303, errorOf(res.body));
   assert.equal(configOf(alice).shops.at(-1).name, "Le Petit Bistro");
+});
+
+test("a restaurant's time zone: TableCheck's assumed and named once chosen, Resy's asked outright, and an old Resy watch says what it runs on", { timeout: 30_000 }, async (t) => {
+  const data = scratch(t);
+  const server = await serve(t, data);
+  const alice = await friend(server, data, "Alice");
+  const resy = "https://resy.com/cities/new-york-ny/venues/corner-bistro";
+  const asked = (await alice.page(`/add/table?url=${encodeURIComponent(resy)}`)).body;
+  assert.match(asked, /<label class="label" for="timezone">Where is the restaurant\?<\/label><select id="timezone" name="timezone"><option value="">Pick its time zone<\/option>/);
+  assert.doesNotMatch(asked, /not in Japan/);
+  let res = await post(server, alice, "/restaurants/add", { ...restaurant, url: resy, timezone: "America/New_York" });
+  assert.equal(res.status, 303, errorOf(res.body));
+  assert.equal(configOf(alice).shops[0].timezone, "America/New_York");
+  // A TableCheck zone picked is named on the closed line.
+  res = await post(server, alice, "/restaurants/add", { ...restaurant, timezone: "Europe/Prague", party: "0" });
+  assert.equal(res.status, 400);
+  assert.match(res.body, /<summary>Time zone: Europe\/Prague<\/summary>/);
+  // Saved before the question, on the default: its form says so, and saving asks for a zone.
+  fs.writeFileSync(path.join(alice.dir, "config.json"), JSON.stringify({ shops: [{ provider: "resy", shop: resy, name: "Corner Bistro", partySize: 2, targets: [{ days: 14 }] }] }));
+  const id = (await watchIds(alice))[0];
+  const old = (await alice.page(`/edit?id=${encodeURIComponent(id)}`)).body;
+  assert.match(old, /<select id="timezone" name="timezone" aria-describedby="timezone-now">/);
+  assert.match(old, /id="timezone-now">Until you pick one, its days follow Asia\/Tokyo time\./);
+  res = await post(server, alice, "/edit", formOf(old));
+  assert.equal(res.status, 400);
+  assert.deepEqual(focused(res.body), ["timezone"]);
+  res = await post(server, alice, "/edit", { ...formOf(old), timezone: "America/New_York" });
+  assert.equal(res.status, 303, errorOf(res.body));
+  assert.equal(configOf(alice).shops[0].timezone, "America/New_York");
 });
 
 test("an edit changes only what its form shows, refuses a duplicate, and a stale id is said plainly", { timeout: 30_000 }, async (t) => {
@@ -1160,6 +1191,11 @@ test("one friend can neither read nor change another's data, and forged or forei
   assert.equal(signedOut.status, 404);
   assert.match(signedOut.body, /<h1>Open your invite link<\/h1>/);
   assert.match(signedOut.body, /Delete it \(press and hold it, then Remove App\)/);
+  // A form posted from a page whose sign-in is gone says the same, refused.
+  const postedOut = await request(server, "/pause", { method: "POST", form: { for: "always" }, headers: { Accept: "text/html" } });
+  assert.equal(postedOut.status, 403);
+  assert.match(postedOut.body, /<h1>Open your invite link<\/h1>/);
+  assert.deepEqual([(await request(server, "/pause", { method: "POST", form: { for: "always" } })).body], ["Not found\n"], "the page's script still gets a plain answer");
   assert.equal((await request(server, `/i/${"A".repeat(43)}`)).body, unknown.body);
   const stale = await request(server, "/", { cookie: "seatgoblin=nonsense" });
   assert.equal(stale.status, 404);
@@ -1329,6 +1365,8 @@ test("a friend whose list the server can't read gets a plain page, a log that ca
   assert.equal((await post(server, fine, "/pause", { for: "always" })).status, 303, "and what they change is logged to stdout alone");
   assert.equal(server.child.exitCode, null, "the server is still up");
   assert.equal((await post(server, fine, "/pause", { for: "none" })).status, 303);
+  // The child's stderr may reach this process after the response does.
+  for (let i = 0; i < 40 && !server.output().includes('"event":"log-not-written"'); i++) await Bun.sleep(50);
   assert.equal(server.output().match(/"event":"log-not-written"/g)?.length, 1, "said once while it keeps failing");
 
   // A user.json that can't be read may be the friend named: neither invite nor revoke guesses.
@@ -1579,6 +1617,11 @@ test("a test alert is one quick attempt that follows no redirect, and a failure 
   assert.match(mixed, /<p class="toast" role="status">Test sent to this computer\. Check that it arrived\. <span class="warn">It didn(&#39;|')t reach ntfy\. Open it below to check\.<\/span><\/p>/);
   assert.equal(errorOf(mixed), undefined, "no second notice");
   assert.match(mixed, /<span class="t">ntfy<span class="sub warn">Alerts aren't getting through<\/span>/);
+  assert.doesNotMatch((await carol.page("/alerts?failed=ntfy")).body, /class="sub warn"/, "only a test's own result marks a row");
+  assert.doesNotMatch((await carol.page("/alerts?done=sent&failed=ntfy&via=page")).body, /class="sub warn"/);
+  const both = (await carol.page("/alerts?done=sent&ok=ntfy&failed=ntfy")).body;
+  assert.equal(errorOf(both), "The test didn&#39;t reach ntfy. Open it below to check.", "a place both reached and missed counts as missed");
+  assert.doesNotMatch(both, /Test sent to/);
 });
 
 test("host help and bad options exit before serving", async () => {
@@ -1801,6 +1844,12 @@ test("page notifications: a computer and a phone each turned on, tested and conf
   await Bun.sleep(15_100);
   res = await carol.send("/alerts/test", { place: "dying" });
   assert.deepEqual(carol.user().devices.map((d) => d.label), ["Chrome on Mac"]);
+  // Every usual place failing too: Food and Tables say only that; Alerts names no failing place as still getting them.
+  const failingHome = (await carol.page("/")).body;
+  assert.match(failingHome, /<strong>Alerts aren't getting through<\/strong><p class="sub">Chrome on Mac doesn(&#39;|')t accept them right now\./);
+  assert.doesNotMatch(failingHome, /Notifications stopped/);
+  assert.match((await carol.page("/alerts")).body, /<strong>Notifications stopped on iPhone<\/strong><p class="sub">It doesn't accept them any more\.<\/p>/);
+  fs.writeFileSync(path.join(carol.dir, "user.json"), JSON.stringify({ ...carol.user(), devices: carol.user().devices.map(({ failing, ...device }) => device) }));
   const stopped = /<strong>Notifications stopped on iPhone<\/strong><p class="sub">It doesn't accept them any more\. Your alerts still go to Chrome on Mac\.<\/p>/;
   assert.match((await carol.page("/")).body, stopped);
   assert.match((await carol.page("/alerts")).body, stopped);
@@ -1870,6 +1919,17 @@ test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, wh
   await alice.send("/offers/add", area);
   const ask = /<div class="card setup ask"><strong>Your alerts go to the ntfy app\. Want them on this iPhone too\?<\/strong><form method="post" action="\/alerts\/ask">[\s\S]*?value="yes">Also here<\/button><button [^>]*value="no">Just the ntfy app<\/button>/;
   assert.match((await alice.page("/", IPHONE)).body, ask);
+  // Nothing getting through: that card leads, and nothing else is asked.
+  fs.writeFileSync(path.join(alice.dir, "user.json"), JSON.stringify({ ...alice.user(), ntfy: { ...alice.user().ntfy, failing: "2026-01-01T00:00:00.000Z" } }));
+  const failing = (await alice.page("/", IPHONE)).body;
+  assert.match(failing, /<strong>Alerts aren't getting through<\/strong>/);
+  assert.doesNotMatch(failing, /class="card setup ask"/);
+  fs.writeFileSync(path.join(alice.dir, "user.json"), JSON.stringify({ ...alice.user(), ntfy: (({ failing: _, ...rest }) => rest)(alice.user().ntfy) }));
+  // The steps are headed for the device they set up.
+  const h1Of = async (route) => (await alice.page(route)).body.match(/<h1>([^<]*)<\/h1>/)[1];
+  assert.equal(await h1Of("/alerts?via=page&where=another"), "Notifications on another device");
+  assert.equal(await h1Of("/alerts?via=page&phone=android"), "Notifications on your Android phone");
+  assert.equal(await h1Of("/alerts?via=page&where=phone"), "Notifications on your phone");
   // While everything is paused, Resume is the one thing asked: neither tab nor Alerts offers this device.
   await alice.send("/pause", { for: "week" }, IPHONE);
   const paused = (await alice.page("/", IPHONE)).body;

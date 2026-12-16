@@ -237,8 +237,8 @@ export function otherShares(share = "menu") {
 ${others.map((place) => `<p class="muted">${ELSEWHERE[place]}</p>${SHARE[place].join("")}`).join("\n")}</details>`;
 }
 
-/** One numbered step: its number and sentence, what else to know, then its pictures. */
-export const block = (n, what, how, pics) => `<li><div class="head"><span class="n" aria-hidden="true">${n}</span><div><p class="do"><span class="vh">Step ${n}: </span>${what}</p>${how ? `<p class="muted">${how}</p>` : ""}</div></div>${pics.join("")}</li>`;
+/** One numbered step: its number and sentence, what else to know, then its pictures; `later` greys one that can't be done yet. */
+export const block = (n, what, how, pics, later = false) => `<li${later ? ` class="not-yet"` : ""}><div class="head"><span class="n" aria-hidden="true">${n}</span><div><p class="do"><span class="vh">Step ${n}: </span>${what}</p>${how ? `<p class="muted">${how}</p>` : ""}</div></div>${pics.join("")}</li>`;
 
 /** The guide's numbered steps; the page holds DEFS once before any of them. */
 export const guideList = (blocks) => `<ol class="guide">${blocks.join("")}</ol>`;

@@ -131,6 +131,7 @@ button.r{width:100%;border:0;background:none;text-align:left;color:var(--accent)
 fieldset{margin:0;padding:0;border:0;min-width:0}
 .input,select{display:block;width:100%;height:50px;padding:0 16px;border:0;border-radius:14px;background:var(--raised);box-shadow:inset 0 0 0 .5px var(--hair);font-size:17px}
 .input::placeholder{color:var(--muted)}
+select{appearance:none;-webkit-appearance:none;padding-right:44px;text-overflow:ellipsis;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(-45deg,transparent 50%,var(--muted) 50%);background-position:right 22px top 22px,right 16px top 22px;background-size:6px 6px;background-repeat:no-repeat}
 .pills{display:grid;gap:8px}.c2{grid-template-columns:repeat(2,minmax(0,1fr))}.c3{grid-template-columns:repeat(3,minmax(0,1fr))}.c4{grid-template-columns:repeat(4,minmax(0,1fr))}.c5{grid-template-columns:repeat(5,minmax(0,1fr))}.c7{grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
 .pill{position:relative}.pill input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
 .pill span{display:flex;align-items:center;justify-content:center;gap:3px;min-height:44px;padding:0 4px;border-radius:22px;background:var(--raised);box-shadow:inset 0 0 0 .5px var(--hair);font-size:15px;font-weight:500;text-align:center;line-height:1.15;cursor:pointer}
@@ -173,7 +174,7 @@ details{margin-top:14px}summary{display:flex;align-items:center;min-height:44px;
 .guide{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:36px}
 .guide .head{display:flex;gap:12px;align-items:flex-start}
 .guide .n{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--fill);font-size:15px;font-weight:600}
-.guide .muted{margin-top:4px}
+.guide .muted{margin-top:4px}.guide .not-yet .do,.guide .not-yet .n{color:var(--muted)}
 .channel{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:10px}
 .channel code{align-self:stretch;padding:12px 14px;border-radius:14px;background:var(--raised);box-shadow:inset 0 0 0 .5px var(--hair);overflow-wrap:anywhere;font:inherit;font-size:15px;user-select:all;-webkit-user-select:all}
 .fixes{margin:8px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:6px}

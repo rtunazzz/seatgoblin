@@ -562,6 +562,7 @@ function restaurantFrom(fields, link) {
   for (const key of ["after", "before"]) check(!(key === "after" ? after : before) || validClock(key === "after" ? after : before), "Times must look like 18:30.", key);
   check(!after || !before || after < before, "End time must be after start time.", "before");
   check(!timezone || validTimezone(timezone), "Pick a time zone from the list.", "timezone");
+  check(timezone || link.api.timezone || link.api.usualZone, "Pick the restaurant's time zone: the city or region it is in.", "timezone");
   const weekdays = fields.getAll("weekdays").filter((day) => WEEKDAYS.includes(day));
   const days = weekdays.length && weekdays.length < WEEKDAYS.length ? { weekdays: WEEKDAYS.filter((day) => weekdays.includes(day)) } : {};
   const times = { ...(after && { after }), ...(before && { before }) };
@@ -711,6 +712,9 @@ function formScreen(status, entry, token, { kind, id, fields, error, link, name 
     site: link.api.label,
     link: link.url,
     timezones: link.api.timezone ? null : TIMEZONES,
+    usualZone: link.api.usualZone ?? null,
+    // A watch saved before its zone was asked for runs on the default until it is picked.
+    zoneInUse: shop && !link.api.timezone && !shop.timezone ? DEFAULT_ZONE : null,
     today: localParts(Date.now(), zone).date,
   });
 }
@@ -981,12 +985,14 @@ const ROUTES = {
     const done = params.get("done");
     const name = (id) => alertsView(entry.user, request).places.find((place) => place.id === id)?.name;
     const watches = Number(params.get("watches")) || 0;
+    // Only the list's own screen marks the places a test missed, and a name both reached and missed counts as missed.
+    const failed = done === "sent" && !params.has("place") && !params.has("via") ? params.getAll("failed") : [];
+    const ok = params.getAll("ok").filter((one) => !failed.includes(one));
     const notices = {
       on: name(params.get("on")) && `${name(params.get("on"))} is on.`,
       removed: `Removed.${watches ? ` ${watches === 1 ? "A watch that sent its alerts only there now uses" : `${watches} watches that sent their alerts only there now use`} the usual places.` : ""}`,
-      sent: params.getAll("ok").length ? `Test sent to ${and(params.getAll("ok").map(inSentence))}. Check that it arrived.` : null,
+      sent: ok.length ? `Test sent to ${and(ok.map(inSentence))}. Check that it arrived.` : null,
     };
-    const failed = done === "sent" ? params.getAll("failed") : [];
     const missed = failed.length ? `It didn't reach ${and(failed.map(inSentence))}. Open ${failed.length === 1 ? "it" : "each"} below to check.` : null;
     return alertsScreen(200, entry, token, {
       request,
@@ -1310,7 +1316,11 @@ async function handle(request) {
   const token = sessionToken(request);
   const entry = token && findUser(data, token);
   // A page opened with no sign-in at all, as from an icon added to the Home Screen from it: what to do instead.
-  if (!entry) return token ? gone() : request.method === "GET" ? screen(404, ({ nonce }) => renderSignedOut(nonce)) : notFound(request);
+  if (!entry) {
+    if (token) return gone();
+    // A form posted from a page whose sign-in is gone says so, as that page would now.
+    return request.method === "GET" || wantsPage(request) ? screen(request.method === "GET" ? 404 : 403, ({ nonce }) => renderSignedOut(nonce)) : notFound(request);
+  }
   if (form && !sameSecret(form.get("csrf") ?? "", csrfFor(token))) return forbidden();
   // A list that can't be read is the host's to fix; the runner logs why.
   if (!listReadable(entry.dir)) return screen(500, ({ nonce }) => renderBrokenList(nonce));
