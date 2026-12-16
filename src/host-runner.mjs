@@ -11,7 +11,9 @@ import { createWatcher } from "./watcher.mjs";
 import { nextBackoff, poll } from "./poll.mjs";
 import { buildTargets, createNotifier } from "./notify.mjs";
 import { PROVIDERS } from "./providers.mjs";
-import { loadHosted, readUsers, targetSpec } from "./host-store.mjs";
+import { isSlot, shopId } from "./gate.mjs";
+import { epochAt, fmtClock } from "./time.mjs";
+import { loadHosted, readUsers, targetSpec, watchKey } from "./host-store.mjs";
 
 // Seconds between cycles, raised to the slowest watched provider's minimum.
 export const HOST_EVERY_SECONDS = 120;
@@ -21,6 +23,51 @@ export function hostInterval(shops) {
   let seconds = HOST_EVERY_SECONDS;
   for (const shop of shops) seconds = Math.max(seconds, PROVIDERS[shop.provider].features.minPollSeconds || 0);
   return seconds * 1000;
+}
+
+// The most matches kept of one watch's answer; the page says how many more there were.
+const MAX_SEEN = 200;
+
+/** A match as the page lists it: only what it shows, and when it stops being on offer. */
+function seenItem(item) {
+  const shop = item.shop;
+  if (isSlot(item)) {
+    return { kind: "slot", date: item.date, time: fmtClock(item.seconds), party: item.party, mode: item.mode ?? null, ends: item.epoch * 1000, url: item.url || PROVIDERS[shop.provider].shopUrl(shop) };
+  }
+  const { vendor, name, price, originalPrice, stock, pickupDate, pickupWindow, url } = item;
+  return { kind: "offer", vendor, name, price, originalPrice, stock, pickupDate, pickupWindow, url, ends: epochAt(pickupDate, pickupWindow.slice(-5), shop.timezone) };
+}
+
+/**
+ * Each watch's sight after a round, by its `watchKey`: what its last answered
+ * round matched (`at`, `items`, `total`, the shop's `timezone` and public
+ * `link`, and `partial` when part of it went unanswered or the site answered
+ * only in part), `failed` when its latest
+ * round got no answer, `idle` when it had nothing to ask. A watch whose
+ * requests were all deferred keeps its earlier sight.
+ */
+function sights(entry, jobs, results, outcome, at) {
+  const next = new Map();
+  entry.cfg.shops.forEach((shop, i) => {
+    const key = entry.keys[i];
+    const before = entry.sights.get(key);
+    const mine = jobs.flatMap((job, j) => (shopId(job.shop) === shopId(shop) ? [results[j]] : []));
+    const answered = mine.filter((r) => r?.status === "fulfilled").length;
+    const failed = () => next.set(key, { ...before, idle: false, failed: true });
+    if (!outcome) return failed();
+    if (outcome.empty || !mine.length) return next.set(key, { idle: true });
+    if (!answered) return mine.some((r) => r?.status === "rejected") ? failed() : before && next.set(key, before);
+    const items = outcome.current.filter((item) => shopId(item.shop) === shopId(shop)).sort((a, b) => (isSlot(a) ? a.epoch - b.epoch : 0));
+    next.set(key, {
+      at,
+      items: items.slice(0, MAX_SEEN).map(seenItem),
+      total: items.length,
+      timezone: shop.timezone,
+      link: PROVIDERS[shop.provider].shopUrl(shop),
+      partial: answered < mine.length || outcome.partialShops.has(shopId(shop)),
+    });
+  });
+  entry.sights = next;
 }
 
 // Each user's events carry their id; the log never names a target or a token.
@@ -84,14 +131,17 @@ export function createHostRunner({ data, ntfy, log }) {
         const spec = targetSpec(user, ntfy);
         const key = JSON.stringify([text, spec]);
         if (current?.key === key) continue;
-        const entry = { key, text, dir, watcher: null, cfg: null, backoff: current?.backoff ?? 0, nextAt: current?.nextAt ?? 0, check: current?.check, failure: current?.failure, idle: current?.idle };
+        // Sights carry over only for watches this text still holds unchanged.
+        const keys = text === null ? [] : (JSON.parse(text).shops ?? []).map(watchKey);
+        const kept = new Map(keys.filter((k) => current?.sights?.has(k)).map((k) => [k, current.sights.get(k)]));
+        const entry = { key, text, dir, keys, sights: kept, watcher: null, cfg: null, backoff: current?.backoff ?? 0, nextAt: current?.nextAt ?? 0, check: current?.check, failure: current?.failure, idle: current?.idle };
         // Nothing to watch, or nowhere to send it: not polled at all.
         if (text !== null && spec) Object.assign(entry, open(id, dir, spec));
         users.set(id, entry);
         log.info("user-loaded", { user: id, shops: entry.cfg?.shops.length ?? 0, alerts: spec ? Object.keys(spec)[0] : null });
       } catch (err) {
         if (current?.error !== String(err)) log.error("user-refused", { user: id, error: String(err) });
-        users.set(id, { key: null, dir, watcher: null, cfg: null, backoff: current?.backoff ?? 0, nextAt: current?.nextAt ?? 0, error: String(err), check: current?.check, failure: { text } });
+        users.set(id, { key: null, dir, keys: [], sights: new Map(), watcher: null, cfg: null, backoff: current?.backoff ?? 0, nextAt: current?.nextAt ?? 0, error: String(err), check: current?.check, failure: { text } });
       }
     }
     for (const id of users.keys()) {
@@ -101,6 +151,7 @@ export function createHostRunner({ data, ntfy, log }) {
     }
   }
 
+  let nextRound = null;
   const interval = () => hostInterval([...users.values()].flatMap((entry) => entry.cfg?.shops ?? []));
 
   /** One cycle: one poll for every due user's jobs, then each user reads its own share. */
@@ -118,9 +169,15 @@ export function createHostRunner({ data, ntfy, log }) {
     await Promise.allSettled(due.map(async ({ entry, jobs, error }) => {
       const own = results.slice(next, (next += jobs.length));
       const { watcher } = entry;
+      let result = null;
+      let at;
       try {
-        if (error) throw error;
-        const result = await watcher.interpret(jobs, own, now);
+        try {
+          if (error) throw error;
+          result = await watcher.interpret(jobs, own, now);
+        } finally {
+          sights(entry, jobs, own, result, (at = Date.now()));
+        }
         await watcher.handle(result.found);
         entry.backoff = 0;
         // No date of the list is in range: nothing to ask, so nothing checked or failed.
@@ -131,7 +188,7 @@ export function createHostRunner({ data, ntfy, log }) {
         // only answers failed is a failure.
         const answered = own.filter((r) => r?.status === "fulfilled").length;
         if (answered) {
-          entry.check = { at: Date.now(), text: entry.text, partial: answered < jobs.length };
+          entry.check = { at, text: entry.text, partial: answered < jobs.length };
           entry.failure = null;
         } else if (result.failures.length) {
           entry.failure = { text: entry.text };
@@ -162,14 +219,30 @@ export function createHostRunner({ data, ntfy, log }) {
       return { check, stale: Boolean(check) && check.text !== text, failed: entry?.failure?.text === text, idle: entry?.idle?.text === text };
     },
     /**
+     * What `id`'s watch `shop` (as their list holds it now) last saw, or null:
+     * only a sight of this exact version, never of the watch before an edit.
+     * `old` when it is older than two pauses between rounds.
+     */
+    sight(id, shop) {
+      const sight = users.get(id)?.sights.get(watchKey(shop));
+      return sight ? { ...sight, old: Boolean(sight.at) && Date.now() - sight.at > 2 * interval() } : null;
+    },
+    /** When the next round starts, or null while one runs: a watch saved now is first checked then. */
+    get nextRound() {
+      return nextRound;
+    },
+    /**
      * Cycle, pausing the interval after each, until a cycle throws: one user's
      * failure never does, so one that does (an unreadable data directory) ends
      * the loop for the process to exit on.
      */
     async run() {
       for (;;) {
+        nextRound = null;
         await cycle();
-        await new Promise((resolve) => setTimeout(resolve, interval()));
+        const pause = interval();
+        nextRound = Date.now() + pause;
+        await new Promise((resolve) => setTimeout(resolve, pause));
       }
     },
   };

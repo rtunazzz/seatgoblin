@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  MAX_AREAS, MAX_CHECKS, MAX_DAYS_AHEAD, MAX_RADIUS_KM, MAX_RESTAURANTS, csrfFor, findUser, inviteUser, readUsers, targetSpec,
+  MAX_AREAS, MAX_CHECKS, MAX_DAYS_AHEAD, MAX_RADIUS_KM, MAX_RESTAURANTS, confirmTarget, confirmedTarget, testedTarget, csrfFor, findUser, inviteUser, readUsers, targetSpec,
   updateUser, validateHosted,
 } from "../src/host-store.mjs";
 import { addDays, localParts } from "../src/time.mjs";
@@ -89,4 +89,32 @@ test("a user.json that is not an object is unreadable, and no target is built fr
     { discord: "https://discord.com/api/v10/channels/1/messages" },
     { discord: "https://discordapp.com.evil.example/api/webhooks/1/x" },
   ]) assert.equal(targetSpec(user, base), null, JSON.stringify(user));
+});
+
+test("a confirmed test is of one exact target: a new topic or webhook, or one off the allowlist, is unconfirmed", (t) => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "sg-host-confirm-"));
+  t.after(() => fs.rmSync(data, { recursive: true, force: true }));
+  const base = "https://ntfy.sh";
+  const topic = `${base}/seatgoblin-${"a".repeat(24)}`;
+  const webhook = "https://discord.com/api/webhooks/1/secret";
+  assert.equal(confirmedTarget({ ntfy: topic }, base), false, "a friend from before confirmations is unconfirmed");
+  const tested = testedTarget({ ntfy: topic });
+  assert.deepEqual(confirmTarget({ ntfy: topic }, base, testedTarget({ discord: webhook })), { ntfy: topic }, "a test that went elsewhere confirms nothing");
+  assert.deepEqual(confirmTarget({ ntfy: topic }, base), { ntfy: topic }, "nor does no test");
+  const confirmed = confirmTarget({ ntfy: topic }, base, tested);
+  assert.equal(confirmedTarget(confirmed, base), true);
+  assert.ok(!JSON.stringify(confirmed.confirmed).includes("seatgoblin-"), "the confirmation holds no second copy of the target");
+  assert.equal(confirmedTarget({ ...confirmed, ntfy: `${base}/seatgoblin-${"b".repeat(24)}` }, base), false, "a new topic");
+  assert.equal(confirmedTarget({ ...confirmed, discord: webhook }, base), false, "a webhook instead");
+  assert.equal(confirmedTarget(confirmed, "https://ntfy.example"), false, "a topic off the allowlist is no target");
+  assert.equal(confirmedTarget(confirmed), true, "without the server, what is stored is read");
+  assert.deepEqual(confirmTarget({ name: "x" }, base, tested), { name: "x" }, "nothing to confirm");
+
+  // A new invite link for a known name replaces their topic, so their setup is unfinished again.
+  inviteUser(data, "Eva");
+  const [{ dir, user }] = readUsers(data);
+  fs.writeFileSync(path.join(dir, "user.json"), JSON.stringify(confirmTarget({ ...user, ntfy: topic }, base, tested)));
+  assert.equal(confirmedTarget(readUsers(data)[0].user, base), true);
+  inviteUser(data, "Eva");
+  assert.equal(confirmedTarget(readUsers(data)[0].user, base), false);
 });

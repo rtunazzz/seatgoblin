@@ -5,6 +5,7 @@
 // here, and what a friend types is never logged. docs/hosting.md owns the rules.
 import { retryAfterMs } from "./http.mjs";
 const PHOTON = "https://photon.komoot.io/api/";
+const PHOTON_REVERSE = "https://photon.komoot.io/reverse";
 // Nesnězeno is Czech only: results are asked for inside Czechia and kept only there.
 const CZECHIA = "12.09,48.55,18.87,51.06";
 export const MIN_QUERY = 3;
@@ -20,13 +21,21 @@ const FRIEND_PER_MINUTE = 30;
 const SERVER_PER_MINUTE = 60;
 const MAX_PLACES = 8;
 
-/** Why a lookup gave no places: `short`, `long`, `limited` or `down`. */
+/** Why a lookup gave no places: `short`, `long`, `invalid` (not coordinates), `limited` or `down`. */
 export class LookupRefusal extends Error {
   constructor(code) {
     super(`place lookup: ${code}`);
     this.code = code;
   }
 }
+
+/**
+ * A coordinate rounded to two decimals, about a kilometre: the most precise
+ * spot a food area keeps or sends anywhere. It moves a point at most about
+ * 0.8 km, so an area of MIN_RADIUS_KM around it still holds the point.
+ */
+export const approximate = (n) => Math.round(n * 100) / 100;
+export const MIN_RADIUS_KM = 1;
 
 /** Whether `lat`, `lon` are coordinates. */
 export const validCoordinates = (lat, lon) =>
@@ -67,7 +76,23 @@ export function placesFrom(body) {
     places.push(place);
     if (places.length === MAX_PLACES) break;
   }
-  return places.map(({ label, lat, lon }) => ({ label, lat, lon }));
+  return places.map(({ label, lat, lon }) => ({ label, lat: approximate(lat), lon: approximate(lon) }));
+}
+
+/**
+ * The name of the area around a spot, from Photon's reverse answer: the town,
+ * or in a city its quarter and district ("Karlín, Praha 8"), never a street.
+ * Empty when the spot is not in Czechia or has no such name.
+ */
+export function areaName(body) {
+  const properties = Array.isArray(body?.features) ? body.features.find((feature) => feature?.properties?.countrycode === "CZ")?.properties : null;
+  if (!properties) return "";
+  const [locality, district, city] = ["locality", "district", "city"].map((key) => text(properties[key]));
+  // "Praha 8" or "Brno-střed" is a city's district; elsewhere the district is a hill or a housing estate.
+  const quarter = city && district.startsWith(city) && /[ -]/.test(district.charAt(city.length)) ? district : "";
+  const parts = [];
+  for (const part of [locality, quarter, quarter ? "" : city || district]) if (part && !parts.includes(part)) parts.push(part);
+  return parts.join(", ").slice(0, 80);
 }
 
 async function cappedText(response) {
@@ -101,9 +126,11 @@ function perMinute(max) {
 }
 
 /**
- * The lookup: `lookup(user, query)` resolves to places, or rejects with a
- * LookupRefusal. Each friend's answers are cached apart, so no friend learns
- * from the speed or the answer what another typed.
+ * The lookup: `search(user, query)` resolves to places, and `reverse(user,
+ * lat, lon)` to the area around a spot (`{ label, lat, lon }`, or null when
+ * it has no Czech name), asked only with the spot rounded by `approximate`.
+ * Either rejects with a LookupRefusal. Each friend's answers are cached apart,
+ * so no friend learns from the speed or the answer what another asked.
  */
 export function createPlaceLookup({ log, now = Date.now }) {
   const cache = new Map();
@@ -111,9 +138,7 @@ export function createPlaceLookup({ log, now = Date.now }) {
   const server = perMinute(SERVER_PER_MINUTE);
   let pausedUntil = 0;
 
-  async function ask(query) {
-    const url = new URL(PHOTON);
-    url.search = new URLSearchParams({ q: query, limit: "12", bbox: CZECHIA }).toString();
+  async function ask(url) {
     // No header of the friend's or the operator's: Photon sees this server ask, nothing more.
     const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS), headers: { Accept: "application/json" } });
     if (!response.ok) {
@@ -122,30 +147,49 @@ export function createPlaceLookup({ log, now = Date.now }) {
       pausedUntil = now() + Math.min(Math.max(retryAfterMs(response, 0, now()), PAUSE_MS[0]), PAUSE_MS[1]);
       throw new LookupRefusal("limited");
     }
-    return placesFrom(JSON.parse(await cappedText(response)));
+    return JSON.parse(await cappedText(response));
   }
 
-  return async function lookup(user, input) {
-    const query = String(input ?? "").normalize("NFC").replace(/\s+/g, " ").trim();
-    if ([...query].length < MIN_QUERY) throw new LookupRefusal("short");
-    if ([...query].length > MAX_QUERY) throw new LookupRefusal("long");
+  /** `user`'s answer to `key`, from the cache or from asking `url` and reading the body with `read`. */
+  async function answer(user, key, url, read) {
     const at = now();
     if (!friend(user, at)) throw new LookupRefusal("limited");
-    const key = `${user}\0${query.toLowerCase()}`;
-    const hit = cache.get(key);
-    if (hit && at - hit.at < CACHE_MS) return hit.places;
+    const cached = `${user}\0${key}`;
+    const hit = cache.get(cached);
+    if (hit && at - hit.at < CACHE_MS) return hit.value;
     if (at < pausedUntil || !server("", at)) throw new LookupRefusal("limited");
-    let places;
+    let value;
     try {
-      places = await ask(query);
+      value = read(await ask(url));
     } catch (err) {
-      // Never the query or Photon's own message, which may quote it.
+      // Never the words, the spot or Photon's own message, which may quote them.
       log.warn("place-lookup-failed", { reason: err instanceof LookupRefusal ? err.code : err.name });
       throw err instanceof LookupRefusal ? err : new LookupRefusal("down");
     }
-    cache.delete(key);
-    cache.set(key, { at, places });
+    cache.delete(cached);
+    cache.set(cached, { at, value });
     if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value);
-    return places;
+    return value;
+  }
+
+  return {
+    search(user, input) {
+      const query = String(input ?? "").normalize("NFC").replace(/\s+/g, " ").trim();
+      if ([...query].length < MIN_QUERY) return Promise.reject(new LookupRefusal("short"));
+      if ([...query].length > MAX_QUERY) return Promise.reject(new LookupRefusal("long"));
+      const url = new URL(PHOTON);
+      url.search = new URLSearchParams({ q: query, limit: "12", bbox: CZECHIA }).toString();
+      return answer(user, query.toLowerCase(), url, placesFrom);
+    },
+    reverse(user, latitude, longitude) {
+      const [lat, lon] = [latitude, longitude].map(Number).map(approximate);
+      if (!validCoordinates(lat, lon)) return Promise.reject(new LookupRefusal("invalid"));
+      const url = new URL(PHOTON_REVERSE);
+      url.search = new URLSearchParams({ lat: String(lat), lon: String(lon) }).toString();
+      return answer(user, `\0${lat},${lon}`, url, (body) => {
+        const label = areaName(body);
+        return label ? { label, lat, lon } : null;
+      });
+    },
   };
 }

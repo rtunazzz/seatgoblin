@@ -1,15 +1,15 @@
 // The hosted pages a friend manages their alerts on, one screen per route.
 // Server-rendered and usable without JavaScript: links, radios, checkboxes and
 // form posts do everything, and the nonce'd scripts only add the address
-// suggestions, the location button, the copy button and the live summary.
-// Every dynamic value is escaped at its HTML sink.
+// suggestions, the location button, the copy buttons, the busy buttons and
+// the live summary. Every dynamic value is escaped at its HTML sink.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { escapeHTML as esc } from "./html.mjs";
 import { MAX_PARTY, WEEKDAYS } from "./targets.mjs";
-import { qrSvg } from "./qr.mjs";
 import { MAX_AREAS, MAX_DAYS_AHEAD, MAX_RADIUS_KM, MAX_RESTAURANTS } from "./host-store.mjs";
-import { MIN_QUERY } from "./host-places.mjs";
+import { MIN_QUERY, MIN_RADIUS_KM } from "./host-places.mjs";
+import { addDays, humanDate, localParts } from "./time.mjs";
 
 /** Gabarito (SIL OFL, fonts/OFL.txt), served by the host itself under a path that changes with the file. */
 const fontBytes = fs.readFileSync(new URL("../fonts/gabarito.woff2", import.meta.url));
@@ -21,6 +21,8 @@ export const AHEAD = [7, 14, 30, 60];
 export const RADII = [1, 3, 5, 10];
 export const PRICES = [100, 150, 200];
 const DAY_NAMES = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
+// The zone a restaurant on a site without one of its own is read in, unless the friend picks another.
+export const DEFAULT_ZONE = "Asia/Tokyo";
 
 // One colour, one variable: the dark scheme only redefines them.
 const STYLE = `
@@ -30,7 +32,7 @@ const STYLE = `
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--ground);color:var(--text);font:500 17px/1.45 Gabarito,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:var(--accent);text-underline-offset:2px}
-button,input,select{font:inherit;color:inherit}button{cursor:pointer}
+button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:disabled{cursor:default;opacity:.7}
 :focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .wrap{max-width:600px;margin:0 auto;padding:0 20px}
 h1,h2{margin:0;font-weight:700;line-height:1.15}
@@ -39,31 +41,36 @@ p{margin:0}
 .top .wrap{display:flex;justify-content:space-between;align-items:flex-end;gap:8px;padding-top:24px}
 .top div{padding-bottom:22px;min-width:0}.top h1{font-size:30px;overflow-wrap:anywhere}.top p{margin-top:8px;color:var(--header-muted);font-size:16px}
 .goblin{display:block;flex:none;width:140px;height:64px;margin-bottom:-7px}
-.bar{border-bottom:4px solid var(--gold)}.bar .wrap{display:flex;align-items:center;gap:4px;padding:10px 8px}.bar h1{font-size:21px}
+.bar{border-bottom:4px solid var(--gold)}.bar .wrap{display:flex;align-items:center;gap:4px;padding:10px 8px}.bar h1{font-size:21px;overflow-wrap:anywhere}
 .back{flex:none;width:44px;height:44px;display:grid;place-items:center;color:var(--text);border-radius:10px}
 main.wrap{padding-top:20px;padding-bottom:48px}
 .lead{margin:8px 0 16px;color:var(--muted)}.muted{color:var(--muted);font-size:15px}.site{overflow-wrap:anywhere}
 .toast{margin:0 0 16px;padding:12px 14px;border-radius:10px;background:var(--toast);font-weight:600}
-.error{margin:0 0 16px;color:var(--danger);font-weight:600}
-.missing{margin:0 0 20px;padding:16px;border-radius:14px;background:var(--food)}.missing p{margin-bottom:12px}
+.error{margin:6px 0 0;color:var(--danger);font-weight:600}.error.top-error{margin:0 0 16px}
+[aria-invalid=true]{border-color:var(--danger)!important;outline:2px solid var(--danger);outline-offset:1px}
+.setup{margin:0 0 20px;padding:16px;border-radius:14px;background:var(--code)}.setup strong{display:block;font-size:19px;font-weight:700}.setup p{margin-top:4px;color:var(--muted)}.setup .primary{margin-top:14px}
 .watches{list-style:none;margin:0;padding:0}
 .watch{display:flex;align-items:center;gap:14px;min-height:76px;padding:14px 0;border-bottom:1px solid var(--line);color:var(--text);text-decoration:none}
 .watch .what{flex:1;min-width:0}.watch strong{display:block;font-size:18px;font-weight:600;overflow-wrap:anywhere}.watch .what span{display:block;color:var(--muted);font-size:15px}
-.watch .edit{color:var(--accent);font-weight:600;font-size:15px}
+.watch .what .now{margin-top:2px;color:var(--text);font-weight:600}.watch .go{flex:none;color:var(--accent)}
+.now{font-weight:600}
+.seen{list-style:none;margin:8px 0 0;padding:0}.seen li{border-bottom:1px solid var(--line)}
+.seen a,.seen .item{display:block;padding:12px 0;color:var(--text);text-decoration:none}.seen strong{display:block;font-weight:600;overflow-wrap:anywhere}.seen span{display:block;color:var(--muted);font-size:15px;overflow-wrap:anywhere}
+.seen a strong{color:var(--accent)}
 .tile{flex:none;width:46px;height:46px;border-radius:12px;display:grid;place-items:center}
 .tile.table,.choice.table{background:var(--table)}.tile.food,.choice.food{background:var(--food)}
 .primary{display:flex;align-items:center;justify-content:center;width:100%;min-height:54px;margin-top:20px;padding:8px 18px;border:0;border-radius:12px;background:var(--accent);color:var(--on-accent);font-size:18px;font-weight:600;text-decoration:none;text-align:center}
-.dark{display:inline-flex;align-items:center;min-height:46px;padding:0 18px;border:0;border-radius:10px;background:var(--chosen);color:var(--on-chosen);font-weight:600;text-decoration:none}
 .outline{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 18px;border:2px solid var(--accent);border-radius:10px;background:var(--field);color:var(--accent);font-weight:600;text-decoration:none}
-.quiet{min-height:44px;padding:0 4px;border:0;background:none;color:var(--accent);font-weight:600}
+.outline.wide{display:flex;width:100%;min-height:52px;margin-top:12px}
+.quiet{display:inline-flex;align-items:center;min-height:44px;padding:0;border:0;background:none;color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:2px}
 .stop{display:block;width:100%;min-height:48px;margin-top:8px;border:0;background:none;color:var(--danger);font-weight:600}
-.where{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:28px}.where p{color:var(--muted);font-size:15px}.where a{display:inline-flex;align-items:center;min-height:44px;font-weight:600;text-decoration:none}
+.where{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 8px}.where p{color:var(--muted);font-size:15px}.where a{display:inline-flex;align-items:center;min-height:44px;font-weight:600;text-decoration:none}
 .choices{display:flex;flex-direction:column;gap:12px}
 .choice{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:20px;border-radius:16px;color:var(--text);text-decoration:none}
 .choice strong{font-size:21px;font-weight:700}.choice.table span{color:var(--table-muted)}.choice.food span{color:var(--food-muted)}
 .choice.full{opacity:.75}
 h2{margin:4px 0 14px;font-size:22px}
-.fields{display:flex;flex-direction:column;gap:26px}
+.fields{display:flex;flex-direction:column;gap:22px}
 label.big{display:block;font-size:22px;line-height:1.2;font-weight:700}
 .label,legend{display:block;margin:0 0 8px;padding:0;font-weight:600}
 fieldset{margin:0;padding:0;border:0;min-width:0}
@@ -71,8 +78,9 @@ fieldset{margin:0;padding:0;border:0;min-width:0}
 .input.big{height:54px}
 .pills{display:grid;gap:6px}.c2{grid-template-columns:repeat(2,minmax(0,1fr))}.c4{grid-template-columns:repeat(4,minmax(0,1fr))}.c5{grid-template-columns:repeat(5,minmax(0,1fr))}.c7{grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
 .pill{position:relative}.pill input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
-.pill span{display:grid;place-items:center;height:48px;padding:0 2px;border:2px solid var(--control);border-radius:10px;background:var(--field);font-size:15px;font-weight:600;text-align:center;line-height:1.1;cursor:pointer}
+.pill span{display:flex;align-items:center;justify-content:center;gap:3px;height:48px;padding:0 2px;border:2px solid var(--control);border-radius:10px;background:var(--field);font-size:15px;font-weight:600;text-align:center;line-height:1.1;cursor:pointer}
 .pill input:checked+span{background:var(--chosen);border-color:var(--chosen);color:var(--on-chosen)}
+.pill input:checked+span::before{content:"✓";content:"✓" / "";flex:none}
 .pill input:focus-visible+span{outline:3px solid var(--focus);outline-offset:2px}
 .custom{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}.custom label{font-size:15px}.custom .input{display:block;margin-top:4px;height:48px}
 .custom.one{grid-template-columns:minmax(0,1fr)}
@@ -81,8 +89,9 @@ fieldset:has(input[value=custom]:not(:checked)) .custom{display:none}
 .stepper span{display:flex;align-items:center;gap:8px}
 .stepper button{width:48px;height:48px;border:2px solid var(--control);border-radius:12px;background:var(--field);font-size:24px;line-height:1}
 .stepper input{width:64px;height:48px;border:2px solid var(--control);border-radius:12px;background:var(--field);text-align:center;font-size:22px;font-weight:700}
-.sentence{margin:28px 0 0;padding-top:18px;border-top:4px solid var(--gold);font-size:18px}
-.sentence+.primary{margin-top:14px}
+.sentence{margin:24px 0 0;padding-top:16px;border-top:1px solid var(--line);font-size:18px}
+.next{margin-top:20px;color:var(--muted);font-size:15px}
+.sentence+.primary,.next+.primary{margin-top:12px}
 details{margin-top:14px}summary{display:flex;align-items:center;min-height:44px;color:var(--accent);font-weight:600;cursor:pointer}
 .combo{position:relative}
 .combo ul{list-style:none;margin:6px 0 0;padding:4px;border:2px solid var(--control);border-radius:12px;background:var(--field)}
@@ -90,25 +99,22 @@ details{margin-top:14px}summary{display:flex;align-items:center;min-height:44px;
 .combo li[aria-selected=true]{background:var(--chosen);color:var(--on-chosen)}
 .credit{display:block;margin:6px 4px 2px;font-size:14px;color:var(--muted)}
 .results{display:flex;flex-direction:column;gap:6px;margin:0 0 6px}
-.results .pill span{place-items:center start;padding:0 14px;min-height:52px;height:auto;font-size:16px;text-align:left}
+.results .pill span{justify-content:flex-start;padding:0 14px;min-height:52px;height:auto;font-size:16px;text-align:left}
 .locate{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:10px}
-.status{min-height:1.45em;margin-top:6px}
-.steps{margin:0;padding:0 0 0 24px;display:flex;flex-direction:column;gap:22px}.steps strong{font-weight:600}.steps .muted{display:block;font-size:16px}
-.channel{display:flex;align-items:center;gap:8px;margin-top:10px}
-.channel code{flex:1;min-width:0;padding:11px 12px;border-radius:10px;background:var(--code);overflow-wrap:anywhere;font:inherit;font-size:15px}
-.channel button{flex:none;min-width:78px}
-.links{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px}.links a{display:inline-flex;align-items:center;min-height:44px;font-weight:600}
-.qr-block{display:none}
-.qr{width:168px;height:168px;display:block;margin:10px 0 6px;border-radius:6px}
-.via{margin-bottom:24px}.via a{display:grid;place-items:center;height:50px;border:2px solid var(--control);border-radius:10px;background:var(--field);color:var(--text);font-weight:600;text-decoration:none}
-.via a[aria-current=page]{background:var(--chosen);border-color:var(--chosen);color:var(--on-chosen)}
-.gap{margin-top:10px}.later{margin-top:32px}h2.later{margin-top:28px}
+.status{margin-top:6px}
+.steps{margin:0;padding:0 0 0 24px;display:flex;flex-direction:column;gap:22px}.steps strong{display:block;font-weight:600}.steps .muted{display:block;font-size:16px}
+.steps .done{color:var(--muted)}
+.channel{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:10px}
+.channel code{align-self:stretch;padding:11px 12px;border-radius:10px;background:var(--code);overflow-wrap:anywhere;font:inherit;font-size:15px;user-select:all;-webkit-user-select:all}
+.fixes{margin:8px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+.phones{margin-top:28px}
+.gap{margin-top:10px}.later{margin-top:28px}h2.later{margin-top:28px}
 .note{margin-top:32px;color:var(--muted);font-size:15px}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 [hidden]{display:none!important}
-@media (min-width:700px){.qr-block{display:block}main.wrap{padding-top:28px}}
-/* Five or seven pills to a row get too tight for their words below this: five wrap three and two, the days four and three. */
-@media (max-width:439px){.c5{display:flex;flex-wrap:wrap}.c5 .pill{flex:1 1 30%}.c7{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (min-width:700px){main.wrap{padding-top:28px}}
+/* Pills get too tight for their words and a checkmark below this: four go two to a row, five three, the days four. */
+@media (max-width:439px){.c4{grid-template-columns:repeat(2,minmax(0,1fr))}.c5{grid-template-columns:repeat(3,minmax(0,1fr))}.c7{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media (max-width:359px){.wrap{padding:0 14px}.goblin{width:110px;height:50px;margin-bottom:-6px}.top h1{font-size:26px}.pill span{font-size:14px}}
 `;
 
@@ -116,38 +122,30 @@ const GOBLIN = `<svg class="goblin" viewBox="30 204 452 206" aria-hidden="true">
 const icon = (kind, size) => kind === "food"
   ? `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8 H19 L18 20 H6 Z M9 8 V6 A3 3 0 0 1 15 6 V8"/></svg>`
   : `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 9 H21 M12 9 V19 M8 19 H16"/></svg>`;
+const NEXT = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5 L16 12 L9 19"/></svg>`;
 const BACK = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5 L8 12 L15 19"/></svg>`;
 
 /**
- * What a watch is, in words: "Table for 2, Fri or Sat, 17:00 to 22:00, in
- * the next 30 days" or "Food within 3 km, up to 150 Kč". The page's script
- * runs this same source, with its own DAY_NAMES.
+ * What a watch is, in words: "Table for 2, Fri or Sat, 17:00 to 22:00, next
+ * 30 days" or "Food within 3 km, up to 150 Kč". Empty while its times are no
+ * range. The page's script runs this same source, with its own DAY_NAMES.
  */
 function describe(w) {
   if (w.kind === "food") return `Food within ${w.radius || "?"} km${w.price ? `, up to ${w.price} Kč` : ", any price"}`;
+  if (w.after && w.before && w.after >= w.before) return "";
   const picked = Object.keys(DAY_NAMES).filter((day) => w.weekdays.includes(day)).map((day) => DAY_NAMES[day]);
   const days = picked.length === 0 || picked.length === 7 ? "any day" : picked.join(", ").replace(/, (\w+)$/, " or $1");
   const time = w.after && w.before ? `${w.after} to ${w.before}` : w.after ? `from ${w.after}` : w.before ? `until ${w.before}` : "any time";
-  const ahead = Number(w.ahead) === 1 ? "today" : `in the next ${w.ahead || "?"} days`;
+  const ahead = Number(w.ahead) === 1 ? "today" : `next ${w.ahead || "?"} days`;
   return `Table for ${w.party || "?"}, ${days}, ${time}, ${ahead}`;
 }
 
-/** What a filled-in form will alert on, said above its save button. Self-contained, as `describe`. */
-function sentence(w) {
-  if (w.kind === "food") return `You'll get an alert when food goes on sale within ${w.radius || "?"} km of ${w.place ? w.place.replace(/^Near /, "") : "the place you pick"}${w.price ? ` for ${w.price} Kč or less` : ""}.`;
-  return `You'll get an alert when ${w.name || "this restaurant"} has a ${describe(w).replace("Table", "table")}.`;
-}
-
-/** A form's fields as `describe` and `sentence` read them. Self-contained, as they are. */
+/** A form's fields as `describe` reads them. Self-contained, as it is. */
 function formWatch(kind, get, getAll, times) {
   const pick = (name) => (get(name) === "custom" ? get(`${name}-custom`) : get(name));
-  if (kind === "food") {
-    // Only a place that will be saved: words still to be looked up are not one yet.
-    const spot = get("lat") && get("lon") ? (get("picked") && get("picked") === get("place") ? get("place") : "your coordinates") : "";
-    return { kind, place: spot, radius: pick("radius"), price: pick("price") === "any" ? "" : pick("price") };
-  }
+  if (kind === "food") return { kind, radius: pick("radius"), price: pick("price") === "any" ? "" : pick("price") };
   const [after, before] = get("time") === "custom" ? [get("after"), get("before")] : times[get("time")] ?? ["", ""];
-  return { kind, name: get("name"), party: get("party"), weekdays: getAll("weekdays"), after, before, ahead: pick("ahead") };
+  return { kind, party: get("party"), weekdays: getAll("weekdays"), after, before, ahead: pick("ahead") };
 }
 
 /** What a form's fields will watch, as the server reads them. */
@@ -156,10 +154,9 @@ const fieldsWatch = (kind, fields) => formWatch(kind, (name) => fields.get(name)
 /** A watch's form fields in words, as Home lists it. */
 export const summary = (kind, fields) => describe(fieldsWatch(kind, fields));
 
-// Keeps the summary sentence in step with the form, and the people buttons working.
+// Keeps the restaurant's summary in step with its form, and the people buttons working.
 const LIVE = `
 ${describe}
-${sentence}
 ${formWatch}
 const form = document.querySelector("form[data-kind]");
 const said = document.getElementById("sentence");
@@ -167,7 +164,8 @@ const TIMES = ${JSON.stringify(TIMES)};
 const DAY_NAMES = ${JSON.stringify(DAY_NAMES)};
 const update = () => {
   const data = new FormData(form);
-  said.textContent = sentence(formWatch(form.dataset.kind, (name) => data.get(name) ?? "", (name) => data.getAll(name), TIMES));
+  said.textContent = describe(formWatch(form.dataset.kind, (name) => data.get(name) ?? "", (name) => data.getAll(name), TIMES));
+  said.hidden = !said.textContent;
 };
 form.addEventListener("input", update);
 form.addEventListener("change", update);
@@ -182,9 +180,10 @@ for (const button of form.querySelectorAll("[data-step]")) {
 }`;
 
 // The address box: suggestions from this server's /places as the friend types,
-// a combobox by the ARIA pattern. Picking fills the coordinates and remembers
-// what was picked; any later change to the text forgets them, so old
-// coordinates are never saved under new words.
+// a combobox by the ARIA pattern. Picking fills the spot and remembers what
+// was picked; any later change to the text forgets it, so an old spot is
+// never saved under new words. The browser's location is rounded here, before
+// anything sees it, and named by this server's /places/reverse.
 const PLACES = `
 const input = document.getElementById("place");
 const list = document.getElementById("place-list");
@@ -192,6 +191,12 @@ const status = document.getElementById("place-status");
 const credit = document.getElementById("place-credit");
 const [lat, lon, picked, pickedAt] = ["lat", "lon", "picked", "picked-at"].map((id) => document.getElementById(id));
 const typed = document.getElementById("coordinates");
+const say = (text) => {
+  status.textContent = text;
+  status.hidden = !text;
+};
+// Two decimals, about a kilometre: the most this page ever keeps of a spot.
+const rough = (n) => Math.round(n * 100) / 100;
 // Without this script the box is plain text that posts to a screen of places.
 for (const [name, value] of [["role", "combobox"], ["aria-autocomplete", "list"], ["aria-expanded", "false"], ["aria-controls", "place-list"]]) input.setAttribute(name, value);
 let places = [];
@@ -201,17 +206,19 @@ let pending;
 const close = () => {
   list.hidden = true;
   credit.hidden = true;
+  list.replaceChildren();
+  places = [];
   input.setAttribute("aria-expanded", "false");
   input.removeAttribute("aria-activedescendant");
   active = -1;
 };
 const choose = (place) => {
   input.value = place.label;
-  lat.value = String(place.lat);
-  lon.value = String(place.lon);
+  lat.value = String(rough(place.lat));
+  lon.value = String(rough(place.lon));
   picked.value = place.label;
   pickedAt.value = lat.value + "," + lon.value;
-  status.textContent = "";
+  say("");
   close();
   input.dispatchEvent(new Event("change", { bubbles: true }));
 };
@@ -238,40 +245,39 @@ const show = (found) => {
   credit.hidden = !open;
   input.setAttribute("aria-expanded", String(open));
   active = -1;
-  status.textContent = open ? found.length + (found.length === 1 ? " place found." : " places found.") : "Nothing found. Try a street, a district or a town.";
+  say(open ? "" : "No matches. Try a nearby street or town.");
+  if (!open) typed.open = true;
+};
+const failed = (text) => {
+  close();
+  say(text);
+  typed.open = true;
 };
 const search = async () => {
   const query = input.value.trim();
   pending?.abort();
-  if ([...query].length < ${MIN_QUERY}) {
-    close();
-    status.textContent = "";
-    return;
-  }
+  if ([...query].length < ${MIN_QUERY}) return say("");
   const controller = new AbortController();
   pending = controller;
+  say("Searching…");
   try {
     const response = await fetch("/places?q=" + encodeURIComponent(query), { signal: controller.signal, headers: { Accept: "application/json" } });
     const body = await response.json();
     if (controller !== pending) return;
-    if (!response.ok) {
-      close();
-      status.textContent = body.error;
-      typed.open = true;
-      return;
-    }
+    if (!response.ok) return failed(body.error);
     show(body.places.filter((place) => typeof place.label === "string" && Number.isFinite(place.lat) && Number.isFinite(place.lon)));
   } catch (err) {
     if (err.name === "AbortError" || controller !== pending) return;
-    close();
-    status.textContent = "Address search isn't working right now. Use your location, or enter coordinates below.";
-    typed.open = true;
+    failed("Address search isn't working right now. Use your location, or enter coordinates.");
   }
 };
 input.addEventListener("input", () => {
   if (picked.value && input.value !== picked.value) {
     lat.value = lon.value = picked.value = pickedAt.value = "";
   }
+  pending?.abort();
+  close();
+  say("");
   clearTimeout(timer);
   timer = setTimeout(search, 350);
 });
@@ -281,7 +287,7 @@ for (const field of [lat, lon]) field.addEventListener("input", () => {
   picked.value = pickedAt.value = "";
   const typedPair = [lat.value, lon.value].map((value) => value.trim());
   if (!typedPair.every((value) => /^-?\\d+(?:[.,]\\d+)?$/.test(value))) return;
-  const [la, lo] = typedPair.map((value) => Number(value.replace(",", ".")));
+  const [la, lo] = typedPair.map((value) => rough(Number(value.replace(",", "."))));
   if (Math.abs(la) > 90 || Math.abs(lo) > 180) return;
   clearTimeout(timer);
   pending?.abort();
@@ -308,30 +314,72 @@ const locate = document.getElementById("locate");
 if (navigator.geolocation) {
   locate.hidden = false;
   locate.addEventListener("click", () => {
-    status.textContent = "Finding you…";
-    navigator.geolocation.getCurrentPosition((position) => {
-      const [la, lo] = [position.coords.latitude.toFixed(4), position.coords.longitude.toFixed(4)];
-      choose({ label: "Near " + Number(la) + ", " + Number(lo), lat: Number(la), lon: Number(lo) });
-      status.textContent = "Got it.";
-    }, () => {
-      status.textContent = "Your browser didn't share your location. Type an address instead.";
-    }, { timeout: 15000 });
+    say("Finding you…");
+    navigator.geolocation.getCurrentPosition(async (position) => {
+      const spot = { lat: rough(position.coords.latitude), lon: rough(position.coords.longitude) };
+      let label = "Near " + spot.lat + ", " + spot.lon;
+      try {
+        const response = await fetch("/places/reverse?lat=" + spot.lat + "&lon=" + spot.lon, { headers: { Accept: "application/json" } });
+        const body = await response.json();
+        if (response.ok && typeof body.place?.label === "string") label = body.place.label;
+      } catch {}
+      choose({ ...spot, label });
+    }, () => say("Location unavailable. Enter an address instead."), { timeout: 15000 });
   });
 }`;
 
+// A copy button copies its element's text; where the clipboard is refused, it says how to copy by hand.
 const COPY = `
 for (const button of document.querySelectorAll("[data-copy]")) {
-  if (!navigator.clipboard) continue;
   button.hidden = false;
   button.addEventListener("click", () => {
-    navigator.clipboard.writeText(document.getElementById(button.dataset.copy).textContent).then(() => (button.textContent = "Copied"), () => {});
+    const text = document.getElementById(button.dataset.copy).textContent;
+    const help = () => (document.getElementById(button.dataset.copy + "-help").hidden = false);
+    if (!navigator.clipboard) return help();
+    navigator.clipboard.writeText(text).then(() => (button.textContent = "Copied"), help);
   });
+}`;
+
+// A posted form's buttons say what they are doing and take no second press;
+// a page brought back from the history gets them back.
+const BUSY = `
+for (const form of document.querySelectorAll("form[method=post]")) {
+  form.addEventListener("submit", (event) => {
+    const pressed = event.submitter;
+    setTimeout(() => {
+      for (const button of form.querySelectorAll("button")) button.disabled = true;
+      if (pressed?.dataset.busy) {
+        pressed.dataset.label = pressed.textContent;
+        pressed.textContent = pressed.dataset.busy;
+      }
+    });
+  });
+}
+addEventListener("pageshow", () => {
+  for (const button of document.querySelectorAll("form[method=post] button")) {
+    button.disabled = false;
+    if (button.dataset.label) button.textContent = button.dataset.label;
+    delete button.dataset.label;
+  }
+});`;
+
+// iPadOS names itself a Mac; its touch points give it away, and it gets the iPhone's steps.
+const IPAD = `
+if (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) {
+  const url = new URL(location.href);
+  url.searchParams.set("phone", "iphone");
+  location.replace(url);
 }`;
 
 const hidden = (name, value) => `<input type="hidden" name="${esc(name)}" value="${esc(value)}">`;
 const form = (action, csrf, inner, attrs = "") => `<form method="post" action="${action}"${attrs}>${hidden("csrf", csrf)}${inner}</form>`;
-const errorLine = (error) => (error ? `<p class="error" role="alert">${esc(error.message)}</p>` : "");
-const focus = (error, field) => (error?.field === field ? " autofocus" : "");
+const button = (cls, label, busy, attrs = "") => `<button class="${cls}" type="submit"${busy ? ` data-busy="${esc(busy)}"` : ""}${attrs}>${esc(label)}</button>`;
+/** An error with no field of its own, above the form. */
+const topError = (error) => (error && !error.field ? `<p class="error top-error" role="alert">${esc(error.message)}</p>` : "");
+/** The error about `field`, right under it. */
+const fieldError = (error, field) => (error?.field === field ? `<p class="error" id="${field}-error" role="alert">${esc(error.message)}</p>` : "");
+/** A field's attributes when the error is about it: focused, marked and described by it. */
+const invalid = (error, field) => (error?.field === field ? ` autofocus aria-invalid="true" aria-describedby="${field}-error"` : "");
 const toast = (notice) => (notice ? `<p class="toast" role="status">${esc(notice)}</p>` : "");
 
 function shell({ nonce, title, header, body, scripts = [], head = "" }) {
@@ -341,7 +389,8 @@ function shell({ nonce, title, header, body, scripts = [], head = "" }) {
 <link rel="preload" href="${FONT.path}" as="font" type="font/woff2" crossorigin>${head}
 <title>${esc(title)}</title><style nonce="${nonce}">${STYLE}</style></head><body>
 ${header}
-<main class="wrap">${body}</main>${scripts.length ? `\n<script nonce="${nonce}">${scripts.join("\n")}</script>` : ""}
+<main class="wrap">${body}</main>
+<script nonce="${nonce}">${[BUSY, ...scripts].join("\n")}</script>
 </body></html>`;
 }
 
@@ -359,9 +408,9 @@ function choices(model) {
   const choice = (kind, href, title, text) => full(kind)
     ? `<div class="choice ${kind} full">${icon(kind, 40)}<strong>${title}</strong><span>You're watching the most this page allows (${kind === "food" ? MAX_AREAS : MAX_RESTAURANTS}). Stop one to add another.</span></div>`
     : `<a class="choice ${kind}" href="${href}">${icon(kind, 40)}<strong>${title}</strong><span>${text}</span></a>`;
-  return `<h2>What do you want to watch?</h2><div class="choices">
-${choice("table", "/add/table", "A restaurant table", "Get pinged when a table opens up at a place that's booked out.")}
-${choice("food", "/add/food", "Discounted food nearby", "Get pinged when cafés, bakeries and shops near you sell off surplus food on Nesnězeno.")}
+  return `<div class="choices">
+${choice("table", "/add/table", "Restaurant table", "When a table becomes available.")}
+${choice("food", "/add/food", "Discounted food nearby", "Surplus food from Nesnězeno.")}
 </div>`;
 }
 
@@ -373,110 +422,208 @@ function ago(ms) {
   return `${Math.floor(minutes / 60)} hours ago`;
 }
 
+/** Where notifications go, in a few words. */
+const destination = (alerts) => (alerts.kind === "discord" ? "your Discord channel" : "your phone");
+
 /** What the header says of the friend's checks: only what the runner actually did. */
 function checkLine({ alerts, watches, status }) {
-  if (!watches.length) return "I keep watch, so you don't have to.";
-  if (!alerts.kind) return "I'm not checking yet: your alerts have nowhere to go.";
+  if (!watches.length) return "Get notified when a table or food deal becomes available.";
+  if (!alerts.kind) return "Not watching yet.";
   const { check, failed, stale, idle, now } = status;
-  if (idle) return "Nothing to check yet: none of the days you picked falls within how far ahead you look.";
-  if (!check) return failed ? "The first check didn't go through. Trying again soon." : "Not checked yet. The first check is on its way.";
+  if (idle) return "No selected days in range. Try looking further ahead.";
+  if (!check) return failed ? "Couldn't check yet. Retrying soon." : "Waiting for the first check.";
   const when = `Checked ${ago(now - check.at)}`;
   if (failed) return `${when}; the latest check didn't go through.`;
   if (stale) return `${when}, before your latest change.`;
-  return check.partial ? `${when}; some sites weren't checked.` : when;
+  return check.partial ? `${when}; some sites weren't checked.` : `${when}.`;
+}
+
+// The most matches one watch's screen lists.
+const MAX_SHOWN = 20;
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const crowns = (n) => `${Math.round(n * 100) / 100} Kč`;
+/** A link only to an https page: anything else from a provider stays text. */
+const httpsUrl = (url) => (typeof url === "string" && URL.canParse(url) && new URL(url).protocol === "https:" ? url : null);
+
+/** A sight's matches still on offer at `now`, and how many it found in all. */
+function live(sight, now) {
+  const items = sight.items.filter((item) => item.ends > now);
+  return { items, count: items.length + sight.total - sight.items.length };
+}
+
+/** "Today", "Tomorrow" or "Fri, Dec 19", in the watch's own time zone. */
+function day(date, timezone, now) {
+  const today = localParts(now, timezone).date;
+  return date === today ? "Today" : date === addDays(today, 1) ? "Tomorrow" : humanDate(date, timezone);
+}
+
+/**
+ * What a watch sees, in one line: only what its last answer of this exact
+ * version said, and that it is not watched at all while alerts have nowhere to go.
+ */
+export function sightLine({ kind, site, sight }, now, watching = true) {
+  if (!watching) return "Not being watched yet";
+  if (sight?.failed) return `${site} didn't answer last time`;
+  if (sight?.idle) return "No selected days in range";
+  if (!sight?.at) return "Waiting for the first check";
+  const { items, count } = live(sight, now);
+  const [fresh, old] = sight.old ? ["", `, as of ${ago(now - sight.at)}`] : [" right now", ""];
+  if (kind === "food") {
+    if (count) return `${plural(count, "offer")}${fresh}${items.length ? `, from ${crowns(Math.min(...items.map((item) => item.price)))}` : ""}${old}`;
+    return sight.partial ? `No offers found, but ${site} didn't answer in full${old}` : `Nothing on sale${fresh}${old}`;
+  }
+  if (count) return `${plural(count, "table")} free${fresh}${old}`;
+  return sight.partial ? `No free table found, but not every date could be checked${old}` : `Nothing free${fresh}${old}`;
+}
+
+function seenItem(item, timezone, now) {
+  const url = httpsUrl(item.url);
+  const [title, lines] = item.kind === "offer"
+    ? [item.vendor, [item.name, `${crowns(item.price)}${item.originalPrice > item.price ? ` instead of ${crowns(item.originalPrice)}` : ""}. Pick up ${day(item.pickupDate, timezone, now).toLowerCase()} ${item.pickupWindow.replace(" - ", " to ")}. ${item.stock} left.`]]
+    : [`${day(item.date, timezone, now)} at ${item.time}`, item.mode === "waitlist" ? ["Waitlist only."] : []];
+  const inner = `<strong>${esc(title)}</strong>${lines.map((line) => `<span>${esc(line)}</span>`).join("")}`;
+  return `<li>${url ? `<a href="${esc(url)}" rel="noreferrer">${inner}</a>` : `<div class="item">${inner}</div>`}</li>`;
+}
+
+/** A sight's matches, capped, with how many more there are and where to see them. */
+function seenList(watch, sight, now) {
+  const { items, count } = live(sight, now);
+  if (!count) return "";
+  const shown = items.slice(0, MAX_SHOWN);
+  const site = httpsUrl(sight.link);
+  const more = count - shown.length;
+  const rest = more ? `<p class="muted gap">And ${more} more.${site ? ` <a href="${esc(site)}" rel="noreferrer">See them on ${esc(watch.site)}</a>` : ""}</p>` : "";
+  return `<ul class="seen">${shown.map((item) => seenItem(item, sight.timezone, now)).join("")}</ul>${rest}`;
+}
+
+/** The unfinished notification setup, as the most prominent thing on Home. */
+function setupBlock(alerts) {
+  if (alerts.confirmed) return `<div class="where"><p>Notifications go to ${destination(alerts)}.</p><a href="/alerts">Change</a></div>`;
+  const [title, text, action] = alerts.kind
+    ? ["Finish setting up notifications", "Send a test and confirm it arrived.", "Finish setup"]
+    : ["One more step: get notifications on your phone", "Nothing is watched until you do.", "Set up notifications"];
+  return `<div class="setup"><strong>${title}</strong><p>${text}</p><a class="primary" href="/alerts">${action}</a></div>`;
+}
+
+/** One watch: what it looks for, what it sees now, and a way to change it. */
+export function renderWatch(model) {
+  const { nonce, watch, now, notice, alerts } = model;
+  const { sight } = watch;
+  const food = watch.kind === "food";
+  let seen;
+  if (!alerts.kind) {
+    seen = `<p>Not being watched yet: notifications aren't set up.</p><a class="primary" href="/alerts">Set up notifications</a>`;
+  } else if (sight?.idle) {
+    seen = `<p>No selected days in range. Try looking further ahead.</p>`;
+  } else if (!sight?.at && !sight?.failed) {
+    seen = `<p>Waiting for the first check. ${food ? "What's on sale nearby" : "Free tables"} will show here.</p>`;
+  } else {
+    const failed = sight.failed ? `<p class="error top-error">${esc(watch.site)} didn't answer the last check. Retrying soon.</p>` : "";
+    const answer = !sight.at ? ""
+      : `${sight.failed ? `<p>What it showed ${esc(ago(now - sight.at))}:</p>` : `<p class="now">${esc(sightLine(watch, now))}.</p>`}${seenList(watch, sight, now)}${
+        sight.partial && live(sight, now).count ? `<p class="muted gap">${food ? `${esc(watch.site)} didn't answer in full` : "Not every date could be checked"}, so there may be more.</p>` : ""}${
+        sight.failed ? "" : `<p class="muted gap">Checked ${esc(ago(now - sight.at))}.</p>`}`;
+    seen = `${failed}${answer}`;
+  }
+  const body = `${toast(notice)}<p class="lead">${esc(watch.text)}. On ${esc(watch.site)}.</p>
+${seen}
+<a class="outline wide later" href="/edit?id=${encodeURIComponent(watch.id)}">Change or stop this watch</a>`;
+  return shell({ nonce, title: `${watch.name}, SeatGoblin`, header: bar(watch.name, "/"), body });
 }
 
 /** Home: the friend's watches, or the two choices when there are none. */
 export function renderHome(model) {
   const { name, watches, alerts } = model;
-  const checking = watches.length && alerts.kind;
   let body = toast(model.notice);
   if (!watches.length) {
     body += choices(model);
   } else {
-    if (!alerts.kind) body += `<div class="missing"><p>You won't get any alerts yet. Choose where they should go.</p><a class="dark" href="/alerts">Set up alerts</a></div>`;
-    body += `<ul class="watches">${watches.map((w) => `<li><a class="watch" href="/edit?id=${encodeURIComponent(w.id)}"><span class="tile ${w.kind}">${icon(w.kind, 26)}</span><span class="what"><strong>${esc(w.name)}</strong><span>${esc(w.text)}</span></span><span class="edit" aria-hidden="true">Edit</span></a></li>`).join("")}</ul>
-<a class="primary" href="/add">Add a watch</a>`;
-    if (alerts.kind) body += `<div class="where"><p>Alerts go to ${alerts.kind === "discord" ? "your Discord channel" : "your phone"}</p><a href="/alerts">Change</a></div>`;
+    body += `${setupBlock(alerts)}<ul class="watches">${watches.map((w) => `<li><a class="watch" href="/watch?id=${encodeURIComponent(w.id)}"><span class="tile ${w.kind}">${icon(w.kind, 26)}</span><span class="what"><strong>${esc(w.name)}</strong><span>${esc(w.text)}</span><span class="now">${esc(sightLine(w, model.status.now, Boolean(alerts.kind)))}</span></span><span class="go">${NEXT}</span></a></li>`).join("")}</ul>
+<a class="${alerts.confirmed ? "primary" : "outline wide later"}" href="/add">Add a watch</a>`;
   }
-  body += `<p class="note">Keep your invite link somewhere safe: it's how you get back here on another phone or browser, and nobody else should have it. SeatGoblin only sends alerts; it never books or pays for anything.</p>`;
-  return shell({ nonce: model.nonce, title: "Your alerts · SeatGoblin", header: top(checking ? `I'm on it, ${name}` : `Hi ${name}`, checkLine(model)), body });
+  body += `<p class="note">Keep your invite link private. You'll need it to get back here.</p>`;
+  return shell({ nonce: model.nonce, title: "Your alerts, SeatGoblin", header: top(watches.length && alerts.confirmed ? `I'm on it, ${name}` : `Hi ${name}`, checkLine(model)), body });
 }
 
 /** Add: the two kinds of watch. */
 export function renderChoose(model) {
-  return shell({ nonce: model.nonce, title: "Add a watch · SeatGoblin", header: bar("Add a watch", "/"), body: choices(model) });
+  return shell({ nonce: model.nonce, title: "Add a watch, SeatGoblin", header: bar("Add a watch", "/"), body: choices(model) });
 }
 
 /** A restaurant's first step: paste its booking page link. */
 export function renderTableLink({ nonce, url = "", error, sites }) {
   const body = `<form method="get" action="/add/table">
 <label class="big" for="url">Which restaurant?</label>
-<p class="lead">Open its booking page, copy the link and paste it here.</p>
-${errorLine(error)}<input class="input big" id="url" name="url" type="url" inputmode="url" autocomplete="off" placeholder="https://" required value="${esc(url)}"${error ? " autofocus" : ""}>
+<p class="lead">Paste the restaurant's booking link.</p>
+<input class="input big" id="url" name="url" type="url" inputmode="url" autocomplete="off" placeholder="https://" required value="${esc(url)}"${invalid(error, "url")}>${fieldError(error, "url")}
 <button class="primary" type="submit">Continue</button>
 </form>
-<details><summary>Which booking sites work?</summary><p class="muted">${esc(sites.join(", "))}. If a link isn't one of them, you'll be told right away.</p></details>`;
-  return shell({ nonce, title: "Restaurant table · SeatGoblin", header: bar("Restaurant table", "/add"), body });
+<details${error?.sites ? " open" : ""}><summary>Which booking sites work?</summary><p class="muted">${esc(sites.join(", "))}.</p></details>`;
+  return shell({ nonce, title: "Restaurant table, SeatGoblin", header: bar("Restaurant table", "/add"), body });
 }
+
+/** The quiet line above a save button while notifications are not set up. */
+const nextStep = (confirmed) => (confirmed ? "" : `<p class="next">Next, set up phone notifications.</p>`);
 
 /** A restaurant's details, to add (`id` absent) or edit. */
 export function renderTable(model) {
-  const { nonce, csrf, id, site, link, fields, error, timezones } = model;
+  const { nonce, csrf, id, site, link, fields, error, timezones, confirmed } = model;
   const editing = id !== undefined;
   const v = (name) => fields.get(name) ?? "";
-  const timeOptions = [["any", "Any"], ["lunch", "Lunch"], ["dinner", "Dinner"], ["custom", "Custom"]];
+  const timeOptions = [["any", "Any time"], ["lunch", "Lunch"], ["dinner", "Dinner"], ["custom", "Custom"]];
   const aheadOptions = [...AHEAD.map((n) => [String(n), n === 7 ? "1 week" : n === 14 ? "2 weeks" : `${n} days`]), ["custom", "Custom"]];
   const zone = timezones
-    ? `<details${error?.field === "timezone" || v("timezone") ? " open" : ""}><summary>The restaurant's time zone</summary><p class="muted">${esc(site)} doesn't say which time zone its restaurants are in. Automatic means Japan time.</p>
-<select id="timezone" name="timezone" aria-label="Time zone"${focus(error, "timezone")}><option value="">Automatic</option>${timezones.map((tz) => `<option${tz === v("timezone") ? " selected" : ""}>${esc(tz)}</option>`).join("")}</select></details>`
+    ? `<details${error?.field === "timezone" ? " open" : ""}><summary>Time zone: ${esc(v("timezone") || `${DEFAULT_ZONE} (automatic)`)}</summary>
+<select id="timezone" name="timezone" aria-label="Time zone"${invalid(error, "timezone")}><option value="">Automatic (${DEFAULT_ZONE})</option>${timezones.map((tz) => `<option${tz === v("timezone") ? " selected" : ""}>${esc(tz)}</option>`).join("")}</select>${fieldError(error, "timezone")}</details>`
     : "";
+  const said = summary("table", fields);
   const inner = `${editing ? hidden("id", id) : hidden("url", v("url"))}
-${errorLine(error)}<div class="fields">
+${topError(error)}<div class="fields">
 <div><p class="muted site">${esc(site)}: <a href="${esc(link)}" rel="noreferrer">${esc(link)}</a>${editing ? "" : ` <a href="/add/table?change=${encodeURIComponent(v("url"))}">Change</a>`}</p></div>
-<div><label class="label" for="name">Restaurant name</label><input class="input" id="name" name="name" maxlength="80" autocomplete="off" value="${esc(v("name"))}"${focus(error, "name")}></div>
-<div class="stepper"><label class="label" for="party">People</label><span><button type="button" data-step="-1" aria-label="One person fewer" hidden>−</button><input id="party" name="party" type="number" inputmode="numeric" min="1" max="${MAX_PARTY}" required value="${esc(v("party"))}"${focus(error, "party")}><button type="button" data-step="1" aria-label="One person more" hidden>+</button></span></div>
-<fieldset><legend>Days that suit you</legend>${pills("weekdays", WEEKDAYS.map((day) => [day, DAY_NAMES[day]]), fields.getAll("weekdays"), 7, "checkbox")}<p class="muted">None or all of them means any day.</p></fieldset>
+<div><label class="label" for="name">Restaurant name</label><input class="input" id="name" name="name" maxlength="80" autocomplete="off" value="${esc(v("name"))}"${invalid(error, "name")}>${fieldError(error, "name")}</div>
+<div><div class="stepper"><label class="label" for="party">People</label><span><button type="button" data-step="-1" aria-label="One person fewer" hidden>−</button><input id="party" name="party" type="number" inputmode="numeric" min="1" max="${MAX_PARTY}" required value="${esc(v("party"))}"${invalid(error, "party")}><button type="button" data-step="1" aria-label="One person more" hidden>+</button></span></div>${fieldError(error, "party")}</div>
+<fieldset><legend>Days</legend>${pills("weekdays", WEEKDAYS.map((day) => [day, DAY_NAMES[day]]), fields.getAll("weekdays"), 7, "checkbox")}<p class="muted gap">Leave blank for any day.</p></fieldset>
 <fieldset><legend>Time</legend>${pills("time", timeOptions, v("time"), 4)}
-<div class="custom"><label>From<input class="input" id="after" name="after" type="time" value="${esc(v("after"))}"${focus(error, "after")}></label><label>Until<input class="input" id="before" name="before" type="time" value="${esc(v("before"))}"${focus(error, "before")}></label></div></fieldset>
-<fieldset><legend>How far ahead</legend>${pills("ahead", aheadOptions, v("ahead"), 5)}
-<div class="custom one"><label>Days ahead, 1 to ${MAX_DAYS_AHEAD}<input class="input" id="ahead-custom" name="ahead-custom" inputmode="numeric" value="${esc(v("ahead-custom"))}"${focus(error, "ahead-custom")}></label></div></fieldset>
+<div class="custom"><label>From<input class="input" id="after" name="after" type="time" value="${esc(v("after"))}"${invalid(error, "after")}></label><label>Until<input class="input" id="before" name="before" type="time" value="${esc(v("before"))}"${invalid(error, "before")}></label></div>${fieldError(error, "after")}${fieldError(error, "before")}</fieldset>
+<fieldset><legend>Look ahead</legend>${pills("ahead", aheadOptions, v("ahead"), 5)}
+<div class="custom one"><label>Days ahead, 1 to ${MAX_DAYS_AHEAD}<input class="input" id="ahead-custom" name="ahead-custom" inputmode="numeric" value="${esc(v("ahead-custom"))}"${invalid(error, "ahead-custom")}></label></div>${fieldError(error, "ahead-custom")}</fieldset>
 </div>${zone}
-<p class="sentence" id="sentence" aria-live="polite">${esc(sentence(fieldsWatch("table", fields)))}</p>
-<button class="primary" type="submit">${editing ? "Save changes" : "Start watching"}</button>
+<p class="sentence" id="sentence" aria-live="polite"${said ? "" : " hidden"}>${esc(said)}</p>
+${nextStep(confirmed)}${button("primary", editing ? "Save changes" : "Start watching", "Saving…")}
 ${editing ? `<button class="stop" type="submit" formaction="/remove">Stop watching</button>` : ""}`;
   const body = form(editing ? "/edit" : "/restaurants/add", csrf, inner, ` data-kind="table" novalidate`);
-  return shell({ nonce, title: "Restaurant table · SeatGoblin", header: bar("Restaurant table", editing ? "/" : `/add/table?change=${encodeURIComponent(v("url"))}`), body, scripts: [LIVE] });
+  return shell({ nonce, title: "Restaurant table, SeatGoblin", header: bar("Restaurant table", editing ? `/watch?id=${encodeURIComponent(id)}` : `/add/table?change=${encodeURIComponent(v("url"))}`), body, scripts: [LIVE] });
 }
+
+/** "Can't find your area?": typed coordinates, open when a search came to nothing or they are already in use. */
+const coordinates = (open, inner) => `<details id="coordinates"${open ? " open" : ""}><summary>Can't find your area?</summary><p class="muted">Enter its latitude and longitude.</p>${inner}</details>`;
 
 /** A food area, to add or edit. */
 export function renderFood(model) {
-  const { nonce, csrf, id, fields, error } = model;
+  const { nonce, csrf, id, fields, error, confirmed } = model;
   const editing = id !== undefined;
   const v = (name) => fields.get(name) ?? "";
   const radiusOptions = [...RADII.map((n) => [String(n), `${n} km`]), ["custom", "Custom"]];
-  const priceOptions = [["any", "Any"], ...PRICES.map((n) => [String(n), `${n} Kč`]), ["custom", "Custom"]];
+  const priceOptions = [["any", "Any price"], ...PRICES.map((n) => [String(n), `${n} Kč`]), ["custom", "Custom"]];
   const inner = `${editing ? hidden("id", id) : ""}
-${errorLine(error)}<div class="fields">
+${topError(error)}<div class="fields">
 <div><label class="label" for="place">Address or area</label>
-<div class="combo"><input class="input" id="place" name="place" autocomplete="off" aria-describedby="place-status" placeholder="A street, a district or a town" value="${esc(v("place"))}"${focus(error, "place")}>
+<div class="combo"><input class="input" id="place" name="place" autocomplete="off"${error?.field === "place" ? "" : ` aria-describedby="place-note"`} placeholder="A street, a district or a town" value="${esc(v("place"))}"${invalid(error, "place")}>${fieldError(error, "place")}
 <ul id="place-list" role="listbox" aria-label="Places" hidden></ul><a class="credit" id="place-credit" href="https://www.openstreetmap.org/copyright" hidden>© OpenStreetMap contributors</a></div>
-<p class="muted status" id="place-status" role="status"></p>
+<p class="muted status" id="place-status" role="status" hidden></p>
+<p class="muted gap" id="place-note">Kept approximate, to about 1 km.</p>
 <input type="hidden" id="picked" name="picked" value="${esc(v("picked"))}"><input type="hidden" id="picked-at" name="picked-at" value="${esc(v("picked-at"))}">
 <button class="outline locate" type="button" id="locate" hidden>Use my location</button>
-<details id="coordinates"${error?.field === "lat" || (v("lat") && !v("picked")) ? " open" : ""}><summary>Enter coordinates instead</summary>
-<p class="muted">On a map app, press and hold a spot to see its two numbers.</p>
-<div class="custom"><label>Latitude<input class="input" id="lat" name="lat" inputmode="decimal" placeholder="50.0755" value="${esc(v("lat"))}"${focus(error, "lat")}></label><label>Longitude<input class="input" id="lon" name="lon" inputmode="decimal" placeholder="14.4378" value="${esc(v("lon"))}"></label></div></details></div>
-<fieldset><legend>Within</legend>${pills("radius", radiusOptions, v("radius"), 5)}
-<div class="custom one"><label>Kilometres, up to ${MAX_RADIUS_KM}<input class="input" id="radius-custom" name="radius-custom" inputmode="decimal" value="${esc(v("radius-custom"))}"${focus(error, "radius-custom")}></label></div></fieldset>
-<fieldset><legend>Highest price</legend>${pills("price", priceOptions, v("price"), 5)}
-<div class="custom one"><label>Crowns<input class="input" id="price-custom" name="price-custom" inputmode="numeric" value="${esc(v("price-custom"))}"${focus(error, "price-custom")}></label></div></fieldset>
+${coordinates(error?.field === "lat" || (v("lat") && !v("picked")), `<div class="custom"><label>Latitude<input class="input" id="lat" name="lat" inputmode="decimal" placeholder="50.08" value="${esc(v("lat"))}"${invalid(error, "lat")}></label><label>Longitude<input class="input" id="lon" name="lon" inputmode="decimal" placeholder="14.44" value="${esc(v("lon"))}"></label></div>${fieldError(error, "lat")}`)}</div>
+<fieldset><legend>Distance</legend>${pills("radius", radiusOptions, v("radius"), 5)}
+<div class="custom one"><label>Kilometres, ${MIN_RADIUS_KM} to ${MAX_RADIUS_KM}<input class="input" id="radius-custom" name="radius-custom" inputmode="decimal" value="${esc(v("radius-custom"))}"${invalid(error, "radius-custom")}></label></div>${fieldError(error, "radius-custom")}</fieldset>
+<fieldset><legend>Max price</legend>${pills("price", priceOptions, v("price"), 5)}
+<div class="custom one"><label>Price (Kč)<input class="input" id="price-custom" name="price-custom" inputmode="numeric" value="${esc(v("price-custom"))}"${invalid(error, "price-custom")}></label></div>${fieldError(error, "price-custom")}</fieldset>
 </div>
-<p class="sentence" id="sentence" aria-live="polite">${esc(sentence(fieldsWatch("food", fields)))}</p>
-<button class="primary" type="submit">${editing ? "Save changes" : "Start watching"}</button>
+${nextStep(confirmed)}${button("primary", editing ? "Save changes" : "Start watching", "Saving…")}
 ${editing ? `<button class="stop" type="submit" formaction="/remove">Stop watching</button>` : ""}`;
   const body = form(editing ? "/edit" : "/offers/add", csrf, inner, ` data-kind="food" novalidate`);
-  return shell({ nonce, title: "Discounted food · SeatGoblin", header: bar("Discounted food", editing ? "/" : "/add"), body, scripts: [LIVE, PLACES] });
+  return shell({ nonce, title: "Discounted food, SeatGoblin", header: bar("Discounted food", editing ? `/watch?id=${encodeURIComponent(id)}` : "/add"), body, scripts: [PLACES] });
 }
 
 /**
@@ -488,62 +635,114 @@ export function renderPlaces(model) {
   const keep = `${id !== undefined ? hidden("id", id) : ""}${carried.map(([name, value]) => hidden(name, value)).join("")}`;
   // Words and coordinates are separate posts, so neither is ever saved over the other.
   const again = `${form(action, csrf, `${keep}
-<label class="label" for="place">${places?.length ? "Not there? Try other words" : "Try other words"}</label><input class="input" id="place" name="place" autocomplete="off" value="${esc(query)}"${places?.length ? "" : " autofocus"}>
-<button class="outline locate" type="submit">Search</button>`)}
-<details${refusal ? " open" : ""}><summary>Enter coordinates instead</summary>${form(action, csrf, `${keep}<p class="muted">On a map app, press and hold a spot to see its two numbers.</p>
-<div class="custom"><label>Latitude<input class="input" name="lat" inputmode="decimal" placeholder="50.0755"></label><label>Longitude<input class="input" name="lon" inputmode="decimal" placeholder="14.4378"></label></div>
-<button class="outline locate" type="submit">Use these coordinates</button>`)}</details>`;
+<label class="label" for="place">Search again</label><input class="input" id="place" name="place" autocomplete="off" value="${esc(query)}"${places?.length ? "" : " autofocus"}>
+${button("outline locate", "Search", "Searching…")}`)}
+${coordinates(!places?.length, form(action, csrf, `${keep}<div class="custom"><label>Latitude<input class="input" name="lat" inputmode="decimal" placeholder="50.08"></label><label>Longitude<input class="input" name="lon" inputmode="decimal" placeholder="14.44"></label></div>
+${button("outline locate", "Use these coordinates", "Saving…")}`))}`;
   let body;
   if (refusal) {
-    body = `<p class="error" role="alert">${esc(refusal)}</p>${again}`;
+    body = `<p class="error top-error" role="alert">${esc(refusal)}</p>${again}`;
   } else if (!places.length) {
-    body = `<p class="lead">Nothing found for “${esc(query)}”. Try a street, a district or a town.</p>${again}`;
+    body = `<p class="lead">No matches. Try a nearby street or town.</p>${again}`;
   } else {
-    body = `${form(action, csrf, `${keep}<fieldset><legend>Which place do you mean?</legend><div class="results">${places.map((place, i) =>
-      `<label class="pill"><input type="radio" name="pick" value="${esc(`${place.lat},${place.lon},${place.label}`)}"${i === 0 ? " checked" : ""}><span>${esc(place.label)}</span></label>`).join("")}</div>
+    body = `${form(action, csrf, `${keep}<fieldset><legend>Which place do you mean?</legend><div class="results">${places.map((place) =>
+      `<label class="pill"><input type="radio" name="pick" required value="${esc(`${place.lat},${place.lon},${place.label}`)}"${places.length === 1 ? " checked" : ""}><span>${esc(place.label)}</span></label>`).join("")}</div>
 <a class="credit" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></fieldset>
-<button class="primary" type="submit">${id !== undefined ? "Save changes" : "Start watching"}</button>`)}
+${button("primary", id !== undefined ? "Save changes" : "Start watching", "Saving…")}`)}
 <div class="later">${again}</div>`;
   }
-  return shell({ nonce, title: "Pick a place · SeatGoblin", header: bar("Pick a place", id !== undefined ? `/edit?id=${encodeURIComponent(id)}` : "/add/food"), body });
+  return shell({ nonce, title: "Pick a place, SeatGoblin", header: bar("Pick a place", id !== undefined ? `/edit?id=${encodeURIComponent(id)}` : "/add/food"), body });
 }
 
-/** Where alerts go: the friend's phone through ntfy, or a Discord channel. */
-export function renderAlerts(model) {
-  const { nonce, csrf, alerts, via, notice, error } = model;
-  const tabs = `<nav class="pills c2 via" aria-label="Where alerts go"><a href="/alerts?via=phone"${via === "phone" ? ` aria-current="page"` : ""}>Phone</a><a href="/alerts?via=discord"${via === "discord" ? ` aria-current="page"` : ""}>Discord</a></nav>`;
-  const test = form("/alerts/test", csrf, `<button class="outline" type="submit">Send a test alert</button>`);
+const STORES = {
+  iphone: `<a href="https://apps.apple.com/app/ntfy/id1625396347">Get ntfy from the App Store</a>`,
+  android: `<a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy">Get ntfy from Google Play</a>`,
+};
+
+/** A value to copy: shown, selectable, with a copy button once the script runs. */
+const copyable = (id, value, label) => `<span class="channel"><code id="${id}">${esc(value)}</code><button class="outline" type="button" data-copy="${id}" hidden>${esc(label)}</button></span><span class="muted" id="${id}-help" hidden>Press and hold it to copy it.</span>`;
+
+/** The phone steps' "add your topic": only what this phone does. */
+function topicStep({ ntfy }, phone) {
+  const server = ntfy.server
+    ? `<span class="muted gap">In ntfy, turn on "Use another server" and paste this server:</span>${copyable("server", ntfy.server, "Copy")}`
+    : "";
+  const topic = copyable("topic", ntfy.topic, "Copy topic");
+  if (phone === "android") {
+    return `<strong>Add your topic</strong><a class="outline wide" href="${esc(ntfy.app)}">Open my topic in ntfy</a>
+<span class="muted gap">If that doesn't open it: copy the topic, then in ntfy tap + and paste it.</span>${topic}${server}`;
+  }
+  if (phone === "iphone") return `<strong>Add your topic</strong><span class="muted">Copy it, then in ntfy tap + and paste it.</span>${topic}${server}`;
+  return `<strong>Add your topic</strong><span class="muted">On a computer? Open your invite link on your phone to set this up there.</span>
+<span class="muted gap">On your phone, in ntfy, tap + and paste this topic.</span>${topic}${server}`;
+}
+
+/** Test, then ask whether it arrived; with `trouble`, what to check before trying again. */
+function testStep(model, where) {
+  const { csrf, alerts, tested, trouble, keep, again } = model;
+  const test = (cls, label) => form("/alerts/test", csrf, `${keep}${button(cls, label, "Sending…")}`);
+  if (alerts.confirmed) return test("quiet", "Send another test");
+  if (trouble) {
+    const fixes = alerts.kind === "discord"
+      ? ["The webhook still exists: in Discord, the channel's settings, Integrations, Webhooks.", "You're looking at the channel the webhook posts to."]
+      : ["In ntfy, you added the topic you copied, exactly.", "Notifications are allowed for ntfy in your phone's settings.",
+        ...(alerts.ntfy?.server ? [`ntfy uses the server ${alerts.ntfy.server}.`] : [])];
+    return `<span class="muted">Check that:</span><ul class="fixes">${fixes.map((fix) => `<li>${esc(fix)}</li>`).join("")}</ul>${test("primary", "Send another test")}`;
+  }
+  if (tested) {
+    return `<p class="gap">Did it appear on ${where}?</p>${form("/alerts/confirm", csrf, `${keep}${hidden("sent", tested)}${button("primary", "Yes, I got it", "Saving…")}`)}<a class="quiet gap" href="${esc(again(alerts.kind === "discord" ? "discord" : "phone"))}&amp;trouble">Nothing arrived</a>`;
+  }
+  return test("primary", "Send a test notification");
+}
+
+/** Where notifications go: the friend's phone through ntfy, or a Discord channel. */
+export function renderAlerts(input) {
+  const { nonce, csrf, alerts, via, phone, asked, first, notice, error } = input;
+  // A phone picked by hand stays picked through every step.
+  const keep = asked ? hidden("phone", phone) : "";
+  const again = (to) => `/alerts?via=${to}${asked ? `&phone=${phone}` : ""}`;
+  const model = { ...input, keep, again };
   let body;
   if (via === "phone") {
     const ntfy = alerts.ntfy;
-    const channel = !ntfy
-      ? `<span class="muted">Your channel is made for you and only you.</span>${form("/alerts/ntfy", csrf, `<button class="outline gap" type="submit">Make my channel</button>`)}`
-      : `<span class="muted">In ntfy, tap + and paste this name${ntfy.server ? `, with <strong>${esc(ntfy.server)}</strong> as the server (under "Use another server")` : ""}.</span>
-<span class="channel"><code id="topic">${esc(ntfy.topic)}</code><button class="outline" type="button" data-copy="topic" hidden>Copy</button></span>
-<span class="links"><a href="${esc(ntfy.app)}">Open in the ntfy app (Android)</a><a href="${esc(ntfy.web)}">Open your channel in the browser</a></span>
-<span class="qr-block">${qrSvg(ntfy.web, "QR code of your channel's web page")}<span class="muted">On a computer? Scan this with your phone's camera to open your channel there.</span></span>
-<span class="muted">Anyone with the channel name can read your alerts, so keep it to yourself.</span>`;
-    const tryIt = alerts.kind === "ntfy"
-      ? `${test}`
-      : ntfy ? form("/alerts/ntfy", csrf, `<span class="muted">Your alerts go to Discord now.</span><button class="outline gap" type="submit">Send them to my phone instead</button>`) : `<span class="muted">Once your channel is made, send yourself a test alert.</span>`;
-    body = `<ol class="steps">
-<li><strong>Install ntfy</strong><span class="muted">It's a free app that shows the alerts. <a href="https://apps.apple.com/app/ntfy/id1625396347">iPhone</a> or <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy">Android</a></span></li>
-<li><strong>Add your private channel</strong>${channel}</li>
-<li><strong>Try it</strong>${tryIt}</li>
+    const phones = [["iphone", "iPhone"], ["android", "Android"], ["other", "a computer"]].filter(([key]) => key !== phone);
+    const install = `<strong>Install ntfy</strong><span class="muted">${phone === "other" ? `${STORES.iphone} or ${STORES.android}` : STORES[phone]}</span>`;
+    let topic;
+    if (!ntfy) topic = `<strong>Get your topic</strong>${form("/alerts/ntfy", csrf, `${keep}${button("primary", "Create my topic", "Creating…")}`)}`;
+    else topic = topicStep(alerts, phone);
+    let test;
+    if (!ntfy) test = `<strong class="done">Test it</strong>`;
+    else if (alerts.kind !== "ntfy") test = `<strong>Use your phone</strong><span class="muted">Notifications go to Discord now.</span>${form("/alerts/ntfy", csrf, `${keep}${button("primary", "Send them to my phone instead", "Saving…")}`)}`;
+    else test = `<strong>Test it</strong>${testStep(model, "your phone")}`;
+    // Once confirmed, the steps shrink to the topic, to set up another phone, and another test.
+    const steps = alerts.confirmed && alerts.kind === "ntfy"
+      ? `<h2>Notifications go to your phone</h2><p class="muted">Your topic in ntfy:</p>${copyable("topic", ntfy.topic, "Copy topic")}${ntfy.server ? `<p class="muted gap">On the server:</p>${copyable("server", ntfy.server, "Copy")}` : ""}<div class="gap">${testStep(model, "your phone")}</div>`
+      : `<h2>${first ? "One more step: get notifications on your phone" : "Get notifications on your phone"}</h2>
+<ol class="steps">
+<li>${install}</li>
+<li>${topic}</li>
+<li>${test}</li>
 </ol>`;
+    body = `${steps}
+<p class="muted phones">Using a different phone? ${phones.map(([key, label]) => `<a href="/alerts?via=phone&amp;phone=${key}">${label === "a computer" ? "A computer" : label}</a>`).join(" or ")}</p>
+<p><a class="quiet" href="/alerts?via=discord">Use Discord instead</a></p>`;
   } else {
-    const current = alerts.kind === "discord" ? `<p class="lead">Alerts go to your Discord channel, through the webhook ending in <code>${esc(alerts.masked)}</code>.</p>${test}<h2 class="later">Use a different channel</h2>` : "";
-    body = `${current}${form("/alerts/discord", csrf, `<label class="label" for="webhook">Discord webhook link</label><p class="muted">In Discord, open the channel's settings, then Integrations, Webhooks, New Webhook, Copy Webhook URL.</p>
-<input class="input gap" id="webhook" name="webhook" type="url" inputmode="url" autocomplete="off" placeholder="https://discord.com/api/webhooks/…" required${error ? " autofocus" : ""}>
-<button class="primary" type="submit">Use this channel</button>`)}`;
+    const current = alerts.kind === "discord"
+      ? `<p class="lead">Notifications go to your Discord channel, through the webhook ending in <code>${esc(alerts.masked)}</code>.</p>${testStep(model, "your Discord channel")}<h2 class="later">Use a different webhook</h2>`
+      : `<h2>Get notifications in Discord</h2>`;
+    body = `${current}${form("/alerts/discord", csrf, `<label class="label" for="webhook">Discord webhook link</label><p class="muted">In Discord: the channel's settings, Integrations, Webhooks, New Webhook, Copy Webhook URL.</p>
+<input class="input gap" id="webhook" name="webhook" type="url" inputmode="url" autocomplete="off" placeholder="https://discord.com/api/webhooks/…" required${invalid(error, "webhook")}>${fieldError(error, "webhook")}
+${button(alerts.kind === "discord" ? "outline wide" : "primary", "Use this webhook", "Saving…")}`)}
+<p class="later"><a class="quiet" href="/alerts?via=phone">Use your phone instead</a></p>`;
   }
-  const done = alerts.kind ? `<a class="primary later" href="/">Done</a>` : `<p class="note"><a href="/">Back to your watches</a></p>`;
-  return shell({ nonce, title: "Your alerts · SeatGoblin", header: bar("Your alerts", "/"), body: `${toast(notice)}${errorLine(error)}${tabs}${body}${done}`, scripts: alerts.ntfy && via === "phone" ? [COPY] : [] });
+  const back = alerts.confirmed ? `<a class="primary later" href="/">Done</a>` : `<p class="note"><a href="/">Back to watches</a></p>`;
+  const scripts = [COPY, ...(model.guessed ? [IPAD] : [])];
+  return shell({ nonce, title: "Notifications, SeatGoblin", header: bar("Notifications", "/"), body: `${toast(notice)}${topError(error)}${body}${back}`, scripts });
 }
 
 /** A watch the friend opened that is no longer on their list. */
 export function renderMissingWatch(nonce) {
-  return shell({ nonce, title: "SeatGoblin", header: bar("Not on your list", "/"), body: `<p class="lead">That watch isn't on your list any more. It may have been changed or stopped in another tab.</p><a class="primary" href="/">See your watches</a>` });
+  return shell({ nonce, title: "SeatGoblin", header: bar("Not on your list", "/"), body: `<p class="lead">That watch was changed or stopped.</p><a class="primary" href="/">See your watches</a>` });
 }
 
 /** A short page of its own, in the home screen's look. */
@@ -551,22 +750,21 @@ const shortPage = (nonce, title, lead, inner = "", head = "") => shell({ nonce, 
 
 /** On to `href`: by itself when `refresh`, else when the friend presses the link. */
 export function renderContinue(nonce, href, refresh = true) {
-  return shortPage(nonce, "SeatGoblin", null, `<a class="primary" href="${esc(href)}">Continue to your alerts</a>`, refresh ? `<meta http-equiv="refresh" content="0;url=${esc(href)}">` : "");
+  return shortPage(nonce, "SeatGoblin", null, `<a class="primary" href="${esc(href)}">Continue</a>`, refresh ? `<meta http-equiv="refresh" content="0;url=${esc(href)}">` : "");
 }
 
 /** An invite link opened in a browser already signed in as someone else: nothing changes unless they ask. */
 export function renderSwitch({ nonce, csrf, current, next, invite }) {
-  return shortPage(nonce, `You're signed in as ${current}`, `This link is ${next}'s.`, `<p class="lead">Switch this browser to ${esc(next)}'s alerts?</p>
-${form("/switch", csrf, `${hidden("invite", invite)}<button class="primary" type="submit">Switch to ${esc(next)}</button>`)}
+  return shortPage(nonce, `This link is ${next}'s`, `You're signed in as ${current}.`, `${form("/switch", csrf, `${hidden("invite", invite)}${button("primary", `Switch to ${next}`)}`)}
 <p class="note"><a href="/">Stay as ${esc(current)}</a></p>`);
 }
 
 /** A switch to a link that stopped working: the friend stays who they are. */
 export function renderDeadInvite(nonce, current) {
-  return shortPage(nonce, "That invite link no longer works", `You're still signed in as ${current}.`, `<p class="lead">Ask whoever invited you for a new link.</p><a class="primary" href="/">Back to your alerts</a>`);
+  return shortPage(nonce, "That invite link no longer works", `You're still signed in as ${current}.`, `<a class="primary" href="/">Back to your watches</a>`);
 }
 
 /** For a browser whose sign-in was replaced or revoked. */
 export function renderGone(nonce) {
-  return shortPage(nonce, "Open your invite link again", "This browser's sign-in no longer works.", `<p class="lead">Open the invite link you were sent. If that doesn't work either, ask whoever invited you for a new one.</p>`);
+  return shortPage(nonce, "Open your invite link again", "This browser's sign-in no longer works. If the link doesn't work either, ask for a new one.");
 }

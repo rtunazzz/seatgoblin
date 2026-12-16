@@ -133,16 +133,21 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
    * Read `results`, what `poll` settled for `jobs` (null for a job it did not
    * ask), against this config: what is new, its observations, diagnostics and
    * failing shops. Throws when every request of a whole cycle failed.
+   * `current` is every answered match, alerted before or not, with what an
+   * alert checks; `partialShops` names the shops (`shopId`) whose answer did not
+   * cover everything asked.
    */
   async function interpret(jobs, results, now) {
     // A rolling shop with nothing today still has dates coming; a shop whose
     // last date passed is done.
-    if (!jobs.length) return { empty: true, exhausted: !cfg.shops.some(isRolling), found: [], failures: [] };
+    if (!jobs.length) return { empty: true, exhausted: !cfg.shops.some(isRolling), found: [], failures: [], current: [], partialShops: new Set() };
     const due = jobs.filter((_, i) => results[i]);
     // The answer is the same for every config that asks; each is read against its own shop.
     const answers = results.filter(Boolean).map((result, i) => (result.status === "fulfilled" ? { ...result, value: shopAnswer(due[i].shop, result.value) } : result));
 
     const found = [];
+    const current = [];
+    const partialShops = new Set();
     const failures = [];
     const diagnostics = [];
     let disabled = 0;
@@ -170,6 +175,7 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
       for (const message of result.value.diagnostics || []) {
         diagnostics.push({ shop: shop.shop, code: "unsupported", message });
       }
+      if (result.value.coverage === "partial" || result.value.status === "unsupported") partialShops.add(shopId(shop));
       if (result.value.coverage === "partial") {
         incomplete++;
         diagnostics.push({ shop: shop.shop, code: "coverage-partial", message: result.value.coverageDetail });
@@ -183,11 +189,10 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
         return;
       }
       if (!isSlot(result.value)) {
-        const items = observeScan(state, result.value, {
-          eligible: (item) => passesFilters(shop, item, now),
-          today: localParts(now, shop.timezone).date,
-        });
+        const eligible = (item) => passesFilters(shop, item, now);
+        const items = observeScan(state, result.value, { eligible, today: localParts(now, shop.timezone).date });
         found.push(...items.map((item) => ({ ...item, shop })));
+        current.push(...result.value.items.filter((item) => item.stock > 0 && eligible(item)).map((item) => ({ ...item, shop })));
         return;
       }
 
@@ -203,6 +208,7 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
         if (present.has(key)) continue;
         // A filtered positive is still present: filters cannot make a slot disappear.
         present.add(key);
+        if (passesFilters(shop, slot, now)) current.push({ ...slot, shop, date: target.date, party: size, seconds });
         const alert = state.observePositive(key);
         if (!alert || !passesFilters(shop, slot, now)) continue;
         // An announced seating, attempted or only alerted, never checks out.
@@ -269,7 +275,7 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
     }
     await reportShops(trackShops(jobs, due, answers));
 
-    return { found: merged, failures, disabled, incomplete, unsupported, empty: false };
+    return { found: merged, current, partialShops, failures, disabled, incomplete, unsupported, empty: false };
   }
 
   function settleLease(leased, delivered) {

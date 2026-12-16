@@ -201,6 +201,56 @@ test("only answers received are a check: a list wholly deferred for a provider's
   assert.deepEqual(last(freshFailing), { check: null, stale: false, failed: true, idle: false }, "a round whose only answer failed is a failure");
 });
 
+test("each watch's page sees what its last answer matched, by the alerts' own rules, for that exact version only", async (t) => {
+  const { data, runner } = setup(t);
+  const tomorrow = localParts(Date.now() + 86_400_000, "Europe/Prague").date;
+  const offer = (id, { stock = 3, price = 4900, ...rest } = {}) => ({
+    __typename: "Product", id, slug: `offer-${id}`, name: `Bag <${id}>`, currency: "CZK", pickup_date: tomorrow, pickup_intervals: "10:00 - 12:00",
+    stock_quantity: stock, price_formatted: String(price), regular_price_formatted: "15000", vendor: { name: "Pekárna" }, ...rest,
+  });
+  const products = [offer("cheap"), offer("sold-out", { stock: 0 }), offer("dear", { price: 20000 })];
+  const area = { provider: "nesnezeno", shop: "50.08,14.44", name: "Karlín", radius: 3, targets: [], filter: { maxPrice: 150 } };
+  const table = fakeShop();
+  const seer = user(data, "seer", { discord: DISCORD }, [table, area]);
+  const late = user(data, "late", { ntfy: ntfyTopic("late") }, [fakeShop({ after: "18:00" })]);
+  const id = (dir) => path.basename(dir);
+  let timetables = timetable;
+  const respond = (url) => (url.includes("/products/discover") ? json({ meta: { page: 1, total_found: products.length }, data: products }) : answering(timetables)(url));
+  assert.equal(runner.sight(id(seer), table), null, "nothing is seen before a round");
+
+  const first = await cycle(runner, respond);
+  const seen = runner.sight(id(seer), table);
+  assert.deepEqual(seen.items.map((item) => [item.kind, item.date, item.time, item.party]), [["slot", date, "11:00", 2], ["slot", date, "19:00", 2]]);
+  assert.deepEqual([seen.total, seen.partial, seen.failed, seen.old], [2, false, undefined, false]);
+  assert.match(seen.items[0].url, /^https:\/\//);
+  assert.deepEqual(runner.sight(id(late), fakeShop({ after: "18:00" })).items.map((item) => item.time), ["19:00"], "each list by its own window");
+  // The area's first answer is a silent baseline: no alert, and still seen, minus what is sold out or over the cap.
+  const food = runner.sight(id(seer), area);
+  assert.deepEqual(food.items.map(({ name, price, originalPrice, stock, pickupWindow }) => [name, price, originalPrice, stock, pickupWindow]), [["Bag <cheap>", 49, 150, 3, "10:00 - 12:00"]]);
+  assert.equal(food.items[0].url, "https://shop.nesnezeno.eco/product/offer-cheap");
+  assert.ok(first.discord.every((post) => !/Bag/.test(JSON.stringify(post))), "the baseline alerts nothing");
+  assert.equal(runner.sight(id(late), area), null, "never another list's watch");
+
+  // An edit is another version: until it is checked, nothing is shown for it; the unchanged watch keeps its sight.
+  const edited = fakeShop({ after: "18:00" });
+  fs.writeFileSync(path.join(seer, "config.json"), JSON.stringify({ shops: [edited, area] }));
+  await cycle(runner, (url) => (url.includes("/available/timetable") ? new Response(null, { status: 500 }) : respond(url)));
+  assert.equal(runner.sight(id(seer), table), null, "the old version's sight is gone");
+  assert.deepEqual(runner.sight(id(seer), edited), { failed: true, idle: false, old: false }, "a failed first answer is no answer");
+  assert.equal(runner.sight(id(seer), area).failed, undefined, "the other watch answered");
+
+  await cycle(runner, respond);
+  const answered = runner.sight(id(seer), edited);
+  assert.deepEqual(answered.items.map((item) => item.time), ["19:00"]);
+  // A later failure keeps that answer with its age, marked failed; a round deferred for a Retry-After changes nothing.
+  timetables = () => new Response(null, { status: 429, headers: { "Retry-After": "600" } });
+  await cycle(runner, respond);
+  const failed = runner.sight(id(seer), edited);
+  assert.deepEqual([failed.failed, failed.at, failed.items], [true, answered.at, answered.items]);
+  await cycle(runner, respond);
+  assert.deepEqual(runner.sight(id(seer), edited), failed);
+});
+
 test("a list with no date in range asks nothing and says so, until it has one", async (t) => {
   const { data, runner } = setup(t);
   const today = weekdayOf(localParts(Date.now(), "Asia/Tokyo").date);
