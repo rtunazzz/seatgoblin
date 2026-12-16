@@ -1385,7 +1385,7 @@ const GLYPHS = {
   more: glyph(`<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>`),
   add: glyph(`<path d="${D.add}"/>`),
   bell: glyph(`<path d="${D.bell}"/>`),
-  app: `<svg class="glyph app" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">${ICON}</svg>`,
+  app: `<svg class="glyph" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">${ICON}</svg>`,
 };
 /** A button's name as the friend will see it on screen: its drawing, then its words; a drawing alone (•••, the page menu) is named for screen readers. */
 const key = (glyphName, words) =>
