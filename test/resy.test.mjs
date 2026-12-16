@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseShop, shopUrl, availability, availabilityDetails, availabilitySlots } from "../src/resy.mjs";
+import { parseShop, shopUrl, availability, availabilityDetails, availabilitySlots, createContext } from "../src/resy.mjs";
 
 test("parseShop accepts a venue id or a Resy URL", () => {
   assert.deepEqual(parseShop({ shop: "63138" }), { shop: "63138" });
@@ -133,4 +133,27 @@ test("concurrent jobs for one slug shop resolve its venue id with one search", a
   await Promise.all(["2026-12-20", "2026-12-21", "2026-12-22"].map((date) => availability(shop, { date })));
   assert.equal(paths.filter((path) => path.endsWith("/venuesearch/search")).length, 1);
   assert.equal(paths.filter((path) => path.endsWith("/find")).length, 3);
+});
+
+test("one cycle finds a venue once per date and party, however each link names it", async (t) => {
+  const finds = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname.endsWith("/find")) finds.push(searchParams.toString());
+    const body = pathname.endsWith("/venuesearch/search")
+      ? { search: { hits: [{ id: { resy: 888 }, url_slug: "one-venue" }] } }
+      : { results: { venues: [{ venue: { url_slug: "one-venue", location: { url_slug: "ny" } }, slots: [{ date: { start: "2026-12-20 19:00:00" }, size: { min: 1, max: 6 } }] }] } };
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  const context = createContext();
+  const links = ["https://resy.com/cities/ny/venues/one-venue", "https://resy.com/cities/new-york-ny/venues/one-venue", "https://resy.com/venues/x?venue_id=888"];
+  const answers = [];
+  for (const [i, link] of links.entries()) {
+    answers.push(await availability({ ...parseShop({ shop: link }), partySize: 2, timezone: ["America/New_York", "Asia/Tokyo", "Europe/London"][i] }, { date: "2026-12-20" }, { context }));
+  }
+  await availability({ shop: "888", partySize: 4, timezone: "Asia/Tokyo" }, { date: "2026-12-20" }, { context });
+  await availability({ shop: "888", partySize: 2, timezone: "Asia/Tokyo" }, { date: "2026-12-21" }, { context });
+  assert.deepEqual(finds.map((query) => new URLSearchParams(query).get("day") + "/" + new URLSearchParams(query).get("party_size")), ["2026-12-20/2", "2026-12-20/4", "2026-12-21/2"], "one find per date and party");
+  // Each reads the shared answer on its own: the venue has no zone, so each falls back to its own.
+  assert.deepEqual(answers.map(({ slots }) => slots[0].timezone), ["America/New_York", "Asia/Tokyo", "Europe/London"]);
 });

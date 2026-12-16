@@ -15,9 +15,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const product = JSON.parse(fs.readFileSync(path.join(root, "test/fixtures/nesnezeno-products.json"), "utf8")).data[0];
 const slotEpoch = Date.parse("2026-12-20T18:00:00+09:00") / 1000;
 const scannedAt = Date.parse("2026-12-10T12:00:00Z");
-const AREA = "nesnezeno:50.0755,14.4378";
+const AREA = "nesnezeno:50.0755,14.4378/10km";
 const OFFER = `${AREA}|2026-12-10|278679-eu1|17:00 - 19:45`;
-const REMOVED = "nesnezeno:49.1951,16.6068";
+const REMOVED = "nesnezeno:49.1951,16.6068/10km";
 
 function config(shop) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-observation-watch-"));
@@ -142,6 +142,27 @@ test("a writing run drops a removed area's observations, so re-adding it baselin
     const again = await watch(cfg, "nesnezeno", { dry: false });
     assert.equal(again.some((line) => line.event === "fatal" || line.event === "notify-skipped"), false);
     assert.deepEqual(readValues(file), { [`${REMOVED}|baseline`]: true, [`${REMOVED}|channels`]: [], [restocked]: 3 });
+  } finally {
+    fs.rmSync(cfg.dir, { recursive: true, force: true });
+  }
+});
+
+test("a changed distance, or a state file older than distances in keys, baselines its area silently", async () => {
+  const cfg = config({ provider: "nesnezeno", shop: "50.0755,14.4378", targets: [] });
+  const file = path.join(cfg.dir, "state.json");
+  const legacy = "nesnezeno:50.0755,14.4378";
+  // A stock of 1 would alert the fixture's 3 as a restock, were this still the area's baseline.
+  fs.writeFileSync(file, JSON.stringify({ ...EMPTY_STATE, values: { [`${legacy}|baseline`]: true, [`${legacy}|channels`]: ["10095"], [`${legacy}|2026-12-10|278679-eu1|17:00 - 19:45`]: 1 } }));
+  try {
+    const upgraded = await watch(cfg, "nesnezeno", { dry: false });
+    assert.equal(upgraded.some((line) => line.event === "offer" || line.event === "fatal"), false);
+    assert.deepEqual(readValues(file), { [`${AREA}|baseline`]: true, [`${AREA}|channels`]: [], [OFFER]: 3 });
+
+    const narrow = "nesnezeno:50.0755,14.4378/3km";
+    fs.writeFileSync(cfg.file, JSON.stringify({ poll: { seconds: 60, burst: null }, shops: [{ provider: "nesnezeno", shop: "50.0755,14.4378", radius: 3, targets: [] }] }));
+    const narrowed = await watch(cfg, "nesnezeno", { dry: false });
+    assert.equal(narrowed.some((line) => line.event === "offer" || line.event === "fatal"), false);
+    assert.deepEqual(readValues(file), { [`${narrow}|baseline`]: true, [`${narrow}|channels`]: [], [`${narrow}|2026-12-10|278679-eu1|17:00 - 19:45`]: 3 });
   } finally {
     fs.rmSync(cfg.dir, { recursive: true, force: true });
   }

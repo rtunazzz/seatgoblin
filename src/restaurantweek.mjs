@@ -138,23 +138,22 @@ export function availabilitySlots(rows, { date, partySize, timezone, fee, url })
   return slots.sort((a, b) => a.epoch - b.epoch);
 }
 
-// Party jobs run together and share the party-independent grid. Completed grids
-// are not retained: the next poll must observe fresh inventory.
-const grid = memoAsync(
-  async (key, fer, date) => {
-    const data = await gql(SLOTS, { fer, date });
-    if (!Array.isArray(data.slots)) throw new Error("unexpected RestaurantWeek slots payload");
-    return data.slots;
-  },
-  { ttlMs: 0 },
-);
-const slotGrid = (fer, date) => grid(`${fer}|${date}`, fer, date);
+// The grid lists every party size's seatings, so one read answers them all.
+async function slotGrid(key, fer, date) {
+  const data = await gql(SLOTS, { fer, date });
+  if (!Array.isArray(data.slots)) throw new Error("unexpected RestaurantWeek slots payload");
+  return data.slots;
+}
 
 const UNPUBLISHED = "not in the current RestaurantWeek edition";
 
-/** Per-cycle state: one catalog lookup per slug, shared by its dates and parties whether it finds a row, none, or fails. */
+/**
+ * Per-cycle state: one catalog lookup per slug, shared by its dates and
+ * parties whether it finds a row, none, or fails, and one slot grid per
+ * restaurant and date, shared by its parties; the next cycle reads afresh.
+ */
 export function createContext() {
-  return { catalogRow: memoCycle(catalogRow) };
+  return { catalogRow: memoCycle(catalogRow), slotGrid: memoCycle(slotGrid) };
 }
 
 export async function availability(shop, target, { context = createContext() } = {}) {
@@ -163,7 +162,7 @@ export async function availability(shop, target, { context = createContext() } =
   // mark a seen slot gone.
   if (!row) return { status: "ok", slots: [], coverage: "partial", coverageDetail: UNPUBLISHED };
 
-  const rows = await slotGrid(row.id, target.date);
+  const rows = await context.slotGrid(`${row.id}|${target.date}`, row.id, target.date);
   return {
     status: "ok",
     slots: availabilitySlots(rows, {

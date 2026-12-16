@@ -11,7 +11,7 @@ const fixture = JSON.parse(fs.readFileSync(new URL("./fixtures/nesnezeno-product
 const product = fixture.data[0];
 const now = Date.parse("2026-12-10T12:00:00Z");
 const shop = { ...parseShop({ shop: "50.0755,14.4378", radius: 10 }), timezone: "Europe/Prague" };
-const CHANNELS = "nesnezeno:50.0755,14.4378|channels";
+const CHANNELS = "nesnezeno:50.0755,14.4378/10km|channels";
 
 // A scan's values are only useful if the strict state file loads them all back.
 function reloads(values) {
@@ -147,4 +147,19 @@ test("shop identity requires explicit coordinates, not a hand-maintained city ca
   assert.throws(() => parseShop({ shop: "praha" }), /coordinates|shop is required/);
   assert.throws(() => parseShop({ shop: "https://shop.nesnezeno.eco/" }), /requires finite/);
   assert.throws(() => parseShop({ shop: "50.0755,14.4378", radius: 301 }), /at most 300/);
+});
+
+test("a listing whose total changed between pages is partial: a row may have shifted past the page boundary", async () => {
+  const totals = [1001, 1000];
+  const fetchImpl = async (input) => {
+    const page = Number(new URL(input).searchParams.get("page"));
+    if (!new URL(input).pathname.endsWith("/discover")) return json({ meta: { page: 1, total_found: 0 }, data: [] });
+    const data = Array.from({ length: page === 1 ? 1000 : 0 }, (_, i) => ({ ...product, id: `p${i}` }));
+    return json({ meta: { page, total_found: totals[page - 1] }, data });
+  };
+  const result = await availability(shop, null, { now, fetchImpl });
+  assert.equal(result.coverage, "partial");
+  assert.match(result.coverageDetail, /changed while it was read/);
+  const steady = await availability(shop, null, { now, fetchImpl: async () => json({ meta: { page: 1, total_found: 1 }, data: [product] }) });
+  assert.equal(steady.coverage, undefined);
 });

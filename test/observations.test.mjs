@@ -128,3 +128,18 @@ test("a rolling shop beside a dateless one is expanded once per cycle", () => {
   assert.equal(dated[0].shop.targets.length, 2);
   assert.equal(jobs.length, 3);
 });
+
+test("a partial offer scan alerts what it saw but forgets nothing and is never the first baseline", () => {
+  const state = memoryState();
+  const partial = (scan) => ({ ...scan, coverage: "partial" });
+  const other = "area|2026-12-12|p2|17:00 - 18:00";
+  assert.deepEqual(observeScan(state, partial(offerScan(3))), []);
+  assert.equal(state.getValue("area|baseline"), undefined, "a partial first scan is no baseline");
+
+  observeScan(state, { ...offerScan(3), items: [], values: { "area|2026-12-12|p1|17:00 - 18:00": 3, [other]: 1 } });
+  // p2 skipped by a listing that changed while it was read: it is not forgotten, so it never alerts as new.
+  const seen = observeScan(state, partial(offerScan(4)));
+  assert.deepEqual(seen.map((item) => item.change), ["restock"]);
+  assert.equal(state.getValue(other), 1);
+  assert.deepEqual(observeScan(state, { ...offerScan(4), items: [{ kind: "offer", stateKey: other, name: "Bag", stock: 1 }], values: { [other]: 1 } }), []);
+});

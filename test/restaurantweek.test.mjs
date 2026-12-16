@@ -200,12 +200,14 @@ test("a resolved restaurant costs one slots request per date while its row is ke
   assert.deepEqual(ops(calls), ["edition", "catalog", "slots", "slots", "slots"]);
 });
 
-test("party jobs share one in-flight grid but the next check fetches fresh inventory", async () => {
+test("party jobs of one cycle share one grid, even one after another, but the next cycle fetches fresh inventory", async () => {
   const { result, calls } = await against(
-    serving({ edition: EDITION, catalog: catalogPage([row("shared")]), slots: { slots: grid() } }),
+    (call) => (operation(call) === "slots" ? json({ data: { slots: grid(call.variables.date) } }) : serving({ edition: EDITION, catalog: catalogPage([row("shared")]) })(call)),
     async () => {
-      const together = await Promise.all([availability(shop("shared", 2), target), availability(shop("shared", 4), target)]);
-      const next = await availability(shop("shared", 3), target);
+      const context = createContext();
+      const together = [await availability(shop("shared", 2), target, { context }), await availability(shop("shared", 4), target, { context })];
+      await availability(shop("shared", 2), { date: "2027-03-13" }, { context });
+      const next = await availability(shop("shared", 3), target, { context: createContext() });
       return { together, next };
     },
   );
@@ -213,7 +215,7 @@ test("party jobs share one in-flight grid but the next check fetches fresh inven
   assert.equal(result.next.slots.length, 1);
   assert.equal(result.together[0].slots[0].url.includes("peopleCount=2"), true);
   assert.equal(result.together[1].slots[0].url.includes("peopleCount=4"), true);
-  assert.deepEqual(ops(calls), ["edition", "catalog", "slots", "slots"]);
+  assert.deepEqual(ops(calls), ["edition", "catalog", "slots", "slots", "slots"], "one grid per date in a cycle, then afresh");
 });
 
 test("a restaurant with no row in the current edition is unpublished: no slots, partial coverage, and no error", async () => {

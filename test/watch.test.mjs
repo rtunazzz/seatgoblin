@@ -977,7 +977,7 @@ test("a failed checkout alert retries after its slot closes and clears only afte
 });
 
 const OFFER_SHOP = { provider: "nesnezeno", shop: "50.0755,14.4378", targets: [] };
-const OFFER_KEY = "nesnezeno:50.0755,14.4378|2026-12-10|278679-eu1|17:00 - 19:45";
+const OFFER_KEY = "nesnezeno:50.0755,14.4378/10km|2026-12-10|278679-eu1|17:00 - 19:45";
 // The clock starts where the fixture offer's pickup window is still ahead of it.
 const OFFER_NOW = "2026-12-10T12:00:00Z";
 const offerTitle = `${PRODUCT.vendor.name.trim()}: ${PRODUCT.name}`;
@@ -998,7 +998,7 @@ function setupMixed(t, booking, pending = [], targets = [{ date }]) {
   fs.writeFileSync(configFile, JSON.stringify(config));
   writeState(ctx.dir, {
     seen: [],
-    values: { "nesnezeno:50.0755,14.4378|baseline": true, [OFFER_KEY]: 1 },
+    values: { "nesnezeno:50.0755,14.4378/10km|baseline": true, [OFFER_KEY]: 1 },
   });
   writeAlerts(ctx.dir, pending);
   return ctx;

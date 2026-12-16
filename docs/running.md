@@ -47,6 +47,8 @@ Watcher files live in the directory that holds `config.json`, never inside the i
 | `<provider>.session.json` | A saved sign-in, written by `seatgoblin-cli login`. Mode `0600`, never a password. |
 | `data/` | Reports saved by configured `discover`, or by URL discovery with `--save`. |
 
+Each cycle logs one `poll` line: `checks` (the checks wanted), `deferred` (those sitting out a provider's `Retry-After`) and `requests`, by provider, the requests made: for Nesnězeno every HTTP request, pages and channel reads included; for any other provider one per distinct ask, however many checks share it. It names no shop, place or coordinate.
+
 ## Two watchers on one state file
 
 Two configs in one directory, or two watchers on one config, share `state.json` and `claims/`. Both may run, but each posts its own alerts, so you get duplicates. Each save keeps the slots the other already alerted or tried; the slot and offer observations go to the last one to save. A waiting checkout alert is a file of its own, so no save loses it: the watcher whose checkout is running delivers its own, and whichever of them takes the file first delivers the rest on its next check. They share one [checkout claim]({{ '/auto-checkout/#one-checkout-per-config' | relative_url }}), so only one of them ever checks out. Give each config its own directory.

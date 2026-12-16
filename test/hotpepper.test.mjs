@@ -255,6 +255,18 @@ test("a closed or phone-only day is disabled without a per-time request", async 
   assert.deepEqual(counts(next.calls), { calendar: 1, stock: 0 });
 });
 
+test("overlapping windows of one shop ask each arrival time once a cycle", async () => {
+  const shop = { ...parseShop({ shop: "J000000005", course: "d04", times: ["17:00", "18:00", "19:00"] }), partySize: 2, timezone: "Asia/Tokyo" };
+  const context = createContext();
+  const { result, calls } = await against(
+    (url) => (url.includes(CALENDAR_PATH) ? calendar() : seats()),
+    () => Promise.all([{ date: "2026-12-20", before: "19:00" }, { date: "2026-12-20", after: "18:00" }, { date: "2026-12-20" }]
+      .map((target) => availability(shop, target, { context, now: BEFORE }))),
+  );
+  assert.deepEqual(result.map((r) => r.slots.length), [2, 2, 3]);
+  assert.deepEqual(counts(calls), { calendar: 1, stock: 3 });
+});
+
 test("a rate-limited arrival-times page defers Hot Pepper", async () => {
   const shop = { ...parseShop({ shop: "J000000004", course: "d04" }), partySize: 2, timezone: "Asia/Tokyo" };
   const { result, calls } = await against(

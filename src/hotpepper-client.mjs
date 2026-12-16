@@ -4,7 +4,7 @@
 // Arrival times come from the shop page's RTM select unless the config pins
 // them. No account, no booking: the reserve link needs a login.
 import { attr, decodeEntities } from "./html.mjs";
-import { checkStatus, createPacer, memoAsync, rateLimitError, USER_AGENT } from "./http.mjs";
+import { checkStatus, createPacer, memoAsync, memoCycle, rateLimitError, USER_AGENT } from "./http.mjs";
 import { inWindow, isCalendarDate, parseClock, slotTime } from "./time.mjs";
 
 export const timezone = "Asia/Tokyo";
@@ -145,9 +145,13 @@ export function parseCalendar(html) {
 // □ request, ×, anything unrecognised) keeps the per-time checks.
 const CLOSED = new Set(["休", "TEL"]);
 
-/** Per-cycle state: one calendar request per shop, party size and month. */
+/**
+ * Per-cycle state: one calendar request per shop, party size and month, and
+ * one stock request per shop, date, course, arrival time and party size, which
+ * overlapping windows of one shop would otherwise each ask.
+ */
 export function createContext() {
-  return new Map();
+  return { calendars: new Map(), stock: memoCycle((key, params, referer) => get(STOCK, params, referer)) };
 }
 
 /** The marks for one month: day → mark. A month the answer does not title has none. */
@@ -213,7 +217,7 @@ function reservePage(url, shop) {
  * vouch for the day, so an empty one is not an empty day.
  */
 export async function availability(shop, target, { context = createContext(), now = Date.now() } = {}) {
-  const mark = (await monthDays(shop, target.date.slice(0, 7).replaceAll("-", ""), context)).get(target.date.slice(8));
+  const mark = (await monthDays(shop, target.date.slice(0, 7).replaceAll("-", ""), context.calendars)).get(target.date.slice(8));
   if (CLOSED.has(mark)) return { status: "disabled", slots: [] };
 
   // An arrival already passed cannot be booked, so it is never asked about; a
@@ -225,21 +229,8 @@ export async function availability(shop, target, { context = createContext(), no
   const slots = [];
   for (const time of times) {
 
-    const seats = parseSeats(
-      await get(
-        STOCK,
-        {
-          SP: shop.shop,
-          RDT: target.date.replaceAll("-", ""),
-          CN: shop.course,
-          CB: "",
-          RTM: time.replace(":", ""),
-          RPN: String(shop.partySize),
-        },
-        `${BASE}/str${shop.shop}/course_cno${shop.course}/`,
-      ),
-      shop.shop,
-    );
+    const params = { SP: shop.shop, RDT: target.date.replaceAll("-", ""), CN: shop.course, CB: "", RTM: time.replace(":", ""), RPN: String(shop.partySize) };
+    const seats = parseSeats(await context.stock(new URLSearchParams(params).toString(), params, `${BASE}/str${shop.shop}/course_cno${shop.course}/`), shop.shop);
     if (!seats.length) continue;
 
     slots.push({

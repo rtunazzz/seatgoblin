@@ -55,4 +55,4 @@ GET  /3/details?config_id=<token>&day=…&party_size=N                 book toke
 POST /3/book                                                         book_token, struct_payment_method
 ```
 
-Booking calls add `x-resy-auth-token` from the saved session. Search returns its first 20 hits with no cursor, and `/3/venue?slug=` is refused, so `ops venues get --slug` reports `VENUE_LOOKUP_LIMITED` when a full first page has no exact match. A 429 pauses Resy for at least five minutes.
+Booking calls add `x-resy-auth-token` from the saved session. Search returns its first 20 hits with no cursor, and `/3/venue?slug=` is refused, so `ops venues get --slug` reports `VENUE_LOOKUP_LIMITED` when a full first page has no exact match. A 429 pauses Resy for at least five minutes. Each cycle asks `/4/find` once per venue, date and party size, however each shop's link names the venue or whatever time zone it sets.
