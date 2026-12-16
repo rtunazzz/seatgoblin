@@ -134,6 +134,89 @@ test("a failing user backs off on their own, an edit keeps the backoff, and the 
   assert.deepEqual([...shopsAsked(await cycle(runner, respond))], ["fake-shop"], "an edit does not cut the backoff short");
 });
 
+test("each user's last check is kept for their page, against the list on disk now: a failure is of the list it failed on", async (t) => {
+  const { data, runner } = setup(t);
+  const fine = user(data, "fine", { discord: DISCORD }, [fakeShop()]);
+  const broken = user(data, "broken", { discord: "https://discord.com/api/webhooks/9/broken" }, [fakeShop({}, "broken-shop")]);
+  const unset = user(data, "unset", {}, [fakeShop()]);
+  const text = (dir) => fs.readFileSync(path.join(dir, "config.json"), "utf8");
+  const last = (dir) => runner.lastCheck(path.basename(dir), text(dir));
+  const config = path.join(fine, "config.json");
+  assert.deepEqual(last(fine), { check: null, stale: false, failed: false, idle: false }, "nothing is checked before a cycle");
+  const respond = (url) => (url.includes("/webhooks/9/") ? new Response(null, { status: 404 }) : answering(timetable)(url));
+
+  const before = Date.now();
+  await cycle(runner, respond);
+  const first = last(fine);
+  assert.deepEqual([first.stale, first.failed], [false, false]);
+  assert.ok(first.check.at >= before);
+  assert.deepEqual([first.check.text, first.check.partial], [text(fine), false], "the check names the list it checked");
+  assert.deepEqual(last(broken), { check: null, stale: false, failed: true, idle: false }, "a failed check is not a check");
+  assert.deepEqual(last(unset), { check: null, stale: false, failed: false, idle: false }, "a user with nowhere to send alerts is not checked");
+
+  fs.writeFileSync(config, JSON.stringify({ shops: [fakeShop({ after: "10:00" })] }));
+  assert.deepEqual(last(fine), { ...first, stale: true }, "until the next cycle, the check is of the old list");
+  await cycle(runner, respond);
+  assert.deepEqual([last(fine).check.text, last(fine).stale], [text(fine), false]);
+
+  // A later failure keeps when the list was last checked, and says the latest failed.
+  const checked = last(fine).check;
+  fs.writeFileSync(path.join(fine, "state.json"), "{broken");
+  await cycle(runner, respond);
+  assert.deepEqual(last(fine), { check: checked, stale: false, failed: true, idle: false });
+  // An edit since is a list that failure never checked.
+  fs.writeFileSync(config, JSON.stringify({ shops: [fakeShop({ after: "11:00" })] }));
+  assert.deepEqual(last(fine), { check: checked, stale: true, failed: false, idle: false });
+});
+
+test("only answers received are a check: a list wholly deferred for a provider's Retry-After is not checked, one partly deferred is partial, and neither clears a failure", async (t) => {
+  const { data, runner } = setup(t);
+  const area = { provider: "nesnezeno", shop: "50.0755,14.4378", name: "Karlín", radius: 3, targets: [] };
+  user(data, "loud", { discord: DISCORD }, [fakeShop({}, "loud-shop")]);
+  // Two lists whose watcher could not open this round: a failure of the list as it is.
+  const failedDeferred = user(data, "failed-deferred", { discord: DISCORD }, [fakeShop({}, "failed-deferred-shop")]);
+  const failedMixed = user(data, "failed-mixed", { discord: DISCORD }, [fakeShop({}, "failed-mixed-shop"), { ...area, shop: "49.1951,16.6068" }]);
+  for (const dir of [failedDeferred, failedMixed]) fs.writeFileSync(path.join(dir, "state.json"), "{broken");
+  const limited = (url) => (url.includes("/available/timetable") ? new Response(null, { status: 429, headers: { "Retry-After": "600" } }) : answering(timetable)(url));
+  await cycle(runner, limited);
+  for (const dir of [failedDeferred, failedMixed]) fs.rmSync(path.join(dir, "state.json"));
+  // TableCheck now sits out its Retry-After for everyone.
+  const deferred = user(data, "deferred", { discord: DISCORD }, [fakeShop({}, "deferred-shop")]);
+  const mixed = user(data, "mixed", { discord: DISCORD }, [fakeShop({}, "mixed-shop"), area]);
+  const freshFailing = user(data, "fresh-failing", { discord: DISCORD }, [fakeShop({}, "fresh-failing-shop"), { ...area, shop: "49.1951,16.6068" }]);
+  const last = (dir) => runner.lastCheck(path.basename(dir), fs.readFileSync(path.join(dir, "config.json"), "utf8"));
+  assert.equal(last(failedDeferred).failed, true);
+  // Nesnězeno fails for the list whose other request is deferred, and answers the other.
+  const offers = (url) => {
+    if (!url.includes("/products/discover")) return answering(timetable)(url);
+    return url.includes("49.19") ? new Response(null, { status: 500 }) : json({ meta: { page: 1, total_found: 0 }, data: [] });
+  };
+  const result = await cycle(runner, offers);
+  assert.equal(result.timetables.length, 0, "TableCheck is not asked inside its Retry-After");
+  assert.ok(result.calls.some(({ url }) => url.includes("/products/discover")), "Nesnězeno is");
+  assert.deepEqual(last(deferred), { check: null, stale: false, failed: false, idle: false }, "nothing answered is no check, and no list without dates");
+  assert.equal(last(mixed).check.partial, true, "a list with an unanswered request is checked in part");
+  assert.deepEqual(last(failedDeferred), { check: null, stale: false, failed: true, idle: false }, "a wholly deferred round leaves the failure");
+  assert.deepEqual(last(failedMixed), { check: null, stale: false, failed: true, idle: false }, "so does one whose only answer failed");
+  assert.deepEqual(last(freshFailing), { check: null, stale: false, failed: true, idle: false }, "a round whose only answer failed is a failure");
+});
+
+test("a list with no date in range asks nothing and says so, until it has one", async (t) => {
+  const { data, runner } = setup(t);
+  const today = weekdayOf(localParts(Date.now(), "Asia/Tokyo").date);
+  const other = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].find((day) => day !== today);
+  const dir = user(data, "idle", { discord: DISCORD }, [{ shop: "idle-shop", name: "Idle", partySize: 2, targets: [{ days: 1, weekdays: [other] }] }]);
+  const config = path.join(dir, "config.json");
+  const last = () => runner.lastCheck(path.basename(dir), fs.readFileSync(config, "utf8"));
+  const result = await cycle(runner);
+  assert.equal(result.timetables.length, 0);
+  assert.deepEqual(last(), { check: null, stale: false, failed: false, idle: true });
+  fs.writeFileSync(config, JSON.stringify({ shops: [{ shop: "idle-shop", name: "Idle", partySize: 2, targets: [{ days: 1 }] }] }));
+  assert.equal(last().idle, false, "an edit is a list that was never found idle");
+  await cycle(runner);
+  assert.deepEqual([last().idle, Boolean(last().check)], [false, true]);
+});
+
 test("a user's unreadable files refuse only that user, and a watcher that failed to open is tried again", async (t) => {
   const { data, events, runner } = setup(t);
   const nulled = user(data, "nulled", { discord: DISCORD }, [fakeShop({}, "nulled-shop")]);

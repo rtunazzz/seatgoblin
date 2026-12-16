@@ -4,10 +4,9 @@
 // owns what friends can and cannot do.
 import fs from "node:fs";
 import path from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { cliArgs } from "./cli.mjs";
 import { HOST } from "./commands.mjs";
-import { clockWindow } from "./embeds.mjs";
 import { createLogger } from "./log.mjs";
 import { buildTargets, COLORS, createNotifier, embed } from "./notify.mjs";
 import { PROVIDERS, detectProvider } from "./providers.mjs";
@@ -15,7 +14,11 @@ import { loopbackHost } from "./html.mjs";
 import { MAX_PARTY, WEEKDAYS } from "./targets.mjs";
 import { validClock, validTimezone } from "./time.mjs";
 import { createHostRunner } from "./host-runner.mjs";
-import { renderContinue, renderDeadInvite, renderGone, renderPage, renderSwitch } from "./host-page.mjs";
+import { LookupRefusal, MIN_QUERY, createPlaceLookup, validCoordinates } from "./host-places.mjs";
+import {
+  AHEAD, FONT, PRICES, RADII, TIMES, renderAlerts, renderChoose, renderContinue, renderDeadInvite, renderFood, renderGone,
+  renderHome, renderMissingWatch, renderPlaces, renderSwitch, renderTable, renderTableLink, summary,
+} from "./host-page.mjs";
 import {
   HostedRefusal, LINK_PROVIDERS, MAX_AREAS, MAX_DAYS_AHEAD, MAX_RADIUS_KM, MAX_RESTAURANTS, csrfFor, discordWebhook, findUser,
   inviteUser, newNtfyTopic, ntfyBase, readUsers, readWatchList, revokeUser, sameSecret, saveWatchList, targetSpec, updateUser,
@@ -138,6 +141,8 @@ fs.chmodSync(logFile, 0o600);
 const log = createLogger(logFile, { always: ["serve", "stop", "check", "check-failed"] });
 const runner = createHostRunner({ data, ntfy, log });
 
+const places = createPlaceLookup({ log });
+
 const secure = url.protocol === "https:";
 // The __Host- prefix pins an https cookie to this host and path, so no sibling subdomain can set it.
 const COOKIE = secure ? "__Host-seatgoblin" : "seatgoblin";
@@ -147,28 +152,35 @@ const TEST_COOLDOWN_MS = 15_000;
 const lastTest = new Map();
 const TIMEZONES = Intl.supportedValuesOf("timeZone");
 const SITES = LINK_PROVIDERS.map((name) => PROVIDERS[name].label);
-// Sites with no time zone of their own; their restaurants may name one.
-const ZONED_SITES = LINK_PROVIDERS.filter((name) => !PROVIDERS[name].timezone).map((name) => PROVIDERS[name].label);
 
 const NOTICES = {
-  ntfy: ["Your alerts now go to your phone through ntfy.", "alerts"],
-  discord: ["Your alerts now go to that Discord channel.", "alerts"],
-  test: ["Test alert sent. It should arrive in a few seconds.", "alerts"],
-  restaurant: ["Added. You'll get an alert when a table opens up.", "restaurants"],
-  offer: ["Added. You'll get an alert when an offer shows up nearby.", "offers"],
-  removed: ["Removed.", null],
+  ntfy: "Your alerts now go to your phone through ntfy.",
+  discord: "Your alerts now go to that Discord channel.",
+  test: "Test alert sent. It should arrive in a few seconds.",
+  added: "Saved. You'll get an alert as soon as there's a match.",
+  first: "Saved. Now choose where your alerts go, so they reach you.",
+  saved: "Changes saved.",
+  removed: "Stopped watching.",
 };
 
 const PLAIN = {
   booking: "This page only sends alerts; it can't book anything.",
   shape: "That couldn't be saved. Reload the page and try again.",
   site: "This page can't watch that site.",
-  restaurants: `You can watch at most ${MAX_RESTAURANTS} restaurants. Remove one first.`,
-  areas: `You can watch at most ${MAX_AREAS} areas. Remove one first.`,
+  restaurants: `You can watch at most ${MAX_RESTAURANTS} restaurants. Stop one first.`,
+  areas: `You can watch at most ${MAX_AREAS} areas. Stop one first.`,
   radius: `Distance can be at most ${MAX_RADIUS_KM} km.`,
   days: `A restaurant can be watched at most ${MAX_DAYS_AHEAD} days ahead.`,
-  checks: "That's more than one list can check every few minutes. Try fewer days ahead, or remove a restaurant first.",
+  checks: "That's more than one list can check every few minutes. Try fewer days ahead, or stop watching a restaurant first.",
 };
+
+const LOOKUP = {
+  short: `Type at least ${MIN_QUERY} letters of an address or area.`,
+  long: "That's too long for an address. Try fewer words.",
+  limited: "Too many address searches just now. Wait a minute, or enter coordinates instead.",
+  down: "Address search isn't working right now. Enter coordinates instead, or try again later.",
+};
+const LOOKUP_STATUS = { short: 400, long: 400, limited: 429, down: 503 };
 
 /** A refusal in plain words: a hosted rule by its code, a config rule by its own message. */
 function plainError(err) {
@@ -183,7 +195,7 @@ function respond(status, body, { nonce, type = "text/html; charset=utf-8", refer
     status,
     headers: {
       "Cache-Control": "no-store",
-      "Content-Security-Policy": `default-src 'none'; ${sources}base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+      "Content-Security-Policy": `default-src 'none'; ${sources}font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
       // Not no-referrer on the page: under it a browser sends every form post
       // with Origin "null", and the Origin check below needs the real one.
       // same-origin still sends nothing to another site.
@@ -195,16 +207,21 @@ function respond(status, body, { nonce, type = "text/html; charset=utf-8", refer
   });
 }
 
+/** A rendered screen, with a fresh nonce for its style and script. */
+function screen(status, render, model = {}) {
+  const nonce = randomBytes(16).toString("base64");
+  return respond(status, render({ ...model, nonce }), { nonce });
+}
+
+const json = (status, body) => respond(status, JSON.stringify(body), { type: "application/json; charset=utf-8" });
 const notFound = () => respond(404, "Not found\n", { type: "text/plain; charset=utf-8" });
 const forbidden = () => respond(403, "Forbidden\n", { type: "text/plain; charset=utf-8" });
-const done = (key) => respond(303, "", { headers: { Location: `/?done=${key}${NOTICES[key][1] ? `#${NOTICES[key][1]}` : ""}` } });
+const done = (where, key) => respond(303, "", { headers: { Location: `${where}?done=${key}` } });
 const cookie = (token) => `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=34560000${secure ? "; Secure" : ""}`;
 
 /** For a browser whose sign-in no longer works: the link was replaced or revoked. */
-function gone() {
-  const nonce = randomBytes(16).toString("base64");
-  return respond(404, renderGone(nonce), { nonce });
-}
+const gone = () => screen(404, ({ nonce }) => renderGone(nonce));
+const missing = () => screen(404, ({ nonce }) => renderMissingWatch(nonce));
 
 /** The Host header names this server: the public host, or loopback for a local proxy. */
 const knownHost = (header) => header?.toLowerCase() === url.host || loopbackHost(header);
@@ -217,55 +234,80 @@ function sessionToken(request) {
   return null;
 }
 
-/** What the page shows of where alerts go: the friend's own topic in full, a webhook masked. */
+/** What the pages show of where alerts go: the friend's own topic in full, a webhook masked. */
 function alertsView(user) {
   const spec = targetSpec(user, ntfy);
-  if (spec?.discord) return { kind: "discord", masked: `…${spec.discord.slice(-4)}` };
-  if (!spec?.ntfy) return { kind: null };
-  const topicUrl = new URL(spec.ntfy);
+  const own = user.ntfy && targetSpec({ ntfy: user.ntfy }, ntfy);
+  const topicUrl = own && new URL(own.ntfy);
   return {
-    kind: "ntfy",
-    topic: topicUrl.pathname.split("/").at(-1),
-    server: topicUrl.host === "ntfy.sh" ? null : topicUrl.host,
-    web: spec.ntfy,
-    app: `ntfy://${topicUrl.host}${topicUrl.pathname}${topicUrl.protocol === "http:" ? "?secure=false" : ""}`,
+    kind: spec ? Object.keys(spec)[0] : null,
+    masked: spec?.discord && `…${spec.discord.slice(-4)}`,
+    ntfy: own && {
+      topic: topicUrl.pathname.split("/").at(-1),
+      server: topicUrl.host === "ntfy.sh" ? null : topicUrl.host,
+      web: own.ntfy,
+      app: `ntfy://${topicUrl.host}${topicUrl.pathname}${topicUrl.protocol === "http:" ? "?secure=false" : ""}`,
+    },
   };
 }
 
-/** The entries of a watch list as the page lists them; an id is its index and shop, so a stale one removes nothing. */
-function entries(raw) {
-  const restaurants = [];
-  const offers = [];
-  raw.shops.forEach((shop, i) => {
-    const id = `${i}|${shop.shop}`;
-    if (shop.provider === "nesnezeno") {
-      const price = shop.filter?.maxPrice ? ` · up to ${shop.filter.maxPrice} Kč` : "";
-      offers.push({ id, name: shop.name, summary: `Within ${shop.radius} km of ${shop.shop.replace(",", ", ")}${price}` });
-      return;
-    }
-    const target = shop.targets?.[0] ?? {};
-    const site = PROVIDERS[detectProvider(shop.shop)]?.label ?? "";
-    const days = target.weekdays ? target.weekdays.map((day) => day[0].toUpperCase() + day.slice(1)).join(", ") : "any day";
-    restaurants.push({ id, name: shop.name, summary: `${site} · ${shop.partySize} ${shop.partySize === 1 ? "person" : "people"} · next ${target.days} days · ${days} · ${clockWindow(target) ?? "any time"}` });
+const isFood = (shop) => Boolean(PROVIDERS[shop.provider ?? detectProvider(String(shop.shop))]?.dateless);
+// An entry's id is its index and a hash of all it holds, so one changed or
+// stopped meanwhile, in another tab too, matches nothing.
+const idOf = (shop, i) => `${i}.${createHash("sha256").update(JSON.stringify(shop)).digest("base64url").slice(0, 16)}`;
+const indexOf = (raw, id) => raw.shops.findIndex((shop, i) => idOf(shop, i) === id);
+
+function watchesView(raw) {
+  return raw.shops.map((shop, i) => {
+    const kind = isFood(shop) ? "food" : "table";
+    return { id: idOf(shop, i), kind, name: shop.name || shop.shop, text: summary(kind, fieldsOf(shop)) };
   });
-  return { restaurants, offers };
 }
 
-function page(entry, token, { status = 200, notice, error, values = {} } = {}) {
-  const nonce = randomBytes(16).toString("base64");
-  return respond(status, renderPage({
-    name: entry.user.name,
-    csrf: csrfFor(token),
-    nonce,
-    alerts: alertsView(entry.user),
-    ...entries(readWatchList(entry.dir)),
-    notice,
-    error,
-    values,
-    timezones: TIMEZONES,
-    sites: SITES,
-    zonedSites: ZONED_SITES,
-  }), { nonce });
+const counts = (raw) => {
+  const areas = raw.shops.filter(isFood).length;
+  return { areas, restaurants: raw.shops.length - areas };
+};
+
+/** What the runner did with this friend's list as it is on disk now. */
+function checkStatus(entry) {
+  let text = null;
+  try {
+    text = fs.readFileSync(path.join(entry.dir, "config.json"), "utf8");
+  } catch {}
+  return { ...runner.lastCheck(entry.id, text), now: Date.now() };
+}
+
+// One choice's stored value as its pills set it: a preset, or "custom" with the value.
+function preset(fields, name, value, presets) {
+  if (presets.includes(value)) return fields.set(name, value);
+  fields.set(name, "custom");
+  fields.set(`${name}-custom`, value);
+}
+
+/** The form fields that show a stored entry. */
+function fieldsOf(shop) {
+  const fields = new URLSearchParams();
+  if (isFood(shop)) {
+    const [lat, lon] = shop.shop.split(",");
+    // The place's words are its name: unchanged, they keep its coordinates.
+    for (const [name, value] of [["place", shop.name ?? ""], ["picked", shop.name ?? ""], ["lat", lat], ["lon", lon], ["picked-at", shop.shop]]) fields.set(name, value);
+    preset(fields, "radius", String(shop.radius), RADII.map(String));
+    if (shop.filter?.maxPrice) preset(fields, "price", String(shop.filter.maxPrice), PRICES.map(String));
+    else fields.set("price", "any");
+    return fields;
+  }
+  const target = shop.targets?.[0] ?? {};
+  fields.set("name", shop.name ?? "");
+  fields.set("party", String(shop.partySize));
+  for (const day of target.weekdays ?? []) fields.append("weekdays", day);
+  const time = Object.keys(TIMES).find((key) => TIMES[key][0] === (target.after ?? "") && TIMES[key][1] === (target.before ?? ""));
+  fields.set("time", time ?? "custom");
+  fields.set("after", target.after ?? "");
+  fields.set("before", target.before ?? "");
+  preset(fields, "ahead", String(target.days ?? ""), AHEAD.map(String));
+  if (shop.timezone) fields.set("timezone", shop.timezone);
+  return fields;
 }
 
 // Form values are checked here in plain words before the config rules see them.
@@ -279,111 +321,300 @@ class Invalid extends Error {
 const check = (ok, message, field) => {
   if (!ok) throw new Invalid(message, field);
 };
-// A refusal with no field of its own lands on the form's first.
-const FIRST_FIELD = { restaurant: "url", offer: "latitude" };
 const wholeNumber = (value, min, max) => /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max;
+// A decimal comma, as Czech keyboards type it, is a decimal point.
+const decimal = (value) => (/^-?\d+(?:[.,]\d+)?$/.test(value) ? Number(value.replace(",", ".")) : NaN);
+const titleCase = (slug) => slug.split(/[-_]+/).map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+// One line of display text: no control characters, as a place's words arrive from a form.
+const oneLine = (value) => String(value ?? "").replace(/\s+/g, " ").replace(/\p{C}/gu, "").trim();
+const field = (fields, name) => (fields.get(name) ?? "").trim();
+const choice = (fields, name) => (fields.get(name) === "custom" ? field(fields, `${name}-custom`) : field(fields, name));
 
-function restaurantEntry(form) {
-  const values = {
-    url: form.get("url")?.trim() ?? "",
-    name: form.get("name")?.trim() ?? "",
-    party: form.get("party")?.trim() ?? "",
-    days: form.get("days")?.trim() ?? "",
-    weekdays: form.getAll("weekdays").filter((day) => WEEKDAYS.includes(day)),
-    after: form.get("after")?.trim() ?? "",
-    before: form.get("before")?.trim() ?? "",
-    timezone: form.get("timezone")?.trim() ?? "",
-  };
-  const build = () => {
-    check(values.url, "Paste a link to the restaurant's page.");
-    check(URL.canParse(values.url) && new URL(values.url).protocol === "https:", "Paste the whole link from the address bar, starting with https://.");
-    const provider = detectProvider(values.url);
-    check(provider, `That link isn't from a booking site this page knows. It works with ${SITES.join(", ")}.`);
-    const api = PROVIDERS[provider];
-    check(!api.dateless, "That's a food-offer link. Add an area under Food offers near you instead.");
-    check(LINK_PROVIDERS.includes(provider), `This page can't watch ${api.label} links. It works with ${SITES.join(", ")}.`);
-    let shop;
-    try {
-      shop = api.parseShop({ shop: values.url }).shop;
-    } catch {
-      check(false, `That doesn't look like a ${api.label} restaurant page. Open the restaurant on ${api.label} and copy the link from the address bar.`);
-    }
-    // A numeric id says nothing in an alert; a slug reads as the restaurant's name.
-    check(values.name || !/^\d+$/.test(shop), "Give this restaurant a name, so your alerts say which one it is.", "name");
-    check(wholeNumber(values.party, 1, MAX_PARTY), `People must be a whole number from 1 to ${MAX_PARTY}.`, "party");
-    check(wholeNumber(values.days, 1, MAX_DAYS_AHEAD), `Days ahead must be a whole number from 1 to ${MAX_DAYS_AHEAD}.`, "days");
-    for (const key of ["after", "before"]) check(!values[key] || validClock(values[key]), "Times must look like 18:30.", key);
-    check(!values.after || !values.before || values.after < values.before, "The earliest time must be before the latest time.", "after");
-    check(!values.timezone || validTimezone(values.timezone), "Pick a time zone from the list.", "timezone");
-    check(values.name.length <= 80, "The name can be at most 80 characters.", "name");
-    const target = { days: Number(values.days) };
-    if (values.weekdays.length && values.weekdays.length < WEEKDAYS.length) target.weekdays = values.weekdays;
-    if (values.after) target.after = values.after;
-    if (values.before) target.before = values.before;
-    return {
-      provider,
-      shop: values.url,
-      name: values.name || shop.split(/[-_]+/).map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" "),
-      partySize: Number(values.party),
-      targets: [target],
-      // A platform with its own zone keeps it.
-      ...(values.timezone && !api.timezone && { timezone: values.timezone }),
-    };
-  };
-  return { values, build, duplicate: "You're already watching that restaurant." };
-}
-
-function offerEntry(form) {
-  const values = {
-    latitude: form.get("latitude")?.trim() ?? "",
-    longitude: form.get("longitude")?.trim() ?? "",
-    radius: form.get("radius")?.trim() ?? "",
-    price: form.get("price")?.trim() ?? "",
-    name: form.get("name")?.trim() ?? "",
-  };
-  const build = () => {
-    // A decimal comma, as Czech keyboards type it, is a decimal point.
-    const number = (value) => (/^-?\d+(?:[.,]\d+)?$/.test(value) ? Number(value.replace(",", ".")) : NaN);
-    const [lat, lon, radius] = [number(values.latitude), number(values.longitude), number(values.radius)];
-    check(Math.abs(lat) <= 90 && Math.abs(lon) <= 180, "Latitude and longitude must be numbers, like 50.0755 and 14.4378.");
-    check(radius > 0 && radius <= MAX_RADIUS_KM, `Distance must be more than 0 and at most ${MAX_RADIUS_KM} km.`, "radius");
-    check(!values.price || wholeNumber(values.price, 1, 100_000), "Max price must be a whole number of crowns, or left empty.", "price");
-    check(values.name.length <= 80, "The name can be at most 80 characters.", "area-name");
-    return {
-      provider: "nesnezeno",
-      shop: `${lat},${lon}`,
-      name: values.name || `Near ${lat}, ${lon}`,
-      radius,
-      targets: [],
-      ...(values.price && { filter: { maxPrice: Number(values.price) } }),
-    };
-  };
-  return { values, build, duplicate: "You're already watching that spot." };
-}
-
-/** Add an entry from `form`; a refusal re-renders the page with the friend's values and the reason. */
-function add(entry, token, form, kind) {
-  const { values, build, duplicate } = (kind === "restaurant" ? restaurantEntry : offerEntry)(form);
+/** A pasted restaurant link: the site it is from and the restaurant it names, or a plain refusal. */
+function restaurantLink(value) {
+  check(value, "Paste a link to the restaurant's page.", "url");
+  check(URL.canParse(value) && new URL(value).protocol === "https:", "Paste the whole link from the address bar, starting with https://.", "url");
+  const provider = detectProvider(value);
+  check(provider, `That link isn't from a booking site this page knows. It works with ${SITES.join(", ")}.`, "url");
+  const api = PROVIDERS[provider];
+  check(!api.dateless, "That's a food-offer link. Add discounted food nearby instead.", "url");
+  check(LINK_PROVIDERS.includes(provider), `This page can't watch ${api.label} links. It works with ${SITES.join(", ")}.`, "url");
+  let shop;
   try {
-    const shop = build();
-    const raw = readWatchList(entry.dir);
+    shop = api.parseShop({ shop: value }).shop;
+  } catch {
+    check(false, `That doesn't look like a ${api.label} restaurant page. Open the restaurant on ${api.label} and copy the link from the address bar.`, "url");
+  }
+  // A numeric id says nothing in an alert; a slug reads as the restaurant's name.
+  return { provider, api, url: value, named: /^\d+$/.test(shop) ? "" : titleCase(shop) };
+}
+
+/**
+ * A stored restaurant's link as `restaurantLink` reads it; one it now refuses
+ * still shows, with a refusal, so the friend can stop watching it.
+ */
+function storedLink(shop) {
+  try {
+    return { link: restaurantLink(String(shop.shop)) };
+  } catch (err) {
+    if (!(err instanceof Invalid)) throw err;
+    const label = PROVIDERS[shop.provider ?? detectProvider(String(shop.shop))]?.label ?? "its site";
+    return { link: { url: String(shop.shop), api: { label, timezone: true } }, refused: { message: "This page can't watch this link any more. You can stop watching it." } };
+  }
+}
+
+function restaurantFrom(fields, link) {
+  const name = field(fields, "name");
+  const party = field(fields, "party");
+  const ahead = choice(fields, "ahead");
+  const aheadField = fields.get("ahead") === "custom" ? "ahead-custom" : undefined;
+  const time = fields.get("time");
+  check(time === "custom" || Object.hasOwn(TIMES, time ?? ""), "Pick a time.");
+  const [after, before] = time === "custom" ? [field(fields, "after"), field(fields, "before")] : TIMES[time];
+  const timezone = field(fields, "timezone");
+  check(name || link.named, "Give this restaurant a name, so your alerts say which one it is.", "name");
+  check(name.length <= 80, "The name can be at most 80 characters.", "name");
+  check(wholeNumber(party, 1, MAX_PARTY), `People must be a whole number from 1 to ${MAX_PARTY}.`, "party");
+  check(wholeNumber(ahead, 1, MAX_DAYS_AHEAD), `Days ahead must be a whole number from 1 to ${MAX_DAYS_AHEAD}.`, aheadField);
+  for (const key of ["after", "before"]) check(!(key === "after" ? after : before) || validClock(key === "after" ? after : before), "Times must look like 18:30.", key);
+  check(!after || !before || after < before, "The earliest time must be before the latest time.", "after");
+  check(!timezone || validTimezone(timezone), "Pick a time zone from the list.", "timezone");
+  const weekdays = fields.getAll("weekdays").filter((day) => WEEKDAYS.includes(day));
+  const target = { days: Number(ahead) };
+  if (weekdays.length && weekdays.length < WEEKDAYS.length) target.weekdays = WEEKDAYS.filter((day) => weekdays.includes(day));
+  if (after) target.after = after;
+  if (before) target.before = before;
+  return {
+    provider: link.provider,
+    shop: link.url,
+    name: name || link.named,
+    partySize: Number(party),
+    targets: [target],
+    // A platform with its own zone keeps it.
+    ...(timezone && !link.api.timezone && { timezone }),
+  };
+}
+
+/**
+ * A food area from its form, or `{ search }` when its words still need a
+ * place. Coordinates count only with the words they were picked for: words
+ * changed after picking are looked up again, never saved with the old spot.
+ */
+function offerFrom(fields) {
+  let place = oneLine(fields.get("place"));
+  let picked = oneLine(fields.get("picked"));
+  let pickedAt = field(fields, "picked-at");
+  let [latText, lonText] = [field(fields, "lat"), field(fields, "lon")];
+  const pick = /^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(.+)$/s.exec(fields.get("pick") ?? "");
+  if (pick) {
+    [latText, lonText] = [pick[1], pick[2]];
+    place = picked = oneLine(pick[3]);
+    pickedAt = `${latText},${lonText}`;
+  }
+  const radius = choice(fields, "radius");
+  const price = fields.get("price") === "any" ? "" : choice(fields, "price");
+  const customField = (name) => (fields.get(name) === "custom" ? `${name}-custom` : undefined);
+  check(decimal(radius) > 0 && decimal(radius) <= MAX_RADIUS_KM, `Distance must be more than 0 and at most ${MAX_RADIUS_KM} km.`, customField("radius"));
+  check(!price || wholeNumber(price, 1, 100_000), "The highest price must be a whole number of crowns.", customField("price"));
+  if (!latText && !lonText) {
+    check(place, "Type an address or area, or use your location.", "place");
+    return { search: place };
+  }
+  check(picked || !place, "You typed an address and coordinates. Clear the address to use the coordinates, or clear the coordinates to look the address up.", "place");
+  const [lat, lon] = [decimal(latText), decimal(lonText)];
+  check(validCoordinates(lat, lon), "Latitude and longitude must be numbers, like 50.0755 and 14.4378.", "lat");
+  let name = `Near ${lat}, ${lon}`;
+  if (picked) {
+    if (place !== picked) {
+      check(place, "Type an address or area, or use your location.", "place");
+      return { search: place };
+    }
+    const [atLat, atLon] = pickedAt.split(",").map(decimal);
+    // Coordinates typed over a picked place are the friend's own spot, not that place.
+    if (atLat === lat && atLon === lon) name = place;
+  }
+  check(name.length <= 80, "That place's name is too long. Pick another, or enter coordinates.", "place");
+  return {
+    provider: "nesnezeno",
+    shop: `${lat},${lon}`,
+    name,
+    radius: decimal(radius),
+    targets: [],
+    ...(price && { filter: { maxPrice: Number(price) } }),
+  };
+}
+
+/** An edited entry: what the form shows replaced, everything else it holds kept. */
+function merged(old, built) {
+  const next = { ...old, ...built };
+  if (built.provider === "nesnezeno") {
+    if (!built.filter) delete next.filter;
+    return next;
+  }
+  const [first = {}, ...rest] = old.targets ?? [];
+  const { days, weekdays, after, before, ...kept } = first;
+  next.targets = [{ ...kept, ...built.targets[0] }, ...rest];
+  // The form shows the time zone only where the site has none; there, none chosen is none.
+  if (!built.timezone && !PROVIDERS[built.provider].timezone) delete next.timezone;
+  return next;
+}
+
+/** The screen of a form, as first shown or with a refusal. */
+function formScreen(status, entry, token, { kind, id, fields, error, link }) {
+  const model = { csrf: csrfFor(token), id, fields, error };
+  if (kind === "food") return screen(status, renderFood, model);
+  return screen(status, renderTable, {
+    ...model,
+    site: link.api.label,
+    link: link.url,
+    timezones: link.api.timezone ? null : TIMEZONES,
+  });
+}
+
+// The form fields a places screen carries along to its next post; the place itself is what it asks.
+const CARRIED = ["radius", "radius-custom", "price", "price-custom"];
+
+async function placesScreen(entry, token, { fields, id, query }) {
+  let found = null;
+  let refusal = null;
+  try {
+    found = await places(entry.id, query);
+  } catch (err) {
+    if (!(err instanceof LookupRefusal)) throw err;
+    if (err.code === "short") return formScreen(400, entry, token, { kind: "food", id, fields, error: { message: LOOKUP.short, field: "place" } });
+    refusal = LOOKUP[err.code];
+  }
+  return screen(200, renderPlaces, {
+    csrf: csrfFor(token),
+    id,
+    action: id === undefined ? "/offers/add" : "/edit",
+    query,
+    places: found,
+    refusal,
+    carried: CARRIED.filter((name) => fields.has(name)).map((name) => [name, fields.get(name)]),
+  });
+}
+
+/**
+ * Save `fields` as a new entry, or over entry `index` of `raw`: the same
+ * checks, hosted limits and duplicate refusal either way. A refusal shows the
+ * form again with the friend's values and the reason.
+ */
+async function save(entry, token, fields, { kind, raw, index }) {
+  const old = index === undefined ? null : raw.shops[index];
+  const id = old ? idOf(old, index) : undefined;
+  let link;
+  if (kind === "table" && old) {
+    const stored = storedLink(old);
+    link = stored.link;
+    if (stored.refused) return formScreen(400, entry, token, { kind, id, fields, error: stored.refused, link });
+  } else if (kind === "table") {
+    try {
+      link = restaurantLink(field(fields, "url"));
+    } catch (err) {
+      if (!(err instanceof Invalid)) throw err;
+      return screen(400, renderTableLink, { url: field(fields, "url"), error: err, sites: SITES });
+    }
+  }
+  try {
+    const built = kind === "table" ? restaurantFrom(fields, link) : offerFrom(fields);
+    if (built.search) return placesScreen(entry, token, { fields, id, query: built.search });
+    const shop = old ? merged(old, built) : built;
     // Compared as the config names shops, so two links to one restaurant are one.
     const same = PROVIDERS[shop.provider].parseShop(shop).shop;
-    const watched = raw.shops.length ? validateHosted(raw, entry.dir).shops : [];
-    check(!watched.some((other) => other.provider === shop.provider && other.shop === same), duplicate);
-    saveWatchList(entry.dir, { ...raw, shops: [...raw.shops, shop] });
+    const others = raw.shops.filter((_, i) => i !== index);
+    const watched = others.length ? validateHosted({ ...raw, shops: others }, entry.dir).shops : [];
+    check(!watched.some((other) => other.provider === shop.provider && other.shop === same), kind === "food" ? "You're already watching that spot." : "You're already watching that restaurant.");
+    saveWatchList(entry.dir, { ...raw, shops: old ? raw.shops.with(index, shop) : [...raw.shops, shop] });
   } catch (err) {
-    const message = err instanceof Invalid ? err.message : plainError(err);
-    return page(entry, token, { status: 400, error: { form: kind, message, field: err.field ?? FIRST_FIELD[kind] }, values: { [kind]: values } });
+    const error = err instanceof Invalid ? { message: err.message, field: err.field } : { message: plainError(err) };
+    return formScreen(400, entry, token, { kind, id, fields, error, link });
   }
-  log.info("watch-list-saved", { user: entry.id, change: `${kind}-added` });
-  return done(kind);
+  log.info("watch-list-saved", { user: entry.id, change: old ? `${kind}-edited` : `${kind}-added` });
+  if (old) return done("/", "saved");
+  return targetSpec(entry.user, ntfy) ? done("/", "added") : done("/alerts", "first");
 }
+
+function alertsScreen(status, entry, token, { via, notice, error } = {}) {
+  const alerts = alertsView(entry.user);
+  return screen(status, renderAlerts, {
+    csrf: csrfFor(token),
+    alerts,
+    via: ["phone", "discord"].includes(via) ? via : alerts.kind === "discord" ? "discord" : "phone",
+    notice,
+    error,
+  });
+}
+
+const notice = (request) => {
+  const key = new URL(request.url).searchParams.get("done") ?? "";
+  return Object.hasOwn(NOTICES, key) ? NOTICES[key] : null;
+};
 
 const ROUTES = {
   "GET /": (entry, token, request) => {
-    const key = new URL(request.url).searchParams.get("done");
-    return page(entry, token, { notice: Object.hasOwn(NOTICES, key ?? "") ? NOTICES[key][0] : null });
+    const raw = readWatchList(entry.dir);
+    return screen(200, renderHome, {
+      name: entry.user.name,
+      watches: watchesView(raw),
+      counts: counts(raw),
+      alerts: alertsView(entry.user),
+      status: checkStatus(entry),
+      notice: notice(request),
+    });
+  },
+  "GET /add": (entry) => screen(200, renderChoose, { counts: counts(readWatchList(entry.dir)) }),
+  // The link first; once it names a restaurant, its details.
+  "GET /add/table": (entry, token, request) => {
+    const params = new URL(request.url).searchParams;
+    if (!params.has("url")) return screen(200, renderTableLink, { url: params.get("change") ?? "", sites: SITES });
+    let link;
+    try {
+      link = restaurantLink(params.get("url").trim());
+    } catch (err) {
+      if (!(err instanceof Invalid)) throw err;
+      return screen(400, renderTableLink, { url: params.get("url"), error: err, sites: SITES });
+    }
+    const fields = new URLSearchParams({ url: link.url, name: link.named, party: "2", time: "any", ahead: "30" });
+    return formScreen(200, entry, token, { kind: "table", fields, link });
+  },
+  "GET /add/food": (entry, token) => formScreen(200, entry, token, { kind: "food", fields: new URLSearchParams({ radius: "3", price: "any" }) }),
+  "GET /edit": (entry, token, request) => {
+    const raw = readWatchList(entry.dir);
+    const id = new URL(request.url).searchParams.get("id") ?? "";
+    const index = indexOf(raw, id);
+    if (index === -1) return missing();
+    const shop = raw.shops[index];
+    if (isFood(shop)) return formScreen(200, entry, token, { kind: "food", id, fields: fieldsOf(shop) });
+    const { link, refused } = storedLink(shop);
+    return formScreen(200, entry, token, { kind: "table", id, fields: fieldsOf(shop), link, error: refused });
+  },
+  "GET /alerts": (entry, token, request) => alertsScreen(200, entry, token, { via: new URL(request.url).searchParams.get("via"), notice: notice(request) }),
+  // The address box's suggestions: same origin and signed in, so no other site spends the lookup's allowance.
+  "GET /places": async (entry, token, request) => {
+    try {
+      return json(200, { places: await places(entry.id, new URL(request.url).searchParams.get("q")) });
+    } catch (err) {
+      if (!(err instanceof LookupRefusal)) throw err;
+      return json(LOOKUP_STATUS[err.code], { error: LOOKUP[err.code] });
+    }
+  },
+  "POST /restaurants/add": (entry, token, request, form) => save(entry, token, form, { kind: "table", raw: readWatchList(entry.dir) }),
+  "POST /offers/add": (entry, token, request, form) => save(entry, token, form, { kind: "food", raw: readWatchList(entry.dir) }),
+  "POST /edit": (entry, token, request, form) => {
+    const raw = readWatchList(entry.dir);
+    const index = indexOf(raw, form.get("id"));
+    if (index === -1) return missing();
+    return save(entry, token, form, { kind: isFood(raw.shops[index]) ? "food" : "table", raw, index });
+  },
+  "POST /remove": (entry, token, request, form) => {
+    const raw = readWatchList(entry.dir);
+    const index = indexOf(raw, form.get("id"));
+    if (index === -1) return missing();
+    raw.shops.splice(index, 1);
+    saveWatchList(entry.dir, raw);
+    log.info("watch-list-saved", { user: entry.id, change: "removed" });
+    return done("/", "removed");
   },
   // A friend's own topic, made once: switching back from Discord keeps the one their phone follows.
   "POST /alerts/ntfy": (entry, token) => {
@@ -393,23 +624,23 @@ const ROUTES = {
     }));
     if (!saved) return gone();
     log.info("alerts-saved", { user: entry.id, alerts: "ntfy" });
-    return done("ntfy");
+    return done("/alerts", "ntfy");
   },
   "POST /alerts/discord": (entry, token, request, form) => {
     let webhook;
     try {
       webhook = discordWebhook(form.get("webhook") ?? "");
     } catch (err) {
-      return page(entry, token, { status: 400, error: { form: "alerts", message: err.message, field: "webhook" } });
+      return alertsScreen(400, entry, token, { via: "discord", error: { message: err.message } });
     }
     if (!updateUser(entry.dir, token, (user) => ({ ...user, discord: webhook }))) return gone();
     log.info("alerts-saved", { user: entry.id, alerts: "discord" });
-    return done("discord");
+    return done("/alerts", "discord");
   },
   // One quick attempt: the friend is waiting on the answer.
   "POST /alerts/test": async (entry, token) => {
     const spec = targetSpec(entry.user, ntfy);
-    const error = (message) => page(entry, token, { status: 400, error: { form: "alerts", message } });
+    const error = (message) => alertsScreen(400, entry, token, { error: { message } });
     if (!spec) return error("Your alerts have nowhere to go yet.");
     if (Date.now() - (lastTest.get(entry.id) ?? 0) < TEST_COOLDOWN_MS) return error("Give it a few seconds before sending another test alert.");
     lastTest.set(entry.id, Date.now());
@@ -427,27 +658,12 @@ const ROUTES = {
         : "The test alert didn't go through. Try again in a minute.");
     }
     log.info("test-alert", { user: entry.id });
-    return done("test");
-  },
-  "POST /restaurants/add": (entry, token, request, form) => add(entry, token, form, "restaurant"),
-  "POST /offers/add": (entry, token, request, form) => add(entry, token, form, "offer"),
-  "POST /remove": (entry, token, request, form) => {
-    const raw = readWatchList(entry.dir);
-    const index = raw.shops.findIndex((shop, i) => `${i}|${shop.shop}` === form.get("id"));
-    if (index !== -1) {
-      raw.shops.splice(index, 1);
-      saveWatchList(entry.dir, raw);
-      log.info("watch-list-saved", { user: entry.id, change: "removed" });
-    }
-    return done("removed");
+    return done("/alerts", "test");
   },
   // Signing in as another friend's link only ever happens from this server's own button.
   "POST /switch": (entry, token, request, form) => {
     const next = form.get("invite") ?? "";
-    if (!findUser(data, next)) {
-      const nonce = randomBytes(16).toString("base64");
-      return respond(404, renderDeadInvite(nonce, entry.user.name), { nonce });
-    }
+    if (!findUser(data, next)) return screen(404, ({ nonce }) => renderDeadInvite(nonce, entry.user.name));
     return respond(303, "", { headers: { Location: "/", "Set-Cookie": cookie(next) } });
   },
 };
@@ -487,6 +703,10 @@ async function handle(request) {
   if (!knownHost(request.headers.get("host"))) return respond(400, "Unknown host\n", { type: "text/plain; charset=utf-8" });
   const { pathname } = new URL(request.url);
   if (request.method === "GET" && pathname.startsWith("/i/")) return invite(request, pathname.slice(3));
+  // The font is the same for everyone, and its path changes with it.
+  if (request.method === "GET" && pathname === FONT.path) {
+    return new Response(FONT.bytes, { headers: { "Content-Type": "font/woff2", "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" } });
+  }
   const route = ROUTES[`${request.method} ${pathname}`];
   if (!route) return notFound();
   let form = null;
