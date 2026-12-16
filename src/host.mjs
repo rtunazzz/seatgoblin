@@ -11,6 +11,7 @@ import { createLogger } from "./log.mjs";
 import { buildTargets, COLORS, createNotifier, embed } from "./notify.mjs";
 import { PROVIDERS, detectProvider } from "./providers.mjs";
 import { loopbackHost } from "./html.mjs";
+import { lookOf } from "./host-guide.mjs";
 import { MAX_PARTY, WEEKDAYS } from "./targets.mjs";
 import { validClock, validTimezone } from "./time.mjs";
 import { createHostRunner, pushSpec } from "./host-runner.mjs";
@@ -293,8 +294,8 @@ const askedPhone = (params) => (PHONES.includes(params?.get("phone")) ? params.g
 /** The alerts screen's address, with the device picked by hand. */
 const alertsPath = (via, params) => `/alerts?via=${via}${askedPhone(params) ? `&phone=${askedPhone(params)}` : ""}`;
 
-// The browsers inside other apps (Facebook, Messenger, Instagram, LINE, WeChat, Snapchat, TikTok, LinkedIn, an Android web view).
-const IN_APP = /FBAN|FBAV|FB_IAB|Instagram|Messenger|\bLine\/|MicroMessenger|Snapchat|TikTok|musical_ly|LinkedInApp|; wv\)/;
+// The browsers inside other apps (Facebook, Messenger, Instagram, LINE, WeChat, Snapchat, TikTok, LinkedIn, Google, an Android web view).
+const IN_APP = /FBAN|FBAV|FB_IAB|Instagram|Messenger|\bLine\/|MicroMessenger|Snapchat|TikTok|musical_ly|LinkedInApp|\bGSA\/|; wv\)/;
 
 // iPadOS names itself a Mac; the page's script sets the seatgoblin-ipad cookie on one, whose touch screen gives it away.
 const ipad = (request) => /Macintosh/.test(request.headers.get("user-agent") ?? "") && /(?:^|;\s*)seatgoblin-ipad=1(?:;|$)/.test(request.headers.get("cookie") ?? "");
@@ -311,8 +312,9 @@ function phoneOf(request, form) {
   const detected = ipad(request) || /iPhone|iPod|iPad/.test(agent) ? "iphone" : /Android/.test(agent) ? "android" : "other";
   const inApp = IN_APP.test(agent);
   const asked = askedPhone(form) ?? askedPhone(params);
-  if (asked) return { phone: asked, asked: true, guessed: false, detected, inApp };
-  return { phone: detected, asked: false, guessed: detected === "other", detected, inApp };
+  const look = lookOf(agent, ipad(request));
+  if (asked) return { phone: asked, asked: true, guessed: false, detected, inApp, look };
+  return { phone: detected, asked: false, guessed: detected === "other", detected, inApp, look };
 }
 
 /** A device as its friend's list names it, from the User-Agent (never kept or logged) and the page's iPad cookie. */
@@ -1003,7 +1005,7 @@ function invite(request, token) {
     return respond(200, renderSwitch({ nonce, csrf: csrfFor(current), current: signedIn.user.name, next: entry.user.name, invite: token }), { nonce, referrer: "strict-origin" });
   }
   if (app && pushable) {
-    return respond(200, renderAppStart({ nonce, manifest: `/i/${token}/manifest.webmanifest` }), { nonce, icons: true, referrer: "no-referrer", headers: { "Set-Cookie": cookie(token) } });
+    return respond(200, renderAppStart({ nonce, manifest: `/i/${token}/manifest.webmanifest`, look: lookOf(request.headers.get("user-agent") ?? "", ipad(request)) }), { nonce, icons: true, referrer: "no-referrer", headers: { "Set-Cookie": cookie(token) } });
   }
   return respond(200, renderContinue(nonce, next), { nonce, referrer: "no-referrer", headers: { "Set-Cookie": cookie(token) } });
 }
