@@ -1822,6 +1822,9 @@ test("page notifications: a computer and a phone each turned on, tested and conf
   const home = (await carol.page("/")).body;
   assert.match(home, /Notifications stopped: Chrome on Mac doesn&#39;t accept them any more/);
   assert.match((await carol.page("/alerts")).body, /<strong>Notifications stopped: Chrome on Mac doesn&#39;t accept them any more<\/strong><p class="sub">Nothing is watched until you turn them on again\.<\/p><a class="btn" href="\/alerts\?via=page">Turn them on again<\/a>/);
+  // From another device, the button is that one's own.
+  assert.match((await carol.page("/", IPHONE)).body, /href="\/alerts">Open Alerts</);
+  assert.match((await carol.page("/alerts", IPHONE)).body, /href="\/alerts\?via=page">Get them on this iPhone</);
   const dead = browserSubscription("https://fcm.googleapis.com/gone");
   res = await carol.send("/alerts/device", { endpoint: dead.endpoint, p256dh: dead.p256dh, auth: dead.auth });
   assert.equal(res.status, 410, "a browser refused outright is told to make a fresh address");
@@ -1874,6 +1877,11 @@ test("page notifications: a computer and a phone each turned on, tested and conf
     assert.match(onPhone, /href="\/alerts\?via=page">Turn them on again</);
     assert.doesNotMatch(onPhone, /Want them on this iPhone too/);
   }
+  // Several stopped, a second phone of the name among them: its button is for this one alone.
+  const onlyPhone = carol.user();
+  fs.writeFileSync(path.join(carol.dir, "user.json"), JSON.stringify({ ...onlyPhone, lost: [{ ...onlyPhone.lost.at(-1), label: "iPhone 2" }, { ...onlyPhone.lost.at(-1), id: "tablet", label: "Android phone" }] }));
+  assert.match((await carol.page("/alerts", IPHONE)).body, /<strong>Notifications stopped on iPhone 2 and Android phone<\/strong>[\s\S]*?href="\/alerts\?via=page">Turn them on here</);
+  fs.writeFileSync(path.join(carol.dir, "user.json"), JSON.stringify(onlyPhone));
   // Dismissed from a tab, the friend stays on it.
   const tabsPage = (await carol.page("/")).body;
   assert.match(tabsPage, /data-view="food"[\s\S]*name="back" value="food"[\s\S]*data-view="tables"[\s\S]*name="back" value="tables"/);

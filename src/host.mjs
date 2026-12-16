@@ -369,11 +369,12 @@ function deviceOf(request) {
   return { kind: "other", label: `${browser} on ${system}` };
 }
 
+// Where the day ends last: no date still open anywhere is refused before the zone is known.
+const LAST_ZONE = "Etc/GMT+12";
+
 const providerOf = (shop) => shop.provider ?? detectProvider(String(shop.shop));
 const isFood = (shop) => Boolean(PROVIDERS[providerOf(shop)]?.dateless);
 /** The time zone a watch's days and pauses are in, as the config gives it. */
-// Where the day ends last: no date still open anywhere is refused before the zone is known.
-const LAST_ZONE = "Etc/GMT+12";
 const zoneOf = (shop) => shop.timezone || PROVIDERS[providerOf(shop)]?.timezone || DEFAULT_ZONE;
 /** The time zone a pause of everything is in: the friend's first area's, else their first watch's, with none the default. */
 const friendZone = (raw) => {
@@ -711,7 +712,7 @@ function formScreen(status, entry, token, { kind, id, fields, error, link, name 
   const model = { csrf: csrfFor(token), id, fields, error, name, confirmed: confirmed(entry.user), alerts: alertsView(entry.user, entry.request), paused };
   if (kind === "food") return screen(status, renderFood, { ...model, hidden: friendOf(entry.user).hidden.size }, { map: true });
   const chosen = fields.get("timezone");
-  const zone = typeof link.api.timezone === "string" ? link.api.timezone : chosen && validTimezone(chosen) ? chosen : shop || link.api.usualCountry ? DEFAULT_ZONE : LAST_ZONE;
+  const zone = typeof link.api.timezone === "string" ? link.api.timezone : chosen && validTimezone(chosen) ? chosen : link.api.usualCountry ? DEFAULT_ZONE : LAST_ZONE;
   return screen(status, renderTable, {
     ...model,
     site: link.api.label,

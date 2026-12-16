@@ -1186,7 +1186,7 @@ function lostBlock({ alerts, csrf, pushable }, back) {
   const names = and(alerts.lost.map((entry) => entry.label));
   const working = alerts.places.filter((place) => place.on && !place.failing).map((place) => inSentence(place.name));
   const still = working.length ? ` Your alerts still go to ${and(working)}.` : "";
-  return `<div class="card setup"><strong>Notifications stopped on ${esc(names)}</strong><p class="sub">${alerts.lost.length === 1 ? "It doesn't" : "They don't"} accept them any more.${esc(still)}${alerts.lostHere || !pushable ? "" : ` To turn them on again, open SeatGoblin on ${alerts.lost.length === 1 ? "it" : "them"}.`}</p>${alerts.lostHere && pushable ? `<a class="btn" href="/alerts?via=page">Turn them on again</a>` : ""}${form("/alerts/lost/dismiss", csrf, `${hidden("back", back)}${button("quiet gap", "Dismiss", "Saving…")}`)}</div>`;
+  return `<div class="card setup"><strong>Notifications stopped on ${esc(names)}</strong><p class="sub">${alerts.lost.length === 1 ? "It doesn't" : "They don't"} accept them any more.${esc(still)}${alerts.lostHere || !pushable ? "" : ` To turn them on again, open SeatGoblin on ${alerts.lost.length === 1 ? "it" : "them"}.`}</p>${alerts.lostHere && pushable ? `<a class="btn" href="/alerts?via=page">${alerts.lost.length === 1 ? "Turn them on again" : "Turn them on here"}</a>` : ""}${form("/alerts/lost/dismiss", csrf, `${hidden("back", back)}${button("quiet gap", "Dismiss", "Saving…")}`)}</div>`;
 }
 
 /** A place's name inside a sentence: "this iPhone", "Discord". */
@@ -1197,7 +1197,7 @@ function setupBlock(model, tab) {
   const { alerts } = model;
   if (!alerts.watching) {
     const [title, text, action] = alerts.lost.length
-      ? [`Notifications stopped: ${and(alerts.lost.map((entry) => entry.label))} ${alerts.lost.length === 1 ? "doesn't" : "don't"} accept them any more`, "Nothing is watched until you turn them on again.", "Turn them on again"]
+      ? [`Notifications stopped: ${and(alerts.lost.map((entry) => entry.label))} ${alerts.lost.length === 1 ? "doesn't" : "don't"} accept them any more`, "Nothing is watched until you turn them on again.", alerts.lostHere ? "Turn them on again" : "Open Alerts"]
       : ["One more step: turn on notifications", "Nothing is watched until you do.", "Set up notifications"];
     // A place added and not tested yet: the test is what is left.
     if (alerts.places.length && !alerts.lost.length) return `<div class="card setup"><strong>Finish setting up notifications</strong><p class="sub">Nothing is watched until a test arrives.</p><a class="btn" href="/alerts">Finish setup</a></div>`;
