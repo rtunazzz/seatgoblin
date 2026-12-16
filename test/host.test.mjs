@@ -260,6 +260,7 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   // Asked on a computer: the topic to copy, no browser link or code to scan that would look like success.
   alerts = await alice.page("/alerts?place=ntfy");
   assert.match(alerts.body, /<button class="primary" type="submit" data-busy="Creating…">Create my topic<\/button>/);
+  assert.match(alerts.body, /<li class="not-yet">[\s\S]*?Send a test alert/, "the last step waits for the topic");
   res = await post(server, alice, "/alerts/ntfy");
   alerts = await alice.page(res.headers.location);
   assert.match(alerts.body, /Your topic is ready\./);
@@ -479,6 +480,9 @@ test("a restaurant's time zone: TableCheck's assumed and named once chosen, Resy
   const asked = (await alice.page(`/add/table?url=${encodeURIComponent(resy)}`)).body;
   assert.match(asked, /<label class="label" for="timezone">Where is the restaurant\?<\/label><select id="timezone" name="timezone"><option value="">Pick its time zone<\/option>/);
   assert.doesNotMatch(asked, /not in Japan/);
+  // Until the zone is known, a date is open while it isn't over anywhere; -12:00 is where it ends last.
+  const open = [0, 1].map((after) => new Date(Date.now() - 12 * 3600_000 - after * 60_000).toISOString().slice(0, 10));
+  assert.ok(open.includes(asked.match(/type="date" min="([^"]+)"/)[1]));
   let res = await post(server, alice, "/restaurants/add", { ...restaurant, url: resy, timezone: "America/New_York" });
   assert.equal(res.status, 303, errorOf(res.body));
   assert.equal(configOf(alice).shops[0].timezone, "America/New_York");
@@ -1848,11 +1852,28 @@ test("page notifications: a computer and a phone each turned on, tested and conf
   const failingHome = (await carol.page("/")).body;
   assert.match(failingHome, /<strong>Alerts aren't getting through<\/strong><p class="sub">Chrome on Mac doesn(&#39;|')t accept them right now\./);
   assert.doesNotMatch(failingHome, /Notifications stopped/);
-  assert.match((await carol.page("/alerts")).body, /<strong>Notifications stopped on iPhone<\/strong><p class="sub">It doesn't accept them any more\.<\/p>/);
+  const ownFailing = (await request(server, "/", { cookie: `${carol.cookie}; seatgoblin-this=working`, headers: { "User-Agent": MAC } })).body;
+  assert.match(ownFailing, /<p class="sub">This computer doesn(&#39;|')t accept them right now\./);
+  assert.match((await carol.page("/alerts")).body, /<strong>Notifications stopped on iPhone<\/strong><p class="sub">It doesn't accept them any more\. To turn them on again, open SeatGoblin on it\.<\/p>/);
   fs.writeFileSync(path.join(carol.dir, "user.json"), JSON.stringify({ ...carol.user(), devices: carol.user().devices.map(({ failing, ...device }) => device) }));
   const stopped = /<strong>Notifications stopped on iPhone<\/strong><p class="sub">It doesn't accept them any more\. Your alerts still go to Chrome on Mac\.<\/p>/;
-  assert.match((await carol.page("/")).body, stopped);
-  assert.match((await carol.page("/alerts")).body, stopped);
+  // On another device than the one that stopped: where to go for that one, and this one's own steps as usual.
+  const elsewhere = /Your alerts still go to Chrome on Mac\. To turn them on again, open SeatGoblin on it\.<\/p><form/;
+  const onMac = (await carol.page("/")).body;
+  assert.match(onMac, elsewhere);
+  assert.doesNotMatch(onMac, /Turn them on again/);
+  const macAlerts = (await carol.page("/alerts")).body;
+  assert.match(macAlerts, elsewhere);
+  assert.equal(macAlerts.match(/href="\/alerts\?via=page"/g)?.length, 1, "this computer's own steps");
+  assert.match(macAlerts, /Get alerts on this computer/);
+  // On the phone itself: one card, whose button is the way to its steps.
+  for (const [route, cards] of [["/", 2], ["/alerts", 1]]) {
+    const onPhone = (await carol.page(route, IPHONE)).body;
+    assert.match(onPhone, stopped);
+    assert.equal(onPhone.match(/href="\/alerts\?via=page"/g)?.length, cards, `${route}: one a tab`);
+    assert.match(onPhone, /href="\/alerts\?via=page">Turn them on again</);
+    assert.doesNotMatch(onPhone, /Want them on this iPhone too/);
+  }
   // Dismissed from a tab, the friend stays on it.
   const tabsPage = (await carol.page("/")).body;
   assert.match(tabsPage, /data-view="food"[\s\S]*name="back" value="food"[\s\S]*data-view="tables"[\s\S]*name="back" value="tables"/);

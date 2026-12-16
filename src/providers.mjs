@@ -1,8 +1,8 @@
 // Provider registry. Each platform is one module exporting plain data and
 // functions: `label`, `hosts`, `features`, `parseShop`, `shopUrl`,
-// `availability`, and optionally `timezone`, `usualZone` (where most of the
-// shops of a platform without a `timezone` are, as `{ timezone, country }`;
-// the hosted page asks every other one's zone), `currency`, `reservationsUrl`,
+// `availability`, and optionally `timezone`, `usualCountry` (where most of
+// the shops of a platform without a `timezone` are, if the default zone is that
+// country's; the hosted page asks every other one's), `currency`, `reservationsUrl`,
 // `signIn`, `alertHint`, `imageFrom`, `createContext`, `booking`, `operations`,
 // `features.window` for a provider whose request reads a target's time window
 // (any other is asked for the date alone, poll.mjs), `features.link` for one

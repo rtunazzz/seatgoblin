@@ -298,6 +298,7 @@ function alertsView(user, request) {
   })).sort((a, b) => b.here - a.here);
   const topic = all.some((place) => place.kind === "ntfy") && new URL(user.ntfy.url);
   const here = all.find((place) => place.here);
+  const lost = (Array.isArray(user.lost) ? user.lost : []).filter((entry) => entry.confirmed && !entry.dismissed).map(({ id, label }) => ({ id, label }));
   return {
     places: all,
     usual: all.filter((place) => place.on).map((place) => place.name),
@@ -308,7 +309,9 @@ function alertsView(user, request) {
     devices: (user.devices ?? []).map((device) => device.id),
     // `twin`: an iPhone's or iPad's Safari beside its Home Screen app that is on, which gets its notifications in its place.
     here: { id: here?.id ?? null, ready: Boolean(here?.ready), name, kind: self.kind, asked: cookieOf(request, "seatgoblin-asked"), twin: self.kind === "iphone" && all.some((place) => place.on && place.name === self.label) },
-    lost: (Array.isArray(user.lost) ? user.lost : []).filter((entry) => entry.confirmed && !entry.dismissed).map(({ id, label }) => ({ id, label })),
+    lost,
+    // Whether a device that stopped may be this browser, by its name: "iPhone", or "iPhone 2" for a second one.
+    lostHere: lost.some(({ label }) => label === self.label || (label.startsWith(`${self.label} `) && /^\d+$/.test(label.slice(self.label.length + 1)))),
     masked: user.discord && `…${user.discord.url.slice(-4)}`,
     ntfy: topic && {
       topic: topic.pathname.split("/").at(-1),
@@ -369,6 +372,8 @@ function deviceOf(request) {
 const providerOf = (shop) => shop.provider ?? detectProvider(String(shop.shop));
 const isFood = (shop) => Boolean(PROVIDERS[providerOf(shop)]?.dateless);
 /** The time zone a watch's days and pauses are in, as the config gives it. */
+// Where the day ends last: no date still open anywhere is refused before the zone is known.
+const LAST_ZONE = "Etc/GMT+12";
 const zoneOf = (shop) => shop.timezone || PROVIDERS[providerOf(shop)]?.timezone || DEFAULT_ZONE;
 /** The time zone a pause of everything is in: the friend's first area's, else their first watch's, with none the default. */
 const friendZone = (raw) => {
@@ -562,7 +567,7 @@ function restaurantFrom(fields, link) {
   for (const key of ["after", "before"]) check(!(key === "after" ? after : before) || validClock(key === "after" ? after : before), "Times must look like 18:30.", key);
   check(!after || !before || after < before, "End time must be after start time.", "before");
   check(!timezone || validTimezone(timezone), "Pick a time zone from the list.", "timezone");
-  check(timezone || link.api.timezone || link.api.usualZone, "Pick the restaurant's time zone: the city or region it is in.", "timezone");
+  check(timezone || link.api.timezone || link.api.usualCountry, "Pick the restaurant's time zone: the city or region it is in.", "timezone");
   const weekdays = fields.getAll("weekdays").filter((day) => WEEKDAYS.includes(day));
   const days = weekdays.length && weekdays.length < WEEKDAYS.length ? { weekdays: WEEKDAYS.filter((day) => weekdays.includes(day)) } : {};
   const times = { ...(after && { after }), ...(before && { before }) };
@@ -706,13 +711,13 @@ function formScreen(status, entry, token, { kind, id, fields, error, link, name 
   const model = { csrf: csrfFor(token), id, fields, error, name, confirmed: confirmed(entry.user), alerts: alertsView(entry.user, entry.request), paused };
   if (kind === "food") return screen(status, renderFood, { ...model, hidden: friendOf(entry.user).hidden.size }, { map: true });
   const chosen = fields.get("timezone");
-  const zone = typeof link.api.timezone === "string" ? link.api.timezone : chosen && validTimezone(chosen) ? chosen : DEFAULT_ZONE;
+  const zone = typeof link.api.timezone === "string" ? link.api.timezone : chosen && validTimezone(chosen) ? chosen : shop || link.api.usualCountry ? DEFAULT_ZONE : LAST_ZONE;
   return screen(status, renderTable, {
     ...model,
     site: link.api.label,
     link: link.url,
     timezones: link.api.timezone ? null : TIMEZONES,
-    usualZone: link.api.usualZone ?? null,
+    usualCountry: link.api.usualCountry ?? null,
     // A watch saved before its zone was asked for runs on the default until it is picked.
     zoneInUse: shop && !link.api.timezone && !shop.timezone ? DEFAULT_ZONE : null,
     today: localParts(Date.now(), zone).date,
@@ -926,8 +931,8 @@ function tabsScreen(entry, token, request, tab) {
     // Asked once on a browser that is none of the friend's devices, while
     // alerts go elsewhere: never inside another app's browser, nor where a
     // device that is on has this one's name (an iPhone's Safari, beside its Home Screen icon),
-    // nor while everything is paused or failing, whose own card leads.
-    ask: pushable && alerts.usual.length > 0 && !alerts.failing && !pausedAll(entry.user, raw) && !alerts.here.id && !alerts.here.asked && !alerts.usual.includes(deviceOf(request).label) && !IN_APP.test(request.headers.get("user-agent") ?? ""),
+    // nor while everything is paused or failing or a device stopped, whose own card leads.
+    ask: pushable && alerts.usual.length > 0 && !alerts.failing && !alerts.lost.length && !pausedAll(entry.user, raw) && !alerts.here.id && !alerts.here.asked && !alerts.usual.includes(deviceOf(request).label) && !IN_APP.test(request.headers.get("user-agent") ?? ""),
     csrf: csrfFor(token),
     pushable,
     publicKey: pushKeys.publicKey,

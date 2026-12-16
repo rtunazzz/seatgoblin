@@ -1186,7 +1186,7 @@ function lostBlock({ alerts, csrf, pushable }, back) {
   const names = and(alerts.lost.map((entry) => entry.label));
   const working = alerts.places.filter((place) => place.on && !place.failing).map((place) => inSentence(place.name));
   const still = working.length ? ` Your alerts still go to ${and(working)}.` : "";
-  return `<div class="card setup"><strong>Notifications stopped on ${esc(names)}</strong><p class="sub">${alerts.lost.length === 1 ? "It doesn't" : "They don't"} accept them any more.${esc(still)}</p>${pushable ? `<a class="btn" href="/alerts?via=page">Turn them on again</a>` : ""}${form("/alerts/lost/dismiss", csrf, `${hidden("back", back)}${button("quiet gap", "Dismiss", "Saving…")}`)}</div>`;
+  return `<div class="card setup"><strong>Notifications stopped on ${esc(names)}</strong><p class="sub">${alerts.lost.length === 1 ? "It doesn't" : "They don't"} accept them any more.${esc(still)}${alerts.lostHere || !pushable ? "" : ` To turn them on again, open SeatGoblin on ${alerts.lost.length === 1 ? "it" : "them"}.`}</p>${alerts.lostHere && pushable ? `<a class="btn" href="/alerts?via=page">Turn them on again</a>` : ""}${form("/alerts/lost/dismiss", csrf, `${hidden("back", back)}${button("quiet gap", "Dismiss", "Saving…")}`)}</div>`;
 }
 
 /** A place's name inside a sentence: "this iPhone", "Discord". */
@@ -1321,10 +1321,10 @@ export function renderTable(model) {
   // Japan's unless chosen: said only once another was chosen, and asked as a question until then.
   const zoneOptions = (first) => `<option value="">${esc(first)}</option>${timezones.map((tz) => `<option${tz === v("timezone") ? " selected" : ""}>${esc(tz)}</option>`).join("")}`;
   // A site whose restaurants are mostly in one country assumes it, asked as a question and named once another is chosen; any other site's zone is asked outright.
-  const usual = timezones && model.usualZone;
+  const usual = timezones && model.usualCountry;
   const zone = usual
-    ? `<details${error?.field === "timezone" ? " open" : ""}><summary>${v("timezone") ? `Time zone: ${esc(v("timezone"))}` : `Restaurant not in ${esc(usual.country)}?`}</summary><p class="muted">Pick its time zone, so the days and times you choose are the restaurant's own.</p>
-<select class="gap" id="timezone" name="timezone" aria-label="Time zone"${invalid(error, "timezone")}>${zoneOptions(`${usual.country} (${usual.timezone})`)}</select>${fieldError(error, "timezone")}</details>`
+    ? `<details${error?.field === "timezone" ? " open" : ""}><summary>${v("timezone") ? `Time zone: ${esc(v("timezone"))}` : `Restaurant not in ${esc(usual)}?`}</summary><p class="muted">Pick its time zone, so the days and times you choose are the restaurant's own.</p>
+<select class="gap" id="timezone" name="timezone" aria-label="Time zone"${invalid(error, "timezone")}>${zoneOptions(`${usual} (${DEFAULT_ZONE})`)}</select>${fieldError(error, "timezone")}</details>`
     : "";
   const asked = timezones && !usual
     ? `<div><label class="label" for="timezone">Where is the restaurant?</label><select id="timezone" name="timezone"${error?.field === "timezone" ? invalid(error, "timezone") : model.zoneInUse ? ` aria-describedby="timezone-now"` : ""}>${zoneOptions("Pick its time zone")}</select>${fieldError(error, "timezone")}
@@ -1720,7 +1720,7 @@ function mainView(model) {
   const toSteps = (html) => html.includes(`href="/alerts?via=page"`);
   let lead = "";
   if (!alerts.watching && alerts.lost.length) {
-    lead = `<div class="card setup"><strong>${esc(`Notifications stopped: ${and(alerts.lost.map((entry) => entry.label))} ${alerts.lost.length === 1 ? "doesn't" : "don't"} accept them any more`)}</strong><p class="sub">Nothing is watched until you turn them on again.</p>${pushable ? `<a class="btn" href="/alerts?via=page">Turn them on again</a>` : ""}</div>`;
+    lead = `<div class="card setup"><strong>${esc(`Notifications stopped: ${and(alerts.lost.map((entry) => entry.label))} ${alerts.lost.length === 1 ? "doesn't" : "don't"} accept them any more`)}</strong><p class="sub">Nothing is watched until you turn them on again.</p>${pushable ? `<a class="btn" href="/alerts?via=page">${alerts.lostHere ? "Turn them on again" : `Get them on ${esc(thisOne)}`}</a>` : ""}</div>`;
   } else if (!alerts.watching && alerts.places.length) {
     // One added and not tested yet: its test is what is left.
     lead = `<div class="card setup"><strong>Finish setting up notifications</strong><p class="sub">Nothing is watched until a test arrives.</p><a class="btn" href="${esc(placeHref(alerts.places[0].id))}">Finish setup</a></div>`;
