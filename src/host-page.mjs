@@ -13,6 +13,7 @@ import { addDays, localParts } from "./time.mjs";
 import { qrSvg } from "./qr.mjs";
 import { D, DEFS, GUIDE_STYLE, ICON, alertPicture, block, guideList, otherShares, pictures } from "./host-guide.mjs";
 import { STYLE } from "./host-style.mjs";
+import { DAY_NAMES, LABEL_MAX, and, crowns } from "./host-when.mjs";
 
 /** A file of the checkout the host serves itself, under a path that changes with its bytes, so a browser keeps it for good. */
 function asset(file, type) {
@@ -42,9 +43,10 @@ export const PHOTOS = "https://ecommerce-assets.service.munch.eco";
 // The presets each choice offers; "custom" opens a field for any other value.
 export const TIMES = { any: ["", ""], lunch: ["11:00", "15:00"], dinner: ["17:00", "22:00"] };
 export const AHEAD = [7, 14, 30, 60];
+// How many certain dates a restaurant's form offers; more is a range.
+export const MAX_DATES = 4;
 export const RADII = [1, 3, 5, 10];
 export const PRICES = [100, 150, 200];
-const DAY_NAMES = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
 // The zone a restaurant on a site without one of its own is read in, unless the friend picks another.
 export const DEFAULT_ZONE = "Asia/Tokyo";
 
@@ -61,8 +63,9 @@ const PLUS = draw("M12 5V19M5 12H19", 26, 2);
 
 /**
  * What a watch is, in words: "Table for 2, Fri or Sat, 17:00 to 22:00, next
- * 30 days" or "Within 3 km, up to 150 Kč". Empty while its times are no
- * range. The page's script runs this same source, with its own DAY_NAMES.
+ * 30 days", "Table for 2, any time, on Thu 24 Dec or Sat 26 Dec" or "Within
+ * 3 km, up to 150 Kč". Empty while its times are no range or its dates none.
+ * The page's script runs this same source, with its own DAY_NAMES.
  */
 function describe(w) {
   if (w.kind === "food") return `Within ${w.radius || "?"} km${w.price ? `, up to ${w.price} Kč` : ", any price"}`;
@@ -70,6 +73,13 @@ function describe(w) {
   const picked = Object.keys(DAY_NAMES).filter((day) => w.weekdays.includes(day)).map((day) => DAY_NAMES[day]);
   const days = picked.length === 0 || picked.length === 7 ? "any day" : picked.join(", ").replace(/, (\w+)$/, " or $1");
   const time = w.after && w.before ? `${w.after} to ${w.before}` : w.after ? `from ${w.after}` : w.before ? `until ${w.before}` : "any time";
+  const date = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).replace(",", "");
+  const real = (d) => /^\d{4}-\d\d-\d\d$/.test(d) && !Number.isNaN(Date.parse(d));
+  if (w.ahead === "dates" && w.span === "range") return real(w.from) && real(w.to) && w.from <= w.to ? `Table for ${w.party || "?"}, ${days}, ${time}, ${date(w.from)} to ${date(w.to)}` : "";
+  if (w.ahead === "dates") {
+    const dates = [...new Set(w.dates.filter(real))].sort();
+    return dates.length ? `Table for ${w.party || "?"}, ${time}, on ${dates.map(date).join(", ").replace(/, ([^,]*)$/, " or $1")}` : "";
+  }
   const ahead = Number(w.ahead) === 1 ? "today" : `next ${w.ahead || "?"} days`;
   return `Table for ${w.party || "?"}, ${days}, ${time}, ${ahead}`;
 }
@@ -79,7 +89,7 @@ function formWatch(kind, get, getAll, times) {
   const pick = (name) => (get(name) === "custom" ? get(`${name}-custom`) : get(name));
   if (kind === "food") return { kind, radius: pick("radius"), price: pick("price") === "any" ? "" : pick("price") };
   const [after, before] = get("time") === "custom" ? [get("after"), get("before")] : times[get("time")] ?? ["", ""];
-  return { kind, party: get("party"), weekdays: getAll("weekdays"), after, before, ahead: pick("ahead") };
+  return { kind, party: get("party"), weekdays: getAll("weekdays"), after, before, ahead: pick("ahead"), span: get("span"), dates: getAll("dates"), from: get("from-date"), to: get("to-date") };
 }
 
 /** What a form's fields will watch, as the server reads them. */
@@ -88,19 +98,24 @@ const fieldsWatch = (kind, fields) => formWatch(kind, (name) => fields.get(name)
 /** A watch's form fields in words, as Home lists it. */
 export const summary = (kind, fields) => describe(fieldsWatch(kind, fields));
 
-// Keeps the restaurant's summary in step with its form, and the people buttons working.
+// Keeps the restaurant's summary in step with its form (without the script
+// there is none, as it couldn't follow), shows one more date box once the one
+// before it is filled, and keeps the people buttons working.
 const LIVE = `
 ${describe}
 ${formWatch}
 const form = document.querySelector("form[data-kind]");
 const said = document.getElementById("sentence");
+const boxes = [...form.querySelectorAll(".list input")];
 const TIMES = ${JSON.stringify(TIMES)};
 const DAY_NAMES = ${JSON.stringify(DAY_NAMES)};
 const update = () => {
   const data = new FormData(form);
   said.textContent = describe(formWatch(form.dataset.kind, (name) => data.get(name) ?? "", (name) => data.getAll(name), TIMES));
   said.hidden = !said.textContent;
+  boxes.forEach((box, i) => (box.parentElement.hidden = i > 0 && !box.value && !boxes[i - 1].value));
 };
+update();
 form.addEventListener("input", update);
 form.addEventListener("change", update);
 for (const button of form.querySelectorAll("[data-step]")) {
@@ -792,6 +807,10 @@ document.addEventListener("click", (event) => {
     el.textContent = fill[el.dataset.fill] ?? "";
     el.hidden = !el.textContent;
   }
+  for (const el of sheet.querySelectorAll("[data-value]")) el.value = fill[el.dataset.value] ?? "";
+  // A shop is hidden by its id: one without stays.
+  const hide = sheet.querySelector("[data-hide]");
+  if (hide) hide.hidden = !fill.vendor;
   const go = sheet.querySelector("[data-go]");
   if (go) go.href = opener.href;
   const pic = sheet.querySelector("[data-pic]");
@@ -884,7 +903,8 @@ const refresh = async () => {
   asking = true;
   let html = null;
   try {
-    const res = await fetch("/" + shown(), { cache: "no-store" });
+    // A shop's Undo stays until the friend moves on (a tab or a chip drops it from the address) or uses it.
+    const res = await fetch("/" + shown() + (/[?&]done=hidden(&|$)/.test(location.search) ? location.search : ""), { cache: "no-store" });
     // Signed out or let go: the page itself says so.
     if (res.status === 404) return location.reload();
     if (res.ok && !res.redirected) html = await res.text();
@@ -988,9 +1008,6 @@ const age = (at, now) => {
   return words && `<span data-since="${at}">${words}</span>`;
 };
 
-/** "a", "a and b", "a, b and c". */
-export const and = (items) => items.join(", ").replace(/, ([^,]*)$/, " and $1");
-
 /** What the title says of the friend's checks, in HTML: only what the runner actually did. */
 function checkLine({ status }) {
   const { check, failed, stale, idle, now } = status;
@@ -1005,7 +1022,6 @@ function checkLine({ status }) {
 
 // The most matches one watch shows.
 const MAX_SHOWN = 20;
-const crowns = (n) => `${Math.round(n * 100) / 100} Kč`;
 /** A link only to an https page: anything else from a provider stays text. */
 const httpsUrl = (url) => (typeof url === "string" && URL.canParse(url) && new URL(url).protocol === "https:" ? url : null);
 /** An offer's photo only from Nesnězeno's own image host: any other is dropped. */
@@ -1066,7 +1082,7 @@ function offer(item, watch, now, hero) {
   const inner = `${photo(pic, hero)}<span class="line"><strong>${esc(item.vendor)}</strong><span class="price num">${esc(crowns(item.price))}</span><span class="sub">${esc(until)}${item.stock === 1 ? `, <span class="low">last one</span>` : ""}</span>${was ? `<s class="num"><span class="vh">usually </span>${esc(was)}</s>` : ""}</span>`;
   const cls = hero ? "hero" : "item";
   if (!url) return `<div class="${cls}">${inner}</div>`;
-  const data = { shop: item.vendor, what: item.name, pickup: `Pick up ${when === "Today" || when === "Tomorrow" ? when.toLowerCase() : `on ${when}`}`, window: `${from} to ${to}`, price: crowns(item.price), was, left: String(item.stock), pic: pic ?? "", go: `Open in ${watch.site}` };
+  const data = { shop: item.vendor, what: item.name, pickup: `Pick up ${when === "Today" || when === "Tomorrow" ? when.toLowerCase() : `on ${when}`}`, window: `${from} to ${to}`, price: crowns(item.price), was, left: String(item.stock), pic: pic ?? "", go: `Open in ${watch.site}`, vendor: item.vendorId ?? "" };
   return `<a class="${cls}" href="${esc(url)}" rel="noreferrer" data-opens="offer-sheet"${sheetData(data)}>${inner}</a>`;
 }
 
@@ -1078,15 +1094,22 @@ function more(watch, shown, count) {
   return `<p class="more sub">And ${rest} more.${site ? ` <a href="${esc(site)}" rel="noreferrer">See them on ${esc(watch.site)}</a>` : ""}</p>`;
 }
 
-/** A watch's heading: its name, what it looks for, where its alerts go when it chose, and Edit, which opens its form. */
-const heading = (watch) => `<div class="top2"><h2>${esc(watch.name)}</h2><a class="edit" href="/edit?id=${encodeURIComponent(watch.id)}" aria-label="Edit ${esc(watch.name)}">Edit</a></div><p class="sub">${esc(watch.text)}${watch.to ? `<span class="to">Alerts go to ${esc(and(watch.to.map(inSentence)))}</span>` : ""}</p>`;
+/**
+ * A watch's heading: its name, what it looks for (an area's place first, when
+ * it has a name of its own), when and where its alerts go when it chose, and
+ * Edit, which opens its form; a pause, with Resume.
+ */
+const heading = (watch, csrf) => `<div class="top2"><h2>${esc(watch.name)}</h2><a class="edit" href="/edit?id=${encodeURIComponent(watch.id)}" aria-label="Edit ${esc(watch.name)}">Edit</a></div><p class="sub">${esc(watch.place ? `${watch.place} · ${watch.text}` : watch.text)}${watch.when ? `<span class="to">${esc(watch.when)}</span>` : ""}${watch.to ? `<span class="to">Alerts go to ${esc(and(watch.to.map(inSentence)))}</span>` : ""}</p>${watch.paused ? resume(csrf, `Alerts paused ${watch.paused}.`, watch.id) : ""}`;
+
+/** A pause in words with Resume: of watch `id`, or of everything, then back on tab `back`. */
+const resume = (csrf, words, id, back) => form("/pause", csrf, `${id ? hidden("id", id) : hidden("back", back)}<span>${esc(words)}</span>${button("quiet", "Resume", "Saving…", ` name="for" value="none"`)}`, ` class="toast act"`);
 
 /** A view's empty screen: what it does, and one way to add the first. */
 const empty = (title, text, href, action) => `<div class="empty"><h2>${title}</h2><p class="sub">${text}</p><a class="btn" href="${href}">${action}</a></div>`;
 
 /** Food: each area's offers, photo first, the first area's first offer large. */
 function foodView(model, watching) {
-  const { watches, area, now } = model;
+  const { watches, area, now, csrf } = model;
   const areas = watches.filter((w) => w.kind === "food");
   if (!watches.length) return `<div class="empty"><p class="sub">What should SeatGoblin watch for you?</p>${choices(model.counts)}</div>`;
   if (!areas.length) return empty("Food nearby", "Shops near a place you choose put surplus food on sale at a discount on Nesnězeno. SeatGoblin tells you as soon as something goes on sale.", "/add/food", "Add a food area");
@@ -1101,9 +1124,10 @@ function foodView(model, watching) {
     if (big) hero = false;
     const state = stateLine(watch, now, watching);
     const offers = `${big ? offer(big, watch, now, true) : ""}${list.length ? `<ul class="list">${list.map((item) => `<li>${offer(item, watch, now, false)}</li>`).join("")}</ul>` : ""}`;
-    return `<section class="sec" id="w-${esc(watch.id)}" data-group="${esc(watch.id)}"${shown && shown !== watch.id ? " hidden" : ""}>${heading(watch)}${state ? `<p class="state${offers ? " first" : ""}">${state}</p>` : ""}${offers}${more(watch, items.length ? Math.min(items.length, MAX_SHOWN) : 0, count)}</section>`;
+    return `<section class="sec" id="w-${esc(watch.id)}" data-group="${esc(watch.id)}"${shown && shown !== watch.id ? " hidden" : ""}>${heading(watch, csrf)}${state ? `<p class="state${offers ? " first" : ""}">${state}</p>` : ""}${offers}${more(watch, items.length ? Math.min(items.length, MAX_SHOWN) : 0, count)}</section>`;
   });
-  return `${chips}${sections.join("")}`;
+  const hid = model.hidden ? `<section class="sec"><ul class="box"><li><a class="r" href="/hidden"><span class="t">Hidden shops</span><span class="go">${model.hidden}</span>${CHEVRON}</a></li></ul></section>` : "";
+  return `${chips}${sections.join("")}${hid}`;
 }
 
 /** One time, linked to its booking page, which opens in a sheet first. */
@@ -1124,7 +1148,7 @@ const FRESH_MS = 86_400_000;
  * most recently, when the runner saw it open within FRESH_MS, else the soonest.
  */
 function tablesView(model, watching) {
-  const { watches, now } = model;
+  const { watches, now, csrf } = model;
   const restaurants = watches.filter((w) => w.kind === "table");
   if (!restaurants.length) {
     return watches.length ? empty("Restaurant tables", "Paste a restaurant's booking link and pick your days. SeatGoblin tells you as soon as a table opens.", "/add/table", "Add a restaurant") : `<div class="empty"><p class="sub">What should SeatGoblin watch for you?</p>${choices(model.counts)}</div>`;
@@ -1146,9 +1170,9 @@ function tablesView(model, watching) {
       if (days.at(-1)?.date !== item.date) days.push({ date: item.date, items: [] });
       days.at(-1).items.push(item);
     }
-    const state = stateLine(watch, now, watching);
+    const state = watch.past ? `Your dates have passed. <a href="/edit?id=${encodeURIComponent(watch.id)}">Pick new dates</a>` : stateLine(watch, now, watching);
     const times = days.length ? `<ul class="days num">${days.map((d) => `<li><span>${esc(day(d.date, watch.sight.timezone, now))}</span><div>${d.items.map((item) => time(item, watch, now)).join("")}</div></li>`).join("")}</ul>` : "";
-    return `<section class="sec rest" id="w-${esc(watch.id)}">${heading(watch)}${state ? `<p class="state${times ? " first" : ""}">${state}</p>` : ""}${times}${more(watch, list.length, count)}</section>`;
+    return `<section class="sec rest" id="w-${esc(watch.id)}">${heading(watch, csrf)}${state ? `<p class="state${times ? " first" : ""}">${state}</p>` : ""}${times}${more(watch, list.length, count)}</section>`;
   });
   return `${card}${sections.join("")}`;
 }
@@ -1177,8 +1201,11 @@ function setupBlock(model, tab) {
   }
   if (!alerts.confirmed) return `<div class="card setup"><strong>Finish setting up notifications</strong><p class="sub">Send a test and confirm it arrived.</p><a class="btn" href="/alerts">Finish setup</a></div>`;
   if (!alerts.usual.length) return offBlock(true);
-  return lostBlock(model, tab);
+  return `${model.paused ? pausedBlock(model, tab) : ""}${lostBlock(model, tab)}`;
 }
+
+/** Everything paused: until when, and Resume; `back` is the tab or "alerts". */
+const pausedBlock = ({ csrf, paused }, back) => `<div class="card setup"><strong>${esc(`Alerts paused ${paused}`)}</strong><p class="sub">Your watches are still checked, so Food and Tables stay current. What's still there when alerts resume comes in one alert.</p>${form("/pause", csrf, `${hidden("back", back)}${button("btn", "Resume alerts", "Saving…", ` name="for" value="none"`)}`)}</div>`;
 
 /** Every place switched off: nothing is sent, and checking goes on. */
 const offBlock = (link) => `<div class="card setup off"><strong>Alerts are off</strong><p class="sub">Nothing is sent until you switch a place on${link ? " in Alerts" : ""}. Your watches are still checked, so ${link ? "this page stays" : "Food and Tables stay"} current.</p>${link ? `<a class="btn" href="/alerts">Open Alerts</a>` : ""}</div>`;
@@ -1195,8 +1222,8 @@ function askBlock({ alerts, csrf }, tab) {
   return `<div class="card setup ask"><strong>Your alerts go to ${esc(and(said.map(([asked]) => asked)))}. Want them on this ${esc(where)} too?</strong>${form("/alerts/ask", csrf, `${hidden("back", tab)}<div class="two">${pick("yes", "Also here", "btn")}${pick("no", said.length === 1 ? `Just ${said[0][1]}` : "Not here", "quiet")}</div>`)}</div>`;
 }
 
-/** An offer's sheet and a table's, filled by the page's script from the link pressed. */
-const SHEETS = `<dialog id="offer-sheet" tabindex="-1" aria-labelledby="offer-shop"><i class="grab"></i><span class="photo">${PH}<img alt="" decoding="async" referrerpolicy="no-referrer" data-pic hidden></span><div class="sheet"><h2 id="offer-shop" data-fill="shop"></h2><p class="sub" data-fill="what"></p><dl class="facts num"><div><dt data-fill="pickup"></dt><dd data-fill="window"></dd></div><div><dt>Price</dt><dd><s data-fill="was"></s><span data-fill="price"></span></dd></div><div><dt>Left</dt><dd data-fill="left"></dd></div></dl><a class="btn" href="/" rel="noreferrer" data-go data-fill="go"></a></div></dialog>
+/** An offer's sheet, with a way to hide its shop given `csrf`, and a table's, filled by the page's script from the link pressed. */
+const sheets = (csrf) => `<dialog id="offer-sheet" tabindex="-1" aria-labelledby="offer-shop"><i class="grab"></i><span class="photo">${PH}<img alt="" decoding="async" referrerpolicy="no-referrer" data-pic hidden></span><div class="sheet"><h2 id="offer-shop" data-fill="shop"></h2><p class="sub" data-fill="what"></p><dl class="facts num"><div><dt data-fill="pickup"></dt><dd data-fill="window"></dd></div><div><dt>Price</dt><dd><s data-fill="was"></s><span data-fill="price"></span></dd></div><div><dt>Left</dt><dd data-fill="left"></dd></div></dl><a class="btn" href="/" rel="noreferrer" data-go data-fill="go"></a>${csrf ? form("/hide", csrf, `<input type="hidden" name="vendor" data-value="vendor"><input type="hidden" name="name" data-value="shop">${button("quiet", "Hide this shop", "Hiding…")}`, ' class="two" data-hide') : ""}</div></dialog>
 <dialog id="table-sheet" tabindex="-1" aria-labelledby="table-name"><i class="grab"></i><div class="sheet top"><h2 id="table-name" data-fill="name"></h2><p class="sub" data-fill="note"></p><dl class="facts num"><div><dt>Day</dt><dd data-fill="day"></dd></div><div><dt>Time</dt><dd data-fill="time"></dd></div><div><dt>People</dt><dd data-fill="party"></dd></div></dl><a class="btn" href="/" rel="noreferrer" data-go data-fill="go"></a></div></dialog>`;
 
 /**
@@ -1209,7 +1236,8 @@ export function renderTabs(model) {
   const watching = alerts.watching;
   // Until alerts have somewhere to go, the setup card says it all.
   const status = watches.length && watching ? `<p class="checked sub">${checkLine(model)}</p>` : "";
-  const view = (name, title, mark, inner) => `<section class="tabview" data-view="${name}" data-title="${title}, SeatGoblin"${tab === name ? "" : " hidden"}>${titled(title, "", mark)}${status}${tab === name ? toast(notice) : ""}${watches.length ? setupBlock(model, name) : ""}${ask && watches.length ? askBlock(model, name) : ""}${inner}</section>`;
+  const said = model.undo ? form("/unhide", model.csrf, `${hidden("vendor", model.undo.id)}<span>${esc(`${model.undo.name} is hidden.`)}</span>${button("quiet", "Undo", "Saving…")}`, ` class="toast act" role="status"`) : toast(notice);
+  const view = (name, title, mark, inner) => `<section class="tabview" data-view="${name}" data-title="${title}, SeatGoblin"${tab === name ? "" : " hidden"}>${titled(title, "", mark)}${status}${tab === name ? said : ""}${watches.length ? setupBlock(model, name) : ""}${ask && watches.length ? askBlock(model, name) : ""}${inner}</section>`;
   const body = `${view("food", "Food", MARK, foodView(model, watching))}${view("tables", "Tables", "", tablesView(model, watching))}`;
   return shell({
     nonce,
@@ -1218,7 +1246,7 @@ export function renderTabs(model) {
     // When this was rendered by the server's clock, and how often the runner looks again.
     body: `${body}<div hidden data-now="${now}" data-every="${every}"></div>${pushable ? holderOf(model) : ""}`,
     dock: dock(tab, !alerts.confirmed),
-    sheets: `${SHEETS}${addSheet(model.counts)}`,
+    sheets: `${sheets(watches.some((w) => w.kind === "food") && model.csrf)}${addSheet(model.counts)}`,
     // Devices are kept working from here too, and one the server dropped can come back.
     scripts: [FRESH, ...(pushable ? [PUSH] : [])],
   });
@@ -1259,33 +1287,50 @@ function sendTo({ alerts, fields, error }) {
 <div class="custom one results">${choosable.map((place) => `<label class="pill"><input type="checkbox" name="alerts-to" value="${esc(place.id)}"${ticked.includes(place.id) ? " checked" : ""}><span>${esc(place.name)}</span></label>`).join("")}</div>${fieldError(error, "alerts")}</fieldset>`;
 }
 
+const PAUSES = [["tomorrow", "Until tomorrow"], ["week", "For a week"], ["always", "Until I resume"]];
+
+/**
+ * Under an edited watch's form, each its own form so none sends the edits:
+ * its pause (the choices, or until when it holds and Resume), `more`, and
+ * Stop watching.
+ */
+const editExtras = (id, csrf, paused, more = "") => {
+  const pause = (value, label) => `<li>${form("/pause", csrf, `${hidden("id", id)}${button("r", label, "Saving…", ` name="for" value="${value}"`)}`)}</li>`;
+  return `<div class="later"><p class="label">Pause alerts</p><ul class="box">${paused
+    ? `<li><div class="r"><span class="t">${esc(`Paused ${paused}`)}</span></div></li>${pause("none", "Resume alerts")}`
+    : PAUSES.map(([value, label]) => pause(value, label)).join("")}</ul></div>${more}${form("/remove", csrf, `${hidden("id", id)}<button class="stop later" type="submit">Stop watching</button>`)}`;
+};
+
 /** A restaurant's details, to add (`id` absent) or edit. */
 export function renderTable(model) {
-  const { nonce, csrf, id, site, link, fields, error, timezones, confirmed } = model;
+  const { nonce, csrf, id, site, link, fields, error, timezones, confirmed, today, paused } = model;
   const editing = id !== undefined;
   const v = (name) => fields.get(name) ?? "";
   const timeOptions = [["any", "Any time"], ["lunch", "Lunch"], ["dinner", "Dinner"], ["custom", "Custom"]];
-  const aheadOptions = [...AHEAD.map((n) => [String(n), n === 7 ? "1 week" : n === 14 ? "2 weeks" : `${n} days`]), ["custom", "Custom"]];
+  const aheadOptions = [...AHEAD.map((n) => [String(n), n === 7 ? "1 week" : n === 14 ? "2 weeks" : `${n} days`]), ["custom", "Custom"], ["dates", "Dates"]];
+  const dates = fields.getAll("dates");
+  const dateInput = (name, label, value, id = name, first = true) => `<label>${label}<input class="input" id="${id}" name="${name}" type="date" min="${today}" max="${addDays(today, MAX_DAYS_AHEAD - 1)}" value="${esc(value)}"${first ? invalid(error, id) : ""}></label>`;
   const zone = timezones
     ? `<details${error?.field === "timezone" ? " open" : ""}><summary>Time zone: ${esc(v("timezone") || `${DEFAULT_ZONE} (automatic)`)}</summary>
 <select id="timezone" name="timezone" aria-label="Time zone"${invalid(error, "timezone")}><option value="">Automatic (${DEFAULT_ZONE})</option>${timezones.map((tz) => `<option${tz === v("timezone") ? " selected" : ""}>${esc(tz)}</option>`).join("")}</select>${fieldError(error, "timezone")}</details>`
     : "";
-  const said = summary("table", fields);
   const inner = `${editing ? hidden("id", id) : hidden("url", v("url"))}
 ${topError(error)}<div class="fields">
-<div><p class="muted site">${esc(site)}: <a href="${esc(link)}" rel="noreferrer">${esc(link)}</a>${editing ? "" : ` <a href="/add/table?change=${encodeURIComponent(v("url"))}">Change</a>`}</p></div>
+<div><p class="muted site">${esc(site)}: <a href="${esc(link)}" rel="noreferrer">${esc(link)}</a></p>${editing ? "" : `<a class="quiet" href="/add/table?change=${encodeURIComponent(v("url"))}">Change link</a>`}</div>
 <div><label class="label" for="name">Restaurant name</label><input class="input" id="name" name="name" maxlength="80" autocomplete="off" value="${esc(v("name"))}"${invalid(error, "name")}>${fieldError(error, "name")}</div>
 <div><div class="stepper"><label class="label" for="party">People</label><span><button type="button" data-step="-1" aria-label="One person fewer" hidden>−</button><input id="party" name="party" type="number" inputmode="numeric" min="1" max="${MAX_PARTY}" required value="${esc(v("party"))}"${invalid(error, "party")}><button type="button" data-step="1" aria-label="One person more" hidden>+</button></span></div>${fieldError(error, "party")}</div>
-<fieldset><legend>Days</legend>${pills("weekdays", WEEKDAYS.map((day) => [day, DAY_NAMES[day]]), fields.getAll("weekdays"), 7, "checkbox")}<p class="muted gap">Leave blank for any day.</p></fieldset>
+<fieldset class="days-f"><legend>Days</legend>${pills("weekdays", WEEKDAYS.map((day) => [day, DAY_NAMES[day]]), fields.getAll("weekdays"), 7, "checkbox")}<p class="muted gap">Leave blank for any day.</p></fieldset>
 <fieldset><legend>Time</legend>${pills("time", timeOptions, v("time"), 4)}
 <div class="custom"><label>From<input class="input" id="after" name="after" type="time" value="${esc(v("after"))}"${invalid(error, "after")}></label><label>Until<input class="input" id="before" name="before" type="time" value="${esc(v("before"))}"${invalid(error, "before")}></label></div>${fieldError(error, "after")}${fieldError(error, "before")}</fieldset>
-<fieldset><legend>Look ahead</legend>${pills("ahead", aheadOptions, v("ahead"), 5)}
+<fieldset><legend>Look ahead</legend>${pills("ahead", aheadOptions, v("ahead"), 3)}
 <div class="custom one"><label>Days ahead, 1 to ${MAX_DAYS_AHEAD}<input class="input" id="ahead-custom" name="ahead-custom" inputmode="numeric" value="${esc(v("ahead-custom"))}"${invalid(error, "ahead-custom")}></label></div>${fieldError(error, "ahead-custom")}</fieldset>
+<fieldset class="dates"><legend>Dates</legend>${pills("span", [["list", "Pick dates"], ["range", "From and to"]], v("span") || "list", 2)}
+<div class="custom one list">${Array.from({ length: MAX_DATES }, (_, i) => dateInput("dates", i ? "Another date" : "Date", dates[i] ?? "", i ? `dates-${i + 1}` : "dates", !i)).join("")}</div>${fieldError(error, "dates")}
+<div class="custom range">${dateInput("from-date", "From", v("from-date"))}${dateInput("to-date", "To", v("to-date"))}</div>${fieldError(error, "from-date")}${fieldError(error, "to-date")}</fieldset>
 ${sendTo(model)}</div>${zone}
-<p class="sentence" id="sentence" aria-live="polite"${said ? "" : " hidden"}>${esc(said)}</p>
-${nextStep(confirmed)}${button("primary", editing ? "Save changes" : "Start watching", "Saving…")}
-${editing ? `<button class="stop" type="submit" formaction="/remove">Stop watching</button>` : ""}`;
-  const body = form(editing ? "/edit" : "/restaurants/add", csrf, inner, ` data-kind="table" novalidate`);
+<p class="sentence" id="sentence" aria-live="polite" hidden></p>
+${nextStep(confirmed)}${button("primary", editing ? "Save changes" : "Start watching", "Saving…")}`;
+  const body = form(editing ? "/edit" : "/restaurants/add", csrf, inner, ` data-kind="table" novalidate`) + (editing ? editExtras(id, csrf, paused) : "");
   const h1 = editing ? model.name || v("name") || "Restaurant" : "New restaurant";
   return pushed({ nonce, title: h1, h1, back: editing ? "/tables" : `/add/table?change=${encodeURIComponent(v("url"))}`, body, scripts: [LIVE] });
 }
@@ -1295,7 +1340,7 @@ const coordinates = (open, inner) => `<details id="coordinates"${open ? " open" 
 
 /** A food area, to add or edit. */
 export function renderFood(model) {
-  const { nonce, csrf, id, fields, error, confirmed } = model;
+  const { nonce, csrf, id, fields, error, confirmed, paused, hidden: hid } = model;
   const editing = id !== undefined;
   const v = (name) => fields.get(name) ?? "";
   const radiusOptions = [...RADII.map((n) => [String(n), `${n} km`]), ["custom", "Custom"]];
@@ -1311,16 +1356,21 @@ ${topError(error)}<div class="fields">
 <button class="outline locate" type="button" id="locate" hidden>Use my location</button>
 ${mapBox("", "Drag the dot to move the area.")}<p class="error" id="away" role="status" hidden>Your location may be outside this area now.</p>
 ${coordinates(error?.field === "lat" || (v("lat") && !v("picked")), `<div class="custom"><label>Latitude<input class="input" id="lat" name="lat" inputmode="decimal" placeholder="50.08" value="${esc(v("lat"))}"${invalid(error, "lat")}></label><label>Longitude<input class="input" id="lon" name="lon" inputmode="decimal" placeholder="14.44" value="${esc(v("lon"))}"></label></div>${fieldError(error, "lat")}`)}</div>
+<div><label class="label" for="label">Name (optional)</label><input class="input" id="label" name="label" maxlength="${LABEL_MAX}" autocomplete="off" placeholder="Work, Home" value="${esc(v("label"))}"${invalid(error, "label")}>${fieldError(error, "label")}<p class="muted gap">Food and your alerts show it instead of the place.</p></div>
 <fieldset><legend>Distance</legend>${pills("radius", radiusOptions, v("radius"), 5)}
 <div class="custom one"><label>Kilometres, ${MIN_RADIUS_KM} to ${MAX_RADIUS_KM}<input class="input" id="radius-custom" name="radius-custom" inputmode="decimal" value="${esc(v("radius-custom"))}"${invalid(error, "radius-custom")}></label></div>${fieldError(error, "radius-custom")}</fieldset>
 <fieldset><legend>Max price</legend>${pills("price", priceOptions, v("price"), 5)}
 <div class="custom one"><label>Price (Kč)<input class="input" id="price-custom" name="price-custom" inputmode="numeric" value="${esc(v("price-custom"))}"${invalid(error, "price-custom")}></label></div>${fieldError(error, "price-custom")}</fieldset>
+<fieldset><legend>Alert times</legend>${pills("when", [["any", "Any time"], ["custom", "Choose"]], v("when") || "any", 2)}
+<div class="custom one">${pills("alert-days", WEEKDAYS.map((day) => [day, DAY_NAMES[day]]), fields.getAll("alert-days"), 7, "checkbox")}${fieldError(error, "alert-days")}
+<div class="custom"><label>From<input class="input" id="alert-after" name="alert-after" type="time" value="${esc(v("alert-after"))}"${invalid(error, "alert-after")}></label><label>Until<input class="input" id="alert-before" name="alert-before" type="time" value="${esc(v("alert-before"))}"${invalid(error, "alert-before")}></label></div>${fieldError(error, "alert-after")}${fieldError(error, "alert-before")}
+<p class="muted">Only for food you can pick up in these hours. What turns up outside them comes in one alert when they start.</p></div></fieldset>
 ${sendTo(model)}</div>
-${nextStep(confirmed)}${button("primary", editing ? "Save changes" : "Start watching", "Saving…")}
-${editing ? `<button class="stop" type="submit" formaction="/remove">Stop watching</button>` : ""}`;
+${nextStep(confirmed)}${button("primary", editing ? "Save changes" : "Start watching", "Saving…")}`;
+  const shops = `<div class="later"><p class="label">Shops</p><ul class="box"><li><a class="r" href="/hidden?area=${encodeURIComponent(id)}"><span class="t">Hide a shop${hid ? `<span class="sub">${hid} hidden</span>` : ""}</span>${CHEVRON}</a></li></ul></div>`;
   // Not restored by the browser after Back: it would bring back some fields and not
   // others, after the script has drawn them. A page from the back/forward cache is whole.
-  const body = form(editing ? "/edit" : "/offers/add", csrf, inner, ` data-kind="food" novalidate autocomplete="off"`);
+  const body = form(editing ? "/edit" : "/offers/add", csrf, inner, ` data-kind="food" novalidate autocomplete="off"`) + (editing ? editExtras(id, csrf, paused, shops) : "");
   const h1 = editing ? model.name || "Food area" : "New food area";
   return pushed({ nonce, title: h1, h1, back: "/food", body, scripts: [PLACES, FORM_MAP], map: true });
 }
@@ -1656,7 +1706,9 @@ function mainView(model) {
   const rows = `${own}${alerts.places.map((place) => placeRow(place, csrf)).join("")}${kinds.has("ntfy") ? "" : setupRow("/alerts?place=ntfy", "ntfy", "An app for your phone")}${kinds.has("discord") ? "" : setupRow("/alerts?place=discord", "Discord", "A channel of yours")}${pushable ? `<li><a class="r" href="/alerts?via=page&amp;where=another"><span class="t new">Add a phone or computer</span>${CHEVRON}</a></li>` : ""}`;
   const switches = alerts.places.some((place) => place.on || place.confirmed);
   const test = alerts.usual.length ? `<section class="gs"><ul class="box">${`<li>${form("/alerts/test", csrf, button("r", "Send a test alert", "Sending…"))}</li>`}</ul></section>` : "";
-  return `${lostBlock(model, "alerts")}${lead}<section class="gs"><h3>Send to</h3><ul class="box" data-off="${alerts.usual.length ? 0 : 1}">${rows}</ul>${switches ? `<p class="foot">Used for everything you watch. You can choose other places when you edit an area or restaurant.</p>` : ""}</section>${test}`;
+  const on = alerts.usual.length && alerts.confirmed;
+  const pause = on && model.watching && !model.paused ? `<section class="gs"><h3>Pause alerts</h3><ul class="box">${PAUSES.map(([value, label]) => `<li>${form("/pause", csrf, button("r", label, "Saving…", ` name="for" value="${value}"`))}</li>`).join("")}</ul><p class="foot">For everything you watch. Food and Tables stay current, and what's still there when alerts resume comes in one alert.</p></section>` : "";
+  return `${on && model.paused ? pausedBlock(model, "alerts") : ""}${lostBlock(model, "alerts")}${lead}<section class="gs"><h3>Send to</h3><ul class="box" data-off="${alerts.usual.length ? 0 : 1}">${rows}</ul>${switches ? `<p class="foot">Used for everything you watch. You can choose other places when you edit an area or restaurant.</p>` : ""}</section>${test}${pause}`;
 }
 
 /** Alerts: every place alerts can go, a place's own screen (`place`), or the steps of this device's notifications or another's (`via` "page"). */
@@ -1689,6 +1741,19 @@ export function renderAlerts(input) {
   }
   const scripts = [COPY, ...(input.guessed ? [IPAD] : []), ...(via === "page" && pushable ? [PUSH, GUIDE_STATE] : [])];
   return pushed({ nonce, title: h1, h1, back: "/alerts", body: `<div class="alerts">${top}${body}</div>`, scripts, style: via === "page" && pushable ? GUIDE_STYLE : "" });
+}
+
+/**
+ * Hidden shops: every one, each with a way to show it again, and with `area`
+ * the shops on sale there now, to hide one without the offer sheet.
+ */
+export function renderHidden({ nonce, csrf, hidden: list, area, notice }) {
+  const back = area?.id ?? "";
+  const row = (shop, action, label) => `<li class="sr"><span class="r"><span class="t">${esc(shop.name)}</span></span>${form(action, csrf, `${hidden("vendor", shop.id)}${action === "/hide" ? `${hidden("name", shop.name)}${hidden("area", back)}` : hidden("back", back)}${button("quiet", label, "Saving…")}`, ` class="swf"`)}</li>`;
+  const now = area ? `<p class="label">On sale in ${esc(area.name)} now</p>${area.shops.length ? `<ul class="box">${area.shops.map((shop) => row(shop, "/hide", "Hide")).join("")}</ul>` : `<p class="muted">No shops have offers here right now.</p>`}` : "";
+  const gone = list.length ? `<p class="label${area ? " later" : ""}">Hidden</p><ul class="box">${list.map((shop) => row(shop, "/unhide", "Show")).join("")}</ul>` : area ? "" : `<p class="muted">No hidden shops.</p>`;
+  const h1 = area ? "Hide a shop" : "Hidden shops";
+  return pushed({ nonce, title: h1, h1, back: area ? `/edit?id=${encodeURIComponent(area.id)}` : "/food", body: `${toast(notice)}<p class="lead">A hidden shop's offers don't show in Food or send alerts, in any area.</p>${now}${gone}` });
 }
 
 /** A short screen of its own: the goblin, what happened, and what to do. */

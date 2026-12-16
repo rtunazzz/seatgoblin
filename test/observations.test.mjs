@@ -18,6 +18,19 @@ function offerScan(stock, { key = "area|2026-12-12|p1|17:00 - 18:00", price = 50
   };
 }
 
+test("a first scan still reports an offer its caller owes an alert for, and only that one", () => {
+  const state = memoryState();
+  const owed = "area|2026-12-12|p1|17:00 - 18:00";
+  const scan = offerScan(3);
+  scan.items.push({ kind: "offer", stateKey: "area|2026-12-12|p2|17:00 - 18:00", name: "Bag", stock: 1, price: 50 });
+  scan.values["area|2026-12-12|p2|17:00 - 18:00"] = 1;
+  const found = observeScan(state, scan, { unseen: (key) => key === owed });
+  assert.deepEqual(found.map((item) => [item.stateKey, item.change]), [[owed, "new"]]);
+  assert.equal(state.getValue(owed), undefined, "not seen until delivered");
+  assert.equal(state.getValue("area|2026-12-12|p2|17:00 - 18:00"), 1, "the other is the silent baseline");
+  assert.equal(state.getValue("area|baseline"), true);
+});
+
 test("the first complete offer scan baselines silently, then new and restocked stock alerts", () => {
   const state = memoryState();
   assert.deepEqual(observeScan(state, offerScan(3)), []);

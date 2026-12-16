@@ -5,7 +5,10 @@
 // page notifications (`devices`), an ntfy topic (`ntfy`) and a Discord webhook
 // (`discord`). Each place is `on` when it is one of the usual places every
 // watch alerts, and `confirmed` once a test arrived there; a watch may name
-// its own places instead (its `alerts`). Hosted watch lists are alert-only:
+// its own places instead (its `alerts`). user.json also keeps the shops the
+// friend hid (`hidden`) and a pause of everything (`paused`); a watch keeps
+// its own pause, and a food area its name (`label`) and alert times
+// (`window`), as host-when.mjs reads them. Hosted watch lists are alert-only:
 // they never carry `booking`, and their shops reach the providers without a
 // config directory, so no session is ever read.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -18,6 +21,7 @@ import { watchedTargets } from "./jobs.mjs";
 import { PROVIDERS, detectProvider } from "./providers.mjs";
 import { addDays, localParts } from "./time.mjs";
 import { subscription } from "./webpush.mjs";
+import { LABEL_MAX, validPause, validWindow } from "./host-when.mjs";
 
 export const MAX_RESTAURANTS = 10;
 export const MAX_AREAS = 3;
@@ -35,7 +39,7 @@ export const LINK_PROVIDERS = Object.keys(PROVIDERS).filter((name) => PROVIDERS[
 
 // The keys the hosted page writes; anything else in a hosted config refuses it.
 const TOP_KEYS = ["shops"];
-const SHOP_KEYS = ["provider", "shop", "name", "partySize", "targets", "timezone", "radius", "filter", "alerts"];
+const SHOP_KEYS = ["provider", "shop", "name", "partySize", "targets", "timezone", "radius", "filter", "alerts", "label", "window", "paused"];
 const FILTER_KEYS = ["maxPrice"];
 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -46,8 +50,11 @@ export const usersDir = (data) => path.join(data, "users");
 const userFile = (dir) => path.join(dir, "user.json");
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 
-/** One version of a watch: a hash of everything it watches, so any change but where it alerts makes another. */
-export const watchKey = (shop) => createHash("sha256").update(JSON.stringify({ ...shop, alerts: undefined })).digest("base64url").slice(0, 16);
+/**
+ * One version of a watch: a hash of everything it watches, so any change
+ * makes another but where and when it alerts, its pause and an area's name.
+ */
+export const watchKey = (shop) => createHash("sha256").update(JSON.stringify({ ...shop, alerts: undefined, label: undefined, window: undefined, paused: undefined })).digest("base64url").slice(0, 16);
 
 /** A token's anti-forgery value: only its holder can compute it. */
 export const csrfFor = (token) => createHash("sha256").update(`csrf\0${token}`).digest("base64url");
@@ -474,6 +481,42 @@ export function markFailing(dir, which, failing) {
   saveUser(dir, way ? { ...user, [which]: next } : { ...user, devices: user.devices.map((d) => (d === place ? next : d)) });
 }
 
+/** Whether `label` is a watch's name as a friend may give it: one line of display text. */
+export const validLabel = (label) => typeof label === "string" && label.length > 0 && label.length <= LABEL_MAX && label === label.trim() && !/\p{C}|\s{2}/u.test(label);
+
+// The most shops one friend hides.
+export const MAX_HIDDEN = 100;
+const VENDOR = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Hide shop `id` (a provider's own shop id, named `name`) from the friend's
+ * Food and alerts; a full list throws a HostedRefusal("hidden"). Returns the
+ * saved user, or null when the token no longer signs in.
+ */
+export function hideShop(dir, token, id, name) {
+  if (!VENDOR.test(id)) refuse("shape", "a shop is named by its id");
+  const shown = String(name ?? "").replace(/[\p{C}\s]+/gu, " ").trim().slice(0, 120) || id;
+  return updateUser(dir, token, (user) => {
+    const hidden = Array.isArray(user.hidden) ? user.hidden : [];
+    if (hidden.some((shop) => shop.id === id)) return user;
+    if (hidden.length >= MAX_HIDDEN) refuse("hidden", `at most ${MAX_HIDDEN} hidden shops`);
+    return { ...user, hidden: [...hidden, { id, name: shown }] };
+  });
+}
+
+/** Show shop `id` again; the saved user, or null when the token no longer signs in. */
+export function showShop(dir, token, id) {
+  return updateUser(dir, token, ({ hidden = [], ...user }) => {
+    const left = hidden.filter((shop) => shop.id !== id);
+    return left.length ? { ...user, hidden: left } : user;
+  });
+}
+
+/** Pause everything the friend watches until `paused` (true until resumed), or resume (null). */
+export function pauseAll(dir, token, paused) {
+  return updateUser(dir, token, ({ paused: was, ...user }) => (paused === null ? user : { ...user, paused }));
+}
+
 /** A hosted limit or rule a watch list breaks; `code` names which, for the page's plain words. */
 export class HostedRefusal extends Error {
   constructor(code, message) {
@@ -504,6 +547,11 @@ export function validateHosted(raw, dir, now = Date.now()) {
       if (!shop.filter || typeof shop.filter !== "object") refuse("shape", "filter must be an object");
       for (const key of Object.keys(shop.filter)) if (!FILTER_KEYS.includes(key)) refuse("shape", `unknown filter "${key}"`);
     }
+    // A name and alert times are an area's; a pause is any watch's.
+    if ((shop.label !== undefined || shop.window !== undefined) && !api?.dateless) refuse("shape", "only a food area has a name and alert times");
+    if (shop.label !== undefined && !validLabel(shop.label)) refuse("shape", "a name is one line of at most 40 characters");
+    if (shop.window !== undefined && !validWindow(shop.window)) refuse("shape", "alert times must be days and a start before an end");
+    if (shop.paused !== undefined && !validPause(shop.paused)) refuse("shape", "a pause is true or when it ends");
   }
   const cfg = validateConfig(raw, dir);
   const areas = cfg.shops.filter((shop) => PROVIDERS[shop.provider].dateless);

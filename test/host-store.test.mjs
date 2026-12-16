@@ -5,8 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  MAX_AREAS, MAX_CHECKS, MAX_DAYS_AHEAD, MAX_DEVICES, MAX_RADIUS_KM, MAX_RESTAURANTS, addDevice, confirmPlace, confirmed, csrfFor, dismissLost, dropDevice, findUser, inviteUser,
-  places, readUsers, readWatchList, ready, removePlace, renewDevice, routeOf, saveUser, saveWatchList, switchPlace, testedTarget, updateUser, validateHosted, watchKey,
+  MAX_AREAS, MAX_CHECKS, MAX_DAYS_AHEAD, MAX_DEVICES, MAX_HIDDEN, MAX_RADIUS_KM, MAX_RESTAURANTS, addDevice, confirmPlace, confirmed, csrfFor, dismissLost, dropDevice, findUser, hideShop, inviteUser,
+  places, pauseAll, readUsers, readWatchList, ready, removePlace, renewDevice, routeOf, saveUser, saveWatchList, showShop, switchPlace, testedTarget, updateUser, validateHosted, watchKey,
 } from "../src/host-store.mjs";
 import { addDays, localParts } from "../src/time.mjs";
 import { subscription } from "../src/webpush.mjs";
@@ -59,6 +59,36 @@ test("a watch may name its own places, and only places; where it alerts is no pa
     assert.equal(refusal({ shops: [{ ...restaurant("a"), alerts }] }), "shape", JSON.stringify(alerts));
   }
   assert.equal(watchKey({ ...restaurant("a"), alerts: ["discord"] }), watchKey(restaurant("a")));
+});
+
+test("an area may have a name and alert times, any watch a pause; none of them is part of its version", () => {
+  const window = { weekdays: ["mon", "tue", "wed", "thu", "fri"], after: "09:00", before: "17:00" };
+  assert.equal(refusal({ shops: [{ ...area(50), label: "Work", window, paused: true }, { ...restaurant("a"), paused: "2026-12-22T05:00:00.000Z" }] }), null);
+  for (const extra of [{ label: "" }, { label: "x".repeat(41) }, { label: "Two\nlines" }, { window: { ...window, after: "17:00", before: "09:00" } }, { window: { after: "09:00" } }, { paused: "soon" }, { paused: false }]) {
+    assert.equal(refusal({ shops: [{ ...area(50), ...extra }] }), "shape", JSON.stringify(extra));
+  }
+  assert.equal(refusal({ shops: [{ ...restaurant("a"), label: "Work" }] }), "shape", "a restaurant keeps its own name");
+  assert.equal(refusal({ shops: [{ ...restaurant("a"), window }] }), "shape");
+  assert.equal(watchKey({ ...area(50), label: "Work", window, paused: true }), watchKey(area(50)));
+});
+
+test("a friend hides shops by id up to a cap, shows them again, and pauses everything until a time, until resumed, or not", (t) => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "sg-host-store-"));
+  t.after(() => fs.rmSync(data, { recursive: true, force: true }));
+  const { token } = inviteUser(data, "Alice");
+  const { dir } = findUser(data, token);
+  assert.deepEqual(hideShop(dir, token, "8572", " Pekárna\u0000 Dobrá ").hidden, [{ id: "8572", name: "Pekárna Dobrá" }]);
+  assert.equal(hideShop(dir, token, "8572", "Again").hidden.length, 1, "once");
+  assert.throws(() => hideShop(dir, token, "../x", "Bad"), { code: "shape" });
+  for (let i = 1; i < MAX_HIDDEN; i++) hideShop(dir, token, `v${i}`, `Shop ${i}`);
+  assert.throws(() => hideShop(dir, token, "one-more", "More"), { code: "hidden" });
+  assert.equal(showShop(dir, token, "8572").hidden.length, MAX_HIDDEN - 1);
+  for (let i = 1; i < MAX_HIDDEN; i++) showShop(dir, token, `v${i}`);
+  assert.equal("hidden" in JSON.parse(fs.readFileSync(path.join(dir, "user.json"), "utf8")), false, "an empty list is no list");
+  assert.equal(pauseAll(dir, token, true).paused, true);
+  assert.equal(pauseAll(dir, token, "2026-12-22T05:00:00.000Z").paused, "2026-12-22T05:00:00.000Z");
+  assert.equal("paused" in pauseAll(dir, token, null), false);
+  assert.equal(pauseAll(dir, "wrong", true), null);
 });
 
 test("a user is changed only by the token that signs in as them now; a replaced one changes nothing", (t) => {

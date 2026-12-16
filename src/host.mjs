@@ -13,18 +13,19 @@ import { PROVIDERS, detectProvider } from "./providers.mjs";
 import { loopbackHost } from "./html.mjs";
 import { lookOf } from "./host-guide.mjs";
 import { MAX_PARTY, WEEKDAYS } from "./targets.mjs";
-import { validClock, validTimezone } from "./time.mjs";
-import { createHostRunner, pushSpec } from "./host-runner.mjs";
+import { addDays, isCalendarDate, localParts, validClock, validTimezone } from "./time.mjs";
+import { LABEL_MAX, and, pauseFor, pauseText, pausedAt, windowText } from "./host-when.mjs";
+import { createHostRunner, friendOf, pushSpec } from "./host-runner.mjs";
 import { loadPushKeys, subscription } from "./webpush.mjs";
 import { LookupRefusal, MIN_QUERY, MIN_RADIUS_KM, approximate, createPlaceLookup, validCoordinates } from "./host-places.mjs";
 import {
-  AHEAD, ASSETS, and, PHOTOS, PRICES, SERVICE_WORKER, TILES, RADII, TIMES, manifest, renderAlerts, renderAppStart, renderChoose, renderContinue, renderDeadInvite,
-  renderDeadIcon, renderFood, renderGone, renderMissingWatch, renderPlaces, renderSignedOut, renderSwitch, renderTable, renderTableLink, renderTabs, summary,
+  AHEAD, ASSETS, DEFAULT_ZONE, MAX_DATES, PHOTOS, PRICES, SERVICE_WORKER, TILES, RADII, TIMES, manifest, renderAlerts, renderAppStart, renderChoose, renderContinue, renderDeadInvite,
+  renderDeadIcon, renderFood, renderGone, renderHidden, renderMissingWatch, renderPlaces, renderSignedOut, renderSwitch, renderTable, renderTableLink, renderTabs, summary,
 } from "./host-page.mjs";
 import {
   HostedRefusal, LINK_PROVIDERS, MAX_AREAS, MAX_DAYS_AHEAD, MAX_DEVICES, MAX_RADIUS_KM, MAX_RESTAURANTS, addDevice, confirmPlace, confirmed as confirmedUser,
-  csrfFor, discordWebhook, dismissLost, dropDevice, findUser, inviteUser, markFailing, newNtfyTopic, ntfyBase, places, readUsers, readWatchList, ready,
-  removePlace, renewDevice, revokeUser, routeOf, sameSecret, saveWatchList, switchPlace, testedTarget, updateUser, usersDir, validateHosted, watchKey,
+  MAX_HIDDEN, csrfFor, discordWebhook, dismissLost, dropDevice, findUser, hideShop, inviteUser, markFailing, newNtfyTopic, ntfyBase, pauseAll, places, readUsers, readWatchList, ready,
+  removePlace, renewDevice, revokeUser, routeOf, sameSecret, saveWatchList, showShop, switchPlace, testedTarget, updateUser, usersDir, validateHosted, watchKey,
 } from "./host-store.mjs";
 
 const USAGE = `
@@ -152,7 +153,7 @@ try {
   exit(err.message);
 }
 const push = { keys: pushKeys, subject: url.origin };
-const runner = createHostRunner({ data, ntfy, push, log });
+const runner = createHostRunner({ data, ntfy, push, origin: url.origin, log });
 
 const lookup = createPlaceLookup({ log });
 
@@ -177,6 +178,11 @@ const NOTICES = {
     : "Free tables will show here, and you'll get an alert for each one it finds."}`),
   saved: (watch) => (watch.sight ? "Changes saved." : `Changes saved. The next check is ${firstCheck()}.`),
   removed: "Stopped watching.",
+  paused: "Alerts paused.",
+  resumed: "Alerts are back on.",
+  hidden: "Hidden. Its offers won't show here or send alerts.",
+  shown: "Shown again.",
+  full: `You can hide at most ${MAX_HIDDEN} shops. Show one again first.`,
 };
 
 const PLAIN = {
@@ -349,7 +355,15 @@ function deviceOf(request) {
   return { kind: "other", label: `${browser} on ${system}` };
 }
 
-const isFood = (shop) => Boolean(PROVIDERS[shop.provider ?? detectProvider(String(shop.shop))]?.dateless);
+const providerOf = (shop) => shop.provider ?? detectProvider(String(shop.shop));
+const isFood = (shop) => Boolean(PROVIDERS[providerOf(shop)]?.dateless);
+/** The time zone a watch's days and pauses are in, as the config gives it. */
+const zoneOf = (shop) => shop.timezone || PROVIDERS[providerOf(shop)]?.timezone || DEFAULT_ZONE;
+/** The time zone a pause of everything is in: the friend's first area's, else their first watch's, with none the default. */
+const friendZone = (raw) => {
+  const shop = raw.shops.find(isFood) ?? raw.shops[0];
+  return shop ? zoneOf(shop) : DEFAULT_ZONE;
+};
 // An entry's id is its index and a hash of all it holds, so one changed or
 // stopped meanwhile, in another tab too, matches nothing.
 const idOf = (shop, i) => `${i}.${watchKey(shop)}`;
@@ -361,14 +375,43 @@ const ownPlaces = (shop, alerts) => {
   return names.length ? names : null;
 };
 
-/** The friend's watches as the pages show them, each with what the runner last saw of that exact version, and its own places. */
+/** A sight without the offers of shops the friend hid, counted as if never found. */
+function unhidden(sight, hidden) {
+  if (!sight || !hidden.size) return sight;
+  const items = sight.items.filter((item) => !hidden.has(item.vendorId));
+  return { ...sight, items, total: sight.total - (sight.items.length - items.length) };
+}
+
+/** Whether every date a restaurant names is before its own today: nothing is left to check. */
+const datesPassed = (shop, now) => {
+  const today = localParts(now, zoneOf(shop)).date;
+  return (shop.targets ?? []).every((target) => !target.days && (target.to ?? target.date) < today);
+};
+
+/**
+ * The friend's watches as the pages show them, each with what the runner last
+ * saw of that exact version, its own places, its name (an area's own, with
+ * the place it is at), its alert times and its pause.
+ */
 function watchesView(entry, raw, alerts) {
+  const now = Date.now();
+  const hidden = friendOf(entry.user).hidden;
   return raw.shops.map((shop, i) => {
     const kind = isFood(shop) ? "food" : "table";
-    const site = PROVIDERS[shop.provider ?? detectProvider(String(shop.shop))]?.label ?? "The site";
-    return { id: idOf(shop, i), kind, name: shop.name || shop.shop, text: summary(kind, fieldsOf(shop)), site, sight: runner.sight(entry.id, shop), to: ownPlaces(shop, alerts) };
+    const site = PROVIDERS[providerOf(shop)]?.label ?? "The site";
+    const sight = runner.sight(entry.id, shop);
+    return {
+      id: idOf(shop, i), kind, name: shop.label || shop.name || shop.shop, place: shop.label ? shop.name : null, text: summary(kind, fieldsOf(shop)), site,
+      sight: kind === "food" ? unhidden(sight, hidden) : sight, to: ownPlaces(shop, alerts),
+      when: shop.window ? `Alerts ${windowText(shop.window)}` : null,
+      paused: pausedAt(shop.paused, now) ? pauseText(shop.paused, now, zoneOf(shop)) : null,
+      past: kind === "table" && datesPassed(shop, now),
+    };
   });
 }
+
+/** Until when everything the friend watches is paused, in words, or null. */
+const pausedAll = (user, raw) => (pausedAt(user.paused, Date.now()) ? pauseText(user.paused, Date.now(), friendZone(raw)) : null);
 
 const counts = (raw) => {
   const areas = raw.shops.filter(isFood).length;
@@ -407,9 +450,12 @@ function fieldsOf(shop, alerts) {
     preset(fields, "radius", String(shop.radius), RADII.map(String));
     if (shop.filter?.maxPrice) preset(fields, "price", String(shop.filter.maxPrice), PRICES.map(String));
     else fields.set("price", "any");
+    if (shop.label) fields.set("label", shop.label);
+    windowFields(fields, shop.window);
     return fields;
   }
-  const target = shop.targets?.[0] ?? {};
+  const targets = shop.targets ?? [];
+  const target = targets[0] ?? {};
   fields.set("name", shop.name ?? "");
   fields.set("party", String(shop.partySize));
   for (const day of target.weekdays ?? []) fields.append("weekdays", day);
@@ -417,9 +463,21 @@ function fieldsOf(shop, alerts) {
   fields.set("time", time ?? "custom");
   fields.set("after", target.after ?? "");
   fields.set("before", target.before ?? "");
-  preset(fields, "ahead", String(target.days ?? ""), AHEAD.map(String));
+  fields.set("span", target.from ? "range" : "list");
+  if (target.days) preset(fields, "ahead", String(target.days), AHEAD.map(String));
+  else fields.set("ahead", "dates");
+  if (target.from) [["from-date", target.from], ["to-date", target.to]].forEach(([name, value]) => fields.set(name, value));
+  for (const { date } of targets) if (date) fields.append("dates", date);
   if (shop.timezone) fields.set("timezone", shop.timezone);
   return fields;
+}
+
+/** An area's alert times as its form shows them; any time opens on weekdays from 9:00 to 17:00, should the friend choose. */
+function windowFields(fields, window) {
+  fields.set("when", window ? "custom" : "any");
+  for (const day of window ? window.weekdays ?? WEEKDAYS : WEEKDAYS.slice(0, 5)) fields.append("alert-days", day);
+  fields.set("alert-after", window?.after ?? "09:00");
+  fields.set("alert-before", window?.before ?? "17:00");
 }
 
 // Form values are checked here in plain words before the config rules see them.
@@ -488,21 +546,42 @@ function restaurantFrom(fields, link) {
   check(name || link.named, "Give this restaurant a name, so your alerts say which one it is.", "name");
   check(name.length <= 80, "The name can be at most 80 characters.", "name");
   check(wholeNumber(party, 1, MAX_PARTY), `People must be a whole number from 1 to ${MAX_PARTY}.`, "party");
-  check(wholeNumber(ahead, 1, MAX_DAYS_AHEAD), `Days ahead must be a whole number from 1 to ${MAX_DAYS_AHEAD}.`, aheadField);
+  const dated = fields.get("ahead") === "dates";
+  check(dated || wholeNumber(ahead, 1, MAX_DAYS_AHEAD), `Days ahead must be a whole number from 1 to ${MAX_DAYS_AHEAD}.`, aheadField);
   for (const key of ["after", "before"]) check(!(key === "after" ? after : before) || validClock(key === "after" ? after : before), "Times must look like 18:30.", key);
   check(!after || !before || after < before, "End time must be after start time.", "before");
   check(!timezone || validTimezone(timezone), "Pick a time zone from the list.", "timezone");
   const weekdays = fields.getAll("weekdays").filter((day) => WEEKDAYS.includes(day));
-  const target = { days: Number(ahead) };
-  if (weekdays.length && weekdays.length < WEEKDAYS.length) target.weekdays = WEEKDAYS.filter((day) => weekdays.includes(day));
-  if (after) target.after = after;
-  if (before) target.before = before;
+  const days = weekdays.length && weekdays.length < WEEKDAYS.length ? { weekdays: WEEKDAYS.filter((day) => weekdays.includes(day)) } : {};
+  const times = { ...(after && { after }), ...(before && { before }) };
+  let targets = [{ days: Number(ahead), ...days, ...times }];
+  if (dated) {
+    // Today by the restaurant's clock, as the watcher counts its dates.
+    const today = localParts(Date.now(), typeof link.api.timezone === "string" ? link.api.timezone : timezone || DEFAULT_ZONE).date;
+    if (fields.get("span") === "range") {
+      const [from, to] = [field(fields, "from-date"), field(fields, "to-date")];
+      check(isCalendarDate(from), "Pick the first date.", "from-date");
+      check(isCalendarDate(to), "Pick the last date.", "to-date");
+      check(to >= from, "The last date can't be before the first.", "to-date");
+      check(to >= today, "Pick dates from today on.", "to-date");
+      // A range that began is kept from today, so an edit of one under way saves.
+      targets = [{ from: from < today ? today : from, to, ...days, ...times }];
+    } else {
+      // A list of dates is those days, whatever the weekdays say.
+      const dates = [...new Set(fields.getAll("dates").map((date) => date.trim()).filter(Boolean))].sort();
+      check(dates.length, "Pick a date.", "dates");
+      check(dates.length <= MAX_DATES && dates.every(isCalendarDate), "Pick dates from the calendar.", "dates");
+      // A date that passed is dropped, so an edit of a list under way saves.
+      check(dates.at(-1) >= today, "Pick dates from today on.", "dates");
+      targets = dates.filter((date) => date >= today).map((date) => ({ date, ...times }));
+    }
+  }
   return {
     provider: link.provider,
     shop: link.url,
     name: name || link.named,
     partySize: Number(party),
-    targets: [target],
+    targets,
     // A platform with its own zone keeps it.
     ...(timezone && !link.api.timezone && { timezone }),
   };
@@ -531,6 +610,7 @@ function offerFrom(fields) {
   // Rounding moves a spot up to about 0.8 km: an area of at least 1 km still holds where the friend is.
   check(decimal(radius) >= MIN_RADIUS_KM && decimal(radius) <= MAX_RADIUS_KM, `Distance must be from ${MIN_RADIUS_KM} to ${MAX_RADIUS_KM} km.`, customField("radius"));
   check(!price || wholeNumber(price, 1, 100_000), "The highest price must be a whole number of crowns.", customField("price"));
+  areaOwn(fields);
   if (!latText && !lonText) {
     check(place, "Type an address or area, or use your location.", "place");
     return { search: place };
@@ -558,7 +638,21 @@ function offerFrom(fields) {
     radius: decimal(radius),
     targets: [],
     ...(price && { filter: { maxPrice: Number(price) } }),
+    ...areaOwn(fields),
   };
+}
+
+/** An area's own name and alert times from its form, checked before the place is looked up. */
+function areaOwn(fields) {
+  const label = oneLine(fields.get("label"));
+  check(label.length <= LABEL_MAX, `A name can be at most ${LABEL_MAX} characters.`, "label");
+  if (fields.get("when") !== "custom") return { ...(label && { label }) };
+  const days = WEEKDAYS.filter((day) => fields.getAll("alert-days").includes(day));
+  const [after, before] = [field(fields, "alert-after"), field(fields, "alert-before")];
+  check(days.length, "Pick the days alerts may come.", "alert-days");
+  check(validClock(after) && validClock(before), "Pick a start and an end time.", "alert-after");
+  check(after < before, "Alerts can't run past midnight: pick an end time after the start.", "alert-before");
+  return { ...(label && { label }), window: { ...(days.length < WEEKDAYS.length && { weekdays: days }), after, before } };
 }
 
 /**
@@ -578,12 +672,13 @@ function placesFrom(fields, alerts) {
 function merged(old, built) {
   const next = { ...old, ...built };
   if (built.provider === "nesnezeno") {
-    if (!built.filter) delete next.filter;
+    for (const key of ["filter", "label", "window"]) if (!built[key]) delete next[key];
     return next;
   }
   const [first = {}, ...rest] = old.targets ?? [];
   const { days, weekdays, after, before, ...kept } = first;
-  next.targets = [{ ...kept, ...built.targets[0] }, ...rest];
+  // Certain dates, before or now, are what the form shows: all of them.
+  next.targets = days && built.targets[0].days ? [{ ...kept, ...built.targets[0] }, ...rest] : built.targets;
   // The form shows the time zone only where the site has none; there, none chosen is none.
   if (!built.timezone && !PROVIDERS[built.provider].timezone) delete next.timezone;
   return next;
@@ -591,18 +686,25 @@ function merged(old, built) {
 
 /** The screen of a form, as first shown or with a refusal. */
 function formScreen(status, entry, token, { kind, id, fields, error, link, name }) {
-  const model = { csrf: csrfFor(token), id, fields, error, name, confirmed: confirmed(entry.user), alerts: alertsView(entry.user, entry.request) };
-  if (kind === "food") return screen(status, renderFood, model, { map: true });
+  const raw = id === undefined ? null : readWatchList(entry.dir);
+  const shop = raw?.shops[indexOf(raw, id)];
+  // A watch's pause is its Edit screen's.
+  const paused = pausedAt(shop?.paused, Date.now()) ? pauseText(shop.paused, Date.now(), zoneOf(shop)) : null;
+  const model = { csrf: csrfFor(token), id, fields, error, name, confirmed: confirmed(entry.user), alerts: alertsView(entry.user, entry.request), paused };
+  if (kind === "food") return screen(status, renderFood, { ...model, hidden: friendOf(entry.user).hidden.size }, { map: true });
+  const chosen = fields.get("timezone");
+  const zone = typeof link.api.timezone === "string" ? link.api.timezone : chosen && validTimezone(chosen) ? chosen : DEFAULT_ZONE;
   return screen(status, renderTable, {
     ...model,
     site: link.api.label,
     link: link.url,
     timezones: link.api.timezone ? null : TIMEZONES,
+    today: localParts(Date.now(), zone).date,
   });
 }
 
 // The form fields a places screen carries along to its next post; the place itself is what it asks.
-const CARRIED = ["radius", "radius-custom", "price", "price-custom", "alerts", "alerts-to"];
+const CARRIED = ["radius", "radius-custom", "price", "price-custom", "alerts", "alerts-to", "label", "when", "alert-days", "alert-after", "alert-before"];
 
 async function placesScreen(entry, token, { fields, id, query }) {
   let found = null;
@@ -657,11 +759,15 @@ async function save(entry, token, fields, { kind, raw, index }) {
     if (own) shop.alerts = own;
     else if (own === null) delete shop.alerts;
     // The same form sent twice, as a page without its script can: the first
-    // one saved it, and where its alerts go is as the last one said.
+    // one saved it, and where its alerts go, an area's name and its alert
+    // times are as the last one said.
     const again = old ? -1 : raw.shops.findIndex((other) => watchKey(other) === watchKey(shop));
     if (again !== -1) {
-      const { alerts, ...kept } = raw.shops[again];
-      const next = own === undefined ? raw.shops[again] : own ? { ...kept, alerts: own } : kept;
+      const next = { ...raw.shops[again] };
+      for (const key of ["label", "window", ...(own === undefined ? [] : ["alerts"])]) {
+        if (shop[key]) next[key] = shop[key];
+        else delete next[key];
+      }
       if (JSON.stringify(next) !== JSON.stringify(raw.shops[again])) saveWatchList(entry.dir, { ...raw, shops: raw.shops.with(again, next) });
       return saved(next, again, "added");
     }
@@ -681,7 +787,7 @@ async function save(entry, token, fields, { kind, raw, index }) {
     saveWatchList(entry.dir, { ...raw, shops: old ? raw.shops.with(index, shop) : [...raw.shops, shop] });
   } catch (err) {
     const error = err instanceof Invalid ? { message: err.message, field: err.field } : { message: plainError(err) };
-    return formScreen(400, entry, token, { kind, id, fields, error, link, name: old?.name });
+    return formScreen(400, entry, token, { kind, id, fields, error, link, name: old?.label || old?.name });
   }
   log.info("watch-list-saved", { user: entry.id, change: old ? `${kind}-edited` : `${kind}-added` });
   return saved(shop, old ? index : raw.shops.length, old ? "saved" : "added");
@@ -695,10 +801,13 @@ async function save(entry, token, fields, { kind, raw, index }) {
 function alertsScreen(status, entry, token, { request, form, place, via, notice, error, first, tested, trouble, where } = {}) {
   const alerts = alertsView(entry.user, request);
   const known = place === "ntfy" || place === "discord" || alerts.places.some((one) => one.id === place);
+  const raw = readWatchList(entry.dir);
   return screen(status, renderAlerts, {
     csrf: csrfFor(token),
     alerts,
-    counts: counts(readWatchList(entry.dir)),
+    counts: counts(raw),
+    paused: pausedAll(entry.user, raw),
+    watching: raw.shops.length > 0,
     place: known ? place : null,
     via: via === "page" && pushable && !known ? "page" : null,
     ...phoneOf(request, form),
@@ -808,6 +917,10 @@ function tabsScreen(entry, token, request, tab) {
     now: Date.now(),
     every: runner.interval,
     notice: notice(request, watches),
+    paused: pausedAll(entry.user, raw),
+    hidden: friendOf(entry.user).hidden.size,
+    // A shop just hidden, to undo.
+    undo: params.get("done") === "hidden" ? (entry.user.hidden ?? []).find((shop) => shop.id === params.get("shop")) ?? null : null,
   }, { photos: true });
 }
 
@@ -832,10 +945,14 @@ const ROUTES = {
       if (!(err instanceof Invalid)) throw err;
       return screen(400, renderTableLink, { url: params.get("url"), error: err, sites: SITES });
     }
-    const fields = new URLSearchParams({ url: link.url, name: link.named, party: "2", time: "any", ahead: "30" });
+    const fields = new URLSearchParams({ url: link.url, name: link.named, party: "2", time: "any", ahead: "30", span: "list" });
     return formScreen(200, entry, token, { kind: "table", fields, link });
   },
-  "GET /add/food": (entry, token) => formScreen(200, entry, token, { kind: "food", fields: new URLSearchParams({ radius: "5", price: "any" }) }),
+  "GET /add/food": (entry, token) => {
+    const fields = new URLSearchParams({ radius: "5", price: "any" });
+    windowFields(fields, undefined);
+    return formScreen(200, entry, token, { kind: "food", fields });
+  },
   "GET /edit": (entry, token, request) => {
     const raw = readWatchList(entry.dir);
     const id = new URL(request.url).searchParams.get("id") ?? "";
@@ -843,7 +960,7 @@ const ROUTES = {
     if (index === -1) return missing();
     const shop = raw.shops[index];
     const fields = fieldsOf(shop, alertsView(entry.user, request));
-    if (isFood(shop)) return formScreen(200, entry, token, { kind: "food", id, fields, name: shop.name });
+    if (isFood(shop)) return formScreen(200, entry, token, { kind: "food", id, fields, name: shop.label || shop.name });
     const { link, refused } = storedLink(shop);
     return formScreen(200, entry, token, { kind: "table", id, fields, link, error: refused, name: shop.name });
   },
@@ -954,6 +1071,64 @@ const ROUTES = {
     saveWatchList(entry.dir, raw);
     log.info("watch-list-saved", { user: entry.id, change: "removed" });
     return done(`/${tabOf(isFood(shop) ? "food" : "table")}`, "removed");
+  },
+  // A pause of one watch (`id`) or of everything: until tomorrow, for a week, until resumed; "none" resumes.
+  "POST /pause": (entry, token, request, form) => {
+    const raw = readWatchList(entry.dir);
+    const id = form.get("id");
+    const index = id === null ? null : indexOf(raw, id);
+    if (index === -1) return missing();
+    const choice = form.get("for") ?? "";
+    const until = choice === "none" ? null : pauseFor(choice, Date.now(), index === null ? friendZone(raw) : zoneOf(raw.shops[index]));
+    if (until === null && choice !== "none") return respond(400, "Bad request\n", { type: "text/plain; charset=utf-8" });
+    const key = until === null ? "resumed" : "paused";
+    log.info("alerts-paused", { user: entry.id, watch: index !== null, paused: until !== null });
+    if (index !== null) {
+      const { paused, ...shop } = raw.shops[index];
+      saveWatchList(entry.dir, { ...raw, shops: raw.shops.with(index, until === null ? shop : { ...shop, paused: until }) });
+      return done(`/${tabOf(isFood(shop) ? "food" : "table")}?watch=${encodeURIComponent(id)}`, key);
+    }
+    if (!pauseAll(entry.dir, token, until)) return gone();
+    const back = form.get("back");
+    return done(back === "food" || back === "tables" ? `/${back}` : "/alerts", key);
+  },
+  // Hidden shops: those of an area (`area`) to hide, and every one hidden, to show again.
+  "GET /hidden": (entry, token, request) => {
+    const params = new URL(request.url).searchParams;
+    const raw = readWatchList(entry.dir);
+    const index = indexOf(raw, params.get("area") ?? "");
+    const shop = index === -1 || !isFood(raw.shops[index]) ? null : raw.shops[index];
+    const hidden = Array.isArray(entry.user.hidden) ? entry.user.hidden : [];
+    const ids = friendOf(entry.user).hidden;
+    // An area's shops with offers now, once each, by the id they are hidden by.
+    const shops = new Map((shop ? runner.sight(entry.id, shop)?.items ?? [] : []).filter((item) => item.vendorId && !ids.has(item.vendorId)).map((item) => [item.vendorId, item.vendor]));
+    return screen(200, renderHidden, {
+      csrf: csrfFor(token),
+      hidden,
+      area: shop && { id: idOf(shop, index), name: shop.label || shop.name, shops: [...shops].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)) },
+      notice: notice(request),
+    });
+  },
+  "POST /hide": (entry, token, request, form) => {
+    const id = form.get("vendor") ?? "";
+    const area = form.get("area");
+    let saved;
+    try {
+      saved = hideShop(entry.dir, token, id, form.get("name"));
+    } catch (err) {
+      if (!(err instanceof HostedRefusal)) throw err;
+      if (err.code !== "hidden") return respond(400, "Bad request\n", { type: "text/plain; charset=utf-8" });
+      return done(area ? `/hidden?area=${encodeURIComponent(area)}` : "/food", "full");
+    }
+    if (!saved) return gone();
+    log.info("shop-hidden", { user: entry.id });
+    return done(area ? `/hidden?area=${encodeURIComponent(area)}` : `/food?shop=${encodeURIComponent(id)}`, "hidden");
+  },
+  "POST /unhide": (entry, token, request, form) => {
+    if (!showShop(entry.dir, token, form.get("vendor") ?? "")) return gone();
+    log.info("shop-shown", { user: entry.id });
+    const back = form.get("back");
+    return done(back === null ? "/food" : `/hidden${back ? `?area=${encodeURIComponent(back)}` : ""}`, "shown");
   },
   // A place on or off for every watch without places of its own. One no test arrived on yet is set up first, on its own screen.
   "POST /alerts/switch": (entry, token, request, form) => {

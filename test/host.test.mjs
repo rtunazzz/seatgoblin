@@ -17,6 +17,7 @@ import { offerEmbed } from "../src/embeds.mjs";
 import { pushMessage } from "../src/notify.mjs";
 import { places, readUsers, testedTarget, validateHosted } from "../src/host-store.mjs";
 import { browserSubscription, decrypt, vapidClaims } from "./helpers/push.mjs";
+import { addDays, localParts } from "../src/time.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PRELOAD = preloadFile(OFFLINE);
@@ -228,7 +229,7 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   // A custom box hidden by its pills has no browser limits: a leftover value can never block a save.
   assert.match(details.body, /<input class="input" id="ahead-custom" name="ahead-custom" inputmode="numeric" value="">/);
   assert.match(details.body, /<select id="timezone"/, "TableCheck has no time zone of its own");
-  assert.match(details.body, /<p class="sentence" id="sentence" aria-live="polite">Table for 2, any day, any time, next 30 days<\/p>/);
+  assert.match(details.body, /<p class="sentence" id="sentence" aria-live="polite" hidden><\/p>/, "the script writes it as the form changes; without it there is none");
   assert.match(details.body, /<summary>Time zone: Asia\/Tokyo \(automatic\)<\/summary>/, "the zone in use is said without opening it");
   assert.match(details.body, /Next, turn on notifications\./, "while notifications aren't set up");
   const zoned = await alice.page(`/add/table?url=${encodeURIComponent("https://bookings.zenchef.com/results?rid=366142")}`);
@@ -342,9 +343,9 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.match(editTable.body, /<input type="checkbox" name="weekdays" value="fri" checked>/);
   assert.match(editTable.body, /<input type="radio" name="time" value="custom" checked>/);
   assert.match(editTable.body, /id="after" [^>]*value="18:00"/);
-  // The browser never blocks a save or a stop, even on a hidden field: the server says what's wrong.
+  // The browser never blocks a save, even on a hidden field: the server says what's wrong. Stop is a form of its own.
   assert.match(editTable.body, /<form method="post" action="\/edit" data-kind="table" novalidate>/);
-  assert.match(editTable.body, /formaction="\/remove">Stop watching</);
+  assert.match(editTable.body, /<form method="post" action="\/remove"><input type="hidden" name="csrf" value="[^"]+"><input type="hidden" name="id" value="[^"]+"><button class="stop later" type="submit">Stop watching</);
   const editFood = await alice.page(`/edit?id=${encodeURIComponent(foodId)}`);
   assert.match(editFood.body, /id="place" [^>]*value="Karlín, Praha 8"/);
   assert.match(editFood.body, /<input type="radio" name="price" value="custom" checked>/);
@@ -577,6 +578,201 @@ test("an edit changes only what its form shows, refuses a duplicate, and a stale
   assert.equal(configOf(bob).shops[0].shop, "50.08,14.44");
   res = await post(server, bob, "/edit", { ...(await bobForm(0)), ...picked("Old Town", "50.079", "14.418") });
   assert.equal(errorOf(res.body), "You&#39;re already watching that spot.");
+});
+
+test("an area may have a name and alert times; neither changes its id, and a window past midnight is refused in plain words", { timeout: 30_000 }, async (t) => {
+  const data = scratch(t);
+  const server = await serve(t, data);
+  const alice = await friend(server, data, "Alice");
+  const added = await post(server, alice, "/offers/add", area);
+  assert.equal(added.status, 303, errorOf(added.body));
+  const [id] = await watchIds(alice);
+  const form = formOf((await alice.page(`/edit?id=${encodeURIComponent(id)}`)).body);
+  assert.deepEqual([form.when, form["alert-days"], form["alert-after"], form["alert-before"]], ["any", ["mon", "tue", "wed", "thu", "fri"], "09:00", "17:00"], "any time, with working hours ready to choose");
+
+  let res = await post(server, alice, "/edit", { ...form, label: "Work", when: "custom", "alert-after": "22:00", "alert-before": "02:00" });
+  assert.equal(res.status, 400);
+  assert.equal(unescape(errorOf(res.body)), "Alerts can't run past midnight: pick an end time after the start.");
+  assert.deepEqual(focused(res.body), ["alert-before"]);
+  res = await post(server, alice, "/edit", { ...form, label: "x".repeat(41) });
+  assert.deepEqual(focused(res.body), ["label"]);
+  res = await post(server, alice, "/edit", { ...form, label: " Work ", when: "custom" });
+  assert.equal(res.status, 303, errorOf(res.body));
+  const shop = configOf(alice).shops[0];
+  assert.deepEqual([shop.name, shop.label, shop.window], ["Karlín, Praha 8", "Work", { weekdays: ["mon", "tue", "wed", "thu", "fri"], after: "09:00", before: "17:00" }]);
+  assert.deepEqual(await watchIds(alice), [id], "the same watch: its results and its form stay");
+  const food = (await alice.page("/food")).body;
+  assert.match(food, /<h2>Work<\/h2>.*<p class="sub">Karlín, Praha 8 · Within 3 km, up to 120 Kč<span class="to">Alerts Mon to Fri, 9:00 to 17:00<\/span><\/p>/);
+  assert.match((await alice.page(`/edit?id=${encodeURIComponent(id)}`)).body, /<h1>Work<\/h1>/);
+  // The same area added again by its words, without JavaScript: its name and times ride through "Which place?" and are saved over the first.
+  const again = { place: "Karlin", radius: "3", price: "custom", "price-custom": "120", label: "Weekend", when: "custom", "alert-days": ["sat", "sun"], "alert-after": "10:00", "alert-before": "14:00" };
+  res = await post(server, alice, "/offers/add", again);
+  assert.equal(res.status, 200);
+  const carried = [...res.body.match(/<form [\s\S]*?<\/form>/)[0].matchAll(/<input type="hidden" name="([\w-]+)" value="([^"]*)">/g)].map((m) => [m[1], m[2]]).filter(([name]) => name !== "csrf");
+  assert.deepEqual(carried, [["radius", "3"], ["price", "custom"], ["price-custom", "120"], ["label", "Weekend"], ["when", "custom"], ["alert-days", "sat"], ["alert-days", "sun"], ["alert-after", "10:00"], ["alert-before", "14:00"]]);
+  const pick = res.body.match(/name="pick" required value="([^"]+)"/)[1];
+  res = await post(server, alice, "/offers/add", { ...Object.fromEntries(Object.entries(again).filter(([name]) => name !== "place")), pick });
+  assert.equal(res.status, 303, errorOf(res.body));
+  assert.equal(configOf(alice).shops.length, 1, "a repeat, not a second area");
+  assert.deepEqual([configOf(alice).shops[0].label, configOf(alice).shops[0].window], ["Weekend", { weekdays: ["sat", "sun"], after: "10:00", before: "14:00" }]);
+  // Back to any time, unnamed.
+  res = await post(server, alice, "/edit", { ...formOf((await alice.page(`/edit?id=${encodeURIComponent(id)}`)).body), label: "", when: "any" });
+  assert.equal(res.status, 303, errorOf(res.body));
+  assert.deepEqual(Object.keys(configOf(alice).shops[0]).sort(), ["filter", "name", "provider", "radius", "shop", "targets"]);
+});
+
+test("a watch, or everything, pauses until tomorrow, for a week or until resumed, and the page says until when, with Resume", { timeout: 30_000 }, async (t) => {
+  const data = scratch(t);
+  const server = await serve(t, data);
+  const alice = await friend(server, data, "Alice");
+  assert.equal((await post(server, alice, "/offers/add", area)).status, 303);
+  const [id] = await watchIds(alice);
+  const edit = (await alice.page(`/edit?id=${encodeURIComponent(id)}`)).body;
+  assert.match(edit, /<\/form><div class="later"><p class="label">Pause alerts<\/p><ul class="box"><li><form method="post" action="\/pause"><input type="hidden" name="csrf" value="[^"]+"><input type="hidden" name="id" value="[^"]+"><button class="r" type="submit" data-busy="Saving…" name="for" value="tomorrow">Until tomorrow<\/button><\/form>/, "a watch's pause is on its Edit screen, under its form: it sends none of the edits");
+
+  let res = await post(server, alice, "/pause", { id, for: "tomorrow" });
+  assert.deepEqual([res.status, res.headers.location], [303, `/food?watch=${encodeURIComponent(id)}&done=paused`]);
+  const until = configOf(alice).shops[0].paused;
+  const prague = localParts(Date.now(), "Europe/Prague");
+  // Before 4:00 the night isn't over: "until tomorrow" is 6:00 that same morning.
+  const [day, word] = prague.seconds < 4 * 3600 ? [prague.date, "today"] : [addDays(prague.date, 1), "tomorrow"];
+  assert.deepEqual([localParts(Date.parse(until), "Europe/Prague").date, localParts(Date.parse(until), "Europe/Prague").hour], [day, 6]);
+  assert.deepEqual(await watchIds(alice), [id]);
+  let food = (await alice.page("/food")).body;
+  assert.match(food, new RegExp(`<form method="post" action="/pause" class="toast act">.*<span>Alerts paused until ${word}, 6:00\\.</span><button class="quiet" type="submit" data-busy="Saving…" name="for" value="none">Resume</button></form>`));
+  assert.match((await alice.page(`/edit?id=${encodeURIComponent(id)}`)).body, new RegExp(`Paused until ${word}, 6:00[\\s\\S]*value="none">Resume alerts<`));
+  res = await post(server, alice, "/pause", { id, for: "none" });
+  assert.equal(res.headers.location, `/food?watch=${encodeURIComponent(id)}&done=resumed`);
+  assert.equal("paused" in configOf(alice).shops[0], false);
+  assert.equal((await post(server, alice, "/pause", { id, for: "forever" })).status, 400);
+  assert.equal((await post(server, alice, "/pause", { id: "0.stale", for: "week" })).status, 404);
+
+  // Everything, from Alerts.
+  assert.match((await alice.page("/alerts")).body, /<h3>Pause alerts<\/h3>/);
+  res = await post(server, alice, "/pause", { for: "always" });
+  assert.equal(res.headers.location, "/alerts?done=paused");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(alice.dir, "user.json"), "utf8")).paused, true);
+  const alerts = (await alice.page("/alerts")).body;
+  assert.match(alerts, /<strong>Alerts paused until you resume<\/strong>/);
+  assert.doesNotMatch(alerts, /<h3>Pause alerts<\/h3>/);
+  food = (await alice.page("/food")).body;
+  assert.match(food, /<strong>Alerts paused until you resume<\/strong>[\s\S]*name="back" value="food"><button class="btn"/);
+  res = await post(server, alice, "/pause", { for: "none", back: "food" });
+  assert.equal(res.headers.location, "/food?done=resumed");
+  assert.equal("paused" in JSON.parse(fs.readFileSync(path.join(alice.dir, "user.json"), "utf8")), false);
+  assert.match((await alice.page("/food?done=resumed")).body, /<p class="toast" role="status">Alerts are back on\.<\/p>/);
+
+  // Everything "until tomorrow" is by the clock of the friend's area, though a restaurant in Tokyo comes first.
+  fs.writeFileSync(path.join(alice.dir, "config.json"), JSON.stringify({ shops: [{ provider: "tablecheck", shop: restaurant.url, name: "Sushi", partySize: 2, targets: [{ days: 7 }] }, ...configOf(alice).shops] }));
+  await post(server, alice, "/pause", { for: "tomorrow" });
+  assert.equal(localParts(Date.parse(JSON.parse(fs.readFileSync(path.join(alice.dir, "user.json"), "utf8")).paused), "Europe/Prague").hour, 6);
+
+  // Paused, with nothing left watched: every page still opens, and Resume is there.
+  await post(server, alice, "/pause", { for: "always" });
+  fs.writeFileSync(path.join(alice.dir, "config.json"), JSON.stringify({ shops: [] }));
+  for (const route of ["/", "/food", "/tables", "/alerts"]) assert.equal((await alice.page(route)).status, 200, route);
+  assert.match((await alice.page("/alerts")).body, /<strong>Alerts paused until you resume<\/strong>[\s\S]*value="none"/);
+  assert.equal((await post(server, alice, "/pause", { for: "week" })).status, 303);
+  assert.equal((await post(server, alice, "/pause", { for: "none" })).status, 303);
+});
+
+test("a shop hidden from an offer's sheet, or from an area's list without JavaScript, can be undone and shown again", { timeout: 30_000 }, async (t) => {
+  const data = scratch(t);
+  const server = await serve(t, data);
+  const alice = await friend(server, data, "Alice");
+  assert.equal((await post(server, alice, "/offers/add", area)).status, 303);
+  const [id] = await watchIds(alice);
+  assert.match((await alice.page("/food")).body, /<form method="post" action="\/hide" class="two" data-hide>.*<input type="hidden" name="vendor" data-value="vendor">/, "the offer sheet can hide its shop");
+  assert.doesNotMatch((await alice.page("/food")).body, /href="\/hidden"/, "no hidden shops: no list of them");
+
+  let res = await post(server, alice, "/hide", { vendor: "8572", name: "Pekárna <U Nás>" });
+  assert.deepEqual([res.status, res.headers.location], [303, "/food?shop=8572&done=hidden"]);
+  const user = () => JSON.parse(fs.readFileSync(path.join(alice.dir, "user.json"), "utf8"));
+  assert.deepEqual(user().hidden, [{ id: "8572", name: "Pekárna <U Nás>" }]);
+  const food = (await alice.page(res.headers.location)).body;
+  assert.match(food, /<form method="post" action="\/unhide" class="toast act" role="status">.*name="vendor" value="8572"><span>Pekárna &lt;U Nás&gt; is hidden\.<\/span><button class="quiet"[^>]*>Undo<\/button><\/form>/);
+  assert.match(food, /<a class="r" href="\/hidden"><span class="t">Hidden shops<\/span><span class="go">1<\/span>/);
+  assert.match((await alice.page("/hidden")).body, /Pekárna &lt;U Nás&gt;<\/span><\/span><form method="post" action="\/unhide" class="swf">/);
+  res = await post(server, alice, "/unhide", { vendor: "8572" });
+  assert.deepEqual([res.status, res.headers.location], [303, "/food?done=shown"]);
+  assert.equal("hidden" in user(), false);
+  assert.equal((await post(server, alice, "/hide", { vendor: "../8572", name: "x" })).status, 400);
+
+  // Without the sheet: the area's Edit screen leads to its shops.
+  assert.match((await alice.page(`/edit?id=${encodeURIComponent(id)}`)).body, /href="\/hidden\?area=[^"]+"><span class="t">Hide a shop/);
+  const list = (await alice.page(`/hidden?area=${encodeURIComponent(id)}`)).body;
+  assert.match(list, /<h1>Hide a shop<\/h1>[\s\S]*No shops have offers here right now\./);
+  res = await post(server, alice, "/hide", { vendor: "77", name: "Bistro", area: id });
+  assert.equal(res.headers.location, `/hidden?area=${encodeURIComponent(id)}&done=hidden`);
+  res = await post(server, alice, "/unhide", { vendor: "77", back: id });
+  assert.equal(res.headers.location, `/hidden?area=${encodeURIComponent(id)}&done=shown`);
+  assert.equal((await request(server, "/hide", { method: "POST", cookie: alice.cookie, form: { vendor: "1", name: "x" } })).status, 403, "the CSRF check holds");
+
+  // Food leaves a hidden shop's offers out: the same server, now with offers to find.
+  await post(server, alice, "/hide", { vendor: "v2", name: "Shop v2" });
+  server.child.kill("SIGKILL");
+  const tomorrow = addDays(localParts(Date.now(), "Europe/Prague").date, 1);
+  const bag = (vendor) => ({ __typename: "Product", id: `p-${vendor}`, slug: `p-${vendor}`, name: "Bag", currency: "CZK", pickup_date: tomorrow, pickup_intervals: "10:00 - 12:00",
+    stock_quantity: 2, price_formatted: "4900", regular_price_formatted: "15000", vendor: { id: vendor, name: `Shop ${vendor}` } });
+  const found = JSON.stringify({ meta: { page: 1, total_found: 2 }, data: [bag("v1"), bag("v2")] });
+  const again = await serve(t, data, { answer: (req, res) => (req.url.startsWith("/v1/products/discover") ? res.writeHead(200, { "Content-Type": "application/json" }).end(found) : accept(req, res)) });
+  const page = () => request(again, "/food", { cookie: alice.cookie }).then((res) => res.body);
+  let shown = await page();
+  for (let i = 0; i < 100 && !shown.includes("Shop v1"); i++) {
+    await Bun.sleep(100);
+    shown = await page();
+  }
+  assert.ok(shown.includes("Shop v1"), "the round found the offers");
+  assert.ok(!shown.includes("Shop v2"), "but Food doesn't show the hidden shop's");
+});
+
+test("a restaurant on certain dates: a list or a range, from today on, shown in words; once they have all passed it says so", { timeout: 30_000 }, async (t) => {
+  const data = scratch(t);
+  const server = await serve(t, data);
+  const alice = await friend(server, data, "Alice");
+  const today = localParts(Date.now(), "Asia/Tokyo").date;
+  const [soon, later] = [addDays(today, 3), addDays(today, 5)];
+  const words = (date) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).replace(",", "");
+  let res = await post(server, alice, "/restaurants/add", { ...restaurant, ahead: "dates", span: "list", dates: [addDays(today, -2), addDays(today, -1)] });
+  assert.equal(errorOf(res.body), "Pick dates from today on.");
+  assert.deepEqual(focused(res.body), ["dates"]);
+  res = await post(server, alice, "/restaurants/add", { ...restaurant, ahead: "dates", span: "range", "from-date": addDays(today, -3), "to-date": addDays(today, -1) });
+  assert.deepEqual(focused(res.body), ["to-date"]);
+  res = await post(server, alice, "/restaurants/add", { ...restaurant, ahead: "dates", span: "list", dates: [later, "", soon] });
+  assert.equal(res.status, 303, errorOf(res.body));
+  assert.deepEqual(configOf(alice).shops[0].targets, [{ date: soon, after: "18:00", before: "21:00" }, { date: later, after: "18:00", before: "21:00" }], "a list is its dates, whatever the days say");
+  assert.deepEqual(headings((await alice.page("/tables")).body), [`Sushi &lt;Ya&gt;: Table for 2, 18:00 to 21:00, on ${words(soon)} or ${words(later)}`]);
+  const [id] = await watchIds(alice);
+  const form = formOf((await alice.page(`/edit?id=${encodeURIComponent(id)}`)).body);
+  assert.deepEqual([form.ahead, form.span, form.dates], ["dates", "list", [soon, later, "", ""]]);
+
+  res = await post(server, alice, "/edit", { ...form, span: "range", "from-date": later, "to-date": soon });
+  assert.equal(unescape(errorOf(res.body)), "The last date can't be before the first.");
+  res = await post(server, alice, "/edit", { ...form, span: "range", "from-date": soon, "to-date": addDays(today, 70) });
+  assert.equal(errorOf(res.body), "A restaurant can be watched at most 60 days ahead.");
+  res = await post(server, alice, "/edit", { ...form, span: "range", "from-date": soon, "to-date": later, weekdays: "sat" });
+  assert.equal(res.status, 303, errorOf(res.body));
+  assert.deepEqual(configOf(alice).shops[0].targets, [{ from: soon, to: later, weekdays: ["sat"], after: "18:00", before: "21:00" }], "a range keeps its days");
+  res = await post(server, alice, "/edit", { ...formOf((await alice.page(`/edit?id=${encodeURIComponent((await watchIds(alice))[0])}`)).body), weekdays: ["fri", "sat"], ahead: "14" });
+  assert.deepEqual(configOf(alice).shops[0].targets, [{ days: 14, weekdays: ["fri", "sat"], after: "18:00", before: "21:00" }], "back to looking ahead");
+
+  // Under way: a date that passed, or a range that began, doesn't stop an edit of the rest.
+  const raw = configOf(alice);
+  const under = async (targets, party) => {
+    fs.writeFileSync(path.join(alice.dir, "config.json"), JSON.stringify({ shops: [{ ...raw.shops[0], targets }] }));
+    const edited = await post(server, alice, "/edit", { ...formOf((await alice.page(`/edit?id=${encodeURIComponent((await watchIds(alice))[0])}`)).body), party });
+    assert.equal(edited.status, 303, errorOf(edited.body));
+    return configOf(alice).shops[0];
+  };
+  let shop = await under([{ date: addDays(today, -1) }, { date: soon }], "3");
+  assert.deepEqual([shop.partySize, shop.targets.map((target) => target.date)], [3, [soon]], "the passed date is dropped");
+  shop = await under([{ from: addDays(today, -1), to: later }], "4");
+  assert.deepEqual([shop.partySize, shop.targets[0].from, shop.targets[0].to], [4, today, later], "the range goes on from today");
+
+  raw.shops[0].targets = [{ date: addDays(today, -2) }, { date: addDays(today, -1) }];
+  fs.writeFileSync(path.join(alice.dir, "config.json"), JSON.stringify(raw));
+  const tables = (await alice.page("/tables")).body;
+  assert.match(tables, /Your dates have passed\. <a href="\/edit\?id=[^"]+">Pick new dates<\/a>/);
 });
 
 test("a stored link the page no longer takes still opens, says so, and can be stopped", { timeout: 30_000 }, async (t) => {
@@ -833,7 +1029,7 @@ test("Food and Tables carry the server's clock and the round's length, for the s
   const script = html.match(/<script nonce="n">([\s\S]*?)<\/script>/)[1];
   assert.doesNotThrow(() => new Function(script), "the page's script parses");
   assert.match(script, /const ago = function ago\(ms\)/, "ages are counted by the server's own words");
-  assert.match(script, /fetch\("\/" \+ shown\(\), \{ cache: "no-store" \}\)/, "it asks for the tab shown");
+  assert.match(script, /fetch\("\/" \+ shown\(\) \+ \(\/\[\?&\]done=hidden\(&\|\$\)\/\.test\(location\.search\) \? location\.search : ""\), \{ cache: "no-store" \}\)/, "it asks for the tab shown, with a shop's Undo while the address still has it");
   assert.match(script, /res\.status === 404\) return location\.reload\(\)/, "a friend signed out meanwhile gets the page that says so");
   // What lands is fitted to the tab and area of that moment, read after the answer, not before the asking.
   const after = script.slice(script.indexOf("await fetch("));
