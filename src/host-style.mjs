@@ -36,7 +36,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer;touch-actio
 .bar::before{content:"";position:absolute;inset:0 0 -18px;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);background:linear-gradient(var(--page) 25%,transparent);-webkit-mask:linear-gradient(#000 55%,transparent);mask:linear-gradient(#000 55%,transparent);opacity:0;transition:opacity .2s}
 .bar span{position:relative;max-width:calc(100% - 140px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;opacity:0;transform:translateY(6px);transition:opacity .2s,transform .3s var(--ease)}
 .scrolled .bar::before{opacity:1}.scrolled .bar span{opacity:1;transform:none}
-.back{position:fixed;z-index:5;top:calc(env(safe-area-inset-top) + 4px);left:max(12px,env(safe-area-inset-left));width:44px;height:44px;border-radius:22px;display:grid;place-items:center;color:var(--text)}
+.back{position:fixed;z-index:5;top:calc(env(safe-area-inset-top) + 4px);left:max(12px,env(safe-area-inset-left),calc(50% - 252px));width:44px;height:44px;border-radius:22px;display:grid;place-items:center;color:var(--text)}
 .title{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 20px 14px}
 h1{font-size:34px;line-height:41px;font-weight:700;letter-spacing:-.4px;overflow-wrap:anywhere}
 .pushed h1{font-size:28px;line-height:34px;letter-spacing:-.3px}
@@ -59,8 +59,8 @@ h2{font-size:22px;line-height:28px;font-weight:700;letter-spacing:-.2px;overflow
 .hero{display:block;margin-top:14px;color:var(--text)}.hero .photo{aspect-ratio:16/10;border-radius:20px}.hero .line{margin-top:12px}
 .line{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;align-items:baseline}
 .line strong{font-weight:600;letter-spacing:-.1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.line .price{font-weight:600;text-align:right}
-.line .sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.line s{text-align:right;font-size:15px;color:var(--muted)}
-.low{color:var(--low)}
+.line s{text-align:right;font-size:15px;color:var(--muted)}
+.low{color:var(--low);white-space:nowrap}
 .list{list-style:none;margin-top:8px}
 .item{display:flex;align-items:center;gap:14px;padding:12px 0;color:var(--text)}
 .item .photo{flex:none;width:76px;height:76px;border-radius:14px}
@@ -123,7 +123,7 @@ button.r{width:100%;border:0;background:none;text-align:left;color:var(--accent)
 .lead{margin:0 0 16px;color:var(--muted)}.gap{margin-top:10px}.later{margin-top:28px}
 .note{margin-top:32px;color:var(--muted);font-size:15px;line-height:20px}.now{font-weight:600}
 .error{margin:6px 0 0;color:var(--danger);font-weight:500;font-size:15px;line-height:20px}.error.top-error{margin:0 0 16px}
-[aria-invalid=true]{box-shadow:inset 0 0 0 2px var(--danger)!important}
+[aria-invalid=true]{box-shadow:inset 0 0 0 2px var(--danger)!important}[aria-invalid=true]:focus-visible{outline-color:var(--danger);box-shadow:inset 0 0 0 .5px var(--hair)!important}
 .site{overflow-wrap:anywhere}.site a{text-decoration:none}
 
 /* Forms: fields on boxes, choices as chips. */
@@ -131,6 +131,7 @@ button.r{width:100%;border:0;background:none;text-align:left;color:var(--accent)
 fieldset{margin:0;padding:0;border:0;min-width:0}
 .input,select{display:block;width:100%;height:50px;padding:0 16px;border:0;border-radius:14px;background:var(--raised);box-shadow:inset 0 0 0 .5px var(--hair);font-size:17px}
 .input::placeholder{color:var(--muted)}
+select{appearance:none;-webkit-appearance:none;padding-right:44px;text-overflow:ellipsis;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(-45deg,transparent 50%,var(--muted) 50%);background-position:right 22px top 22px,right 16px top 22px;background-size:6px 6px;background-repeat:no-repeat}
 .pills{display:grid;gap:8px}.c2{grid-template-columns:repeat(2,minmax(0,1fr))}.c3{grid-template-columns:repeat(3,minmax(0,1fr))}.c4{grid-template-columns:repeat(4,minmax(0,1fr))}.c5{grid-template-columns:repeat(5,minmax(0,1fr))}.c7{grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
 .pill{position:relative}.pill input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
 .pill span{display:flex;align-items:center;justify-content:center;gap:3px;min-height:44px;padding:0 4px;border-radius:22px;background:var(--raised);box-shadow:inset 0 0 0 .5px var(--hair);font-size:15px;font-weight:500;text-align:center;line-height:1.15;cursor:pointer}
@@ -147,6 +148,8 @@ form:has(input[name=ahead][value=dates]:not(:checked)) .dates,.dates:has(input[v
 .stepper{display:flex;align-items:center;justify-content:space-between;gap:8px}.stepper .label{padding-bottom:0}
 .stepper span{display:flex;align-items:center;gap:8px}
 .stepper button{width:44px;height:44px;border:0;border-radius:22px;background:var(--raised);box-shadow:inset 0 0 0 .5px var(--hair);font-size:24px;line-height:1}
+/* With the script, − and + replace the field's own arrows. */
+.stepper:has(button:not([hidden])) input{-webkit-appearance:none;appearance:textfield}.stepper:has(button:not([hidden])) input::-webkit-inner-spin-button,.stepper:has(button:not([hidden])) input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 .stepper input{width:64px;height:44px;border:0;border-radius:14px;background:var(--raised);box-shadow:inset 0 0 0 .5px var(--hair);text-align:center;font-size:20px;font-weight:600}
 .sentence{margin:26px 0 0;padding-top:16px;border-top:.5px solid var(--hair);font-weight:500}
 .next-step{margin-top:20px;color:var(--muted);font-size:15px}
@@ -166,10 +169,12 @@ details{margin-top:14px}summary{display:flex;align-items:center;min-height:44px;
 .handle{touch-action:none;cursor:grab}.handle::after{content:"";position:absolute;inset:9px;border-radius:50%;background:var(--accent);border:4px solid var(--card);box-shadow:0 1px 4px #0008}
 .area-map p{display:flex;justify-content:space-between;flex-wrap:wrap;gap:0 12px;margin-top:4px}.area-map .credit{margin:0}
 
-/* The alerts screen. */
+/* The alerts screen; numbered steps, the guide's and ntfy's. */
 .alerts h2{margin:0 0 12px}
-.steps{margin:0;padding:0 0 0 24px;display:flex;flex-direction:column;gap:22px}.steps strong{display:block;font-weight:600}.steps .muted{display:block}
-.steps .done{color:var(--muted)}
+.guide{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:36px}
+.guide .head{display:flex;gap:12px;align-items:flex-start}
+.guide .n{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--fill);font-size:15px;font-weight:600}
+.guide .muted{margin-top:4px}.guide .not-yet .do,.guide .not-yet .n{color:var(--muted)}
 .channel{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:10px}
 .channel code{align-self:stretch;padding:12px 14px;border-radius:14px;background:var(--raised);box-shadow:inset 0 0 0 .5px var(--hair);overflow-wrap:anywhere;font:inherit;font-size:15px;user-select:all;-webkit-user-select:all}
 .fixes{margin:8px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
@@ -184,7 +189,7 @@ details{margin-top:14px}summary{display:flex;align-items:center;min-height:44px;
 
 /* Short screens of their own: signed out, a dead link, a switch. */
 .plain{display:flex;flex-direction:column;align-items:center;text-align:center;padding:12vh 28px 0}.plain .mark{width:64px;height:64px}.plain .mark svg{width:58px;margin-top:22px}
-.plain h1{margin-top:22px;font-size:28px;line-height:34px}.plain .sub{margin-top:8px;max-width:30em}.plain>p:not(.sub){margin-top:16px;max-width:30em}.plain .btn{max-width:360px}.plain .note{margin-top:20px}
+.plain h1{margin-top:22px;font-size:28px;line-height:34px}.plain .sub{margin-top:8px;max-width:30em}.plain>p:not(.sub){margin-top:16px;max-width:30em}.plain .btn{max-width:360px}.plain .note{margin-top:20px}.plain form{align-self:stretch;display:flex;justify-content:center}.plain .quiet{margin-top:8px}
 
 /* The floating tab bar and +, and the fade that keeps content from showing through around them. */
 .dock{position:fixed;z-index:5;left:0;right:0;bottom:max(14px,calc(env(safe-area-inset-bottom) - 8px));display:flex;gap:8px;justify-content:center;padding:0 max(16px,env(safe-area-inset-left));pointer-events:none}.dock>*{pointer-events:auto}

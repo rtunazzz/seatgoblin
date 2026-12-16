@@ -20,7 +20,7 @@ import { loadPushKeys, subscription } from "./webpush.mjs";
 import { LookupRefusal, MIN_QUERY, MIN_RADIUS_KM, approximate, createPlaceLookup, validCoordinates } from "./host-places.mjs";
 import {
   AHEAD, ASSETS, DEFAULT_ZONE, MAX_DATES, PHOTOS, PRICES, SERVICE_WORKER, TILES, RADII, TIMES, manifest, renderAlerts, renderAppStart, renderChoose, renderContinue, renderDeadInvite,
-  renderDeadIcon, renderFood, renderBrokenList, renderGone, renderHidden, renderMissingWatch, renderPlaces, renderSignedOut, renderSwitch, renderTable, renderTableLink, renderTabs, summary,
+  renderDeadIcon, renderFailed, renderFood, renderBrokenList, renderGone, renderNotFound, renderHidden, renderMissingWatch, renderPlaces, renderSignedOut, renderSwitch, renderTable, renderTableLink, renderTabs, inSentence, summary,
 } from "./host-page.mjs";
 import {
   HostedRefusal, LINK_PROVIDERS, MAX_AREAS, MAX_DAYS_AHEAD, MAX_DEVICES, MAX_RADIUS_KM, MAX_RESTAURANTS, addDevice, confirmPlace, confirmed as confirmedUser,
@@ -248,7 +248,9 @@ function screen(status, render, model = {}, { map = false, photos = false } = {}
 }
 
 const json = (status, body) => respond(status, JSON.stringify(body), { type: "application/json; charset=utf-8" });
-const notFound = () => respond(404, "Not found\n", { type: "text/plain; charset=utf-8" });
+/** Whether a browser asked for something to show, as a link or a form does, rather than a file or the page's script's JSON. */
+const wantsPage = (request) => (request.headers.get("accept") ?? "").includes("text/html");
+const notFound = (request) => (wantsPage(request) ? screen(404, ({ nonce }) => renderNotFound(nonce)) : respond(404, "Not found\n", { type: "text/plain; charset=utf-8" }));
 const forbidden = () => respond(403, "Forbidden\n", { type: "text/plain; charset=utf-8" });
 const done = (where, key) => respond(303, "", { headers: { Location: `${where}${where.includes("?") ? "&" : "?"}done=${key}` } });
 const cookie = (token) => `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=34560000${secure ? "; Secure" : ""}`;
@@ -296,15 +298,20 @@ function alertsView(user, request) {
   })).sort((a, b) => b.here - a.here);
   const topic = all.some((place) => place.kind === "ntfy") && new URL(user.ntfy.url);
   const here = all.find((place) => place.here);
+  const lost = (Array.isArray(user.lost) ? user.lost : []).filter((entry) => entry.confirmed && !entry.dismissed).map(({ id, label }) => ({ id, label }));
   return {
     places: all,
     usual: all.filter((place) => place.on).map((place) => place.name),
     confirmed: all.some((place) => place.confirmed),
     watching: all.some((place) => place.ready),
+    // Every usual place refuses what is sent to it: nothing gets through.
+    failing: all.some((place) => place.on) && all.every((place) => !place.on || place.failing),
     devices: (user.devices ?? []).map((device) => device.id),
     // `twin`: an iPhone's or iPad's Safari beside its Home Screen app that is on, which gets its notifications in its place.
     here: { id: here?.id ?? null, ready: Boolean(here?.ready), name, kind: self.kind, asked: cookieOf(request, "seatgoblin-asked"), twin: self.kind === "iphone" && all.some((place) => place.on && place.name === self.label) },
-    lost: (Array.isArray(user.lost) ? user.lost : []).filter((entry) => entry.confirmed && !entry.dismissed).map(({ id, label }) => ({ id, label })),
+    lost,
+    // Whether a device that stopped may be this browser, by its name: "iPhone", or "iPhone 2" for a second one.
+    lostHere: lost.some(({ label }) => label === self.label || (label.startsWith(`${self.label} `) && /^\d+$/.test(label.slice(self.label.length + 1)))),
     masked: user.discord && `…${user.discord.url.slice(-4)}`,
     ntfy: topic && {
       topic: topic.pathname.split("/").at(-1),
@@ -361,6 +368,9 @@ function deviceOf(request) {
   const system = /Macintosh|Mac OS X/.test(agent) ? "Mac" : /Windows/.test(agent) ? "Windows" : /CrOS/.test(agent) ? "Chromebook" : /Linux/.test(agent) ? "Linux" : "computer";
   return { kind: "other", label: `${browser} on ${system}` };
 }
+
+// Where the day ends last: no date still open anywhere is refused before the zone is known.
+const LAST_ZONE = "Etc/GMT+12";
 
 const providerOf = (shop) => shop.provider ?? detectProvider(String(shop.shop));
 const isFood = (shop) => Boolean(PROVIDERS[providerOf(shop)]?.dateless);
@@ -558,6 +568,7 @@ function restaurantFrom(fields, link) {
   for (const key of ["after", "before"]) check(!(key === "after" ? after : before) || validClock(key === "after" ? after : before), "Times must look like 18:30.", key);
   check(!after || !before || after < before, "End time must be after start time.", "before");
   check(!timezone || validTimezone(timezone), "Pick a time zone from the list.", "timezone");
+  check(timezone || link.api.timezone || link.api.usualCountry, "Pick the restaurant's time zone: the city or region it is in.", "timezone");
   const weekdays = fields.getAll("weekdays").filter((day) => WEEKDAYS.includes(day));
   const days = weekdays.length && weekdays.length < WEEKDAYS.length ? { weekdays: WEEKDAYS.filter((day) => weekdays.includes(day)) } : {};
   const times = { ...(after && { after }), ...(before && { before }) };
@@ -624,7 +635,8 @@ function offerFrom(fields) {
   }
   check(picked || !place, "You typed an address and coordinates. Clear the address to use the coordinates, or clear the coordinates to look the address up.", "place");
   const [exactLat, exactLon] = [decimal(latText), decimal(lonText)];
-  check(validCoordinates(exactLat, exactLon), "Latitude and longitude must be numbers, like 50.08 and 14.44.", "lat");
+  check(Number.isFinite(exactLat) && Number.isFinite(exactLon), "Latitude and longitude must be numbers, like 50.08 and 14.44.", "lat");
+  check(validCoordinates(exactLat, exactLon), "Latitude goes from -90 to 90 and longitude from -180 to 180, like 50.08 and 14.44.", "lat");
   const [lat, lon] = [approximate(exactLat), approximate(exactLon)];
   let name = `Near ${lat}, ${lon}`;
   if (picked) {
@@ -700,12 +712,15 @@ function formScreen(status, entry, token, { kind, id, fields, error, link, name 
   const model = { csrf: csrfFor(token), id, fields, error, name, confirmed: confirmed(entry.user), alerts: alertsView(entry.user, entry.request), paused };
   if (kind === "food") return screen(status, renderFood, { ...model, hidden: friendOf(entry.user).hidden.size }, { map: true });
   const chosen = fields.get("timezone");
-  const zone = typeof link.api.timezone === "string" ? link.api.timezone : chosen && validTimezone(chosen) ? chosen : DEFAULT_ZONE;
+  const zone = typeof link.api.timezone === "string" ? link.api.timezone : chosen && validTimezone(chosen) ? chosen : link.api.usualCountry ? DEFAULT_ZONE : LAST_ZONE;
   return screen(status, renderTable, {
     ...model,
     site: link.api.label,
     link: link.url,
     timezones: link.api.timezone ? null : TIMEZONES,
+    usualCountry: link.api.usualCountry ?? null,
+    // A watch saved before its zone was asked for runs on the default until it is picked.
+    zoneInUse: shop && !link.api.timezone && !shop.timezone ? DEFAULT_ZONE : null,
     today: localParts(Date.now(), zone).date,
   });
 }
@@ -805,8 +820,10 @@ async function save(entry, token, fields, { kind, raw, index }) {
  * (`place`: its test, setup and removal); or the steps that turn on this
  * browser's notifications or another device's (`via` "page").
  */
-function alertsScreen(status, entry, token, { request, form, place, via, notice, error, tested, trouble, where } = {}) {
-  const alerts = alertsView(entry.user, request);
+function alertsScreen(status, entry, token, { request, form, place, via, notice, error, tested, trouble, where, failed = [] } = {}) {
+  const view = alertsView(entry.user, request);
+  // The places a test just didn't reach are marked as failing ones are.
+  const alerts = { ...view, places: view.places.map((one) => (failed.includes(one.name) ? { ...one, failing: true } : one)) };
   const known = place === "ntfy" || place === "discord" || alerts.places.some((one) => one.id === place);
   const raw = readWatchList(entry.dir);
   return screen(status, renderAlerts, {
@@ -914,8 +931,9 @@ function tabsScreen(entry, token, request, tab) {
     alerts,
     // Asked once on a browser that is none of the friend's devices, while
     // alerts go elsewhere: never inside another app's browser, nor where a
-    // device that is on has this one's name (an iPhone's Safari, beside its Home Screen icon).
-    ask: pushable && alerts.usual.length > 0 && !alerts.here.id && !alerts.here.asked && !alerts.usual.includes(deviceOf(request).label) && !IN_APP.test(request.headers.get("user-agent") ?? ""),
+    // device that is on has this one's name (an iPhone's Safari, beside its Home Screen icon),
+    // nor while everything is paused or failing or a device stopped, whose own card leads.
+    ask: pushable && alerts.usual.length > 0 && !alerts.failing && !alerts.lost.length && !pausedAll(entry.user, raw) && !alerts.here.id && !alerts.here.asked && !alerts.usual.includes(deviceOf(request).label) && !IN_APP.test(request.headers.get("user-agent") ?? ""),
     csrf: csrfFor(token),
     pushable,
     publicKey: pushKeys.publicKey,
@@ -973,19 +991,24 @@ const ROUTES = {
     const done = params.get("done");
     const name = (id) => alertsView(entry.user, request).places.find((place) => place.id === id)?.name;
     const watches = Number(params.get("watches")) || 0;
+    // Only the list's own screen marks the places a test missed, and a name both reached and missed counts as missed.
+    const failed = done === "sent" && !params.has("place") && !params.has("via") ? params.getAll("failed") : [];
+    const ok = params.getAll("ok").filter((one) => !failed.includes(one));
     const notices = {
       on: name(params.get("on")) && `${name(params.get("on"))} is on.`,
       removed: `Removed.${watches ? ` ${watches === 1 ? "A watch that sent its alerts only there now uses" : `${watches} watches that sent their alerts only there now use`} the usual places.` : ""}`,
-      sent: params.getAll("ok").length ? `Test sent to ${and(params.getAll("ok"))}. Check that it arrived.` : null,
+      sent: ok.length ? `Test sent to ${and(ok.map(inSentence))}. Check that it arrived.` : null,
     };
-    const failed = params.getAll("failed");
+    const missed = failed.length ? `It didn't reach ${and(failed.map(inSentence))}. Open ${failed.length === 1 ? "it" : "each"} below to check.` : null;
     return alertsScreen(200, entry, token, {
       request,
       place: params.get("place"),
       via: params.get("via"),
-      notice: notices[done] ?? notice(request),
+      // A test that reached some places and not others: one notice says both.
+      notice: notices[done] && missed ? { text: notices[done], warn: missed } : notices[done] ?? notice(request),
       error: done === "unsent" ? { message: "Notifications are on, but the test didn't go through. Send another in a minute." }
-        : failed.length ? { message: `The test didn't reach ${and(failed)}. Open ${failed.length === 1 ? "it" : "each"} below to check.` } : null,
+        : missed && !notices[done] ? { message: `The test didn't reach ${and(failed.map(inSentence))}. Open ${failed.length === 1 ? "it" : "each"} below to check.` } : null,
+      failed,
       tested: done === "test" && (params.get("sent") ?? ""),
       trouble: params.has("trouble"),
       where: params.get("where"),
@@ -1238,7 +1261,7 @@ function invite(request, token) {
   const params = new URL(request.url).searchParams;
   // A Home Screen icon of a link that was replaced or revoked: it can never work again.
   if (!entry && params.has("app")) return screen(404, ({ nonce }) => renderDeadIcon(nonce));
-  if (!entry) return current && !signedIn ? gone() : notFound();
+  if (!entry) return current && !signedIn ? gone() : notFound(request);
   const nonce = randomBytes(16).toString("base64");
   // `app`: the iPhone's Home Screen steps, and what its icon opens; `to=alerts`: on to the notifications screen.
   const app = params.has("app");
@@ -1265,8 +1288,8 @@ function invite(request, token) {
 }
 
 /** The Home Screen app's manifest: it starts at the friend's own sign-in link, so it is theirs alone. */
-function appManifest(token) {
-  if (!pushable || !findUser(data, token)) return notFound();
+function appManifest(request, token) {
+  if (!pushable || !findUser(data, token)) return notFound(request);
   return respond(200, manifest(`/i/${token}?app`), { type: "application/manifest+json; charset=utf-8", referrer: "no-referrer" });
 }
 
@@ -1276,7 +1299,7 @@ async function handle(request) {
   if (request.method === "GET" && pathname.startsWith("/i/")) {
     const [token, file, ...more] = pathname.slice(3).split("/");
     if (file === undefined) return invite(request, token);
-    return file === "manifest.webmanifest" && !more.length ? appManifest(token) : notFound();
+    return file === "manifest.webmanifest" && !more.length ? appManifest(request, token) : notFound(request);
   }
   // The service worker is the same for everyone, and is asked for afresh so a
   // new one takes over; it may load the notification's icon and badge.
@@ -1287,7 +1310,7 @@ async function handle(request) {
   const asset = request.method === "GET" && ASSETS.find((file) => file.path === pathname);
   if (asset) return new Response(asset.bytes, { headers: { "Content-Type": asset.type, "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" } });
   const route = ROUTES[`${request.method} ${pathname}`];
-  if (!route) return notFound();
+  if (!route) return notFound(request);
   let form = null;
   if (request.method === "POST") {
     if (request.headers.get("origin") !== url.origin) return forbidden();
@@ -1299,7 +1322,11 @@ async function handle(request) {
   const token = sessionToken(request);
   const entry = token && findUser(data, token);
   // A page opened with no sign-in at all, as from an icon added to the Home Screen from it: what to do instead.
-  if (!entry) return token ? gone() : request.method === "GET" ? screen(404, ({ nonce }) => renderSignedOut(nonce)) : notFound();
+  if (!entry) {
+    if (token) return gone();
+    // A form posted from a page whose sign-in is gone says so, as that page would now.
+    return request.method === "GET" || wantsPage(request) ? screen(request.method === "GET" ? 404 : 403, ({ nonce }) => renderSignedOut(nonce)) : notFound(request);
+  }
   if (form && !sameSecret(form.get("csrf") ?? "", csrfFor(token))) return forbidden();
   // A list that can't be read is the host's to fix; the runner logs why.
   if (!listReadable(entry.dir)) return screen(500, ({ nonce }) => renderBrokenList(nonce));
@@ -1317,18 +1344,22 @@ function listReadable(dir) {
   }
 }
 
+// Built once before serving, so answering a failure has nothing left to fail on.
+const FAILED_NONCE = randomBytes(16).toString("base64");
+const FAILED_PAGE = renderFailed(FAILED_NONCE);
+const failed = (request) => (wantsPage(request) ? respond(500, FAILED_PAGE, { nonce: FAILED_NONCE }) : respond(500, "Something went wrong\n", { type: "text/plain; charset=utf-8" }));
+
 const server = Bun.serve({
   hostname: args.bind,
   port,
   maxRequestBodySize: 16 * 1024,
   // Never Bun's own error page, which shows source.
   development: false,
-  fetch: handle,
-  // The page's own error never reaches the friend: it may name a file.
-  error(err) {
+  // The error itself never reaches the friend: it may name a file.
+  fetch: (request) => handle(request).catch((err) => {
     log.error("request-failed", { error: String(err) });
-    return respond(500, "Something went wrong\n", { type: "text/plain; charset=utf-8" });
-  },
+    return failed(request);
+  }),
 });
 
 console.log(`http://${server.hostname.includes(":") ? `[${server.hostname}]` : server.hostname}:${server.port}/`);

@@ -9,6 +9,8 @@ export { operations } from "./tablecheck-catalogue.mjs";
 export const label = "TableCheck";
 export const hosts = /(^|\.)tablecheck\.com$/i;
 export const features = { meal: true, window: true, link: true };
+// No home zone, but most of its restaurants are in Japan: the hosted page assumes its time zone, the default, unless told otherwise.
+export const usualCountry = "Japan";
 // Checkout is book.mjs's own hold/pay flow (with 3-D Secure and --mock), not a booking adapter.
 export const booking = { storefront: true };
 
