@@ -1122,8 +1122,8 @@ function firstStep(share) {
     bar: [`Tap ${button} on the bar.`, `No ${button} there? Tap ${key("menu")} or ${key("more")} beside the address, then Share.`],
     top: [`Tap ${button} at the top right.`, `No ${button} there? Tap ${key("menu")} or ${key("more")} beside the address at the bottom, then Share.`],
     chrome: [`Tap ${button} at the right of the address bar.`, ""],
-    firefox: [`Tap ${button} in the address bar.`, ""],
-    edge: [`Open Edge's menu at the bottom of the screen, then tap ${button}.`, ""],
+    firefox: [`Tap ${button} in the address bar.`, `No ${button} there? Open Firefox's menu, then tap Share.`],
+    edge: [`Open Edge's menu at the bottom of the screen, then tap ${button}.`, "Can't find it? Open your invite link in Safari instead."],
   }[share];
 }
 

@@ -17,7 +17,7 @@ export function lookOf(agent, ipad) {
   const share = /CriOS\//.test(agent) ? "chrome" : /FxiOS\//.test(agent) ? "firefox" : /EdgiOS\//.test(agent) ? "edge"
     : ipad || /iPad/.test(agent) ? "top" : !version || version >= 27 ? "menu" : version === 26 ? "more" : "bar";
   const browser = /Android/.test(agent)
-    ? (/Chrome\//.test(agent) && !/SamsungBrowser|EdgA\/|OPR\/|Firefox\/|YaBrowser|UCBrowser/.test(agent) ? "chrome" : "other")
+    ? (/Chrome\//.test(agent) && !/SamsungBrowser|EdgA\/|OPR\/|Firefox\/|YaBrowser|UCBrowser|DuckDuckGo/.test(agent) ? "chrome" : "other")
     : /Firefox\//.test(agent) ? "firefox" : /Chrome\/|Edg\//.test(agent) ? "chrome" : /Safari\//.test(agent) ? "safari" : "chrome";
   const system = /Macintosh|Mac OS X/.test(agent) ? "mac" : /Windows/.test(agent) ? "windows" : null;
   return { ...(apple && { share, ipad: ipad || /iPad/.test(agent) }), browser, system };

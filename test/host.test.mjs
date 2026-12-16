@@ -1395,7 +1395,7 @@ test("the guide reads where Share is, and which browser and system, from the Use
   assert.deepEqual(lookOf(mac, false), { browser: "safari", system: "mac" });
   const android = (tail) => `Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) ${tail}`;
   assert.equal(lookOf(android("Chrome/155.0.0.0 Mobile Safari/537.36")).browser, "chrome");
-  for (const tail of ["SamsungBrowser/28.0 Chrome/130.0.0.0 Mobile Safari/537.36", "Chrome/143.0.0.0 Mobile Safari/537.36 EdgA/143.0", "Chrome/143.0.0.0 Mobile Safari/537.36 OPR/90.0"]) assert.equal(lookOf(android(tail)).browser, "other", tail);
+  for (const tail of ["SamsungBrowser/28.0 Chrome/130.0.0.0 Mobile Safari/537.36", "Chrome/143.0.0.0 Mobile Safari/537.36 EdgA/143.0", "Chrome/143.0.0.0 Mobile Safari/537.36 OPR/90.0", "Chrome/143.0.0.0 Mobile DuckDuckGo/5 Safari/537.36"]) assert.equal(lookOf(android(tail)).browser, "other", tail);
   assert.equal(lookOf("Mozilla/5.0 (Android 15; Mobile; rv:146.0) Gecko/146.0 Firefox/146.0").browser, "other");
   assert.equal(lookOf("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0").system, "windows");
   assert.equal(lookOf("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36").system, null);
@@ -1453,12 +1453,16 @@ test("each device's guide shows its own screens, and the sample alert reads as a
   assert.match(chrome.first, /Step 1: <\/span>Tap <span class="key">.*?Share<\/span> at the right of the address bar\.<\/p><\/div><\/div><svg/);
   assert.deepEqual(chrome.labels, ["The top of Chrome. Share is at the right of the address bar."]);
   assert.doesNotMatch(chrome.body, /Safari|Yours looks different/, "Chrome is never called Safari");
-  for (const [agent, words] of [[FIREFOX_IOS, /Tap <span class="key">.*?Share<\/span> in the address bar\./], [EDGE_IOS, /Open Edge's menu at the bottom of the screen, then tap <span class="key">.*?Share<\/span>\./]]) {
+  for (const [agent, words, instead] of [[FIREFOX_IOS, /Tap <span class="key">.*?Share<\/span> in the address bar\./, "Open Firefox's menu, then tap Share."], [EDGE_IOS, /Open Edge's menu at the bottom of the screen, then tap <span class="key">.*?Share<\/span>\./, "Open your invite link in Safari instead."]]) {
     const other = await app(agent);
     assert.match(other.first, words);
     assert.deepEqual(other.labels, [], "a place no source shows is said in words, not drawn");
-    assert.doesNotMatch(other.body, /Safari|Yours looks different/);
+    assert.ok(other.first.includes(instead), "and has another way");
+    assert.doesNotMatch(other.body.replace(instead, ""), /Safari|Yours looks different/);
   }
+  const google = (await alice.page("/alerts?via=page", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) GSA/400.0 Mobile/15E148 Safari/604.1")).body;
+  assert.match(google, / data-inapp="[^"]+"/, "the Google app's own browser is inside another app");
+  assert.doesNotMatch((await alice.page("/alerts?via=page", SAFARI_27)).body, / data-inapp=/);
   const ipad = await app(IPAD_SAFARI, true);
   assert.match(ipad.first, /Step 1: <\/span>Tap <span class="key">.*?Share<\/span> at the top right\.<\/p><p class="muted">No <span class="key">.*?<\/span> there\? Tap .*? beside the address at the bottom, then Share\.<\/p>/, "an iPad's hint for Split View or Slide Over");
   assert.deepEqual(ipad.labels, ["The top of Safari on an iPad. Share is at the right of the address.", "The bar at the bottom of the browser, Share in its middle.", "The bar at the bottom of Safari. The three lines are at the left of the address.", "The menu the three lines open, Share at its top.", "The bar at the bottom of Safari, with ••• at the right of the address.", "The menu ••• opens, with Share."]);
