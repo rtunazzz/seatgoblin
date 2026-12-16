@@ -1,10 +1,13 @@
 // Hosted mode's data directory: one directory per invited friend under
 // `users/`, each an ordinary config directory (config.json, state.json,
 // claims/) plus user.json, which holds the friend's label, the SHA-256 of
-// their invite token and where their alerts go: their own browsers' page
-// notifications (`devices`), an ntfy topic or a Discord webhook. Hosted watch lists are
-// alert-only: they never carry `booking`, and their shops reach the providers
-// without a config directory, so no session is ever read.
+// their invite token and the places their alerts can go: their own browsers'
+// page notifications (`devices`), an ntfy topic (`ntfy`) and a Discord webhook
+// (`discord`). Each place is `on` when it is one of the usual places every
+// watch alerts, and `confirmed` once a test arrived there; a watch may name
+// its own places instead (its `alerts`). Hosted watch lists are alert-only:
+// they never carry `booking`, and their shops reach the providers without a
+// config directory, so no session is ever read.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -32,7 +35,7 @@ export const LINK_PROVIDERS = Object.keys(PROVIDERS).filter((name) => PROVIDERS[
 
 // The keys the hosted page writes; anything else in a hosted config refuses it.
 const TOP_KEYS = ["shops"];
-const SHOP_KEYS = ["provider", "shop", "name", "partySize", "targets", "timezone", "radius", "filter"];
+const SHOP_KEYS = ["provider", "shop", "name", "partySize", "targets", "timezone", "radius", "filter", "alerts"];
 const FILTER_KEYS = ["maxPrice"];
 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -43,8 +46,8 @@ export const usersDir = (data) => path.join(data, "users");
 const userFile = (dir) => path.join(dir, "user.json");
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 
-/** One version of a watch: a hash of everything its entry holds, so any change makes another. */
-export const watchKey = (shop) => createHash("sha256").update(JSON.stringify(shop)).digest("base64url").slice(0, 16);
+/** One version of a watch: a hash of everything it watches, so any change but where it alerts makes another. */
+export const watchKey = (shop) => createHash("sha256").update(JSON.stringify({ ...shop, alerts: undefined })).digest("base64url").slice(0, 16);
 
 /** A token's anti-forgery value: only its holder can compute it. */
 export const csrfFor = (token) => createHash("sha256").update(`csrf\0${token}`).digest("base64url");
@@ -67,14 +70,24 @@ export function readUsers(data) {
   }
   return names.filter((entry) => entry.isDirectory()).map(({ name: id }) => {
     const dir = path.join(usersDir(data), id);
-    let user;
     try {
-      user = JSON.parse(fs.readFileSync(userFile(dir), "utf8"));
+      return { id, dir, user: readUser(dir) };
     } catch (err) {
-      return { id, dir, error: err.code ?? "not valid JSON" };
+      return { id, dir, error: err.code ?? err.message };
     }
-    return user && typeof user === "object" && !Array.isArray(user) ? { id, dir, user } : { id, dir, error: "not an object" };
   });
+}
+
+/** A user.json, as it is stored now; a file that is not a JSON object throws. */
+function readUser(dir) {
+  let user;
+  try {
+    user = JSON.parse(fs.readFileSync(userFile(dir), "utf8"));
+  } catch (err) {
+    throw err.code ? err : new Error("not valid JSON");
+  }
+  if (!user || typeof user !== "object" || Array.isArray(user)) throw new Error("not an object");
+  return current(user);
 }
 
 export function saveUser(dir, user) {
@@ -91,7 +104,7 @@ const holds = (user, token) => sameSecret(String(user?.tokenHash ?? ""), hashTok
 export function updateUser(dir, token, change) {
   let user;
   try {
-    user = JSON.parse(fs.readFileSync(userFile(dir), "utf8"));
+    user = readUser(dir);
   } catch {
     return null;
   }
@@ -111,8 +124,9 @@ export function findUser(data, token) {
 
 /**
  * Invite `name`: a new user, or a fresh token for an existing one, whose old
- * link stops working. Their ntfy topic is replaced too: whoever had the old
- * link may know it. The token is returned once and only its hash is kept.
+ * link stops working. Their ntfy topic is replaced too, off until a test
+ * arrives on it: whoever had the old link may know it. The token is returned
+ * once and only its hash is kept.
  */
 export function inviteUser(data, name) {
   if (!LABEL.test(name)) throw new Error("--name must be 1-40 letters, digits, spaces, dots, dashes or underscores");
@@ -124,7 +138,7 @@ export function inviteUser(data, name) {
     saveUser(existing.dir, {
       ...user,
       tokenHash: hashToken(token),
-      ...(ntfy && { ntfy: newNtfyTopic(ntfy.slice(0, ntfy.lastIndexOf("/"))) }),
+      ...(ntfy && { ntfy: { url: newNtfyTopic(ntfy.url.slice(0, ntfy.url.lastIndexOf("/"))), on: false, confirmed: false } }),
       ...(devices && { devices: [] }),
     });
     return { token, replaced: true, channelChanged: Boolean(ntfy || devices?.length) };
@@ -184,77 +198,159 @@ function allowedNtfy(value, base) {
   return Boolean(url) && url.href.startsWith(`${base}/`) && /^[A-Za-z0-9_-]{1,64}$/.test(url.href.slice(base.length + 1));
 }
 
-// A target as a confirmation names it: a hash, so user.json holds no second copy of a webhook or topic.
+// A target as a test names it: a hash, so a form carries no webhook or topic.
 const targetId = (spec) => createHash("sha256").update(`target\0${JSON.stringify(spec)}`).digest("base64url");
 
-/** The ntfy topic or Discord webhook stored for `user`, whether or not alerts go there now. */
-const storedTarget = (user) => (user.discord ? { discord: user.discord } : user.ntfy ? { ntfy: user.ntfy } : null);
-
-/** Whether `user` confirmed a test on their ntfy topic or Discord webhook. */
-const otherConfirmed = (user) => {
-  const stored = storedTarget(user);
-  return Boolean(stored) && user.confirmed === targetId(stored);
-};
+/** A place's id as a watch names it: "ntfy", "discord" or a device's id. */
+const PLACE_ID = /^(?:ntfy|discord|[0-9a-f]{16})$/;
 
 /**
- * Whether the page is `user`'s only way: once a test arrived on one of their
- * devices (`page`, which outlives that device), or when they have no ntfy
- * topic or webhook. Until then the topic or webhook keeps getting alerts
- * beside the devices, so trying the page never cuts off a way that is set up.
+ * `user` as it is stored now. A file from before places held one way (ntfy
+ * or discord a bare URL, the hash of its confirmed test in `confirmed`, and
+ * `page` once a device took over): that way is on, confirmed as it was, a
+ * way kept only for switching back is off, and every device is on, as each
+ * got every alert. It is converted whole on every read and written whole.
  */
-export const usesPage = (user) => Array.isArray(user.devices) && (user.page === true || user.devices.some((device) => device.confirmed) || !storedTarget(user));
-
-/** The friend's Discord webhook, else their ntfy topic, as a target spec; null when neither is on the allowlist. */
-function otherSpec(user, base) {
-  if (user.discord) {
-    try {
-      return { discord: discordWebhook(user.discord) };
-    } catch {
-      return null;
-    }
-  }
-  return user.ntfy && allowedNtfy(user.ntfy, base) ? { ntfy: user.ntfy } : null;
+function current(user) {
+  const { page, confirmed, ntfy, discord, devices, ...rest } = user;
+  const old = typeof ntfy === "string" || typeof discord === "string" || page !== undefined || typeof confirmed === "string" ||
+    (Array.isArray(devices) && devices.some((device) => typeof device.on !== "boolean"));
+  if (!old) return user;
+  const stored = discord ? { discord } : ntfy ? { ntfy } : null;
+  const paged = Array.isArray(devices) && (page === true || devices.some((device) => device.confirmed) || !stored);
+  const way = (kind, url) => {
+    const active = !paged && Object.hasOwn(stored, kind);
+    return { url, on: active, confirmed: active && confirmed === targetId(stored) };
+  };
+  return {
+    ...rest,
+    ...(ntfy && { ntfy: way("ntfy", ntfy) }),
+    ...(discord && { discord: way("discord", discord) }),
+    ...(Array.isArray(devices) && { devices: devices.map((device) => ({ ...device, on: true })) }),
+  };
 }
 
 /**
- * Where a user's alerts go: their Discord webhook or ntfy topic until the
- * page is their only way (`usesPage`), and their page-notification devices
- * (`{ push: [{ id, endpoint, p256dh, auth }] }`, whose posts the host builds).
- * Anything off the allowlist (the push services, the ntfy server `base`,
- * Discord webhooks) is no target at all; null when nothing is left.
+ * Every place `user`'s alerts can go that is on the allowlist, devices first:
+ * `{ id, kind, label, on, confirmed, failing, spec }`, where `spec` is a
+ * target spec (a device's `{ push: [{ id, endpoint, p256dh, auth }] }`, whose
+ * post the host builds). A place is `ready` (`on`, or confirmed and so free to
+ * switch on) or still being set up. Anything off the allowlist (the push
+ * services, the ntfy server `base`, Discord webhooks) is no place at all.
  */
-export function targetSpec(user, base) {
-  const devices = (user.devices ?? []).flatMap((device) => {
+export function places(user, base) {
+  const devices = (Array.isArray(user.devices) ? user.devices : []).flatMap((device) => {
     const sub = subscription(device);
-    return sub ? [{ id: device.id, ...sub }] : [];
+    return sub ? [{ id: device.id, kind: device.kind ?? "other", label: device.label, on: device.on, confirmed: Boolean(device.confirmed), failing: Boolean(device.failing), spec: { push: [{ id: device.id, ...sub }] } }] : [];
   });
-  const spec = { ...(!usesPage(user) && otherSpec(user, base)), ...(devices.length && { push: devices }) };
-  return Object.keys(spec).length ? spec : null;
+  const way = (kind, label, spec) => ({ id: kind, kind, label, on: user[kind].on, confirmed: user[kind].confirmed, failing: Boolean(user[kind].failing), spec });
+  let discord = null;
+  try {
+    if (user.discord) discord = way("discord", "Discord", { discord: discordWebhook(user.discord.url) });
+  } catch {}
+  const ntfy = user.ntfy && allowedNtfy(user.ntfy.url, base) ? way("ntfy", "ntfy", { ntfy: user.ntfy.url }) : null;
+  return [...devices, ...(ntfy ? [ntfy] : []), ...(discord ? [discord] : [])];
+}
+
+/** Whether alerts may go to `place`: it is on, or a test arrived there. */
+export const ready = (place) => place.on || place.confirmed;
+
+/**
+ * Where a watch's alerts go, as place ids: its own `chosen` places that are
+ * ready, else the usual ones (every place that is on). With every place
+ * switched off alerts are off, for every watch.
+ */
+export function routeOf(chosen, all) {
+  if (!all.some((place) => place.on)) return [];
+  const own = (chosen ?? []).filter((id) => all.some((place) => place.id === id && ready(place)));
+  return own.length ? own : all.filter((place) => place.on).map((place) => place.id);
 }
 
 /**
- * Whether `user` confirmed that a test reached where their alerts go now; a
- * new topic or webhook is unconfirmed, and page notifications count once one
- * device's test is. With the ntfy `base`, a target off the allowlist is never
- * confirmed; without it, only what is stored is read.
+ * Whether `user` finished setting up: a test arrived on a place. With the
+ * ntfy `base`, only a place on the allowlist counts; without it, what is
+ * stored is read.
  */
-export function confirmedTarget(user, base) {
-  if (usesPage(user)) return user.devices.some((device) => device.confirmed && (base === undefined || subscription(device)));
-  return otherConfirmed(user) && (base === undefined || otherSpec(user, base) !== null);
+export function confirmed(user, base) {
+  if (base !== undefined) return places(user, base).some((place) => place.confirmed);
+  return [user.ntfy, user.discord, ...(user.devices ?? [])].some((place) => place?.confirmed === true);
 }
 
-/** Which target a test went to, so a confirmation counts only for that one; null without one. */
-export const testedTarget = (user) => {
-  const stored = storedTarget(user);
-  return stored && targetId(stored);
-};
+/** Which target a test of place `id` went to, so a confirmation counts only for that one; null for no such place. */
+export function testedTarget(user, id) {
+  if (id === "ntfy" || id === "discord") return user[id] ? targetId({ [id]: user[id].url }) : null;
+  return user.devices?.some((device) => device.id === id) ? id : null;
+}
 
 /**
- * `user` with target `tested` confirmed, if it is still where their alerts go
- * and on the allowlist; unchanged otherwise.
+ * A test of place `id` arrived: it is confirmed and on, if `tested` is still
+ * what it holds (a test answered after the place changed confirms nothing).
+ * Returns the saved user and whether it counted; null when the token no
+ * longer signs in.
  */
-export function confirmTarget(user, base, tested) {
-  return !usesPage(user) && otherSpec(user, base) && tested && testedTarget(user) === tested ? { ...user, confirmed: tested } : user;
+export function confirmPlace(dir, token, id, tested) {
+  let counted = false;
+  const user = updateUser(dir, token, (user) => {
+    if (!tested || testedTarget(user, id) !== tested) return user;
+    counted = true;
+    if (id === "ntfy" || id === "discord") return { ...user, [id]: { ...user[id], on: true, confirmed: true } };
+    return { ...user, devices: user.devices.map((device) => (device.id === id ? { ...device, on: true, confirmed: true } : device)) };
+  });
+  return user && { user, counted };
+}
+
+/**
+ * Switch place `id` on or off for every watch that has no places of its own.
+ * Only a place a test arrived on can be switched on. Returns the saved user and
+ * whether it changed; null when the token no longer signs in.
+ */
+export function switchPlace(dir, token, id, on) {
+  let changed = false;
+  const user = updateUser(dir, token, (user) => {
+    const flip = (place) => {
+      if (!place || place.on === on || (on && !place.confirmed)) return place;
+      changed = true;
+      return { ...place, on };
+    };
+    if (id === "ntfy" || id === "discord") return user[id] ? { ...user, [id]: flip(user[id]) } : user;
+    return { ...user, devices: (user.devices ?? []).map((device) => (device.id === id ? flip(device) : device)) };
+  });
+  return user && { user, changed };
+}
+
+/**
+ * Remove place `id` (a device, the ntfy topic or the Discord webhook) and
+ * take it out of every watch's own places: a watch left with none goes back
+ * to the usual ones. Returns `{ removed, watches }`, the removed place's
+ * label and how many watches went back, or null when there was no such place.
+ */
+export function removePlace(dir, token, id) {
+  // The list is read before anything changes, and written without the hosted
+  // rules: taking a place out breaks none of them, and a list saved under
+  // older ones must not stop a removal halfway.
+  const raw = readWatchList(dir);
+  let watches = 0;
+  const shops = raw.shops.map(({ alerts, ...shop }) => {
+    const left = alerts?.filter((place) => place !== id);
+    if (alerts?.length && !left.length) watches++;
+    return left?.length ? { ...shop, alerts: left } : shop;
+  });
+  let removed = null;
+  const user = updateUser(dir, token, (user) => {
+    if (id === "ntfy" || id === "discord") {
+      if (!user[id]) return user;
+      removed = id === "ntfy" ? "ntfy" : "Discord";
+      const { [id]: gone, ...rest } = user;
+      return rest;
+    }
+    const device = user.devices?.find((d) => d.id === id);
+    if (!device) return user;
+    removed = device.label;
+    return { ...user, devices: user.devices.filter((d) => d !== device) };
+  });
+  if (!user || !removed) return null;
+  if (shops.some((shop, i) => JSON.stringify(shop) !== JSON.stringify(raw.shops[i]))) writeFileAtomic(path.join(dir, "config.json"), JSON.stringify({ ...raw, shops }, null, 2) + "\n");
+  return { removed, watches };
 }
 
 // The devices the server dropped, kept without their addresses so the page can
@@ -263,7 +359,7 @@ const MAX_LOST = MAX_DEVICES;
 // `confirmed` there is whether a test ever arrived on it, also before it was dropped and came back.
 const lostEntry = ({ id, label, kind, confirmed, confirmedBefore }) => ({ id, label, kind, confirmed: Boolean(confirmed || confirmedBefore) });
 // A dropped device that comes back, to be tested again.
-const restored = (back, sub, key) => ({ id: back.id, label: back.label, kind: back.kind, ...(back.confirmed && { confirmedBefore: true }), ...sub, key, added: new Date().toISOString() });
+const restored = (back, sub, key) => ({ id: back.id, label: back.label, kind: back.kind, on: false, ...(back.confirmed && { confirmedBefore: true }), ...sub, key, added: new Date().toISOString() });
 
 // The addresses a push service said are gone, as hashes: a browser that still
 // holds one must make a fresh one, as alerts sent there are lost. The newest this many.
@@ -274,9 +370,10 @@ const refuseDead = (user, sub) => user.dead?.includes(addressId(sub.endpoint)) &
 /**
  * Save a browser's subscription `sub` for the friend `token` signs in as, as
  * a device of `kind` named `label`, made under VAPID key `key`. The same
- * browser saved before is updated in place, keeping its name and whether its
- * test arrived; device `was`, which the server had dropped, comes back under
- * its own name, to be tested again. Returns `{ user, device }`, or null when
+ * browser saved before is updated in place, keeping its name, whether its
+ * test arrived and whether it is on; a new one is off until its test arrives,
+ * and device `was`, which the server had dropped, comes back under its own
+ * name, to be tested again. Returns `{ user, device }`, or null when
  * the token no longer signs in. A full list throws a HostedRefusal("devices"),
  * an address a push service said is gone a HostedRefusal("dead").
  */
@@ -295,7 +392,7 @@ export function addDevice(dir, token, sub, { label, kind }, key, was) {
     const { failing, ...kept } = same ?? {};
     device = same ? { ...kept, ...sub, key }
       : back ? restored(back, sub, key)
-      : { id: randomBytes(8).toString("hex"), label: name, kind, ...sub, key, added: new Date().toISOString() };
+      : { id: randomBytes(8).toString("hex"), label: name, kind, on: false, ...sub, key, added: new Date().toISOString() };
     return { ...user, devices: same ? devices.map((d) => (d === same ? device : d)) : [...devices, device], ...(left.length && { lost: left }) };
   });
   return user && { user, device };
@@ -327,38 +424,6 @@ export function renewDevice(dir, token, id, sub, key) {
   return user && device ? { user, device } : null;
 }
 
-/** Change device `id` of the friend `token` signs in as by `change` (null drops it); null when there is no such device. */
-export function updateDevice(dir, token, id, change) {
-  let found = null;
-  const user = updateUser(dir, token, (user) => {
-    const devices = user.devices ?? [];
-    found = devices.find((device) => device.id === id) ?? null;
-    if (!found) return user;
-    const next = change(found);
-    return { ...user, devices: next ? devices.map((device) => (device === found ? next : device)) : devices.filter((device) => device !== found) };
-  });
-  return user && found ? { user, device: found } : null;
-}
-
-/**
- * A test arrived on device `id`: it is confirmed, and if alerts still went to
- * the friend's Discord webhook or ntfy topic, they move to the page now (the
- * topic is kept, for switching back). Returns `{ user, device, moved }`, where
- * `moved` names the way left, or null when there is no such device.
- */
-export function confirmDevice(dir, token, id) {
-  let found = null;
-  let moved = null;
-  const user = updateUser(dir, token, ({ discord, confirmed, ...user }) => {
-    const devices = user.devices ?? [];
-    found = devices.find((device) => device.id === id) ?? null;
-    if (!found) return { ...user, ...(discord && { discord }), ...(confirmed && { confirmed }) };
-    if (!usesPage({ ...user, discord, confirmed })) moved = discord ? "discord" : "ntfy";
-    return { ...user, page: true, devices: devices.map((device) => (device === found ? { ...device, confirmed: true } : device)) };
-  });
-  return user && found ? { user, device: found, moved } : null;
-}
-
 /** Stop reporting the dropped devices on the friend's pages; each can still renew itself. */
 export function dismissLost(dir, token) {
   return updateUser(dir, token, (user) => (user.lost ? { ...user, lost: user.lost.map((entry) => ({ ...entry, dismissed: true })) } : user));
@@ -375,7 +440,7 @@ export function dismissLost(dir, token) {
 export function dropDevice(dir, match, why) {
   let user;
   try {
-    user = JSON.parse(fs.readFileSync(userFile(dir), "utf8"));
+    user = readUser(dir);
   } catch {
     return null;
   }
@@ -390,21 +455,23 @@ export function dropDevice(dir, match, why) {
 }
 
 /**
- * Mark the friend's device at `endpoint` in `dir` as refusing alerts since now,
- * or clear the mark (`failing` false); written only when it changes.
+ * Mark the friend's place in `dir` (their "ntfy" topic, "discord" webhook,
+ * or the device at that endpoint) as refusing alerts since now, or clear the
+ * mark (`failing` false); written only when it changes.
  */
-export function markFailing(dir, endpoint, failing) {
+export function markFailing(dir, which, failing) {
   let user;
   try {
-    user = JSON.parse(fs.readFileSync(userFile(dir), "utf8"));
+    user = readUser(dir);
   } catch {
     return;
   }
-  const device = user.devices?.find((d) => d.endpoint === endpoint);
-  if (!device || Boolean(device.failing) === failing) return;
-  const { failing: was, ...rest } = device;
+  const way = which === "ntfy" || which === "discord";
+  const place = way ? user[which] : user.devices?.find((d) => d.endpoint === which);
+  if (!place || Boolean(place.failing) === failing) return;
+  const { failing: was, ...rest } = place;
   const next = failing ? { ...rest, failing: new Date().toISOString() } : rest;
-  saveUser(dir, { ...user, devices: user.devices.map((d) => (d === device ? next : d)) });
+  saveUser(dir, way ? { ...user, [which]: next } : { ...user, devices: user.devices.map((d) => (d === place ? next : d)) });
 }
 
 /** A hosted limit or rule a watch list breaks; `code` names which, for the page's plain words. */
@@ -431,6 +498,8 @@ export function validateHosted(raw, dir, now = Date.now()) {
     for (const key of Object.keys(shop)) if (!SHOP_KEYS.includes(key)) refuse("shape", `unknown key "${key}"`);
     const api = PROVIDERS[shop.provider ?? detectProvider(String(shop.shop))];
     if (api && !api.dateless && !api.features.link) refuse("site", `${api.label} is not available in hosted mode`);
+    if (shop.alerts !== undefined && (!Array.isArray(shop.alerts) || !shop.alerts.length || shop.alerts.length > MAX_DEVICES + 2 ||
+      shop.alerts.some((id) => !PLACE_ID.test(id)) || new Set(shop.alerts).size < shop.alerts.length)) refuse("shape", "alerts must name places");
     if (shop.filter !== undefined) {
       if (!shop.filter || typeof shop.filter !== "object") refuse("shape", "filter must be an object");
       for (const key of Object.keys(shop.filter)) if (!FILTER_KEYS.includes(key)) refuse("shape", `unknown filter "${key}"`);
@@ -457,11 +526,12 @@ export function validateHosted(raw, dir, now = Date.now()) {
 }
 
 /**
- * A user's hosted config as the runner watches it: validated again, and its
- * shops without the config directory, so a Tabelog read is anonymous.
+ * A user's hosted config (`text`, else the file's) as the runner watches it:
+ * validated again, and its shops without the config directory, so a Tabelog
+ * read is anonymous.
  */
-export function loadHosted(file) {
-  const cfg = validateHosted(JSON.parse(fs.readFileSync(file, "utf8")), path.dirname(file));
+export function loadHosted(file, text = fs.readFileSync(file, "utf8")) {
+  const cfg = validateHosted(JSON.parse(text), path.dirname(file));
   return { ...cfg, shops: cfg.shops.map(({ dir, ...shop }) => shop) };
 }
 

@@ -467,11 +467,14 @@ const mine = () => {
     return null;
   }
 };
+// The server names this browser's device ("This iPhone") from a cookie.
+const mark = (id) => (document.cookie = "seatgoblin-this=" + (id ?? "") + "; path=/; max-age=" + (id ? 34560000 : 0) + "; SameSite=Strict" + (location.protocol === "https:" ? "; Secure" : ""));
 const remember = (value) => {
   try {
     if (value) localStorage.setItem(STORE, JSON.stringify({ ...value, friend }));
     else if (mine()) localStorage.removeItem(STORE);
   } catch {}
+  mark(value?.id);
 };
 const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const sameKey = (sub) => {
@@ -508,10 +511,17 @@ const saved = async (path, fields, sub) => {
   }
   return { response, sub };
 };
+const me = mine();
+const listed = Boolean(holder && me && holder.dataset.devices.split(" ").includes(me.id));
+if (listed && holder.dataset.this !== me.id) {
+  mark(me.id);
+  if (document.querySelector("[data-off]")) location.reload();
+}
+// Asking whether alerts should come here too only where notifications can work: here, or from the Home Screen icon on an iPhone.
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 && "standalone" in navigator);
+if (!listed && (supported ? Notification.permission !== "denied" : ios && navigator.standalone !== true)) document.documentElement.classList.add("can-ask");
 (async () => {
-  const me = mine();
   if (!holder || !me || !supported || Notification.permission !== "granted") return;
-  const listed = holder.dataset.devices.split(" ").includes(me.id);
   const current = await subscribed();
   if (listed && current.endpoint === me.endpoint) return;
   const { response, sub } = await saved("/alerts/device/renew", { device: me.id }, current);
@@ -522,22 +532,21 @@ const saved = async (path, fields, sub) => {
 })().catch(() => {});`;
 
 // The notifications screen's guide for this device: one state shown, by what
-// this browser can do and has done; once it is on, "Add another device"
-// replaces the other devices' steps. In another app's browser the address
+// this browser can do and has done; once it is on, the other devices' steps
+// are hidden. In another app's browser the address
 // becomes the friend's sign-in link, so its "Open in Safari" signs in there.
 const GUIDE_STATE = `
 const here = document.getElementById("here");
 if (here) {
   const show = (name) => {
     for (const el of here.querySelectorAll("[data-state]")) el.hidden = el.dataset.state !== name;
-    for (const el of document.querySelectorAll("[data-when-on]")) el.hidden = (el.dataset.whenOn === "yes") !== (name === "on");
+    for (const el of document.querySelectorAll("[data-when-on]")) el.hidden = name === "on";
   };
   const agent = navigator.userAgent;
   const ios = /iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1 && "standalone" in navigator);
   const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
   const version = /OS (\\d+)_(\\d+)/.exec(agent) || /Version\\/(\\d+)\\.(\\d+)/.exec(agent);
   const me = mine();
-  if (me) document.querySelector('[data-device="' + CSS.escape(me.id) + '"] .this')?.removeAttribute("hidden");
   if (here.dataset.inapp) {
     try {
       history.replaceState(null, "", here.dataset.inapp);
@@ -574,6 +583,33 @@ if (here) {
       show("failed");
     });
   }
+}`;
+
+// A switch flips at once and is saved behind it; one that needs a test first
+// goes to its screen, and the screen is drawn again when alerts turn all off
+// or back on. Without the script it is a form's button like any other.
+const SWITCH = `
+for (const button of document.querySelectorAll("button.sw")) {
+  button.form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const on = button.value === "1";
+    button.setAttribute("aria-checked", String(on));
+    button.value = on ? "0" : "1";
+    const list = button.closest("[data-off]");
+    try {
+      const response = await fetch(button.form.action, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+        body: new URLSearchParams([...new FormData(button.form), ["on", on ? "1" : "0"]]),
+      });
+      if (!response.ok) throw new Error();
+      const answer = await response.json();
+      if (answer.next) return location.assign(answer.next);
+      if (answer.off !== (list.dataset.off === "1")) location.reload();
+    } catch {
+      location.reload();
+    }
+  });
 }`;
 
 // Opened from its Home Screen icon, the app goes on to the next step, or Food or Tables once this device is set up.
@@ -636,7 +672,7 @@ export const manifest = (start) => JSON.stringify({
 });
 
 /** What a screen needs to keep a device's notifications working: hidden, read by PUSH. */
-const holderOf = ({ alerts, csrf, publicKey }) => `<div hidden data-key="${esc(publicKey)}" data-csrf="${esc(csrf)}" data-devices="${esc(alerts.devices.map((device) => device.id).join(" "))}"></div>`;
+const holderOf = ({ alerts, csrf, publicKey }) => `<div hidden data-key="${esc(publicKey)}" data-csrf="${esc(csrf)}" data-devices="${esc(alerts.devices.join(" "))}" data-this="${esc(alerts.here.id ?? "")}"></div>`;
 
 const hidden = (name, value) => `<input type="hidden" name="${esc(name)}" value="${esc(value)}">`;
 const form = (action, csrf, inner, attrs = "") => `<form method="post" action="${action}"${attrs}>${hidden("csrf", csrf)}${inner}</form>`;
@@ -953,12 +989,7 @@ const age = (at, now) => {
 };
 
 /** "a", "a and b", "a, b and c". */
-const and = (items) => items.join(", ").replace(/, ([^,]*)$/, " and $1");
-
-/** Where notifications go, in a few words. */
-const destination = (alerts) => (alerts.kind === "discord" ? "your Discord channel" : alerts.kind === "push" ? and(alerts.devices.map((device) => device.label)) : "the ntfy app");
-/** The way alerts go while page notifications wait for a test to arrive, or null. */
-const waiting = (alerts) => (alerts.devices.length && !alerts.page && alerts.kind ? (alerts.kind === "discord" ? "Discord" : "the ntfy app") : null);
+export const and = (items) => items.join(", ").replace(/, ([^,]*)$/, " and $1");
 
 /** What the title says of the friend's checks, in HTML: only what the runner actually did. */
 function checkLine({ status }) {
@@ -1047,8 +1078,8 @@ function more(watch, shown, count) {
   return `<p class="more sub">And ${rest} more.${site ? ` <a href="${esc(site)}" rel="noreferrer">See them on ${esc(watch.site)}</a>` : ""}</p>`;
 }
 
-/** A watch's heading: its name, what it looks for, and Edit, which opens its form. */
-const heading = (watch) => `<div class="top2"><h2>${esc(watch.name)}</h2><a class="edit" href="/edit?id=${encodeURIComponent(watch.id)}" aria-label="Edit ${esc(watch.name)}">Edit</a></div><p class="sub">${esc(watch.text)}</p>`;
+/** A watch's heading: its name, what it looks for, where its alerts go when it chose, and Edit, which opens its form. */
+const heading = (watch) => `<div class="top2"><h2>${esc(watch.name)}</h2><a class="edit" href="/edit?id=${encodeURIComponent(watch.id)}" aria-label="Edit ${esc(watch.name)}">Edit</a></div><p class="sub">${esc(watch.text)}${watch.to ? `<span class="to">Alerts go to ${esc(and(watch.to.map(inSentence)))}</span>` : ""}</p>`;
 
 /** A view's empty screen: what it does, and one way to add the first. */
 const empty = (title, text, href, action) => `<div class="empty"><h2>${title}</h2><p class="sub">${text}</p><a class="btn" href="${href}">${action}</a></div>`;
@@ -1123,22 +1154,45 @@ function tablesView(model, watching) {
 }
 
 /** The devices that stopped taking notifications, until they are back or the friend dismisses them; `back` is where dismissing lands: a tab, or "alerts". */
-function lostBlock({ alerts, csrf }, back) {
-  if (!alerts.lost.length || !alerts.kind) return "";
+function lostBlock({ alerts, csrf, pushable }, back) {
+  if (!alerts.lost.length || !alerts.watching) return "";
   const names = and(alerts.lost.map((entry) => entry.label));
-  return `<div class="card setup"><strong>Notifications stopped on ${esc(names)}</strong><p class="sub">${alerts.lost.length === 1 ? "It doesn't" : "They don't"} accept them any more. Your alerts still go to ${esc(destination(alerts))}.</p><a class="btn" href="/alerts?via=page">Turn them on again</a>${form("/alerts/lost/dismiss", csrf, `${hidden("back", back)}${button("quiet gap", "Dismiss", "Saving…")}`)}</div>`;
+  const still = alerts.usual.length ? ` Your alerts still go to ${and(alerts.usual.map(inSentence))}.` : "";
+  return `<div class="card setup"><strong>Notifications stopped on ${esc(names)}</strong><p class="sub">${alerts.lost.length === 1 ? "It doesn't" : "They don't"} accept them any more.${esc(still)}</p>${pushable ? `<a class="btn" href="/alerts?via=page">Turn them on again</a>` : ""}${form("/alerts/lost/dismiss", csrf, `${hidden("back", back)}${button("quiet gap", "Dismiss", "Saving…")}`)}</div>`;
 }
 
-/** The unfinished notification setup, as the most prominent thing on the tab `tab`. */
+/** A place's name inside a sentence: "this iPhone", "Discord". */
+const inSentence = (name) => name.replace(/^This /, "this ");
+
+/** What needs doing before alerts arrive, as the most prominent thing on the tab `tab`: setting up, or switching alerts back on. */
 function setupBlock(model, tab) {
   const { alerts } = model;
-  if (alerts.confirmed) return lostBlock(model, tab);
-  const [title, text, action] = alerts.kind
-    ? ["Finish setting up notifications", "Send a test and confirm it arrived.", "Finish setup"]
-    : alerts.lost.length
+  if (!alerts.watching) {
+    const [title, text, action] = alerts.lost.length
       ? [`Notifications stopped: ${and(alerts.lost.map((entry) => entry.label))} ${alerts.lost.length === 1 ? "doesn't" : "don't"} accept them any more`, "Nothing is watched until you turn them on again.", "Turn them on again"]
       : ["One more step: turn on notifications", "Nothing is watched until you do.", "Set up notifications"];
-  return `<div class="card setup"><strong>${esc(title)}</strong><p class="sub">${text}</p><a class="btn" href="/alerts">${action}</a></div>`;
+    // A place added and not tested yet: the test is what is left.
+    if (alerts.places.length && !alerts.lost.length) return `<div class="card setup"><strong>Finish setting up notifications</strong><p class="sub">Nothing is watched until a test arrives.</p><a class="btn" href="/alerts">Finish setup</a></div>`;
+    return `<div class="card setup"><strong>${esc(title)}</strong><p class="sub">${text}</p><a class="btn" href="/alerts">${action}</a></div>`;
+  }
+  if (!alerts.confirmed) return `<div class="card setup"><strong>Finish setting up notifications</strong><p class="sub">Send a test and confirm it arrived.</p><a class="btn" href="/alerts">Finish setup</a></div>`;
+  if (!alerts.usual.length) return offBlock(true);
+  return lostBlock(model, tab);
+}
+
+/** Every place switched off: nothing is sent, and checking goes on. */
+const offBlock = (link) => `<div class="card setup off"><strong>Alerts are off</strong><p class="sub">Nothing is sent until you switch a place on${link ? " in Alerts" : ""}. Your watches are still checked, so ${link ? "this page stays" : "Food and Tables stay"} current.</p>${link ? `<a class="btn" href="/alerts">Open Alerts</a>` : ""}</div>`;
+
+/**
+ * Asked once on a browser that is none of the friend's devices while alerts
+ * go elsewhere: hidden until the page's script finds notifications can work here.
+ */
+function askBlock({ alerts, csrf }, tab) {
+  // Each usual place as "your iPhone" asks it, and as "my iPhone" answers.
+  const said = alerts.places.filter((place) => place.on).map((place) => (place.kind === "ntfy" ? ["the ntfy app", "the ntfy app"] : place.kind === "discord" ? ["Discord", "Discord"] : [`your ${place.name}`, `my ${place.name}`]));
+  const where = alerts.here.name.replace(/^This /, "");
+  const pick = (answer, label, cls) => button(cls, label, "Saving…", ` name="answer" value="${answer}"`);
+  return `<div class="card setup ask"><strong>Your alerts go to ${esc(and(said.map(([asked]) => asked)))}. Want them on this ${esc(where)} too?</strong>${form("/alerts/ask", csrf, `${hidden("back", tab)}<div class="two">${pick("yes", "Also here", "btn")}${pick("no", said.length === 1 ? `Just ${said[0][1]}` : "Not here", "quiet")}</div>`)}</div>`;
 }
 
 /** An offer's sheet and a table's, filled by the page's script from the link pressed. */
@@ -1151,23 +1205,22 @@ const SHEETS = `<dialog id="offer-sheet" tabindex="-1" aria-labelledby="offer-sh
  * with what they found, an Edit beside each, and its empty screen.
  */
 export function renderTabs(model) {
-  const { nonce, tab, watches, alerts, notice, now, every } = model;
-  const watching = Boolean(alerts.kind);
+  const { nonce, tab, watches, alerts, notice, now, every, ask, pushable } = model;
+  const watching = alerts.watching;
   // Until alerts have somewhere to go, the setup card says it all.
-  const status = watches.length && alerts.kind ? `<p class="checked sub">${checkLine(model)}</p>` : "";
-  const view = (name, title, mark, inner) => `<section class="tabview" data-view="${name}" data-title="${title}, SeatGoblin"${tab === name ? "" : " hidden"}>${titled(title, "", mark)}${status}${tab === name ? toast(notice) : ""}${watches.length ? setupBlock(model, name) : ""}${inner}</section>`;
+  const status = watches.length && watching ? `<p class="checked sub">${checkLine(model)}</p>` : "";
+  const view = (name, title, mark, inner) => `<section class="tabview" data-view="${name}" data-title="${title}, SeatGoblin"${tab === name ? "" : " hidden"}>${titled(title, "", mark)}${status}${tab === name ? toast(notice) : ""}${watches.length ? setupBlock(model, name) : ""}${ask && watches.length ? askBlock(model, name) : ""}${inner}</section>`;
   const body = `${view("food", "Food", MARK, foodView(model, watching))}${view("tables", "Tables", "", tablesView(model, watching))}`;
-  // Devices are kept working from here too, and one the server dropped can come back.
-  const page = alerts.page || alerts.devices.length > 0;
   return shell({
     nonce,
     title: `${tab === "food" ? "Food" : "Tables"}, SeatGoblin`,
     small: tab === "food" ? "Food" : "Tables",
     // When this was rendered by the server's clock, and how often the runner looks again.
-    body: `${body}<div hidden data-now="${now}" data-every="${every}"></div>${page ? holderOf(model) : ""}`,
+    body: `${body}<div hidden data-now="${now}" data-every="${every}"></div>${pushable ? holderOf(model) : ""}`,
     dock: dock(tab, !alerts.confirmed),
     sheets: `${SHEETS}${addSheet(model.counts)}`,
-    scripts: [FRESH, ...(page ? [PUSH] : [])],
+    // Devices are kept working from here too, and one the server dropped can come back.
+    scripts: [FRESH, ...(pushable ? [PUSH] : [])],
   });
 }
 
@@ -1191,6 +1244,21 @@ export function renderTableLink({ nonce, url = "", error, sites }) {
 /** The quiet line above a save button while notifications are not set up. */
 const nextStep = (confirmed) => (confirmed ? "" : `<p class="next-step">Next, turn on notifications.</p>`);
 
+/**
+ * "Send alerts to": the usual places, or ones of the watch's own, from those
+ * set up. Shown once there is a choice to make, or the watch made one.
+ */
+function sendTo({ alerts, fields, error }) {
+  const choosable = alerts.places.filter((place) => place.ready);
+  const chosen = fields.get("alerts") === "chosen";
+  if (choosable.length < 2 && !chosen) return "";
+  const ticked = fields.getAll("alerts-to");
+  const usual = alerts.usual.length ? `Now ${and(alerts.usual.map(inSentence))}.` : "Alerts are off now: every place is switched off.";
+  return `<fieldset class="send-to"><legend>Send alerts to</legend>${pills("alerts", [["usual", "Usual places"], ["chosen", "Choose"]], chosen ? "chosen" : "usual", 2)}
+<p class="muted gap usual">${esc(usual)} Change them in Alerts.</p>
+<div class="custom one results">${choosable.map((place) => `<label class="pill"><input type="checkbox" name="alerts-to" value="${esc(place.id)}"${ticked.includes(place.id) ? " checked" : ""}><span>${esc(place.name)}</span></label>`).join("")}</div>${fieldError(error, "alerts")}</fieldset>`;
+}
+
 /** A restaurant's details, to add (`id` absent) or edit. */
 export function renderTable(model) {
   const { nonce, csrf, id, site, link, fields, error, timezones, confirmed } = model;
@@ -1213,7 +1281,7 @@ ${topError(error)}<div class="fields">
 <div class="custom"><label>From<input class="input" id="after" name="after" type="time" value="${esc(v("after"))}"${invalid(error, "after")}></label><label>Until<input class="input" id="before" name="before" type="time" value="${esc(v("before"))}"${invalid(error, "before")}></label></div>${fieldError(error, "after")}${fieldError(error, "before")}</fieldset>
 <fieldset><legend>Look ahead</legend>${pills("ahead", aheadOptions, v("ahead"), 5)}
 <div class="custom one"><label>Days ahead, 1 to ${MAX_DAYS_AHEAD}<input class="input" id="ahead-custom" name="ahead-custom" inputmode="numeric" value="${esc(v("ahead-custom"))}"${invalid(error, "ahead-custom")}></label></div>${fieldError(error, "ahead-custom")}</fieldset>
-</div>${zone}
+${sendTo(model)}</div>${zone}
 <p class="sentence" id="sentence" aria-live="polite"${said ? "" : " hidden"}>${esc(said)}</p>
 ${nextStep(confirmed)}${button("primary", editing ? "Save changes" : "Start watching", "Saving…")}
 ${editing ? `<button class="stop" type="submit" formaction="/remove">Stop watching</button>` : ""}`;
@@ -1247,7 +1315,7 @@ ${coordinates(error?.field === "lat" || (v("lat") && !v("picked")), `<div class=
 <div class="custom one"><label>Kilometres, ${MIN_RADIUS_KM} to ${MAX_RADIUS_KM}<input class="input" id="radius-custom" name="radius-custom" inputmode="decimal" value="${esc(v("radius-custom"))}"${invalid(error, "radius-custom")}></label></div>${fieldError(error, "radius-custom")}</fieldset>
 <fieldset><legend>Max price</legend>${pills("price", priceOptions, v("price"), 5)}
 <div class="custom one"><label>Price (Kč)<input class="input" id="price-custom" name="price-custom" inputmode="numeric" value="${esc(v("price-custom"))}"${invalid(error, "price-custom")}></label></div>${fieldError(error, "price-custom")}</fieldset>
-</div>
+${sendTo(model)}</div>
 ${nextStep(confirmed)}${button("primary", editing ? "Save changes" : "Start watching", "Saving…")}
 ${editing ? `<button class="stop" type="submit" formaction="/remove">Stop watching</button>` : ""}`;
   // Not restored by the browser after Back: it would bring back some fields and not
@@ -1306,24 +1374,6 @@ function topicStep({ ntfy }, phone) {
   if (phone === "iphone") return `<strong>Add your topic</strong><span class="muted">Copy it, then in ntfy tap + and paste it.</span>${topic}${server}`;
   return `<strong>Add your topic</strong><span class="muted">On a computer? Open your invite link on your phone to set this up there.</span>
 <span class="muted gap">On your phone, in ntfy, tap + and paste this topic.</span>${topic}${server}`;
-}
-
-/** Test, then ask whether it arrived; with `trouble`, what to check before trying again. */
-function testStep(model, where) {
-  const { csrf, alerts, tested, trouble, keep, again } = model;
-  const test = (cls, label) => form("/alerts/test", csrf, `${keep}${button(cls, label, "Sending…")}`);
-  if (alerts.confirmed) return test("quiet", "Send another test");
-  if (trouble) {
-    const fixes = alerts.kind === "discord"
-      ? ["The webhook still exists: in Discord, the channel's settings, Integrations, Webhooks.", "You're looking at the channel the webhook posts to."]
-      : ["In ntfy, you added the topic you copied, exactly.", "Notifications are allowed for ntfy in your phone's settings.",
-        ...(alerts.ntfy?.server ? [`ntfy uses the server ${alerts.ntfy.server}.`] : [])];
-    return `<span class="muted">Check that:</span><ul class="fixes">${fixes.map((fix) => `<li>${esc(fix)}</li>`).join("")}</ul>${test("primary", "Send another test")}`;
-  }
-  if (tested) {
-    return `<p class="gap">Did it appear on ${where}?</p>${form("/alerts/confirm", csrf, `${keep}${hidden("sent", tested)}${button("primary", "Yes, I got it", "Saving…")}`)}<a class="quiet gap" href="${esc(again(alerts.kind === "discord" ? "discord" : "ntfy"))}&amp;trouble">Nothing arrived</a>`;
-  }
-  return test("primary", "Send a test notification");
 }
 
 // The buttons the guide names, drawn as the systems draw them, small, beside their words.
@@ -1401,31 +1451,6 @@ const UNBLOCK = {
   other: "Click the icon to the left of the address, set Notifications to Allow, then reload this page. In Safari on a Mac: Safari, Settings, Websites, Notifications.",
 };
 
-/** How a device is doing: refusing alerts, its test arrived, or not tested yet. */
-const deviceState = (device) => (device.failing
-  ? `<span class="error">Not getting alerts: the last one didn't go through</span>`
-  : `<span class="muted">${device.confirmed ? "Test arrived" : "Not tested yet"}</span>`);
-
-/** The device rows: what each is called, how it is doing, and a test and remove for each. */
-function deviceList(model) {
-  const { csrf, alerts, keep } = model;
-  return `<ul class="devices">${alerts.devices.map((device) => `<li data-device="${esc(device.id)}"><span class="what"><strong>${esc(device.label)}<span class="muted this" hidden> (this device)</span></strong>${deviceState(device)}</span>
-<span class="acts">${form("/alerts/device/test", csrf, `${keep}${hidden("device", device.id)}${button("quiet", "Send a test", "Sending…")}`)}${form("/alerts/device/remove", csrf, `${keep}${hidden("device", device.id)}${button("quiet danger", "Remove", "Removing…")}`)}</span></li>`).join("")}</ul>`;
-}
-
-/** A test just sent to `device`, the question whether it arrived, and with `trouble` what to check. */
-function deviceTest(model, device) {
-  const { csrf, keep, trouble, tested, again } = model;
-  const kind = device.kind ?? "other";
-  const send = (cls, label) => form("/alerts/device/test", csrf, `${keep}${hidden("device", device.id)}${button(cls, label, "Sending…")}`);
-  if (trouble) {
-    return `<div class="card panel"><strong>Nothing arrived on ${esc(device.label)}?</strong><span class="muted">Check that:</span><ul class="fixes">${TROUBLE[kind].map((fix) => `<li>${esc(fix)}</li>`).join("")}</ul>${send("primary", "Send another test")}</div>`;
-  }
-  if (tested !== device.id) return "";
-  return `<div class="card panel"><strong>A test is on its way to ${esc(device.label)}</strong><p class="gap">Did it arrive? It can take a few seconds.</p>${form("/alerts/device/confirm", csrf, `${keep}${hidden("device", device.id)}${button("primary", "Yes, I got it", "Saving…")}`)}
-<a class="quiet gap" href="${esc(again("page"))}&amp;device=${esc(device.id)}&amp;trouble">Nothing arrived</a></div>`;
-}
-
 /** What to do on `kind` (or any phone) once the friend's page is open there. */
 const THERE = {
   iphone: "On your iPhone or iPad, tap Start on the page that opens, then follow the steps there.",
@@ -1450,25 +1475,21 @@ ${copyable("invite", link, "Copy link")}
 function guide(model) {
   const { phone, look, inApp, publicKey, csrf, alerts, link } = model;
   const n = phone === "iphone" ? 4 : 1;
-  // A way that works keeps working until a test arrives here.
-  const way = alerts.page ? null : alerts.kind === "discord" ? "Discord" : alerts.kind === "ntfy" ? "the ntfy app" : null;
-  const moves = way ? `<p class="muted gap">Your alerts keep going to ${way} until a test arrives here. Then they move here, so you don't get them twice.</p>` : "";
-  const button = `<button class="primary" type="button" data-turn-on>${GLYPHS.bell}Turn on notifications</button>`;
-  const turnOn = `${button}${moves}`;
+  const turnOn = `<button class="primary" type="button" data-turn-on>${GLYPHS.bell}Turn on notifications</button>`;
   const state = (name, inner) => `<div data-state="${name}" hidden>${inner}</div>`;
   const browser = phone === "android" ? "Chrome" : "Safari";
-  return `${DEFS}<div id="here" class="here" data-key="${esc(publicKey)}" data-csrf="${esc(csrf)}" data-phone="${phone}" data-devices="${esc(alerts.devices.map((device) => device.id).join(" "))}"${inApp ? ` data-inapp="${esc(link)}"` : ""}>
-<p data-state="none">Notifications from this page need JavaScript, which is off in this browser. Turn it on and reload, or use one of the other ways below.</p>
+  return `${DEFS}<div id="here" class="here" data-key="${esc(publicKey)}" data-csrf="${esc(csrf)}" data-phone="${phone}" data-devices="${esc(alerts.devices.join(" "))}"${inApp ? ` data-inapp="${esc(link)}"` : ""}>
+<p data-state="none">Notifications from this page need JavaScript, which is off in this browser. Turn it on and reload, or use the ntfy app or Discord from Alerts.</p>
 ${state("install", `<p>On ${phone === "iphone" ? "an iPhone or iPad" : "this device"}, notifications come through a SeatGoblin icon on your Home Screen. Three steps here, then two more in it.</p><a class="primary" href="/alerts/app">Start</a>`)}
-${state("turn-on", `${guideList([step(phone, look, n, [button]), step(phone, look, n + 1)])}${moves}<p class="later">Then alerts arrive like this:</p>${alertPicture(phone, look)}`)}
+${state("turn-on", `${guideList([step(phone, look, n, [turnOn]), step(phone, look, n + 1)])}<p class="later">Then alerts arrive like this:</p>${alertPicture(phone, look)}`)}
 ${state("allow", guideList([step(phone, look, n + 1)]))}
 ${state("saving", `<p class="now">Turning on notifications…</p>`)}
 ${state("dismissed", `<p class="now">You closed the question without choosing.</p><p class="muted gap">Tap Turn on notifications again, then Allow.</p>${turnOn}`)}
 ${state("denied", `<p class="now">Notifications are blocked for this page.</p><p class="gap">${UNBLOCK[phone]}</p><p class="muted gap">In a private or incognito window they are always blocked: open your page in a normal window instead.</p>${turnOn}`)}
 ${state("failed", `<p class="error" role="alert" data-error>Notifications couldn't be turned on. Try again.</p>${turnOn}`)}
-${state("on", "")}
-${state("old", `<p class="now">This ${phone === "iphone" ? "iPhone" : "device"} is too old for notifications from this page.</p><p class="muted gap">They need iOS 16.4 or later: Settings, General, Software Update. Or use one of the other ways below.</p>`)}
-${state("unsupported", `<p class="now">This browser can't show notifications from this page.</p><p class="muted gap">Open your page in Chrome, Edge, Firefox or Safari. In a private or incognito window, open a normal one instead. Or use one of the other ways below.</p>`)}
+${state("on", `<p class="now">Notifications are on here.</p><a class="btn" href="/alerts">Done</a>`)}
+${state("old", `<p class="now">This ${phone === "iphone" ? "iPhone" : "device"} is too old for notifications from this page.</p><p class="muted gap">They need iOS 16.4 or later: Settings, General, Software Update. Or use the ntfy app or Discord from Alerts.</p>`)}
+${state("unsupported", `<p class="now">This browser can't show notifications from this page.</p><p class="muted gap">Open your page in Chrome, Edge, Firefox or Safari. In a private or incognito window, open a normal one instead. Or use the ntfy app or Discord from Alerts.</p>`)}
 ${state("inapp", `<p class="now">This page is open inside another app, which can't show its notifications.</p><p class="gap">${phone === "android"
     ? `Tap ${key(null, "⋮")} at the top, then Open in Chrome (or Open in browser).`
     : `Tap ${key("more")} or ${key("share", "Share")}, then Open in ${browser} (or Open in browser).`}</p><p class="muted gap">If you can't find it, copy your link and paste it into ${browser}'s address bar. Keep it private: it signs in as you.</p>${inApp ? copyable("invite", link, "Copy link") : ""}`)}
@@ -1480,119 +1501,193 @@ function help(phone) {
   const item = (title, text) => `<details><summary>${title}</summary><p class="muted">${text}</p></details>`;
   return `<details class="help later"><summary>Something not working?</summary>
 ${item("I tapped Don't Allow", esc(UNBLOCK[phone]))}
-${item("The test didn't arrive", `Check that:</p><ul class="fixes">${TROUBLE[phone].map((fix) => `<li>${esc(fix)}</li>`).join("")}</ul><p class="muted">Then send another test from the list above.`)}
+${item("The test didn't arrive", `Check that:</p><ul class="fixes">${TROUBLE[phone].map((fix) => `<li>${esc(fix)}</li>`).join("")}</ul><p class="muted">Then send another test from Alerts.`)}
 ${phone === "iphone" ? item("I removed the SeatGoblin icon", "Notifications stop with it. Open your invite link in Safari, come back here and add the icon again.") : ""}
-${phone === "iphone" ? item("My iPhone is older", "Notifications from this page need iOS 16.4 or later. Update in Settings, General, Software Update, or use the ntfy app or Discord below.") : ""}
+${phone === "iphone" ? item("My iPhone is older", "Notifications from this page need iOS 16.4 or later. Update in Settings, General, Software Update, or use the ntfy app or Discord from Alerts.") : ""}
 ${item("It opened inside Messenger, Instagram or another app", `Open it in ${phone === "android" ? "Chrome" : "Safari"} instead: look for ${phone === "android" ? "⋮" : "•••"} or Share, then Open in ${phone === "android" ? "Chrome" : "Safari"}. Or open your invite link there.`)}
 ${item("I'm in a private window", "Notifications don't work in private or incognito windows. Open your invite link in a normal one.")}
-${item("My browser can't do it", "Use Chrome, Edge, Firefox or Safari, or one of the other ways below.")}
+${item("My browser can't do it", "Use Chrome, Edge, Firefox or Safari, or the ntfy app or Discord from Alerts.")}
 </details>`;
 }
 
 /** One choice of several, a box of its own. */
 const option = (href, label, text) => `<li><a class="r" href="${esc(href)}"><span class="t">${esc(label)}<span class="sub">${esc(text)}</span></span>${CHEVRON}</a></li>`;
 
-/** Page notifications: the friend's devices, and turning them on for this one or another. */
+/** Turning on this browser's notifications, or another device's. */
 function pageWay(model) {
-  const { alerts, phone, detected, asked, where, first, pushable, again } = model;
-  if (!pushable) {
-    return `<h2>Notifications</h2><p class="lead">Notifications from this page aren't available on this server. Use the ntfy app or Discord instead.</p>`;
-  }
-  const lost = alerts.lost.length && !alerts.kind
-    ? `<p class="error top-error" role="alert">Notifications stopped: ${esc(and(alerts.lost.map((entry) => entry.label)))} ${alerts.lost.length === 1 ? "doesn't" : "don't"} accept them any more. Turn them on again.</p>`
-    : lostBlock(model, "alerts");
-  const title = alerts.devices.length ? "Notifications on this page" : first ? "One more step: turn on notifications" : "Get notifications";
-  const still = waiting(alerts);
-  const list = alerts.devices.length
-    ? `<p class="muted">On for:</p>${deviceList(model)}${still ? `<p class="muted">Your alerts also go to ${still} until a test arrives on one of these.</p>` : ""}`
-    : "";
+  const { alerts, phone, detected, asked, where, pushable } = model;
+  if (!pushable) return `<p class="lead">Notifications from this page aren't available on this server. Use the ntfy app or Discord instead.</p>`;
   let setup;
   if (where === "another") {
     const pick = (kind, label, text) => option(`/alerts?via=page&where=phone&phone=${kind}`, label, text);
-    setup = `<h2>Which device?</h2><ul class="choices">${pick("iphone", "iPhone or iPad", "Scan a code with it.")}${pick("android", "Android phone", "Scan a code with it.")}${pick("other", "Computer", "Open a link on it.")}</ul>`;
-  } else if ((asked && phone !== detected) || where === "phone") {
-    setup = elsewhere(model, asked ? phone : "phone");
-  } else if (phone === "other" && !where && !alerts.devices.length) {
-    setup = `<h2>Where do you want alerts?</h2><ul class="choices">${option(`${again("page")}&where=here`, "This computer", "While your browser is open.")}${option(`${again("page")}&where=phone`, "My phone", "Scan a code to set it up there.")}</ul>`;
-  } else {
-    // Once this device is on, the list above says so.
-    setup = `${alerts.devices.length ? `<h2 class="later" data-when-on="no">This ${phone === "other" ? "computer" : "device"}</h2>` : ""}${guide(model)}`;
+    return `<h2>Which device?</h2><ul class="choices">${pick("iphone", "iPhone or iPad", "Scan a code with it.")}${pick("android", "Android phone", "Scan a code with it.")}${pick("other", "Computer", "Open a link on it.")}</ul>`;
   }
-  const guiding = setup.includes('id="here"');
-  // Once this device is on, one quiet way to add another; until then, the steps of another kind of device.
-  const another = `<p class="later"${guiding ? ` data-when-on="yes" hidden` : ""}><a class="quiet" href="/alerts?via=page&amp;where=another">Add another device</a></p>`;
+  if ((asked && phone !== detected) || where === "phone") return elsewhere(model, asked ? phone : "phone");
+  if (phone === "other" && !where && !alerts.devices.length) {
+    setup = `<h2>Where do you want alerts?</h2><ul class="choices">${option(`/alerts?via=page${asked ? `&phone=${phone}` : ""}&where=here`, "This computer", "While your browser is open.")}${option("/alerts?via=page&where=phone", "My phone", "Scan a code to set it up there.")}</ul>`;
+    return setup;
+  }
   const devices = ["iphone", "android", "other"].filter((key) => key !== phone);
-  const pick = `<p class="muted phones"${guiding ? ` data-when-on="no"` : ""}>Not on ${phone === "other" ? "a computer" : phone === "iphone" ? "an iPhone or iPad" : "an Android phone"}? Show the steps for ${devices.map((key) => `<a href="/alerts?via=page&amp;phone=${key}">${key === "iphone" ? "iPhone or iPad" : key === "android" ? "Android" : "a computer"}</a>`).join(" or ")}.</p>`;
-  const others = where === "another" || where === "phone" || (asked && phone !== detected) ? "" : guiding ? `${another}${pick}` : alerts.devices.length ? another : pick;
-  const elsewhereView = !others && !guiding && setup.startsWith("<h2>");
-  const heading = setup.startsWith("<h2>") ? "" : `<h2>${title}</h2>`;
-  return `${lost}${heading}${elsewhereView ? "" : list}${setup}${others}${help(phone)}`;
+  const pick = `<p class="muted phones" data-when-on="no">Not on ${phone === "other" ? "a computer" : phone === "iphone" ? "an iPhone or iPad" : "an Android phone"}? Show the steps for ${devices.map((key) => `<a href="/alerts?via=page&amp;phone=${key}">${key === "iphone" ? "iPhone or iPad" : key === "android" ? "Android" : "a computer"}</a>`).join(" or ")}.</p>`;
+  return `${guide(model)}${pick}${help(phone)}`;
 }
 
-/** Where notifications go: this page, the ntfy app on the friend's phone, or a Discord channel. */
-export function renderAlerts(input) {
-  const { nonce, csrf, alerts, via, phone, asked, first, notice, error, pushable } = input;
-  // A device picked by hand stays picked through every step.
-  const keep = asked ? hidden("phone", phone) : "";
-  const again = (to) => `/alerts?via=${to}${asked ? `&phone=${phone}` : ""}`;
-  const model = { ...input, keep, again };
-  const others = (current) => {
-    const ways = [["page", "this page"], ["ntfy", "the ntfy app"], ["discord", "Discord"]].filter(([to]) => to !== current && (to !== "page" || pushable));
-    return `<p class="later muted">Other ways to get alerts: ${ways.map(([to, label]) => `<a href="/alerts?via=${to}">${label}</a>`).join(" or ")}.</p>`;
-  };
-  // Choosing another way turns page notifications off; the button says so.
-  const offPage = alerts.kind === "push" ? `<span class="muted gap">This turns off notifications from this page on every device.</span>` : "";
-  let body;
-  // A test just sent, or nothing arrived: the question is the whole screen until it is answered.
-  const testing = via === "page" && model.device && (model.trouble || model.tested === model.device.id);
-  if (testing) {
-    body = deviceTest(model, model.device);
-  } else if (via === "page") {
-    body = `${pageWay(model)}${others("page")}`;
-  } else if (via === "ntfy") {
-    const ntfy = alerts.ntfy;
-    const phones = [["iphone", "iPhone"], ["android", "Android"], ["other", "a computer"]].filter(([key]) => key !== phone);
-    const install = `<strong>Install ntfy</strong><span class="muted">${phone === "other" ? `${STORES.iphone} or ${STORES.android}` : STORES[phone]}</span>`;
-    let topic;
-    if (!ntfy) topic = `<strong>Get your topic</strong>${form("/alerts/ntfy", csrf, `${keep}${button("primary", "Create my topic", "Creating…")}`)}${offPage}`;
-    else topic = topicStep(alerts, phone);
-    let test;
-    if (!ntfy) test = `<strong class="done">Test it</strong>`;
-    else if (alerts.kind !== "ntfy") test = `<strong>Use the ntfy app</strong><span class="muted">Notifications go to ${alerts.kind === "push" ? "this page's devices" : alerts.kind === "discord" ? "Discord" : "nowhere"} now.</span>${form("/alerts/ntfy", csrf, `${keep}${button("primary", "Send them to ntfy instead", "Saving…")}`)}${offPage}`;
-    else test = `<strong>Test it</strong>${testStep(model, "your phone")}`;
-    // Once confirmed, the steps shrink to the topic, to set up another phone, and another test.
-    const steps = alerts.confirmed && alerts.kind === "ntfy"
-      ? `<h2>Notifications go to the ntfy app</h2><p class="muted">Your topic in ntfy:</p>${copyable("topic", ntfy.topic, "Copy topic")}${ntfy.server ? `<p class="muted gap">On the server:</p>${copyable("server", ntfy.server, "Copy")}` : ""}<div class="gap">${testStep(model, "your phone")}</div>`
-      : `<h2>Get notifications in the ntfy app</h2>
-<ol class="steps">
-<li>${install}</li>
-<li>${topic}</li>
-<li>${test}</li>
-</ol>`;
-    body = `${steps}
-<p class="muted phones">Using a different phone? ${phones.map(([key, label]) => `<a href="/alerts?via=ntfy&amp;phone=${key}">${label === "a computer" ? "A computer" : label}</a>`).join(" or ")}</p>
-${others("ntfy")}`;
-  } else {
-    const current = alerts.kind === "discord"
-      ? `<p class="lead">Notifications go to your Discord channel, through the webhook ending in <code>${esc(alerts.masked)}</code>.</p>${testStep(model, "your Discord channel")}<h2 class="later">Use a different webhook</h2>`
-      : `<h2>Get notifications in Discord</h2>`;
-    body = `${current}${form("/alerts/discord", csrf, `<label class="label" for="webhook">Discord webhook link</label><p class="muted">In Discord: the channel's settings, Integrations, Webhooks, New Webhook, Copy Webhook URL.</p>
-<input class="input gap" id="webhook" name="webhook" type="url" inputmode="url" autocomplete="off" placeholder="https://discord.com/api/webhooks/…" required${invalid(error, "webhook")}>${fieldError(error, "webhook")}
-${button(alerts.kind === "discord" ? "outline wide" : "primary", "Use this webhook", "Saving…")}${offPage}`)}
-${others("discord")}`;
+/** Where a test to `place` shows up, in words. */
+const whereOf = (place) => (place.kind === "ntfy" ? "in the ntfy app" : place.kind === "discord" ? "in your Discord channel" : `on ${inSentence(place.name)}`);
+/** Where a test to `place` goes, in words. */
+const targetOf = (place) => (place.kind === "ntfy" ? "the ntfy app" : place.kind === "discord" ? "your Discord channel" : inSentence(place.name));
+const placeHref = (id) => `/alerts?place=${encodeURIComponent(id)}`;
+
+/** What to check when a test to `place` didn't arrive. */
+function fixesOf(place, alerts) {
+  if (place.kind === "discord") return ["The webhook still exists: in Discord, the channel's settings, Integrations, Webhooks.", "You're looking at the channel the webhook posts to."];
+  if (place.kind === "ntfy") return ["In ntfy, you added the topic you copied, exactly.", "Notifications are allowed for ntfy in your phone's settings.", ...(alerts.ntfy?.server ? [`ntfy uses the server ${alerts.ntfy.server}.`] : [])];
+  return TROUBLE[place.kind] ?? TROUBLE.other;
+}
+
+/** A test just sent to `place` and whether it arrived, or with `trouble` what to check: the whole screen until answered. Null otherwise. */
+function placeTest(model, place) {
+  const { csrf, alerts, tested, trouble, keep } = model;
+  const where = whereOf(place);
+  if (trouble) {
+    return `<div class="card panel"><strong>Nothing arrived ${esc(where)}?</strong><span class="muted">Check that:</span><ul class="fixes">${fixesOf(place, alerts).map((fix) => `<li>${esc(fix)}</li>`).join("")}</ul>${form("/alerts/test", csrf, `${keep}${hidden("place", place.id)}${button("primary", "Send another test", "Sending…")}`)}</div>`;
   }
-  const scripts = [COPY, ...(model.guessed ? [IPAD] : []), ...(via === "page" && pushable ? [PUSH, GUIDE_STATE] : [])];
-  // The question is the whole screen, with only a way back, until it is answered.
-  return shell({
-    nonce,
-    title: "Alerts, SeatGoblin",
-    small: "Alerts",
-    grouped: true,
-    body: titled("Alerts", `<div class="wrap alerts">${toast(notice)}${topError(error)}${body}</div>`),
-    ...(testing ? { back: again("page") } : { dock: dock("alerts", !alerts.confirmed), sheets: addSheet(input.counts) }),
-    scripts,
-    style: via === "page" && pushable ? GUIDE_STYLE : "",
-  });
+  if (!tested) return null;
+  return `<div class="card panel"><strong>A test is on its way to ${esc(targetOf(place))}</strong><p class="sub">Did it arrive? It can take a few seconds.</p>${form("/alerts/confirm", csrf, `${keep}${hidden("place", place.id)}${hidden("sent", tested)}${button("primary", "Yes, I got it", "Saving…")}`)}
+<a class="quiet gap" href="${esc(placeHref(place.id))}${model.asked ? `&amp;phone=${model.phone}` : ""}&amp;trouble">Nothing arrived</a></div>`;
+}
+
+/** How a place is doing, in a line. */
+function placeState(place) {
+  if (place.failing) return `<p class="error top-error">Alerts aren't getting through. Send a test to check.</p>`;
+  if (!place.confirmed) return `<p class="lead">${place.on ? "Alerts go here, but no test was confirmed yet." : "Not set up yet: send a test, and once it arrives this switches on."}</p>`;
+  return `<p class="lead">${place.on ? "On. Every watch's alerts come here, unless the watch chose other places." : "Off. Only watches that chose it send alerts here."}</p>`;
+}
+
+/** A place's actions as rows: a test (unless the screen leads with one), `extra`, and removing it. */
+function placeActions(model, place, extra = "") {
+  const { csrf, keep } = model;
+  const row = (action, label, cls, busy) => `<li>${form(action, csrf, `${keep}${hidden("place", place.id)}${button(`r ${cls}`, label, busy)}`)}</li>`;
+  const test = place.confirmed ? row("/alerts/test", "Send a test", "", "Sending…") : "";
+  const remove = `<ul class="box acts">${row("/alerts/remove", place.kind === "ntfy" ? "Remove this topic" : place.kind === "discord" ? "Remove this webhook" : "Remove this device", "danger", "Removing…")}</ul>`;
+  return `${test || extra ? `<ul class="box acts">${test}${extra}</ul>` : ""}${remove}`;
+}
+
+/** The test that finishes setting up `place`, as the screen's main button. */
+const firstTest = (model, place, label = "Send a test notification") => (place.confirmed ? "" : form("/alerts/test", model.csrf, `${model.keep}${hidden("place", place.id)}${button("primary", label, "Sending…")}`));
+
+/** A device's own screen. */
+function deviceView(model, place) {
+  const again = place.here ? `<li><a class="r" href="/alerts?via=page"><span class="t">Set up again</span>${CHEVRON}</a></li>` : "";
+  return `${placeState(place)}${firstTest(model, place)}<div class="later">${placeActions(model, place, again)}</div>`;
+}
+
+/** The ntfy steps: the app, the friend's topic (made here first), and a test. */
+function ntfySteps(model, place) {
+  const { csrf, alerts, phone, keep } = model;
+  const install = `<strong>Install ntfy</strong><span class="muted">${phone === "other" ? `${STORES.iphone} or ${STORES.android}` : STORES[phone]}</span>`;
+  const topic = place ? topicStep(alerts, phone) : `<strong>Get your topic</strong>${form("/alerts/ntfy", csrf, `${keep}${button("primary", "Create my topic", "Creating…")}`)}`;
+  const test = !place ? `<strong class="done">Test it</strong>` : place.confirmed ? "" : `<strong>Test it</strong>${firstTest(model, place)}`;
+  const phones = [["iphone", "iPhone"], ["android", "Android"], ["other", "A computer"]].filter(([key]) => key !== phone);
+  return `<ol class="steps"><li>${install}</li><li>${topic}</li>${test ? `<li>${test}</li>` : ""}</ol>
+<p class="muted phones">Using a different phone? ${phones.map(([key, label]) => `<a href="/alerts?place=ntfy&amp;phone=${key}">${label}</a>`).join(" or ")}</p>`;
+}
+
+/** ntfy's own screen: set it up, or once a test arrived, the topic and its links. */
+function ntfyView(model, place) {
+  const { alerts } = model;
+  if (!place || !place.confirmed) return `${place ? placeState(place) : `<p class="lead">Alerts on your phone, through the free ntfy app.</p>`}${ntfySteps(model, place)}${place ? `<div class="later">${placeActions(model, place)}</div>` : ""}`;
+  const { ntfy } = alerts;
+  // ntfy's iPhone app opens no links.
+  const links = `<p class="muted">Your topic:</p>${copyable("topic", ntfy.topic, "Copy topic")}${ntfy.server ? `<p class="muted gap">On the server:</p>${copyable("server", ntfy.server, "Copy")}` : ""}${model.phone === "android" ? `<a class="outline wide" href="${esc(ntfy.app)}">Open my topic in ntfy</a>` : ""}`;
+  return `${placeState(place)}${links}<details${model.asked ? " open" : ""}><summary>Set it up on another phone</summary>${ntfySteps(model, place)}</details><div class="later">${placeActions(model, place)}</div>`;
+}
+
+/** Discord's own screen: the webhook, a test, and another webhook in its place. */
+function discordView(model, place) {
+  const { csrf, alerts, error } = model;
+  const paste = (label, cls) => form("/alerts/discord", csrf, `<label class="label" for="webhook">Discord webhook link</label><p class="muted">In Discord: the channel's settings, Integrations, Webhooks, New Webhook, Copy Webhook URL.</p>
+<input class="input gap" id="webhook" name="webhook" type="url" inputmode="url" autocomplete="off" placeholder="https://discord.com/api/webhooks/…" required${invalid(error, "webhook")}>${fieldError(error, "webhook")}
+${button(cls, label, "Saving…")}`);
+  if (!place) return `<p class="lead">Alerts in a Discord channel of yours, through a webhook.</p>${paste("Use this webhook", "primary")}`;
+  return `${placeState(place)}<p class="muted">Through the webhook ending in <code>${esc(alerts.masked)}</code>.</p>${firstTest(model, place)}
+<details${error?.field === "webhook" ? " open" : ""}><summary>Use a different webhook</summary>${paste("Use this webhook", "outline wide")}</details><div class="later">${placeActions(model, place)}</div>`;
+}
+
+/** A place's row: its name, which opens its screen, and its switch; one not set up yet leads to setting it up. */
+function placeRow(place, csrf) {
+  const state = place.failing ? `<span class="sub warn">Alerts aren't getting through</span>` : !place.confirmed ? `<span class="sub">Not tested yet</span>` : "";
+  const name = `<span class="t">${esc(place.name)}${state}</span>`;
+  if (!place.on && !place.confirmed) return `<li><a class="r" href="${esc(placeHref(place.id))}">${name}<span class="go">Set up</span>${CHEVRON}</a></li>`;
+  const toggle = form("/alerts/switch", csrf, `${hidden("place", place.id)}<button class="sw" type="submit" name="on" value="${place.on ? "0" : "1"}" role="switch" aria-checked="${place.on}" aria-label="${esc(place.name)}"></button>`, ` class="swf"`);
+  return `<li class="sr"><a class="r" href="${esc(placeHref(place.id))}">${name}</a>${toggle}</li>`;
+}
+
+/** A way to get alerts not set up yet, as a row that sets it up. */
+const setupRow = (href, label, text) => `<li><a class="r" href="${esc(href)}"><span class="t">${esc(label)}<span class="sub">${esc(text)}</span></span><span class="go">Set up</span>${CHEVRON}</a></li>`;
+
+/**
+ * Alerts: this browser first, set up or the most prominent thing to do; every
+ * place with its switch, the ways not set up yet, a test of what is on.
+ */
+function mainView(model) {
+  const { csrf, alerts, pushable, first } = model;
+  const { here } = alerts;
+  const thisOne = here.name.replace(/^This /, "this ");
+  let lead = "";
+  if (!alerts.watching && alerts.lost.length) {
+    lead = `<div class="card setup"><strong>${esc(`Notifications stopped: ${and(alerts.lost.map((entry) => entry.label))} ${alerts.lost.length === 1 ? "doesn't" : "don't"} accept them any more`)}</strong><p class="sub">Nothing is watched until you turn them on again.</p>${pushable ? `<a class="btn" href="/alerts?via=page">Turn them on again</a>` : ""}</div>`;
+  } else if (!alerts.watching && alerts.places.length) {
+    // One added and not tested yet: its test is what is left.
+    lead = `<div class="card setup"><strong>Finish setting up notifications</strong><p class="sub">Nothing is watched until a test arrives.</p><a class="btn" href="${esc(placeHref(alerts.places[0].id))}">Finish setup</a></div>`;
+  } else if (!alerts.watching) {
+    lead = `<div class="card setup"><strong>One more step: turn on notifications</strong><p class="sub">Nothing is watched until you do.</p>${pushable && !here.id ? `<a class="btn" href="/alerts?via=page">Get them on ${esc(thisOne)}</a>` : ""}</div>`;
+  } else if (!alerts.confirmed) {
+    lead = `<div class="card setup"><strong>Finish setting up notifications</strong><p class="sub">Open a place below, send a test and confirm it arrived.</p></div>`;
+  } else if (!alerts.usual.length) {
+    lead = offBlock(false);
+  } else if (pushable && !here.id && here.asked !== "no") {
+    lead = `<div class="card setup"><strong>Get alerts on ${esc(thisOne)}</strong><p class="sub">Right on its screen, as notifications.</p><a class="btn" href="/alerts?via=page">Turn on notifications</a></div>`;
+  }
+  // This browser, not one of the friend's devices yet, keeps its place at the top when it isn't the card above.
+  const own = pushable && !here.id && !lead.includes(`href="/alerts?via=page"`) ? setupRow("/alerts?via=page", here.name, "Notifications on this device") : "";
+  const kinds = new Set(alerts.places.map((place) => place.kind));
+  const rows = `${own}${alerts.places.map((place) => placeRow(place, csrf)).join("")}${kinds.has("ntfy") ? "" : setupRow("/alerts?place=ntfy", "ntfy", "An app for your phone")}${kinds.has("discord") ? "" : setupRow("/alerts?place=discord", "Discord", "A channel of yours")}${pushable ? `<li><a class="r" href="/alerts?via=page&amp;where=another"><span class="t new">Add a phone or computer</span>${CHEVRON}</a></li>` : ""}`;
+  const switches = alerts.places.some((place) => place.on || place.confirmed);
+  const test = alerts.usual.length ? `<section class="gs"><ul class="box">${`<li>${form("/alerts/test", csrf, button("r", "Send a test alert", "Sending…"))}</li>`}</ul></section>` : "";
+  return `${lostBlock(model, "alerts")}${lead}<section class="gs"><h3>Send to</h3><ul class="box" data-off="${alerts.usual.length ? 0 : 1}">${rows}</ul>${switches ? `<p class="foot">Used for everything you watch. You can choose other places when you edit an area or restaurant.</p>` : ""}</section>${test}`;
+}
+
+/** Alerts: every place alerts can go, a place's own screen (`place`), or the steps of this device's notifications or another's (`via` "page"). */
+export function renderAlerts(input) {
+  const { nonce, alerts, via, place: id, asked, phone, notice, error, pushable } = input;
+  const model = { ...input, keep: asked ? hidden("phone", phone) : "" };
+  const top = `${toast(notice)}${topError(error)}`;
+  if (!id && via !== "page") {
+    return shell({
+      nonce,
+      title: "Alerts, SeatGoblin",
+      small: "Alerts",
+      grouped: true,
+      body: titled("Alerts", `<div class="alerts home">${top ? `<div class="wrap">${top}</div>` : ""}${mainView(model)}</div>${pushable ? holderOf(model) : ""}`),
+      dock: dock("alerts", !alerts.confirmed),
+      sheets: addSheet(input.counts),
+      scripts: [...(pushable ? [PUSH] : []), SWITCH],
+    });
+  }
+  const place = alerts.places.find((one) => one.id === id);
+  let body, h1;
+  if (via === "page") {
+    h1 = input.first ? "One more step" : `Notifications on ${alerts.here.name.replace(/^This /, "this ")}`;
+    body = pageWay(model);
+  } else {
+    // A test sent or nothing arrived: the question is the whole screen until it is answered.
+    const test = place && placeTest(model, place);
+    h1 = place?.name ?? (id === "ntfy" ? "ntfy" : "Discord");
+    body = test ?? (id === "ntfy" ? ntfyView(model, place) : id === "discord" ? discordView(model, place) : deviceView(model, place));
+  }
+  const scripts = [COPY, ...(input.guessed ? [IPAD] : []), ...(via === "page" && pushable ? [PUSH, GUIDE_STATE] : [])];
+  return pushed({ nonce, title: h1, h1, back: "/alerts", body: `<div class="alerts">${top}${body}</div>`, scripts, style: via === "page" && pushable ? GUIDE_STYLE : "" });
 }
 
 /** A short screen of its own: the goblin, what happened, and what to do. */

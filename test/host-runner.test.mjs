@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { HOST_EVERY_SECONDS, createHostRunner, hostInterval } from "../src/host-runner.mjs";
-import { confirmTarget, inviteUser, loadHosted, readUsers, revokeUser, saveUser, targetSpec, testedTarget } from "../src/host-store.mjs";
+import { HOST_EVERY_SECONDS, createHostRunner, hostInterval, owedList, routedNotifier } from "../src/host-runner.mjs";
+import { inviteUser, loadHosted, places, readUsers, ready, revokeUser, saveUser } from "../src/host-store.mjs";
 import { loadPushKeys } from "../src/webpush.mjs";
 import { browserSubscription, decrypt } from "./helpers/push.mjs";
 import { PROVIDERS } from "../src/providers.mjs";
@@ -100,7 +100,7 @@ test("two users of one shop share the requests they have in common, and each is 
   assert.equal(second.ntfy.length + second.discord.length, 0, "each remembers what it alerted");
 });
 
-test("one user's failing target or failing check leaves the others alone, and only they hear of it", async (t) => {
+test("one user's failing place or failing check leaves the others alone, and only they hear of it", async (t) => {
   const { data, events, runner } = setup(t);
   user(data, "mute", { ntfy: ntfyTopic("mute") }, [fakeShop()]);
   const broken = user(data, "broken", { discord: "https://discord.com/api/webhooks/9/broken" }, [fakeShop()]);
@@ -115,7 +115,8 @@ test("one user's failing target or failing check leaves the others alone, and on
   assert.match(to(DISCORD)[0], /2 tables/, "the fine user's tables go out");
   assert.deepEqual(to("https://discord.com/api/webhooks/9/broken"), ["Check failed"], "the broken user hears of their own failure");
   const failed = events.filter((event) => event.event === "check-failed").map((event) => readUsers(data).find((u) => u.id === event.user).user.name);
-  assert.deepEqual(failed.sort(), ["broken", "mute"]);
+  assert.deepEqual(failed, ["broken"], "a place that refuses an alert fails no check");
+  assert.ok(readUsers(data).find((u) => u.user.name === "mute").user.ntfy.failing, "the refusing topic is marked, so its row says so");
   // Its error named the state file; the post names no path of the server's.
   for (const dir of [data, fs.realpathSync(data)]) assert.ok(!posts.some((post) => post.body.includes(dir)), "a post names the data directory");
   assert.ok(events.some((event) => event.event === "check-failed" && String(event.error).includes("state.json")), "the log keeps the whole error");
@@ -125,8 +126,8 @@ test("a failing user backs off on their own, an edit keeps the backoff, and the 
   const { data, runner } = setup(t);
   const broken = user(data, "broken", { discord: "https://discord.com/api/webhooks/9/broken" }, [fakeShop({}, "broken-shop")]);
   user(data, "fine", { discord: DISCORD }, [fakeShop()]);
-  // Their webhook is gone: every alert of theirs fails, which fails their check.
-  const respond = (url) => (url.includes("/webhooks/9/") ? new Response(null, { status: 404 }) : answering(timetable)(url));
+  // Their restaurant's site fails every request, which fails their check.
+  const respond = (url) => (url.includes("/broken-shop/") ? new Response(null, { status: 500 }) : answering(timetable)(url));
   const failing = await cycle(runner, respond);
   assert.deepEqual([...shopsAsked(failing)].sort(), ["broken-shop", "fake-shop"]);
 
@@ -145,7 +146,7 @@ test("each user's last check is kept for their page, against the list on disk no
   const last = (dir) => runner.lastCheck(path.basename(dir), text(dir));
   const config = path.join(fine, "config.json");
   assert.deepEqual(last(fine), { check: null, stale: false, failed: false, idle: false }, "nothing is checked before a cycle");
-  const respond = (url) => (url.includes("/webhooks/9/") ? new Response(null, { status: 404 }) : answering(timetable)(url));
+  const respond = (url) => (url.includes("/broken-shop/") ? new Response(null, { status: 500 }) : answering(timetable)(url));
 
   const before = Date.now();
   await cycle(runner, respond);
@@ -454,15 +455,418 @@ test("an edit takes effect at the next cycle, with the state kept", async (t) =>
   assert.equal(moved.ntfy.length, 1);
 });
 
-test("a new alert channel alone replaces the watcher: the next alert goes there", async (t) => {
+test("a re-invite's new topic is off until a test arrives on it, and switching a place alone replaces the watcher", async (t) => {
   const { data, runner } = setup(t);
-  user(data, "rotating", { ntfy: ntfyTopic("first") }, [fakeShop({ before: "12:00" })]);
+  const on = (url) => ({ url, on: true, confirmed: true });
+  const dir = user(data, "rotating", { ntfy: on(ntfyTopic("first")), discord: { url: DISCORD, on: false, confirmed: true } }, [fakeShop({ before: "12:00" })]);
   assert.deepEqual((await cycle(runner)).ntfy.map((post) => post.topic), ["seatgoblin-firstaaaaaaaaaaaaaaaaaaa"]);
-  // A re-invite replaces the topic and nothing else.
-  inviteUser(data, "rotating");
-  const { topic } = new URL(readUsers(data)[0].user.ntfy).pathname.match(/\/(?<topic>[^/]+)$/).groups;
+  // Discord on, ntfy off: nothing else changed, and the next alert goes to Discord alone.
+  const stored = readUsers(data)[0].user;
+  saveUser(dir, { ...stored, ntfy: { ...stored.ntfy, on: false }, discord: { ...stored.discord, on: true } });
   const next = await cycle(runner, answering(() => json({ data: { slots: slots(["11:30", "lunch"]) } })));
-  assert.deepEqual(next.ntfy.map((post) => post.topic), [topic]);
+  assert.deepEqual([next.ntfy.length, next.discord.length], [0, 1]);
+  // A re-invite replaces the topic and turns it off: nobody follows the new one yet.
+  inviteUser(data, "rotating");
+  assert.deepEqual(readUsers(data)[0].user.ntfy.on, false);
+  assert.equal(readUsers(data)[0].user.discord.on, true, "Discord is the friend's own and stays");
+});
+
+const on = (url) => ({ url, on: true, confirmed: true });
+const off = (url) => ({ url, on: false, confirmed: true });
+// A watch list of two restaurants; the second sends its alerts to `alerts` alone.
+const twoShops = (alerts) => [{ ...fakeShop({}, "shop-one"), name: "One" }, { ...fakeShop({}, "shop-two"), name: "Two", ...(alerts && { alerts }) }];
+const titles = (posts) => posts.map((post) => post.title ?? post.embeds?.[0]?.title);
+
+test("each watch alerts the usual places, or the places it chose; one whose chosen places are all gone alerts the usual ones", async (t) => {
+  const { data, runner } = setup(t);
+  const dir = user(data, "chooser", { ntfy: on(ntfyTopic("chooser")), discord: off(DISCORD) }, twoShops(["discord"]));
+  const first = await cycle(runner);
+  assert.deepEqual(titles(first.ntfy).map((title) => title.split(" — ")[0]), ["One"], "the usual place has the watch without a choice");
+  assert.deepEqual(titles(first.discord).map((title) => title.split(" — ")[0]), ["Two"], "Discord, though off for every watch, has the one that chose it");
+  // Discord removed: the watch that chose only it goes back to the usual places.
+  const stored = readUsers(data)[0].user;
+  const { discord, ...rest } = stored;
+  saveUser(dir, rest);
+  const after = await cycle(runner, answering(() => json({ data: { slots: slots(["11:30", "lunch"]) } })));
+  assert.deepEqual([titles(after.ntfy).map((title) => title.split(" — ")[0]).sort(), after.discord.length], [["One", "Two"], 0]);
+});
+
+test("with every place switched off the list is still checked and nothing is sent or kept for later; a place never set up checks nothing", async (t) => {
+  const { data, runner, events } = setup(t);
+  const dir = user(data, "quiet", { ntfy: off(ntfyTopic("quiet")) }, [fakeShop()]);
+  const unset = user(data, "unset", { ntfy: { url: ntfyTopic("unset"), on: false, confirmed: false } }, [fakeShop({}, "unset-shop")]);
+  const first = await cycle(runner);
+  assert.deepEqual([...shopsAsked(first)], ["fake-shop"], "checked, so the page stays current; the friend who set nothing up is not");
+  assert.deepEqual(first.posts, [], "nothing is sent");
+  assert.ok(runner.sight(path.basename(dir), fakeShop()).items.length, "the page shows what it found");
+  assert.equal(runner.lastCheck(path.basename(unset), fs.readFileSync(path.join(unset, "config.json"), "utf8")).check, null);
+  // Switched on again: what was found while off is not sent late.
+  saveUser(dir, { ...readUsers(data).find((entry) => entry.dir === dir).user, ntfy: on(ntfyTopic("quiet")) });
+  assert.deepEqual((await cycle(runner)).posts, []);
+  assert.ok(!events.some((event) => event.event === "notify-skipped"));
+});
+
+test("a friend's file from before places keeps working: the one way they had is on, confirmed as it was, and their devices too", async (t) => {
+  const { data, runner } = setup(t);
+  const legacy = user(data, "legacy", { discord: DISCORD, ntfy: ntfyTopic("legacy"), confirmed: "x" }, [fakeShop()]);
+  const { user: converted } = readUsers(data).find((entry) => entry.dir === legacy);
+  assert.deepEqual([converted.discord, converted.ntfy], [{ url: DISCORD, on: true, confirmed: false }, { url: ntfyTopic("legacy"), on: false, confirmed: false }], "Discord was the way; the topic was kept for switching back");
+  const first = await cycle(runner);
+  assert.deepEqual([first.discord.length, first.ntfy.length], [1, 0]);
+  // The first change writes the file whole, in the new form.
+  inviteUser(data, "legacy");
+  const written = JSON.parse(fs.readFileSync(path.join(legacy, "user.json"), "utf8"));
+  assert.deepEqual([typeof written.discord, written.confirmed, written.page], ["object", undefined, undefined]);
+});
+
+test("a failing place delays, drops and repeats nothing on the others, across retries and a restart", async (t) => {
+  const { data } = setup(t);
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const fresh = () => ({ ...createHostRunner({ data, ntfy: NTFY, log: quiet }), reached: [] });
+  // One goes to ntfy, Two to Discord, which is down.
+  const dir = user(data, "split", { ntfy: on(ntfyTopic("split")), discord: off(DISCORD) }, twoShops(["discord"]));
+  let down = true;
+  const took = [];
+  const respond = ({ url, body }) => {
+    if (url.includes("/available/timetable")) return timetable();
+    if (url.startsWith(NTFY)) {
+      took.push(["ntfy", JSON.parse(body).title]);
+      return new Response(null, { status: 200 });
+    }
+    if (url.startsWith("https://discord.com/")) {
+      if (down) return new Response(null, { status: 400 });
+      took.push(["discord", JSON.parse(body).embeds[0].title]);
+      return new Response(null, { status: 204 });
+    }
+    return new Response(null, { status: 404 });
+  };
+  const round = (runner, i) => against(respond, () => runner.cycle(Date.now() + i * 3600_000), (url, init) => ({ url: String(url), body: init?.body }));
+  let runner = fresh();
+  await round(runner, 0);
+  assert.deepEqual(took.map(([to, title]) => [to, title.split(" — ")[0]]), [["ntfy", "One"]], "One went out at once");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "owed.json"), "utf8")).length, 1, "Two is kept on disk, owed to Discord");
+  await round(runner, 1);
+  // A restart: a new runner, which reads what is owed.
+  runner = fresh();
+  down = false;
+  await round(runner, 2);
+  await round(runner, 3);
+  assert.deepEqual(took.map(([to, title]) => [to, title.split(" — ")[0]]), [["ntfy", "One"], ["discord", "Two"]], "each alert went once, to its own place, and a refused one is no failed check");
+  assert.equal(fs.existsSync(path.join(dir, "owed.json")), false, "nothing is owed once Two went out");
+});
+
+test("a friend revoked mid-delivery, or whose directory can't be written, holds back no one: the round finishes and no address is logged", async (t) => {
+  const { data, events, runner } = setup(t);
+  const unhandled = [];
+  const listen = (err) => unhandled.push(err);
+  process.on("unhandledRejection", listen);
+  t.after(() => process.off("unhandledRejection", listen));
+  const leavingHook = "https://discord.com/api/webhooks/8/leaving";
+  const stuck = user(data, "stuck", { ntfy: on(ntfyTopic("stuck")) }, [fakeShop({}, "stuck-shop")]);
+  const leaving = user(data, "leaving", { ntfy: on(ntfyTopic("leaving")), discord: on(leavingHook) }, [fakeShop({}, "leaving-shop")]);
+  user(data, "fine", { discord: on(DISCORD) }, [fakeShop()]);
+  let result;
+  try {
+    const topic = (request, name) => request.url.startsWith(NTFY) && JSON.parse(request.body).topic === new URL(ntfyTopic(name)).pathname.slice(1);
+    result = await cycle(runner, (url, request) => {
+      // The refusal marks the topic failing, which can't be written.
+      if (topic(request, "stuck")) {
+        fs.chmodSync(stuck, 0o500);
+        return new Response(null, { status: 400 });
+      }
+      // Taken by one place while revoked, so what the other is owed can't be written.
+      if (topic(request, "leaving")) {
+        revokeUser(data, "leaving");
+        return new Response(null, { status: 200 });
+      }
+      if (url.startsWith(leavingHook)) return new Response(null, { status: 400 });
+      return answering(timetable)(url);
+    });
+  } finally {
+    fs.chmodSync(stuck, 0o700);
+  }
+  assert.equal(result.calls.filter((call) => call.url.startsWith(DISCORD)).length, 1, "the other friend is alerted");
+  assert.deepEqual(unhandled, []);
+  const id = (dir) => path.basename(dir);
+  assert.ok(events.some((event) => event.event === "user-not-saved" && event.user === id(stuck)), "the topic not marked is logged");
+  assert.ok(events.some((event) => event.event === "owed-not-saved" && event.user === id(leaving)), "what is owed not saved is logged");
+  const logged = JSON.stringify(events);
+  for (const address of [ntfyTopic("stuck"), ntfyTopic("leaving"), leavingHook, DISCORD]) assert.ok(!logged.includes(new URL(address).pathname), "no address is logged");
+  await cycle(runner);
+  assert.deepEqual(unhandled, []);
+});
+
+const PHONE = "0123456789abcdef";
+
+test("an alert owed to a watch's only chosen device, which is then gone, goes to the usual places", async (t) => {
+  const { data } = setup(t);
+  const keys = loadPushKeys(data);
+  const runner = { ...createHostRunner({ data, ntfy: NTFY, push: { keys, subject: "https://alerts.example" }, log: { debug() {}, info() {}, warn() {}, error() {} } }), reached: [] };
+  const sub = browserSubscription("https://web.push.apple.com/phone");
+  const dir = user(data, "phoned", { ntfy: on(ntfyTopic("phoned")), devices: [{ id: PHONE, label: "iPhone", kind: "iphone", endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, key: keys.id, on: false, confirmed: true }] }, twoShops([PHONE]));
+  const respond = (url) => (url === sub.endpoint ? new Response(null, { status: 410 }) : answering(timetable)(url));
+  const first = await cycle(runner, respond);
+  assert.deepEqual(titles(first.ntfy).map((title) => title.split(" — ")[0]), ["One"]);
+  assert.equal(first.calls.filter((call) => call.url === sub.endpoint).length, 1, "Two went to the phone, which its service no longer knows");
+  const second = await cycle(runner, respond);
+  assert.deepEqual(titles(second.ntfy).map((title) => title.split(" — ")[0]), ["Two"], "the watch is back on the usual places, and so is its alert");
+  assert.equal(fs.existsSync(path.join(dir, "owed.json")), false);
+});
+
+test("what is owed goes again at the start of every round, also for a friend backed off while their sites fail", async (t) => {
+  const { data, runner } = setup(t);
+  user(data, "backed", { ntfy: on(ntfyTopic("backed")), discord: off(DISCORD) }, twoShops(["discord"]));
+  let down = true;
+  let site = true;
+  const respond = (url) => {
+    if (url.includes("/available/timetable")) return site ? timetable() : new Response(null, { status: 500 });
+    if (url.startsWith("https://discord.com/")) return new Response(null, { status: down ? 400 : 204 });
+    return answering(timetable)(url);
+  };
+  await cycle(runner, respond);
+  site = false;
+  await cycle(runner, respond);
+  down = false;
+  const next = await cycle(runner, respond);
+  assert.deepEqual([...shopsAsked(next)], [], "backed off");
+  assert.deepEqual(titles(next.discord).map((title) => title.split(" — ")[0]), ["Two"]);
+});
+
+// The notifier alone, over fake targets: each takes an embed once `answer(title)` resolves, and refuses the post when it throws.
+const fakeTarget = (name, took, answer = () => {}) => ({
+  name,
+  async send(embeds, { accepted }) {
+    for (const [j, embed] of embeds.entries()) {
+      await answer(embed.title);
+      took.push([name, embed.title]);
+      accepted(j);
+    }
+  },
+});
+const gate = () => {
+  let open;
+  return Object.assign(new Promise((resolve) => (open = resolve)), { open: () => open() });
+};
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const within = (promise, message) => Promise.race([promise, sleep(2000).then(() => assert.fail(message))]);
+const owedDir = (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sg-owed-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+const routes = (table) => (shop) => new Set(shop === undefined ? Object.values(table).flat() : table[shop] ?? []);
+
+test("an alert is owed to each of its places on disk before the first post, and to each no more once it took it; a send waits for no slow place", async (t) => {
+  const dir = owedDir(t);
+  const file = path.join(dir, "owed.json");
+  const took = [];
+  const slow = gate();
+  const before = [];
+  const notifier = routedNotifier([fakeTarget("fast", took, () => before.push(fs.existsSync(file))), fakeTarget("slow", took, () => slow)], routes({ one: ["fast", "slow"] }), owedList(dir));
+  await within(notifier.send([{ title: "One" }], { shops: ["one"] }), "the send waited for the slow place");
+  assert.deepEqual(before, [true], "on disk before the first post");
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).map((entry) => [entry.embed.title, entry.shop, entry.to]), [["One", "one", ["slow"]]]);
+  assert.deepEqual(owedList(dir).list.map((entry) => entry.to), [["slow"]], "a restart now still owes it to the slow place");
+  slow.open();
+  await sleep(20);
+  assert.deepEqual(took, [["fast", "One"], ["slow", "One"]]);
+  assert.equal(fs.existsSync(file), false, "nothing is owed once both took it");
+});
+
+test("what is owed goes only to the places its own watch alerts now: an alert past its use, or of a watch that stopped, is dropped, and one no place took whose places left goes to the watch's places now", async (t) => {
+  const dir = owedDir(t);
+  const now = Math.floor(Date.now() / 1000);
+  const entry = (title, shop, to, more) => ({ embed: { title }, button: null, expires: null, until: now + 3600, shop, to, ...more });
+  const owed = owedList(dir);
+  owed.list = [
+    entry("Expired", "kept", ["a"], { until: now - 1 }),
+    entry("Moved", "moved", ["gone"]),
+    entry("Kept", "kept", ["a", "b"], { taken: true }),
+    entry("Left", "kept", ["b"], { taken: true }),
+    entry("Stopped", "stopped", ["b"]),
+  ];
+  const took = [];
+  // Another watch still alerts b.
+  const notifier = routedNotifier([fakeTarget("a", took), fakeTarget("b", took)], routes({ kept: ["a"], moved: ["a"], other: ["b"] }), owed);
+  await within(notifier.retry(), "the retry hung");
+  assert.deepEqual(took, [["a", "Moved"], ["a", "Kept"]]);
+  assert.deepEqual(owed.list, []);
+  assert.equal(fs.existsSync(path.join(dir, "owed.json")), false);
+});
+
+test("at most the newest 50 alerts are owed", async (t) => {
+  const dir = owedDir(t);
+  const titles = Array.from({ length: 60 }, (_, i) => `Alert ${i}`);
+  const notifier = routedNotifier([fakeTarget("down", [], () => {
+    throw new Error("down");
+  })], routes({ one: ["down"] }), owedList(dir));
+  await notifier.send(titles.map((title) => ({ title })), { shops: titles.map(() => "one") });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "owed.json"), "utf8")).map((entry) => entry.embed.title), titles.slice(10));
+});
+
+test("an alert on its way to a place is not posted there again, by a retry of the same notifier or of one rebuilt meanwhile", async (t) => {
+  const dir = owedDir(t);
+  const owed = owedList(dir);
+  owed.list = [{ embed: { title: "Owed" }, button: null, expires: null, until: Math.floor(Date.now() / 1000) + 3600, shop: "one", to: ["a"] }];
+  const took = [];
+  const slow = gate();
+  const first = routedNotifier([fakeTarget("a", took, () => slow)], routes({ one: ["a"] }), owed);
+  const sending = first.send([{ title: "New" }], { shops: ["one"] });
+  const retried = first.retry();
+  // An edit rebuilt the watcher, over the same owed list.
+  const rebuilt = routedNotifier([fakeTarget("a", took, () => slow)], routes({ one: ["a"] }), owed);
+  const again = rebuilt.retry();
+  slow.open();
+  await within(Promise.all([sending, retried, again]), "a post hung");
+  assert.deepEqual(took, [["a", "New"]], "a place with a post on its way is retried next round");
+  await within(rebuilt.retry(), "the retry hung");
+  assert.deepEqual(took, [["a", "New"], ["a", "Owed"]]);
+  assert.equal(fs.existsSync(path.join(dir, "owed.json")), false);
+});
+
+test("a write that fails is logged, and every send and retry still finishes", async (t) => {
+  const events = [];
+  const log = { warn: (event) => events.push(event), error: (event) => events.push(event) };
+  const owed = { list: [], busy: new Map(), save: () => { throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }); } };
+  const took = [];
+  const down = fakeTarget("down", took, () => {
+    throw new Error("down");
+  });
+  const notifier = routedNotifier([fakeTarget("up", took), down], routes({ one: ["up", "down"] }), owed, { log, result: () => { throw new Error("EACCES"); } });
+  await within(notifier.send([{ title: "One" }], { shops: ["one"] }), "the send hung");
+  await within(notifier.retry(), "the retry hung");
+  assert.deepEqual(took, [["up", "One"]]);
+  assert.ok(events.includes("owed-not-saved") && events.includes("place-not-marked"));
+});
+
+test("an alert on disk is safe: a place that never answers holds up no round, and after a restart each alert goes once", async (t) => {
+  const { data } = setup(t);
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const fresh = () => ({ ...createHostRunner({ data, ntfy: NTFY, log: quiet }), reached: [] });
+  user(data, "only", { ntfy: on(ntfyTopic("only")) }, twoShops());
+  const took = [];
+  const ntfy = (hang) => (url, request) => {
+    if (!url.startsWith(NTFY)) return answering(timetable)(url);
+    const title = JSON.parse(request.body).title.split(" — ")[0];
+    if (hang && title === "Two") return new Promise(() => {});
+    took.push(title);
+    return new Response(null, { status: 200 });
+  };
+  await within(cycle(fresh(), ntfy(true)), "the round waited for a place that never answers");
+  // A restart while Two is still on its way.
+  await cycle(fresh(), ntfy(false));
+  assert.deepEqual(took.sort(), ["One", "Two"]);
+});
+
+test("a runner keeps what is owed, and what is on its way, through an edit during a slow retry", async (t) => {
+  const { data, runner } = setup(t);
+  const dir = user(data, "edited", { ntfy: on(ntfyTopic("edited")), discord: on(DISCORD) }, [fakeShop()]);
+  let down = true;
+  const slow = gate();
+  const posted = [];
+  const respond = (url, request) => {
+    if (!url.startsWith("https://discord.com/")) return answering(timetable)(url);
+    if (down) return new Response(null, { status: 400 });
+    posted.push(...JSON.parse(request.body).embeds.map((embed) => embed.title));
+    return slow.then(() => new Response(null, { status: 204 }));
+  };
+  await cycle(runner, respond);
+  down = false;
+  // The retry is on its way when an edit replaces the watcher, whose round retries too.
+  await cycle(runner, respond);
+  fs.appendFileSync(path.join(dir, "config.json"), "\n");
+  await cycle(runner, respond);
+  slow.open();
+  await sleep(20);
+  assert.equal(posted.length, 1, `posted once: ${posted}`);
+  assert.equal(fs.existsSync(path.join(dir, "owed.json")), false);
+});
+
+test("a friend revoked during a slow retry is sent nothing more", async (t) => {
+  const { data, runner } = setup(t);
+  user(data, "leaving", { discord: on(DISCORD) }, twoShops());
+  let down = true;
+  const slow = gate();
+  const posted = [];
+  const respond = (url, request) => {
+    if (!url.startsWith("https://discord.com/")) return answering(timetable)(url);
+    if (down) return new Response(null, { status: 400 });
+    posted.push(...JSON.parse(request.body).embeds.map((embed) => embed.title));
+    return slow.then(() => new Response(null, { status: 204 }));
+  };
+  await cycle(runner, respond);
+  down = false;
+  await cycle(runner, respond);
+  assert.equal(posted.length, 1, "the first of two is on its way");
+  revokeUser(data, "leaving");
+  await cycle(runner, respond);
+  // The gate opens with the fetch still stubbed, as in a running host.
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, request) => respond(String(url), request);
+  try {
+    slow.open();
+    await sleep(20);
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.equal(posted.length, 1);
+});
+
+test("one alert a place refuses holds back none behind it on a retry", async (t) => {
+  const dir = owedDir(t);
+  const owed = owedList(dir);
+  const entry = (title) => ({ embed: { title }, button: null, expires: null, until: Math.floor(Date.now() / 1000) + 3600, shop: "one", to: ["a"] });
+  owed.list = [entry("Refused"), entry("Fine")];
+  const took = [];
+  const notifier = routedNotifier([fakeTarget("a", took, (title) => {
+    if (title === "Refused") throw Object.assign(new Error("refused"), { status: 400 });
+  })], routes({ one: ["a"] }), owed);
+  await within(notifier.retry(), "the retry hung");
+  assert.deepEqual(took, [["a", "Fine"]]);
+  assert.deepEqual(owed.list.map((one) => one.embed.title), ["Refused"]);
+});
+
+test("a place that is down, slow or refusing every post gets one attempt a round, however much is owed and however rounds overlap", async (t) => {
+  for (const status of [undefined, 401, 404, 429, 503]) {
+    const owed = owedList(owedDir(t));
+    const now = Math.floor(Date.now() / 1000);
+    owed.list = Array.from({ length: 5 }, (_, i) => ({ embed: { title: `Owed ${i}` }, button: null, expires: null, until: now + 3600, shop: "one", to: ["a"] }));
+    let attempts = 0;
+    let slow = gate();
+    const notifier = routedNotifier([fakeTarget("a", [], async () => {
+      attempts++;
+      await slow;
+      throw Object.assign(new Error("down"), { status });
+    })], routes({ one: ["a"] }), owed);
+    // A round's attempt still on its way when the next round starts.
+    const first = notifier.retry();
+    await within(notifier.retry(), "the second round waited");
+    assert.equal(attempts, 1, `one attempt while the first is on its way (${status})`);
+    slow.open();
+    await within(first, "the retry hung");
+    assert.equal(attempts, 1, `nothing more that round (${status})`);
+    await within(notifier.retry(), "the retry hung");
+    assert.equal(attempts, 2, `one attempt the next round (${status})`);
+    assert.equal(owed.list.length, 5, "all still owed");
+  }
+});
+
+test("an alert dropped from what is owed while a retry runs, as past its use, is not posted", async (t) => {
+  const owed = owedList(owedDir(t));
+  const now = Math.floor(Date.now() / 1000);
+  const entry = (title) => ({ embed: { title }, button: null, expires: null, until: now + 3600, shop: "one", to: ["a"] });
+  owed.list = [entry("Slow"), entry("Expiring")];
+  const took = [];
+  const slow = gate();
+  const notifier = routedNotifier([fakeTarget("a", took, (title) => title === "Slow" && slow)], routes({ one: ["a"] }), owed);
+  const first = notifier.retry();
+  owed.list[1].until = now - 1;
+  // The next round drops it, while the first is still posting.
+  await within(notifier.retry(), "the second round waited");
+  assert.deepEqual(owed.list.map((one) => one.embed.title), ["Slow"]);
+  slow.open();
+  await within(first, "the retry hung");
+  assert.deepEqual(took, [["a", "Slow"]]);
 });
 
 test("only a failed check's own error is cut short of the data directory: alerts go out as written", async (t) => {
@@ -545,7 +949,8 @@ test("page notifications go to each of a friend's devices: a dead one leaves the
   for (const sub of [good, dead, failing]) assert.ok(!JSON.stringify(events).includes(sub.endpoint), "no endpoint is logged");
 
   const second = await cycle(runner, push);
-  assert.equal(to(second, good).length + to(second, failing).length, 0, "nothing is sent twice");
+  assert.equal(to(second, good).length, 0, "nothing is sent twice");
+  assert.equal(to(second, failing).length, 1, "what the refusing device never took is tried again");
 
   // The last device gone: nothing is polled, and the page can say which one stopped.
   saveUser(dir, { ...JSON.parse(fs.readFileSync(path.join(dir, "user.json"), "utf8")), devices: [device(dead, "phone")] });
@@ -554,7 +959,7 @@ test("page notifications go to each of a friend's devices: a dead one leaves the
   await cycle(runner, (url) => (url.includes("/available/timetable") ? json({ data: { slots: slots(["21:00", "dinner"]) } }) : push(url)));
   const after = JSON.parse(fs.readFileSync(path.join(dir, "user.json"), "utf8"));
   assert.deepEqual([after.devices, after.lost.map((entry) => entry.label)], [[], ["dead", "phone"]]);
-  assert.equal(targetSpec(after, NTFY), null, "not the ntfy topic either: notifications are off, and the page says so");
+  assert.deepEqual(places(readUsers(data).find((entry) => entry.dir === dir).user, NTFY).filter(ready), [], "not the ntfy topic either: notifications are off, and the page says so");
   assert.deepEqual([...shopsAsked(await cycle(runner, push))], [], "not polled");
 });
 
@@ -635,14 +1040,14 @@ test("a friend trying the page keeps their ntfy topic, tested or not, beside the
   assert.equal(result.calls.filter((call) => call.url === sub.endpoint).length, 1, "and so does the device");
 });
 
-test("a batch that fails as a whole is retried round after round without repeating what each target took, across a rebuilt watcher and Check failed posts", async (t) => {
+test("what each place refused is posted to it again round after round, repeating nothing any place took, across a rebuilt watcher", async (t) => {
   const { data } = setup(t);
   const keys = loadPushKeys(data);
   const runner = { ...createHostRunner({ data, ntfy: NTFY, push: { keys, subject: "https://alerts.example" }, log: { debug() {}, info() {}, warn() {}, error() {} } }), reached: [] };
   const [good, refusing, other] = ["https://fcm.googleapis.com/fcm/send/good", "https://web.push.apple.com/refusing", "https://fcm.googleapis.com/fcm/send/other"].map(browserSubscription);
   const device = (sub, id) => ({ id, label: id, kind: "other", endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, key: keys.id });
   const shops = [{ ...fakeShop({}, "shop-one"), name: "One" }, { ...fakeShop({}, "shop-two"), name: "Two" }];
-  // Neither has confirmed a device, so ntfy and Discord keep getting alerts beside them.
+  // Files from before places: every device is on, beside ntfy or Discord.
   const ntfyDir = user(data, "n", { ntfy: ntfyTopic("n"), devices: [device(good, "good"), device(refusing, "refusing")] }, shops);
   user(data, "d", { discord: DISCORD, devices: [device(other, "other")] }, shops);
   // Who took what: [target, title] for every post a target accepted.
@@ -675,6 +1080,6 @@ test("a batch that fails as a whole is retried round after round without repeati
     assert.deepEqual([count(target, "One"), count(target, "Two")], [1, 1], `${target.startsWith("https://") ? "a device" : target} took each alert once`);
   }
   assert.deepEqual([count(refusing.endpoint, "One"), count(refusing.endpoint, "Two")], [0, 0]);
-  assert.ok(took.some(([target, title]) => target === "ntfy" && title === "Check failed"), "Check failed went out between the retries");
+  assert.ok(!took.some(([, title]) => title === "Check failed"), "a refused alert is no failed check");
   assert.ok(JSON.parse(fs.readFileSync(path.join(ntfyDir, "user.json"), "utf8")).devices.find((d) => d.id === "refusing").failing, "the refusing device is marked, beside the working one");
 });
