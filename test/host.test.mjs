@@ -321,7 +321,7 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.match(editFood.body, /<input type="radio" name="price" value="custom" checked>/);
   assert.match(editFood.body, /<input class="input" id="price-custom" name="price-custom" inputmode="numeric" value="120">/);
   assert.match(editFood.body, /<input class="input" id="radius-custom" name="radius-custom" inputmode="decimal" value="">/);
-  assert.match(editFood.body, /<form method="post" action="\/edit" data-kind="food" novalidate>/);
+  assert.match(editFood.body, /<form method="post" action="\/edit" data-kind="food" novalidate autocomplete="off">/, "after Back the browser restores none of it, so it shows what was saved");
 
   res = await post(server, alice, "/edit", { id: tableId, name: "Sushi Ya", party: "4", weekdays: ["fri", "sat"], time: "dinner", ahead: "custom", "ahead-custom": "45" });
   assert.match(res.headers.location, /^\/watch\?id=0\.[\w-]+&done=saved$/);
@@ -658,6 +658,65 @@ test("the font is served to anyone on this host, cacheable, from a path that cha
   assert.equal((await request(server, font, { headers: { Host: "attacker.example" } })).status, 400);
 });
 
+test("only the screens that show an area load Leaflet, from this host, and may load OpenStreetMap's tiles", { timeout: 30_000 }, async (t) => {
+  const data = scratch(t);
+  const server = await serve(t, data);
+  const alice = await friend(server, data, "Alice");
+  const POLICY = (tiles) => new RegExp(`^default-src 'none'; style-src 'nonce-([^']+)'; script-src 'nonce-\\1'; ${tiles ? "img-src https://tile\\.openstreetmap\\.org; " : ""}font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'$`);
+  const leaflet = (body) => [...body.matchAll(/<(?:script|link)\b[^>]*leaflet[^>]*>/g)].map(([tag]) => tag);
+
+  await post(server, alice, "/restaurants/add", restaurant);
+  await post(server, alice, "/offers/add", area);
+  const [tableId, foodId] = await watchIds(alice);
+  for (const route of ["/", "/add", "/add/table", `/add/table?url=${encodeURIComponent(restaurant.url)}`, "/alerts", `/watch?id=${encodeURIComponent(tableId)}`, `/edit?id=${encodeURIComponent(tableId)}`]) {
+    const res = await alice.page(route);
+    assert.match(res.headers["content-security-policy"], POLICY(false), route);
+    assert.deepEqual(leaflet(res.body), [], `${route} loads no map`);
+  }
+  // Without JavaScript the words post to a screen of places: no map there either.
+  const places = await post(server, alice, "/offers/add", { place: "Karlin", radius: "3", price: "any" });
+  assert.match(places.body, /Which place do you mean\?/);
+  assert.match(places.headers["content-security-policy"], POLICY(false));
+
+  const assets = {};
+  for (const route of ["/add/food", `/edit?id=${encodeURIComponent(foodId)}`, `/watch?id=${encodeURIComponent(foodId)}`]) {
+    const res = await alice.page(route);
+    const nonce = res.headers["content-security-policy"].match(POLICY(true))?.[1];
+    assert.ok(nonce, `${route}: ${res.headers["content-security-policy"]}`);
+    assert.equal(res.headers["referrer-policy"], "same-origin", "the page's own policy is unchanged");
+    const [css, js] = leaflet(res.body);
+    const n = nonce.replace(/[+/]/g, "\\$&");
+    assert.match(css, new RegExp(`^<link rel="stylesheet" id="leaflet-css" href="(/vendor/leaflet/leaflet-[0-9a-f]{12}\\.css)" nonce="${n}">$`));
+    assert.match(js, new RegExp(`^<script nonce="${n}" id="leaflet" src="(/vendor/leaflet/leaflet-[0-9a-f]{12}\\.js)" async>$`), "loaded without holding up the page's own script");
+    assert.doesNotThrow(() => new Function(res.body.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1]), `${route}'s script parses`);
+    assets.css = css.match(/href="([^"]+)"/)[1];
+    assets.js = js.match(/src="([^"]+)"/)[1];
+    // Hidden until it draws: without JavaScript, or when Leaflet or the tiles fail, there is no empty box.
+    assert.match(res.body, /<div class="area-map" id="area-map"[^>]* hidden><div class="map" aria-hidden="true"><\/div><p class="muted"><span>[^<]*<\/span><a class="credit" href="https:\/\/www\.openstreetmap\.org\/copyright">© OpenStreetMap contributors<\/a><\/p><\/div>/);
+    // The tiles: OpenStreetMap's own, sent this page's origin and never its path.
+    assert.match(res.body, /\("https:\/\/tile\.openstreetmap\.org\/\{z\}\/\{x\}\/\{y\}\.png", \{ maxZoom: 19, referrerPolicy: "strict-origin" \}\)/);
+  }
+  const form = (await alice.page(`/edit?id=${encodeURIComponent(foodId)}`)).body;
+  assert.match(form, /<span>Drag the dot to move the area\.<\/span>/, "the form's one instruction");
+  assert.match(form, /<p class="error" id="away" role="status" hidden>Your location may be outside this area now\.<\/p>/);
+  assert.match(form, /const rough = \(n\) => Math\.round\(n \* 100\) \/ 100;/, "the page rounds as the server does");
+  assert.match(form, /function holds\(spot, km, here\)/);
+  const watch = (await alice.page(`/watch?id=${encodeURIComponent(foodId)}`)).body;
+  assert.match(watch, /<div class="area-map" id="area-map" data-lat="50.1" data-lon="14.46" data-km="3" hidden><div class="map" aria-hidden="true"><\/div><p class="muted"><span><\/span>/, "the saved spot and distance, with no instruction");
+
+  // Leaflet's own files, byte for byte, cacheable for good under paths that change with them.
+  for (const [route, file, type] of [[assets.js, "leaflet.js", "text/javascript; charset=utf-8"], [assets.css, "leaflet.css", "text/css; charset=utf-8"]]) {
+    const res = await request(server, route);
+    assert.equal(res.status, 200, route);
+    assert.equal(res.headers["content-type"], type);
+    assert.equal(res.headers["cache-control"], "public, max-age=31536000, immutable");
+    assert.equal(res.headers["x-content-type-options"], "nosniff");
+    assert.deepEqual(res.bytes, fs.readFileSync(path.join(root, "vendor/leaflet", file)));
+    assert.equal((await request(server, route, { headers: { Host: "attacker.example" } })).status, 400);
+  }
+  for (const route of ["/vendor/leaflet/leaflet.js", "/vendor/leaflet/leaflet-000000000000.js", "/vendor/leaflet/LICENSE"]) assert.equal((await request(server, route)).status, 404, route);
+});
+
 test("a carried field's name is escaped like its value", () => {
   const html = renderPlaces({ nonce: "n", csrf: "c", action: "/offers/add", query: "Karlin", places: [], refusal: null, carried: [['x"><b>', '"><i>']] });
   assert.match(html, /<input type="hidden" name="x&quot;&gt;&lt;b&gt;" value="&quot;&gt;&lt;i&gt;">/);
@@ -686,7 +745,7 @@ test("the header says only what the runner did", async () => {
 test("what a watch sees is said only as its last answer said it, escaped, linked only to https pages", () => {
   const now = Date.parse("2026-12-16T12:00:00Z");
   const offer = (n, rest = {}) => ({ kind: "offer", vendor: `Pekárna <${n}>`, name: "Bag", price: 49 + n, originalPrice: 150, stock: 2, pickupDate: "2026-12-16", pickupWindow: "17:00 - 19:00", url: `https://shop.nesnezeno.eco/product/${n}`, ends: now + 3_600_000, ...rest });
-  const food = (sight) => ({ kind: "food", site: "Nesnězeno", sight: { at: now - 60_000, total: sight.items.length, timezone: "Europe/Prague", link: "https://shop.nesnezeno.eco", partial: false, ...sight } });
+  const food = (sight) => ({ kind: "food", site: "Nesnězeno", area: { lat: 50.08, lon: 14.44, radius: 3 }, sight: { at: now - 60_000, total: sight.items.length, timezone: "Europe/Prague", link: "https://shop.nesnezeno.eco", partial: false, ...sight } });
   const table = (sight) => ({ kind: "table", site: "TableCheck", sight: sight && { at: now - 60_000, total: sight.items?.length ?? 0, timezone: "Asia/Tokyo", link: "https://www.tablecheck.com/en/shops/x/reserve", partial: false, ...sight } });
   const fourteen = Array.from({ length: 14 }, (_, n) => offer(n));
   assert.equal(sightLine(food({ items: fourteen }), now), "14 offers right now, from 49 Kč");
