@@ -1305,10 +1305,21 @@ test("a friend whose list the server can't read gets a plain page, a log that ca
     assert.match(page.body, /Your list can(&#39;|')t be read[\s\S]*Ask whoever runs this SeatGoblin to fix it/);
     assert.doesNotMatch(page.body, new RegExp(`${data}|\\.mjs|config\\.json`), "no path or source");
   }
+  for (const text of ["null", '{"shops":{}}', '{"shops":[1]}']) {
+    fs.writeFileSync(path.join(broken.dir, "config.json"), text);
+    assert.equal((await broken.page("/")).status, 500, text);
+  }
+  // A list the runner refuses but that reads is shown, so the watch it refuses can be stopped.
+  fs.writeFileSync(path.join(broken.dir, "config.json"), JSON.stringify({ shops: [{ shop: "https://www.tablecheck.com/en/shops/odd/reserve", name: "Odd", partySize: 2, targets: [], extra: true }] }));
+  assert.equal((await broken.page("/tables")).status, 200);
+  const odd = (await watchIds(broken))[0];
+  assert.equal((await post(server, broken, "/remove", { id: odd })).status, 303);
+  assert.equal(fs.existsSync(path.join(broken.dir, "config.json")), false);
   assert.equal((await fine.page("/")).status, 200, "the others are served as before");
   assert.equal((await post(server, fine, "/pause", { for: "always" })).status, 303, "and what they change is logged to stdout alone");
   assert.equal(server.child.exitCode, null, "the server is still up");
-  assert.match(server.output(), /"event":"log-not-written"/);
+  assert.equal((await post(server, fine, "/pause", { for: "none" })).status, 303);
+  assert.equal(server.output().match(/"event":"log-not-written"/g)?.length, 1, "said once while it keeps failing");
 
   // A user.json that can't be read may be the friend named: neither invite nor revoke guesses.
   fs.writeFileSync(path.join(broken.dir, "user.json"), "{");
@@ -1853,6 +1864,15 @@ test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, wh
   const ipadApp = (await request(server, `/i/${alice.token}?app`, { cookie: `${alice.cookie}; seatgoblin-ipad=1`, headers: { "User-Agent": IPAD, "Sec-Fetch-Site": "same-origin" } })).body;
   assert.match(ipadApp, /<span class="vh">Step 1: <\/span>Tap <span class="key"><svg[^>]*>.*?<\/svg>Share<\/span> at the top right\.<\/p><\/div><\/div><svg class="pic wide" [^>]*aria-label="The top of Safari on an iPad\. Share is at the right of the address\.">/, "an iPad's Share is at the top");
   assert.match(ipadApp, /what lets an iPad show its notifications/);
+
+  // Alerts offers this browser's notifications on a second computer of the same name, never on Safari beside the iPhone's Home Screen app.
+  const turnOn = /href="\/alerts\?via=page">/;
+  assert.doesNotMatch((await alice.page("/alerts", IPHONE)).body, turnOn);
+  const mac = browserSubscription("https://fcm.googleapis.com/fcm/send/mac");
+  const macId = JSON.parse((await alice.send("/alerts/device", { endpoint: mac.endpoint, p256dh: mac.p256dh, auth: mac.auth }, MAC)).body).device;
+  await alice.send("/alerts/confirm", { place: macId, sent: macId }, MAC);
+  assert.ok(places(alice.user(), "https://ntfy.sh").some((place) => place.id === macId && place.on));
+  assert.match((await alice.page("/alerts", MAC)).body, turnOn);
 
   // After a re-invite, the old icon says to delete it and add a new one.
   await cli(["invite", "--dir", data, "--name", "Alice", "--url", SECURE]);

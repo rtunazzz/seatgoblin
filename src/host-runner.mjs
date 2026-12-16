@@ -89,7 +89,8 @@ export function owedList(dir) {
 
 // What each watch (`shopId`) held while it waited, by match id: what of it is
 // still found once the watch may alert again comes as one summary. Kept in the
-// friend's directory, so a restart in between changes nothing.
+// friend's directory, so a restart in between changes nothing. Beside it, by
+// offer (`offerOf`), the places another watch already sent a held offer to.
 const HELD_FILE = "held.json";
 
 /** A friend's held matches as their last run left them; `save` writes them when they changed. */
@@ -99,14 +100,35 @@ export function heldList(dir) {
   try {
     read = JSON.parse(fs.readFileSync(file, "utf8"));
   } catch {}
-  const held = new Map(read && typeof read === "object" && !Array.isArray(read)
-    ? Object.entries(read).filter(([, ids]) => Array.isArray(ids)).map(([shop, ids]) => [shop, new Set(ids.filter((id) => typeof id === "string"))])
-    : []);
+  const object = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
+  // A file from before `given` is the held map alone.
+  const stored = object(read).held ? object(read) : { held: object(read) };
+  const strings = (list) => (Array.isArray(list) ? list.filter((one) => typeof one === "string") : null);
+  const sets = (value) => new Map(Object.entries(object(value)).filter(([, list]) => strings(list)).map(([key, list]) => [key, new Set(strings(list))]));
+  const held = sets(stored.held);
+  const given = sets(stored.given);
   // When a complete answer first lacked a held match; as for a seen table, a second absence GONE_AFTER_MS later ends its hold.
   const missing = new Map();
-  const text = () => JSON.stringify(Object.fromEntries([...held].filter(([, ids]) => ids.size).map(([shop, ids]) => [shop, [...ids]])));
+  const offers = () => new Set([...held.values()].flatMap((ids) => [...ids].map((id) => id.slice(id.indexOf("|")))));
+  const listed = (map) => Object.fromEntries([...map].filter(([, ids]) => ids.size).map(([key, ids]) => [key, [...ids]]));
+  const text = () => {
+    const still = offers();
+    const sent = listed(new Map([...given].filter(([offer]) => still.has(offer))));
+    const out = listed(held);
+    return Object.keys(out).length ? JSON.stringify({ held: out, ...(Object.keys(sent).length && { given: sent }) }) : "{}";
+  };
   let saved = text();
   return {
+    /** The places another watch already sent `offer` to while one held it. */
+    given: (offer) => given.get(offer) ?? new Set(),
+    /** `places` got `offer` now; how many of them hadn't. What no watch holds is let go at `save`. */
+    give(offer, places) {
+      if (!given.has(offer)) given.set(offer, new Set());
+      const mine = given.get(offer);
+      const before = mine.size;
+      for (const place of places) mine.add(place);
+      return mine.size - before;
+    },
     /** Hold `ids` of watch `shop`; how many of them weren't held yet. */
     hold(shop, ids) {
       if (!held.has(shop)) held.set(shop, new Set());
@@ -141,6 +163,8 @@ export function heldList(dir) {
     /** Forget every watch not in `watched`, as one stopped holds nothing. */
     keep: (watched) => [...held.keys()].forEach((shop) => watched.has(shop) || held.delete(shop)),
     save() {
+      const still = offers();
+      for (const offer of given.keys()) if (!still.has(offer)) given.delete(offer);
       const now = text();
       if (now === saved) return;
       if (now !== "{}") writeFileAtomic(file, `${now}\n`);
@@ -289,16 +313,18 @@ export function routedNotifier(targets, route, owed, { log, result, watches, fri
     alerts = alerts.filter((alert) => alert.shop !== null);
     // A notice about a watch has no matches to judge.
     const said = alerts.map((alert) => (alert.items ? verdict(alert.items, watches.get(alert.shop), mates, now) : "send"));
+    // Each alert's places: an offer's leave out those another watch already sent it to while this one held it.
+    const offers = alerts.map(offerOf);
+    const to = alerts.map((alert, i) => new Set([...route(alert.shop)].filter((place) => !offers[i] || !holding.given(offers[i]).has(place))));
     const going = new Map();
     alerts.forEach((alert, i) => {
-      const offer = offerOf(alert);
-      if (offer && said[i] === "send") going.set(offer, new Set([...(going.get(offer) ?? []), ...route(alert.shop)]));
+      if (offers[i] && said[i] === "send") going.set(offers[i], new Set([...(going.get(offers[i]) ?? []), ...to[i]]));
     });
     let fresh = 0;
     alerts.forEach((alert, i) => {
       if (said[i] !== "hold") return;
-      const sent = going.get(offerOf(alert));
-      if (sent && [...route(alert.shop)].every((place) => sent.has(place))) {
+      const sent = going.get(offers[i]);
+      if (sent && [...to[i]].every((place) => sent.has(place))) {
         said[i] = "drop";
         return;
       }
@@ -307,6 +333,8 @@ export function routedNotifier(targets, route, owed, { log, result, watches, fri
       if (added) log?.info("alert-held", { shop: alert.shop, matches: added });
       fresh += added;
     });
+    // What goes now is on record for any watch that holds it, so its release leaves those places out.
+    for (const [offer, places] of going) fresh += holding.give(offer, places);
     // A new hold is on disk before anything of this round is, so a crash can't turn it into single alerts.
     if (fresh) {
       try {
@@ -326,14 +354,13 @@ export function routedNotifier(targets, route, owed, { log, result, watches, fri
         holding.drop(alert.shop, ids);
       }
       if (said[i] === "drop") continue;
-      const offer = offerOf(alert);
-      if (offer) byOffer.set(offer, [...(byOffer.get(offer) ?? []), { alert, release }]);
-      else posts.push({ members: [{ alert, release }], to: route(alert.shop) });
+      if (offers[i]) byOffer.set(offers[i], [...(byOffer.get(offers[i]) ?? []), { alert, release, to: to[i] }]);
+      else posts.push({ members: [{ alert, release }], to: to[i] });
     }
     for (const found of byOffer.values()) {
       const by = new Map();
-      for (const place of new Set(found.flatMap((one) => [...route(one.alert.shop)]))) {
-        const members = found.filter((one) => route(one.alert.shop).has(place));
+      for (const place of new Set(found.flatMap((one) => [...one.to]))) {
+        const members = found.filter((one) => one.to.has(place));
         const key = members.map((one) => one.alert.index).join();
         if (!by.has(key)) by.set(key, { members, to: new Set() });
         by.get(key).to.add(place);
@@ -467,12 +494,14 @@ function seenItem(item, opened) {
  * round matched (`at`, `items`, `total`, the shop's `timezone` and public
  * `link`, and `partial` when part of it went unanswered or the site answered
  * only in part), `failed` when its latest
- * round got no answer (and `missing` when the site said every page it was
- * asked for doesn't exist), `idle` when it had nothing to ask. A watch whose
- * requests were all deferred keeps its earlier sight. `gap` is the longest
- * time between two answers that still dates a table's opening. A complete
- * answer also ends the hold of what it no longer has. Returns whether each
- * watch that was checked this round failed, by `shopId`.
+ * round got no answer from the site (and `missing` when, FAILING_ROUNDS rounds
+ * in a row, it said every page it was asked for doesn't exist), `idle` when it
+ * had nothing to ask. A watch whose requests were all deferred, or that was
+ * answered but not read (`outcome` null), keeps its earlier sight. `gap` is
+ * the longest time between two answers that still dates a table's opening. A
+ * complete answer also ends the hold of what it no longer has. Counts the
+ * rounds in a row each watch failed, and returns whether each watch that was
+ * asked this round failed, by `shopId`.
  */
 function sights(entry, jobs, results, outcome, at, gap) {
   const next = new Map();
@@ -482,15 +511,18 @@ function sights(entry, jobs, results, outcome, at, gap) {
     const before = entry.sights.get(key);
     const mine = jobs.flatMap((job, j) => (shopId(job.shop) === shopId(shop) ? [results[j]] : []));
     const answered = mine.filter((r) => r?.status === "fulfilled").length;
+    const { streak } = entry.failing;
     const failed = () => {
-      const missing = mine.length > 0 && mine.every((r) => r?.status === "rejected" && r.reason?.status === 404);
+      streak.set(shopId(shop), (streak.get(shopId(shop)) ?? 0) + 1);
+      const missing = streak.get(shopId(shop)) >= FAILING_ROUNDS && mine.every((r) => r?.status === "rejected" && r.reason?.status === 404);
       failing.set(shopId(shop), true);
       next.set(key, { ...before, idle: false, failed: true, missing });
     };
-    if (!outcome) return failed();
-    if (outcome.empty || !mine.length) return next.set(key, { idle: true });
+    if (!mine.length) return next.set(key, { idle: true });
     if (!answered) return mine.some((r) => r?.status === "rejected") ? failed() : before && next.set(key, before);
+    streak.set(shopId(shop), 0);
     failing.set(shopId(shop), false);
+    if (!outcome) return before && next.set(key, before);
     const items = outcome.current.filter((item) => shopId(item.shop) === shopId(shop)).sort((a, b) => (isSlot(a) ? a.epoch - b.epoch : 0));
     // A table missing from the last complete, successful answer, on a date
     // that answer asked too, opened since then, if that answer was a round
@@ -723,17 +755,17 @@ export function createHostRunner({ data, ntfy, push, origin, log }) {
    * Tell `entry`'s friend of each watch that `failed` FAILING_ROUNDS rounds in
    * a row, once, in plain words, and once it works again if they were told;
    * neither while the watch waits, so a watch still failing when it opens is
-   * told of then. `failed` is whether each watch checked this round failed.
+   * told of then, as is one whose places were all off when it reached
+   * FAILING_ROUNDS. `failed` is whether each watch checked this round failed.
    */
   async function tell(entry, failed) {
     const { failing, notifier, watches, route } = entry;
     const now = Date.now();
     const news = [];
     for (const [shop, down] of failed) {
-      failing.streak.set(shop, down ? (failing.streak.get(shop) ?? 0) + 1 : 0);
       if (waiting(watches.get(shop), entry.friend, now)) continue;
       if (!down && failing.told.delete(shop)) news.push({ shop, kind: "back" });
-      if (down && failing.streak.get(shop) >= FAILING_ROUNDS && !failing.told.has(shop)) {
+      if (down && failing.streak.get(shop) >= FAILING_ROUNDS && !failing.told.has(shop) && route(shop).size) {
         failing.told.add(shop);
         const sight = entry.sights.get(entry.keys[entry.cfg.shops.findIndex((one) => shopId(one) === shop)]);
         news.push({ shop, kind: sight?.missing ? "missing" : "down" });
@@ -781,8 +813,8 @@ export function createHostRunner({ data, ntfy, push, origin, log }) {
       let at;
       let failed;
       try {
+        if (error) throw error;
         try {
-          if (error) throw error;
           result = await watcher.interpret(jobs, own, now);
         } finally {
           failed = sights(entry, jobs, own, result, (at = Date.now()), 2 * interval());
@@ -813,8 +845,6 @@ export function createHostRunner({ data, ntfy, push, origin, log }) {
         entry.backoff = nextBackoff(entry.backoff, err);
         entry.nextAt = Date.now() + entry.backoff;
         await watcher.checkFailed(err, entry.backoff);
-        // A check that failed after its answers (its state not saved) failed every watch it asked.
-        for (const shop of failed?.keys() ?? []) failed.set(shop, true);
       }
       // A friend revoked while this cycle ran hears nothing more.
       if (failed && fs.existsSync(path.join(entry.dir, "user.json"))) await tell(entry, failed);

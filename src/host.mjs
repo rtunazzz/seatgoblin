@@ -24,7 +24,7 @@ import {
 } from "./host-page.mjs";
 import {
   HostedRefusal, LINK_PROVIDERS, MAX_AREAS, MAX_DAYS_AHEAD, MAX_DEVICES, MAX_RADIUS_KM, MAX_RESTAURANTS, addDevice, confirmPlace, confirmed as confirmedUser,
-  MAX_HIDDEN, csrfFor, discordWebhook, dismissLost, dropDevice, findUser, hideShop, inviteUser, loadHosted, markFailing, newNtfyTopic, ntfyBase, pauseAll, places, readUsers, readWatchList, ready,
+  MAX_HIDDEN, csrfFor, discordWebhook, dismissLost, dropDevice, findUser, hideShop, inviteUser, markFailing, newNtfyTopic, ntfyBase, pauseAll, places, readUsers, readWatchList, ready,
   removePlace, renewDevice, revokeUser, routeOf, sameSecret, saveWatchList, showShop, switchPlace, testedTarget, updateUser, usersDir, validateHosted, watchKey,
 } from "./host-store.mjs";
 
@@ -302,8 +302,8 @@ function alertsView(user, request) {
     confirmed: all.some((place) => place.confirmed),
     watching: all.some((place) => place.ready),
     devices: (user.devices ?? []).map((device) => device.id),
-    // `twin`: a device that is on has this browser's name, as an iPhone's Safari beside its Home Screen icon.
-    here: { id: here?.id ?? null, ready: Boolean(here?.ready), name, kind: self.kind, asked: cookieOf(request, "seatgoblin-asked"), twin: all.some((place) => place.on && place.name === self.label) },
+    // `twin`: an iPhone's or iPad's Safari beside its Home Screen app that is on, which gets its notifications in its place.
+    here: { id: here?.id ?? null, ready: Boolean(here?.ready), name, kind: self.kind, asked: cookieOf(request, "seatgoblin-asked"), twin: self.kind === "iphone" && all.some((place) => place.on && place.name === self.label) },
     lost: (Array.isArray(user.lost) ? user.lost : []).filter((entry) => entry.confirmed && !entry.dismissed).map(({ id, label }) => ({ id, label })),
     masked: user.discord && `…${user.discord.url.slice(-4)}`,
     ntfy: topic && {
@@ -913,8 +913,9 @@ function tabsScreen(entry, token, request, tab) {
     counts: counts(raw),
     alerts,
     // Asked once on a browser that is none of the friend's devices, while
-    // alerts go elsewhere: never inside another app's browser, nor beside its twin.
-    ask: pushable && alerts.usual.length > 0 && !alerts.here.id && !alerts.here.asked && !alerts.here.twin && !IN_APP.test(request.headers.get("user-agent") ?? ""),
+    // alerts go elsewhere: never inside another app's browser, nor where a
+    // device that is on has this one's name (an iPhone's Safari, beside its Home Screen icon).
+    ask: pushable && alerts.usual.length > 0 && !alerts.here.id && !alerts.here.asked && !alerts.usual.includes(deviceOf(request).label) && !IN_APP.test(request.headers.get("user-agent") ?? ""),
     csrf: csrfFor(token),
     pushable,
     publicKey: pushKeys.publicKey,
@@ -1300,19 +1301,19 @@ async function handle(request) {
   // A page opened with no sign-in at all, as from an icon added to the Home Screen from it: what to do instead.
   if (!entry) return token ? gone() : request.method === "GET" ? screen(404, ({ nonce }) => renderSignedOut(nonce)) : notFound();
   if (form && !sameSecret(form.get("csrf") ?? "", csrfFor(token))) return forbidden();
-  // A list the runner can't read is the host's to fix; the runner logs why.
+  // A list that can't be read is the host's to fix; the runner logs why.
   if (!listReadable(entry.dir)) return screen(500, ({ nonce }) => renderBrokenList(nonce));
   // The request rides along for what names this browser's own device.
   return route({ ...entry, request }, token, request, form);
 }
 
-/** Whether a friend's watch list reads as the runner reads it: none does. */
+/** Whether a friend's watch list can be shown: none can. One the runner refuses still is, so its watches can be stopped. */
 function listReadable(dir) {
   try {
-    loadHosted(path.join(dir, "config.json"));
-    return true;
-  } catch (err) {
-    return err.code === "ENOENT";
+    const { shops } = readWatchList(dir);
+    return Array.isArray(shops) && shops.every((shop) => shop && typeof shop === "object" && !Array.isArray(shop));
+  } catch {
+    return false;
   }
 }
 

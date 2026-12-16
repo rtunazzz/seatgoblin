@@ -321,33 +321,50 @@ test("one request per Tabelog shop and session directory, and only Tabelog is ha
   assert.equal(results[3], results[4]);
 });
 
-test("a provider that times out three times in a row is asked nothing more this cycle; its other checks are unanswered, not empty, and the others are asked", async () => {
+test("a restaurant that times out three times in a row is asked nothing more this cycle; its other checks fail as timed out, and the others are asked", async () => {
   const asked = [];
   const timeout = () => Object.assign(new Error("The operation timed out."), { name: "TimeoutError" });
-  const api = (provider, answer) => ({ features: {}, availability: async (request, target) => (asked.push([provider, target.date]), answer()) });
+  const api = (provider, answer) => ({ features: {}, availability: async (request, target) => (asked.push([provider, request.shop, target.date]), answer(request)) });
   const hanging = api("tabelog", () => { throw timeout(); });
   const fine = api("tablecheck", () => ({ status: "ok", slots: [] }));
-  const job = (provider, day, a) => ({ shop: { provider, shop: "s" }, request: { provider, shop: "s", partySize: 2 }, target: { date: addDays(date, day) }, size: 2, api: a });
+  const job = (provider, day, a, shop = "s") => ({ shop: { provider, shop }, request: { provider, shop, partySize: 2 }, target: { date: addDays(date, day) }, size: 2, api: a });
   const warned = [];
   const results = await poll([...[0, 1, 2, 3, 4, 5, 6].map((day) => job("tabelog", day, hanging)), job("tablecheck", 0, fine)], {
     now: Date.now(), retryAt: new Map(), log: { info() {}, warn: (event, fields) => warned.push({ event, ...fields }) },
   });
   // Four ask at once, so all four were on their way before the third timed out.
   assert.equal(asked.filter(([provider]) => provider === "tabelog").length, 4);
-  assert.deepEqual(results.slice(0, 4).map((r) => r.status), ["rejected", "rejected", "rejected", "rejected"]);
-  assert.deepEqual(results.slice(4, 7), [null, null, null], "not asked, as a deferred check");
+  assert.deepEqual(results.slice(0, 7).map((r) => [r.status, r.reason.name]), Array(7).fill(["rejected", "TimeoutError"]), "not asked, yet failed as if it had been");
   assert.equal(results[7].status, "fulfilled");
   assert.deepEqual(warned, [{ event: "provider-skipped", provider: "tabelog", requests: 3, timeouts: 3 }]);
 
-  // An answer between timeouts starts the count again.
+  // One hanging restaurant leaves the provider's others asked.
   asked.length = 0;
-  let n = 0;
-  const flaky = api("tabelog", () => {
-    if (++n % 3 === 0) return { status: "ok", slots: [] };
-    throw timeout();
+  const one = api("tabelog", (request) => {
+    if (request.shop === "hung") throw timeout();
+    return { status: "ok", slots: [] };
   });
-  await poll([0, 1, 2, 3, 4, 5, 6].map((day) => job("tabelog", day, flaky)), { now: Date.now(), retryAt: new Map(), log: quiet });
-  assert.equal(asked.length, 7);
+  const mixed = await poll([...[0, 1, 2, 3, 4, 5].map((day) => job("tabelog", day, one, "hung")), job("tabelog", 0, one, "fine")], { now: Date.now(), retryAt: new Map(), log: quiet });
+  assert.ok(asked.some(([, shop]) => shop === "fine"));
+  assert.equal(mixed[6].status, "fulfilled");
+
+  // Timeouts in a row from more than one restaurant: the provider's rest are not asked.
+  asked.length = 0;
+  const all = await poll([..."abcdef"].flatMap((shop) => [0, 1].map((day) => job("tabelog", day, hanging, shop))), { now: Date.now(), retryAt: new Map(), log: quiet });
+  assert.ok(asked.length < 12 && new Set(asked.map(([, shop]) => shop)).size >= 2);
+  assert.ok(all.every((r) => r.status === "rejected" && r.reason.name === "TimeoutError"));
+
+  // An answer, or another error, between timeouts starts the count again.
+  for (const between of [() => ({ status: "ok", slots: [] }), () => { throw new Error("500"); }]) {
+    asked.length = 0;
+    let n = 0;
+    const flaky = api("tabelog", () => {
+      if (++n % 3 === 0) return between();
+      throw timeout();
+    });
+    await poll([0, 1, 2, 3, 4, 5, 6].map((day) => job("tabelog", day, flaky)), { now: Date.now(), retryAt: new Map(), log: quiet });
+    assert.equal(asked.length, 7);
+  }
 });
 
 test("asks that differ only in their time window share a request, unless the provider reads the window", async () => {
