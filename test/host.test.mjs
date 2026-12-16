@@ -12,7 +12,8 @@ import { preloadFile } from "./helpers/preload.mjs";
 import { guardSuite, OFFLINE, readChild, serveHub } from "./helpers/offline.mjs";
 import { stripTags } from "../src/html.mjs";
 import { renderHome, renderPlaces, renderWatch, sightLine } from "../src/host-page.mjs";
-import { readUsers, testedTarget, validateHosted } from "../src/host-store.mjs";
+import { readUsers, targetSpec, testedTarget, validateHosted } from "../src/host-store.mjs";
+import { browserSubscription, decrypt, vapidClaims } from "./helpers/push.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PRELOAD = preloadFile(OFFLINE);
@@ -140,13 +141,13 @@ async function friend(server, data, name, { alerts = true, confirm = alerts } = 
   const who = { token, cookie: session, csrf, dir, page: (route = "/") => request(server, route, { cookie: session }) };
   if (alerts) {
     const ntfy = await post(server, who, "/alerts/ntfy");
-    assert.deepEqual([ntfy.status, ntfy.headers.location], [303, "/alerts?via=phone&done=ntfy"]);
+    assert.deepEqual([ntfy.status, ntfy.headers.location], [303, "/alerts?via=ntfy&done=ntfy"]);
   }
   if (confirm) {
     // As if a test went to their topic, without spending the test's cooldown.
     const sent = testedTarget(JSON.parse(fs.readFileSync(path.join(dir, "user.json"), "utf8")));
     const confirmed = await post(server, who, "/alerts/confirm", { sent });
-    assert.deepEqual([confirmed.status, confirmed.headers.location], [303, "/alerts?via=phone"]);
+    assert.deepEqual([confirmed.status, confirmed.headers.location], [303, "/alerts?via=ntfy"]);
   }
   return who;
 }
@@ -193,7 +194,7 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.equal(home.headers["x-content-type-options"], "nosniff");
   assert.equal(home.headers["referrer-policy"], "same-origin");
   const csp = home.headers["content-security-policy"];
-  assert.match(csp, /^default-src 'none'; style-src 'nonce-[^']+'; script-src 'nonce-[^']+'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'$/);
+  assert.match(csp, /^default-src 'none'; style-src 'nonce-[^']+'; script-src 'nonce-[^']+'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'$/);
   assert.match(home.body, /Hi Alice/);
   assert.match(home.body, /<meta name="theme-color" content="#10231a" media="\(prefers-color-scheme: light\)"><meta name="theme-color" content="#17301f" media="\(prefers-color-scheme: dark\)">/);
   assert.match(home.body, /<a class="choice table" href="\/add\/table">/);
@@ -215,7 +216,7 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.match(details.body, /<select id="timezone"/, "TableCheck has no time zone of its own");
   assert.match(details.body, /<p class="sentence" id="sentence" aria-live="polite">Table for 2, any day, any time, next 30 days<\/p>/);
   assert.match(details.body, /<summary>Time zone: Asia\/Tokyo \(automatic\)<\/summary>/, "the zone in use is said without opening it");
-  assert.match(details.body, /Next, set up phone notifications\./, "while notifications aren't set up");
+  assert.match(details.body, /Next, turn on notifications\./, "while notifications aren't set up");
   const zoned = await alice.page(`/add/table?url=${encodeURIComponent("https://bookings.zenchef.com/results?rid=366142")}`);
   assert.match(zoned.body, /id="name" [^>]*value=""/, "a number names nothing");
   assert.doesNotMatch(zoned.body, /id="timezone"/, "Zenchef knows its own zone");
@@ -225,7 +226,7 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.deepEqual([res.status, res.headers.location], [303, "/alerts?done=first"]);
   const first = await alice.page("/");
   assert.match(first.body, /Hi Alice<\/h1><p>Not watching yet\./);
-  assert.match(first.body, /<div class="setup"><strong>One more step: get notifications on your phone<\/strong>[\s\S]*<a class="primary" href="\/alerts">Set up notifications<\/a><\/div><ul class="watches">/, "setup comes first, above the list");
+  assert.match(first.body, /<div class="setup"><strong>One more step: turn on notifications<\/strong>[\s\S]*<a class="primary" href="\/alerts">Set up notifications<\/a><\/div><ul class="watches">/, "setup comes first, above the list");
   assert.match(first.body, /<span class="now">Not being watched yet<\/span>/, "a friend with nowhere to send alerts is not polled");
   assert.match(first.body, /<a class="outline wide later" href="\/add">Add a watch<\/a>/, "one filled button: the setup's");
   // An edit is a save too: it leads on to the setup, never to a promised check that won't run.
@@ -235,7 +236,7 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.deepEqual([res.status, res.headers.location], [303, "/alerts?done=first"]);
   // Asked on a computer: the topic to copy, no browser link or code to scan that would look like success.
   let alerts = await alice.page("/alerts?done=first");
-  assert.match(alerts.body, /<h2>One more step: get notifications on your phone<\/h2>/);
+  assert.match(alerts.body, /<h2>Get notifications in the ntfy app<\/h2>/);
   assert.match(alerts.body, /<button class="primary" type="submit" data-busy="Creating…">Create my topic<\/button>/);
   assert.match(alerts.body, /<p class="note"><a href="\/">Back to watches<\/a><\/p>/, "no Done before the setup is");
   res = await post(server, alice, "/alerts/ntfy");
@@ -254,7 +255,7 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.match(android, new RegExp(`<a class="outline wide" href="ntfy://ntfy\\.sh/${topic}">Open my topic in ntfy</a>`));
   assert.doesNotMatch(android, /apps\.apple\.com/);
   assert.match((await alice.page("/alerts?phone=android")).body, /play\.google\.com/, "the switch works without JavaScript");
-  assert.match(alerts.body, /<a href="\/alerts\?via=phone&amp;phone=iphone">iPhone<\/a> or <a href="\/alerts\?via=phone&amp;phone=android">Android<\/a>/);
+  assert.match(alerts.body, /<a href="\/alerts\?via=ntfy&amp;phone=iphone">iPhone<\/a> or <a href="\/alerts\?via=ntfy&amp;phone=android">Android<\/a>/);
   assert.match(alerts.body, /maxTouchPoints/, "an iPad naming itself a Mac is corrected by the script");
   assert.doesNotMatch(android, /maxTouchPoints/);
   assert.match((await alice.page("/")).body, /<strong>Finish setting up notifications<\/strong>/);
@@ -264,12 +265,12 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.equal(res.status, 303);
   const sent = new URL(res.headers.location, PUBLIC).searchParams;
   assert.deepEqual([...sent.keys()], ["via", "phone", "sent", "done"]);
-  assert.deepEqual([sent.get("via"), sent.get("phone"), sent.get("done")], ["phone", "android", "test"]);
+  assert.deepEqual([sent.get("via"), sent.get("phone"), sent.get("done")], ["ntfy", "android", "test"]);
   const asked = (await alice.page(res.headers.location)).body;
   assert.match(asked, /<strong>Test it<\/strong><p class="gap">Did it appear on your phone\?<\/p><form method="post" action="\/alerts\/confirm">/);
   assert.match(asked, new RegExp(`<input type="hidden" name="phone" value="android"><input type="hidden" name="sent" value="${sent.get("sent")}">`));
-  assert.match(asked, /<a class="quiet gap" href="\/alerts\?via=phone&amp;phone=android&amp;trouble">Nothing arrived<\/a>/);
-  const trouble = (await alice.page("/alerts?via=phone&phone=android&trouble")).body;
+  assert.match(asked, /<a class="quiet gap" href="\/alerts\?via=ntfy&amp;phone=android&amp;trouble">Nothing arrived<\/a>/);
+  const trouble = (await alice.page("/alerts?via=ntfy&phone=android&trouble")).body;
   assert.match(trouble, /you added the topic you copied, exactly\.[\s\S]*Notifications are allowed for ntfy/);
   assert.match(trouble, /<input type="hidden" name="phone" value="android"><button class="primary" type="submit" data-busy="Sending…">Send another test/);
   // A confirmation counts only for the target the test went to.
@@ -278,12 +279,12 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.equal(errorOf(res.body), "Where notifications go changed since that test. Send a new one.");
   assert.match((await alice.page("/")).body, /<strong>Finish setting up notifications<\/strong>/);
   res = await post(server, alice, "/alerts/confirm", { sent: sent.get("sent"), phone: "android" });
-  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?via=phone&phone=android"]);
+  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?via=ntfy&phone=android"]);
   const set = (await alice.page(res.headers.location)).body;
   assert.match(set, /<a class="primary later" href="\/">Done<\/a>/);
   assert.equal(set.match(/Notifications (go|reach|are set)/g).length, 1, "the confirmed screen says it once");
-  assert.match((await alice.page("/")).body, /I&#39;m on it, Alice<\/h1><p>(Waiting for the first check|Checked [^<]*)\.<\/p>[\s\S]*<div class="where"><p>Notifications go to your phone\.<\/p><a href="\/alerts">Change<\/a><\/div>/);
-  assert.doesNotMatch((await alice.page("/add/food")).body, /Next, set up phone notifications/);
+  assert.match((await alice.page("/")).body, /I&#39;m on it, Alice<\/h1><p>(Waiting for the first check|Checked [^<]*)\.<\/p>[\s\S]*<div class="where"><p>Notifications go to the ntfy app\.<\/p><a href="\/alerts">Change<\/a><\/div>/);
+  assert.doesNotMatch((await alice.page("/add/food")).body, /Next, turn on notifications/);
 
   // The area, picked from the suggestions: saved approximately, and the friend lands on it, told what comes next.
   res = await post(server, alice, "/offers/add", area);
@@ -662,7 +663,7 @@ test("only the screens that show an area load Leaflet, from this host, and may l
   const data = scratch(t);
   const server = await serve(t, data);
   const alice = await friend(server, data, "Alice");
-  const POLICY = (tiles) => new RegExp(`^default-src 'none'; style-src 'nonce-([^']+)'; script-src 'nonce-\\1'; ${tiles ? "img-src https://tile\\.openstreetmap\\.org; " : ""}font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'$`);
+  const POLICY = (tiles) => new RegExp(`^default-src 'none'; style-src 'nonce-([^']+)'; script-src 'nonce-\\1'; ${tiles ? "img-src https://tile\\.openstreetmap\\.org; " : ""}font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'$`);
   const leaflet = (body) => [...body.matchAll(/<(?:script|link)\b[^>]*leaflet[^>]*>/g)].map(([tag]) => tag);
 
   await post(server, alice, "/restaurants/add", restaurant);
@@ -725,7 +726,7 @@ test("a carried field's name is escaped like its value", () => {
 
 test("the header says only what the runner did", async () => {
   const page = (status, { watches = [{ id: "0|x", kind: "table", name: "X", text: "" }], alerts = { kind: "ntfy", confirmed: true } } = {}) =>
-    stripTags(renderHome({ nonce: "n", name: "Eva", watches, alerts, counts: { restaurants: 1, areas: 0 }, status: { now: 10 * 60_000, failed: false, stale: false, idle: false, check: null, ...status } }).match(/<header[\s\S]*?<\/header>/)[0]);
+    stripTags(renderHome({ nonce: "n", name: "Eva", watches, alerts: { devices: [], lost: [], ...alerts }, counts: { restaurants: 1, areas: 0 }, status: { now: 10 * 60_000, failed: false, stale: false, idle: false, check: null, ...status } }).match(/<header[\s\S]*?<\/header>/)[0]);
   assert.equal(page({}, { watches: [] }), "Hi Eva Get notified when a table or food deal becomes available.");
   assert.equal(page({}, { alerts: { kind: null } }), "Hi Eva Not watching yet.");
   assert.equal(page({}, { alerts: { kind: "ntfy", confirmed: false } }), "Hi Eva Waiting for the first check.", "on it only once a test was confirmed");
@@ -832,7 +833,11 @@ test("one friend can neither read nor change another's data, and forged or forei
   // still holds a sign-in that stopped working: that one is told what to do.
   const unknown = await request(server, "/nowhere");
   assert.deepEqual([unknown.status, unknown.body], [404, "Not found\n"]);
-  assert.equal((await request(server, "/")).body, unknown.body, "no session");
+  // A page opened with no sign-in at all (an icon added to the Home Screen from it) says what to do, and nothing else.
+  const signedOut = await request(server, "/");
+  assert.equal(signedOut.status, 404);
+  assert.match(signedOut.body, /<h1>Open your invite link<\/h1>/);
+  assert.match(signedOut.body, /Delete it \(press and hold it, then Remove App\)/);
   assert.equal((await request(server, `/i/${"A".repeat(43)}`)).body, unknown.body);
   const stale = await request(server, "/", { cookie: "seatgoblin=nonsense" });
   assert.equal(stale.status, 404);
@@ -849,7 +854,7 @@ test("one friend can neither read nor change another's data, and forged or forei
   // A new link for a known name: the old one stops working, and so does the old alert channel.
   const oldTopic = JSON.parse(fs.readFileSync(path.join(alice.dir, "user.json"), "utf8")).ntfy;
   const again = await cli(["invite", "--dir", data, "--name", "Alice", "--url", PUBLIC]);
-  assert.match(again.stderr, /previous link for Alice no longer works\. Their alert channel changed too: they need to subscribe again from their page\./);
+  assert.match(again.stderr, /previous link for Alice no longer works\. Their notifications were reset too: they need to set them up again from their page\./);
   assert.match((await alice.page()).body, /Open your invite link again/);
   const newTopic = JSON.parse(fs.readFileSync(path.join(alice.dir, "user.json"), "utf8")).ntfy;
   assert.match(newTopic, /^https:\/\/ntfy\.sh\/seatgoblin-[a-z2-7]{24}$/);
@@ -1009,7 +1014,7 @@ test("only Discord webhooks may be pasted, and a test alert goes to that friend'
   assert.equal((await post(server, alice, "/alerts/discord", { webhook: WEBHOOK })).status, 303);
   const page = (await alice.page("/alerts")).body;
   assert.match(page, /webhook ending in <code>…oken<\/code>/);
-  assert.match(page, /<a class="quiet" href="\/alerts\?via=phone">Use your phone instead<\/a>/);
+  assert.match(page, /Other ways to get alerts: <a href="\/alerts\?via=ntfy">the ntfy app<\/a>/);
   assert.match(page, /Send a test notification[\s\S]*<a href="\/">Back to watches<\/a>/, "a new target needs its own confirmation");
   // A test that went to her topic, answered in a tab opened before the switch, confirms nothing here.
   const stale = await post(server, alice, "/alerts/confirm", { sent: testedTarget(JSON.parse(saved)) });
@@ -1073,4 +1078,271 @@ test("host help and bad options exit before serving", async () => {
     assert.equal(result.code, 1, args.join(" "));
     assert.match(result.stderr, message);
   }
+});
+
+// A browser as Chrome on a Mac and Safari on an iPhone name themselves.
+const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1";
+const SECURE = "https://alerts.test";
+
+/** Invite `name` on the https server and open their link: as `friend`, without alerts set up. */
+async function secureFriend(server, data, name) {
+  const invited = await cli(["invite", "--dir", data, "--name", name, "--url", SECURE]);
+  const token = invited.stdout.trim().split("/i/")[1];
+  const welcome = await request(server, `/i/${token}`);
+  const cookie = welcome.headers["set-cookie"][0].split(";")[0];
+  assert.match(cookie, /^__Host-seatgoblin=/);
+  const csrf = (await request(server, "/add/food", { cookie })).body.match(/name="csrf" value="([^"]+)"/)[1];
+  const dir = readUsers(data).find((entry) => entry.user.name === name).dir;
+  const send = (route, fields = {}, agent = MAC) => request(server, route, { method: "POST", cookie, form: { csrf, ...fields }, headers: { Origin: SECURE, "User-Agent": agent } });
+  return { token, cookie, csrf, dir, send, page: (route = "/", agent = MAC) => request(server, route, { cookie, headers: { "User-Agent": agent } }), user: () => JSON.parse(fs.readFileSync(path.join(dir, "user.json"), "utf8")) };
+}
+
+test("page notifications: a computer and a phone each turned on, tested and confirmed, encrypted for each browser alone; a dead one is said plainly", { timeout: 60_000 }, async (t) => {
+  const data = scratch(t);
+  let dies = false;
+  const server = await serve(t, data, {
+    url: SECURE,
+    answer: (req, res) => {
+      if (req.url.startsWith("/fcm/send/dies")) return res.writeHead(dies ? 410 : 201).end();
+      if (req.url.startsWith("/fcm/") || req.url.startsWith("/wpush/") || req.url.startsWith("/apple/")) return res.writeHead(201).end();
+      if (req.url.startsWith("/gone")) return res.writeHead(410).end();
+      return accept(req, res);
+    },
+  });
+  const alice = await secureFriend(server, data, "Alice");
+  assert.deepEqual([(await alice.send("/offers/add", area)).headers.location], ["/alerts?done=first"]);
+  assert.match((await alice.page("/")).body, /<strong>One more step: turn on notifications<\/strong>/);
+  const keyFile = path.join(data, "push-key.json");
+  assert.equal(fs.statSync(keyFile).mode & 0o777, 0o600);
+  const publicKey = (await alice.page("/alerts?via=page&where=here")).body.match(/data-key="([\w-]+)"/)[1];
+  assert.ok(!fs.readFileSync(path.join(data, "host.log"), "utf8").includes(JSON.parse(fs.readFileSync(keyFile, "utf8")).d), "the private key is never logged");
+
+  // On a computer: the page's way first, asked where alerts should go.
+  let page = await alice.page("/alerts");
+  assert.match(page.headers["content-security-policy"], /manifest-src 'self'; worker-src 'self'/);
+  assert.match(page.body, /<h2>Where do you want alerts\?<\/h2>/);
+  assert.match(page.body, /href="\/alerts\?via=page&amp;where=here"><strong>This computer<\/strong>/);
+  assert.match(page.body, /Other ways to get alerts: <a href="\/alerts\?via=ntfy">the ntfy app<\/a> or <a href="\/alerts\?via=discord">Discord<\/a>/);
+  // "My phone": a code and a link that open this friend's own page there, signed in, at this step.
+  page = await alice.page("/alerts?via=page&where=phone");
+  const link = `${SECURE}/i/${alice.token}?to=alerts`;
+  assert.match(page.body, /<svg class="qr"/);
+  assert.match(page.body, new RegExp(`<code id="invite">${link.replace(/[?.]/g, "\\$&")}</code>`));
+  const opened = await request(server, `/i/${alice.token}?to=alerts`, { headers: { "Sec-Fetch-Site": "none" } });
+  assert.match(opened.body, /http-equiv="refresh" content="0;url=\/alerts\?via=page"/);
+  const fromChat = await request(server, `/i/${alice.token}?to=alerts`, { headers: { "Sec-Fetch-Site": "cross-site" } });
+  assert.match(fromChat.body, new RegExp(`url=/i/${alice.token}\\?to=alerts&amp;continue"`), "reopened from here, still on to the step");
+  // "This computer": the steps, one state per what the browser can do, chosen by the script.
+  page = await alice.page("/alerts?via=page&where=here");
+  for (const state of ["install", "turn-on", "allow", "denied", "dismissed", "unsupported", "old", "inapp", "on"]) assert.match(page.body, new RegExp(`<div data-state="${state}" hidden>`), state);
+  assert.match(page.body, /<p data-state="none">Notifications from this page need JavaScript/, "what shows without JavaScript");
+  assert.match(page.body, /Step 1 of 2<\/p><button class="primary" type="button" data-turn-on>[\s\S]*?Turn on notifications<\/button><p class="muted gap">Then click Allow when asked\.<\/p>/, "the step is the button, said once");
+
+  // The service worker: from this server, for anyone, caching nothing.
+  const sw = await request(server, "/sw.js");
+  assert.equal(sw.status, 200);
+  assert.match(sw.headers["content-type"], /^text\/javascript/);
+  assert.equal(sw.headers["cache-control"], "no-cache");
+  assert.match(sw.body, /showNotification/);
+  assert.doesNotMatch(sw.body, /caches|addEventListener\("fetch"/);
+  assert.equal(sw.headers["content-security-policy"], "default-src 'none'; img-src 'self'", "it may load the notification's icon and badge, nothing else");
+
+  // A subscription is the browser's word: only the real push services, with real keys.
+  const before = fs.readFileSync(path.join(alice.dir, "user.json"), "utf8");
+  for (const endpoint of ["https://evil.example/fcm/send/x", "http://fcm.googleapis.com/fcm/send/x", "https://fcm.googleapis.com:444/fcm/send/x", "https://127.0.0.1/x"]) {
+    const sub = browserSubscription(endpoint);
+    const res = await alice.send("/alerts/device", { endpoint, p256dh: sub.p256dh, auth: sub.auth });
+    assert.equal(res.status, 400, endpoint);
+  }
+  const short = browserSubscription();
+  assert.equal((await alice.send("/alerts/device", { endpoint: short.endpoint, p256dh: short.p256dh, auth: "AAAA" })).status, 400);
+  assert.equal(fs.readFileSync(path.join(alice.dir, "user.json"), "utf8"), before, "nothing refused was saved");
+  assert.equal((await request(server, "/alerts/device", { method: "POST", cookie: alice.cookie, form: { endpoint: short.endpoint }, headers: { Origin: SECURE } })).status, 403, "the anti-forgery value is required");
+
+  // Turned on for this computer: saved, and a test goes out at once, encrypted for this browser alone.
+  const mac = browserSubscription("https://fcm.googleapis.com/fcm/send/mac");
+  let seen = server.hub.requests.length;
+  let res = await alice.send("/alerts/device", { endpoint: mac.endpoint, p256dh: mac.p256dh, auth: mac.auth });
+  assert.equal(res.status, 200);
+  const added = JSON.parse(res.body);
+  assert.match(added.next, new RegExp(`^/alerts\\?via=page&device=${added.device}&done=test$`));
+  let pushes = server.hub.requests.slice(seen).filter((r) => r.url.startsWith("/fcm/"));
+  assert.equal(pushes.length, 1);
+  assert.deepEqual([pushes[0].headers["content-encoding"], pushes[0].headers.ttl], ["aes128gcm", "300"]);
+  const claims = vapidClaims(pushes[0].headers.authorization);
+  assert.deepEqual([claims.claims.aud, claims.claims.sub, claims.key], ["https://fcm.googleapis.com", SECURE, publicKey]);
+  assert.deepEqual(JSON.parse(decrypt(pushes[0].bytes, mac)), { title: "SeatGoblin test", body: "It works. Your table and food alerts will arrive here.\n\nSeatGoblin", found: JSON.parse(decrypt(pushes[0].bytes, mac)).found });
+  assert.throws(() => decrypt(pushes[0].bytes, browserSubscription()), "no one else can read it");
+  page = await alice.page(added.next);
+  assert.match(page.body, /<strong>A test is on its way to Chrome on Mac<\/strong><p class="gap">Did it arrive\? It can take a few seconds\.<\/p><form method="post" action="\/alerts\/device\/confirm">/);
+  assert.doesNotMatch(page.body, /class="devices"|Something not working|Other ways to get alerts|Add another device/, "the question is the whole screen until it is answered");
+  assert.match((await alice.page("/alerts?via=page")).body, /<strong>Chrome on Mac<span class="muted this" hidden> \(this device\)<\/span><\/strong><span class="muted">Not tested yet<\/span>/);
+  assert.match((await alice.page("/")).body, /<strong>Finish setting up notifications<\/strong>/, "unfinished until the friend says it arrived");
+  const trouble = (await alice.page(`/alerts?via=page&device=${added.device}&trouble`)).body;
+  assert.match(trouble, /Nothing arrived on Chrome on Mac\?[\s\S]*Focus or Do Not Disturb is off\./);
+  res = await alice.send("/alerts/device/confirm", { device: added.device });
+  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?via=page"]);
+  assert.match((await alice.page("/")).body, /<div class="where"><p>Notifications go to Chrome on Mac\.<\/p>/);
+
+  // And a phone, from the code: its own row, its own test.
+  const iphone = browserSubscription("https://web.push.apple.com/apple/iphone");
+  seen = server.hub.requests.length;
+  res = await alice.send("/alerts/device", { endpoint: iphone.endpoint, p256dh: iphone.p256dh, auth: iphone.auth }, IPHONE);
+  const phone = JSON.parse(res.body).device;
+  pushes = server.hub.requests.slice(seen).filter((r) => r.url.startsWith("/apple/"));
+  assert.equal(JSON.parse(decrypt(pushes[0].bytes, iphone)).title, "SeatGoblin test");
+  assert.equal(vapidClaims(pushes[0].headers.authorization).claims.aud, "https://web.push.apple.com");
+  await alice.send("/alerts/device/confirm", { device: phone }, IPHONE);
+  assert.match((await alice.page("/")).body, /Notifications go to Chrome on Mac and iPhone\./);
+  // One test per device on request, at most one every few seconds.
+  assert.match(errorOf((await alice.send("/alerts/device/test", { device: phone })).body), /few seconds/);
+  // Removing one leaves the other.
+  res = await alice.send("/alerts/device/remove", { device: added.device });
+  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?via=page&done=device-removed"]);
+  assert.deepEqual(alice.user().devices.map((d) => d.label), ["iPhone"]);
+
+  // A browser belongs to whoever turned it on last: Bob's sign-in in that browser takes it,
+  // but not while Bob's list is full.
+  const bob = await secureFriend(server, data, "Bob");
+  const filler = (i) => ({ ...browserSubscription(`https://fcm.googleapis.com/fcm/send/bob${i}`), id: `bob${i}`, label: `Chrome on Mac ${i}`, kind: "other", key: alice.user().devices[0].key });
+  fs.writeFileSync(path.join(bob.dir, "user.json"), JSON.stringify({ ...bob.user(), devices: Array.from({ length: 5 }, (_, i) => { const { ecdh, secret, ...d } = filler(i); return d; }) }));
+  assert.equal((await bob.send("/alerts/device", { endpoint: iphone.endpoint, p256dh: iphone.p256dh, auth: iphone.auth }, IPHONE)).status, 409);
+  assert.deepEqual(alice.user().devices.map((d) => d.label), ["iPhone"], "a full list takes no browser from anyone");
+  fs.writeFileSync(path.join(bob.dir, "user.json"), JSON.stringify({ ...bob.user(), devices: [] }));
+  await bob.send("/alerts/device", { endpoint: iphone.endpoint, p256dh: iphone.p256dh, auth: iphone.auth }, IPHONE);
+  assert.deepEqual(bob.user().devices.map((d) => d.label), ["iPhone"]);
+  assert.deepEqual([alice.user().devices, alice.user().lost], [[], undefined], "taken over, not stopped: nothing to report");
+  // Alice's page in that browser can't take it back: her renewal is unknown, so her record of it is forgotten.
+  res = await alice.send("/alerts/device/renew", { device: phone, endpoint: iphone.endpoint, p256dh: iphone.p256dh, auth: iphone.auth }, IPHONE);
+  assert.equal(res.status, 404);
+  assert.deepEqual(bob.user().devices.map((d) => d.endpoint), [iphone.endpoint]);
+
+  // A device its push service no longer knows: said plainly, and gone from the list.
+  const carol = await secureFriend(server, data, "Carol");
+  await carol.send("/offers/add", area);
+  const dying = browserSubscription("https://fcm.googleapis.com/fcm/send/dies");
+  const keyId = JSON.parse(fs.readFileSync(path.join(alice.dir, "user.json"), "utf8")).devices?.[0]?.key ?? bob.user().devices[0].key;
+  fs.writeFileSync(path.join(carol.dir, "user.json"), JSON.stringify({ ...carol.user(), devices: [{ id: "dying", label: "Chrome on Mac", kind: "other", endpoint: dying.endpoint, p256dh: dying.p256dh, auth: dying.auth, key: keyId, confirmed: true }] }));
+  dies = true;
+  res = await carol.send("/alerts/device/test", { device: "dying" });
+  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?via=page"], "the last device gone: the page's own notice says it, once");
+  assert.deepEqual([carol.user().devices, carol.user().lost.map((entry) => entry.label)], [[], ["Chrome on Mac"]]);
+  const home = (await carol.page("/")).body;
+  assert.match(home, /Notifications stopped: Chrome on Mac doesn&#39;t accept them any more/);
+  assert.match((await carol.page("/alerts")).body, /<p class="error top-error" role="alert">Notifications stopped: Chrome on Mac doesn't accept them any more\. Turn them on again\.<\/p>/);
+  const dead = browserSubscription("https://fcm.googleapis.com/gone");
+  res = await carol.send("/alerts/device", { endpoint: dead.endpoint, p256dh: dead.p256dh, auth: dead.auth });
+  assert.equal(res.status, 410, "a browser refused outright is told to make a fresh address");
+  // A gone address is never taken back: the page's renewal, or turning on, makes a fresh one, which must be tested again.
+  for (const path_ of ["/alerts/device/renew", "/alerts/device"]) {
+    res = await carol.send(path_, { device: "dying", endpoint: dying.endpoint, p256dh: dying.p256dh, auth: dying.auth });
+    assert.deepEqual([res.status, JSON.parse(res.body).error], [410, "Notifications on this device stopped working and couldn't be started again. Try again later, or use another way below."]);
+  }
+  const fresh = browserSubscription("https://fcm.googleapis.com/fcm/send/fresh");
+  res = await carol.send("/alerts/device/renew", { device: "dying", endpoint: fresh.endpoint, p256dh: fresh.p256dh, auth: fresh.auth });
+  assert.equal(res.status, 200);
+  assert.deepEqual(carol.user().devices.map((d) => [d.id, d.label, Boolean(d.confirmed)]), [["dying", "Chrome on Mac", false]], "back, to be tested again");
+  assert.match((await carol.page("/")).body, /<strong>Finish setting up notifications<\/strong>/);
+
+  // One of two stops: said on Home and the screen until it is back or dismissed; one that refuses is shown as not getting alerts.
+  const working = browserSubscription("https://fcm.googleapis.com/fcm/send/working");
+  const both = { ...carol.user(), devices: [
+    { id: "dying", label: "iPhone", kind: "iphone", endpoint: dying.endpoint, p256dh: dying.p256dh, auth: dying.auth, key: keyId, confirmed: true },
+    { id: "working", label: "Chrome on Mac", kind: "other", endpoint: working.endpoint, p256dh: working.p256dh, auth: working.auth, key: keyId, confirmed: true, failing: "2026-01-01T00:00:00.000Z" },
+  ] };
+  fs.writeFileSync(path.join(carol.dir, "user.json"), JSON.stringify(both));
+  assert.match((await carol.page("/alerts?via=page")).body, /<strong>Chrome on Mac<span class="muted this" hidden> \(this device\)<\/span><\/strong><span class="error">Not getting alerts: the last one didn't go through<\/span>/);
+  // The server's clock is real; a suite that fakes setTimeout for the whole run can't shorten Bun.sleep.
+  await Bun.sleep(15_100);
+  res = await carol.send("/alerts/device/test", { device: "dying" });
+  assert.deepEqual(carol.user().devices.map((d) => d.label), ["Chrome on Mac"]);
+  const stopped = /<strong>Notifications stopped on iPhone<\/strong><p>It doesn't accept them any more\. Your alerts still go to Chrome on Mac\.<\/p>/;
+  assert.match((await carol.page("/")).body, stopped);
+  assert.match((await carol.page("/alerts?via=page")).body, stopped);
+  res = await carol.send("/alerts/lost/dismiss", { back: "home" });
+  assert.deepEqual([res.status, res.headers.location], [303, "/"]);
+  assert.doesNotMatch((await carol.page("/")).body, /Notifications stopped/);
+
+  for (const sub of [mac, iphone, dying]) {
+    assert.ok(!fs.readFileSync(path.join(data, "host.log"), "utf8").includes(sub.endpoint), "no endpoint is logged");
+    assert.ok(!fs.readFileSync(path.join(data, "host.log"), "utf8").includes(sub.p256dh));
+  }
+});
+
+test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, which no one else's manifest names", { timeout: 30_000 }, async (t) => {
+  const data = scratch(t);
+  const server = await serve(t, data, { url: SECURE });
+  const alice = await secureFriend(server, data, "Alice");
+  const guide = (await alice.page("/alerts", IPHONE)).body;
+  assert.match(guide, /<div data-state="install" hidden><p>On an iPhone or iPad, notifications come through a SeatGoblin icon on your Home Screen\.[^<]*<\/p><a class="primary" href="\/alerts\/app">Start<\/a>/);
+  assert.match(guide, /Step 4 of 5<\/p><button class="primary" type="button" data-turn-on>[\s\S]*?<\/button><p class="muted gap">Then tap Allow when asked\.<\/p>/);
+  assert.doesNotMatch(guide, new RegExp(alice.token), "the sign-in link is not on the page");
+  const start = await alice.page("/alerts/app", IPHONE);
+  assert.deepEqual([start.status, start.headers.location, start.headers["referrer-policy"]], [303, `/i/${alice.token}?app`, "no-referrer"]);
+  // In Safari, the page whose address the icon keeps: its steps, its manifest and its icon.
+  const app = await request(server, `/i/${alice.token}?app`, { cookie: alice.cookie, headers: { "User-Agent": IPHONE, "Sec-Fetch-Site": "same-origin" } });
+  assert.equal(app.status, 200);
+  assert.match(app.headers["set-cookie"][0], /^__Host-seatgoblin=/, "a Home Screen app with its own cookies is signed in from here");
+  assert.equal(app.headers["referrer-policy"], "no-referrer");
+  assert.match(app.body, new RegExp(`<link rel="manifest" href="/i/${alice.token}/manifest\\.webmanifest">`));
+  assert.match(app.body, /<link rel="apple-touch-icon" href="\/icons\/apple-touch-icon-[0-9a-f]{12}\.png">/);
+  // All three on one screen: the share sheet covers the page.
+  assert.match(app.body, /<ol class="steps app"><li><p class="do">Tap <span class="key" role="img" aria-label="Menu"><svg[^>]*>.*?<\/svg><\/span> beside the address, then <span class="key"><svg[^>]*>.*?<\/svg>Share<\/span>\.<\/p>/);
+  assert.match(app.body, /<li><p class="do">Tap <span class="key"><svg[^>]*>.*?<\/svg>Add to Home Screen<\/span>\.<\/p><p class="muted">[^<]*Not in the list\? Tap View More, or Edit Actions at the bottom to add it\./);
+  assert.match(app.body, /<li><p class="do">Open <span class="key"><svg[^>]*>.*?<\/svg>SeatGoblin<\/span> from your Home Screen\.<\/p>/);
+  assert.doesNotMatch(app.body, /Next<\/button>|Step \d of/);
+  assert.match(app.body, /display-mode: standalone/, "opened from the icon, it goes on by itself");
+  const manifest = await request(server, `/i/${alice.token}/manifest.webmanifest`);
+  assert.match(manifest.headers["content-type"], /^application\/manifest\+json/);
+  assert.equal(manifest.headers["cache-control"], "no-store");
+  const parsed = JSON.parse(manifest.body);
+  assert.deepEqual([parsed.start_url, parsed.scope, parsed.display, parsed.name], [`/i/${alice.token}?app`, "/", "standalone", "SeatGoblin"]);
+  for (const icon of parsed.icons) assert.equal((await request(server, icon.src)).headers["content-type"], "image/png");
+  assert.equal((await request(server, `/i/${"x".repeat(43)}/manifest.webmanifest`)).status, 404);
+  assert.equal((await request(server, `/i/${alice.token}/other`)).status, 404);
+  // A working ntfy topic keeps the alerts until a test arrives on the page, then they move, and the page says so.
+  await alice.send("/alerts/ntfy");
+  const tested = new URL((await alice.send("/alerts/test")).headers.location, SECURE).searchParams.get("sent");
+  await alice.send("/alerts/confirm", { sent: tested });
+  const sub = browserSubscription("https://web.push.apple.com/apple/a");
+  const on = JSON.parse((await alice.send("/alerts/device", { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth }, IPHONE)).body).device;
+  assert.equal(Object.keys(targetSpec(alice.user(), "https://ntfy.sh"))[0], "ntfy", "still ntfy");
+  assert.match((await alice.page("/alerts", IPHONE)).body, /Your alerts also go to the ntfy app until a test arrives on one of these\./);
+  const moved = await alice.send("/alerts/device/confirm", { device: on }, IPHONE);
+  assert.equal(moved.headers.location, "/alerts?via=page&done=moved-ntfy");
+  assert.match((await alice.page(moved.headers.location, IPHONE)).body, /Done\. Your alerts come here now, not to the ntfy app\./);
+  assert.equal(Object.keys(targetSpec(alice.user(), "https://ntfy.sh"))[0], "push");
+  assert.match((await alice.page("/alerts?via=ntfy", IPHONE)).body, /Send them to ntfy instead[\s\S]*This turns off notifications from this page on every device\./);
+  await alice.send("/alerts/ntfy");
+  assert.equal(alice.user().devices, undefined);
+  assert.match(alice.user().ntfy, /seatgoblin-/, "the same topic as before");
+
+  // An iPad names itself a Mac; once the page's script marks it, it gets the iPhone and iPad steps, and its name.
+  const IPAD = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+  const asMac = (await alice.page("/alerts?via=page", IPAD)).body;
+  assert.match(asMac, /seatgoblin-ipad=1/, "the script that marks an iPad");
+  const asIpad = (await request(server, "/alerts?via=page", { cookie: `${alice.cookie}; seatgoblin-ipad=1`, headers: { "User-Agent": IPAD } })).body;
+  assert.match(asIpad, /<a class="primary" href="\/alerts\/app">Start<\/a>/);
+  assert.doesNotMatch(asIpad, /seatgoblin-ipad=1|<svg class="qr"/);
+  const pad = browserSubscription("https://web.push.apple.com/apple/pad");
+  await request(server, "/alerts/device", { method: "POST", cookie: `${alice.cookie}; seatgoblin-ipad=1`, form: { csrf: alice.csrf, endpoint: pad.endpoint, p256dh: pad.p256dh, auth: pad.auth }, headers: { Origin: SECURE, "User-Agent": IPAD } });
+  assert.deepEqual(alice.user().devices.map((d) => d.label), ["iPad"]);
+
+  // After a re-invite, the old icon says to delete it and add a new one.
+  await cli(["invite", "--dir", data, "--name", "Alice", "--url", SECURE]);
+  const old = await request(server, `/i/${alice.token}?app`, { cookie: alice.cookie, headers: { "User-Agent": IPHONE } });
+  assert.equal(old.status, 404);
+  assert.match(old.body, /<h1>This icon no longer works<\/h1>[\s\S]*Delete this icon: press and hold it, then Remove App\./);
+});
+
+test("over plain http elsewhere than this machine, the page offers only the other ways", { timeout: 30_000 }, async (t) => {
+  const data = scratch(t);
+  const server = await serve(t, data);
+  const alice = await friend(server, data, "Alice", { alerts: false });
+  const page = (await alice.page("/alerts?via=page")).body;
+  assert.match(page, /Get notifications in the ntfy app/);
+  assert.doesNotMatch(page, /data-turn-on|\/sw\.js/);
+  assert.equal((await request(server, "/sw.js")).status, 404);
+  assert.equal((await request(server, `/i/${alice.token}/manifest.webmanifest`)).status, 404);
 });

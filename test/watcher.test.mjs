@@ -41,9 +41,9 @@ const REACHED_CHECKOUT = new Error("a test reached a checkout");
 
 /**
  * A watcher of the config at `file`, as the CLI opens one. Its posts and log
- * events are kept; `send` replaces its one notification target.
+ * events are kept; `send` replaces its one notification target, `targets` all of them.
  */
-function open({ file }, { send, claim: wrap = (claim) => claim, alerts: wrapAlerts = (alerts) => alerts, env = {} } = {}) {
+function open({ file }, { send, targets, claim: wrap = (claim) => claim, alerts: wrapAlerts = (alerts) => alerts, env = {} } = {}) {
   const cfg = loadConfig(file);
   const stateFile = path.join(cfg.dir, "state.json");
   const events = [];
@@ -56,7 +56,7 @@ function open({ file }, { send, claim: wrap = (claim) => claim, alerts: wrapAler
   const state = openState(canonicalStateFile(stateFile), claim, log);
   const alerts = wrapAlerts(openAlerts(stateFile, claim));
   const posts = [];
-  const notifier = createNotifier([{ name: "discord", send: send ?? (async (embeds) => void posts.push(...embeds)) }]);
+  const notifier = createNotifier(targets ?? [{ name: "discord", send: send ?? (async (embeds) => void posts.push(...embeds)) }]);
   // Backstop if the log guard above is ever bypassed: a checkout finds no config and exits before any request.
   const watcher = createWatcher({ cfg, configFile: path.join(cfg.dir, "no-checkout-here.json"), notifier, state, alerts, claim, log, env, dryRun: false });
   return { watcher, posts, events, stateFile, titles: () => posts.map((post) => post.title) };
@@ -419,4 +419,120 @@ test("a slot at the other instant of a repeated clock time never takes a checkou
   assert.equal(posts.length, 2, "the new table and the checkout's alert each go out");
   assert.match(posts[1].description, /Checkout not confirmed/);
   assert.deepEqual(readAlerts(stateFile), []);
+});
+
+test("a batch that fails as a whole is retried, after Check failed and over several rounds, without repeating what each target took", async (t) => {
+  const config = setup(t, { shops: [{ shop: SHOP, name: "One", targets: [{ date }] }, { shop: "other-shop", name: "Two", targets: [{ date }] }] });
+  const answer = (url) => (url.includes("/available/timetable") ? timetable([["19:00", "dinner"]]) : noPage());
+  // Who took what. While failing, Discord refuses every post and ntfy takes One but refuses Two.
+  const took = [];
+  let failing = true;
+  const target = (name, refuses) => ({
+    name,
+    send: async (embeds, { accepted }) => {
+      for (const [i, e] of embeds.entries()) {
+        if (failing && refuses(e.title)) throw new Error(`${name} post failed: HTTP 400`);
+        took.push([name, e.title]);
+        accepted?.(i);
+      }
+    },
+  });
+  const watched = open(config, { targets: [target("discord", (title) => title !== "Check failed"), target("ntfy", (title) => /^Two/.test(title))] });
+  // As the CLI's loop does: a delivery that fails is a failed check, which retries the pending alerts and posts "Check failed".
+  for (let round = 0; round < 4; round++) {
+    if (round === 3) failing = false;
+    const { outcomes } = await cycle([watched], answer);
+    if (outcomes[0].status === "rejected") {
+      await watched.watcher.checkFailed(outcomes[0].reason, 60_000);
+      await watched.watcher.reportCheckFailed(outcomes[0].reason, 60_000).catch(() => {});
+    }
+  }
+  const alerts = (name) => took.filter(([who, title]) => who === name && title !== "Check failed").map(([, title]) => title.split(" ")[0]).sort();
+  assert.deepEqual(alerts("discord"), ["One", "Two"]);
+  assert.deepEqual(alerts("ntfy"), ["One", "Two"], "One went out once, though three rounds and their retries failed");
+  assert.ok(took.some(([who, title]) => who === "ntfy" && title === "Check failed"));
+  // Delivered, the alerts leave: nothing is remembered once they are no longer found.
+  await cycle([watched], (url) => (url.includes("/available/timetable") ? timetable([]) : noPage()));
+  assert.deepEqual([watched.watcher.retry.took.size, watched.watcher.retry.items.size], [0, 0]);
+});
+
+/**
+ * Two shops, One and Two, each with a table at 19:00 unless `rounds[i]` says
+ * otherwise ("fail" for a failed request). While failing, ntfy takes One and
+ * refuses Two. Returns how often ntfy took each.
+ */
+async function retryRounds(t, rounds, fixedAt) {
+  const config = setup(t, { shops: [{ shop: SHOP, name: "One", targets: [{ date }] }, { shop: "other-shop", name: "Two", targets: [{ date }] }] });
+  const took = [];
+  let failing = true;
+  const watched = open(config, { targets: [{
+    name: "ntfy",
+    send: async (embeds, { accepted }) => {
+      for (const [i, e] of embeds.entries()) {
+        if (failing && /^Two/.test(e.title)) throw new Error("ntfy post failed: HTTP 400");
+        took.push(e.title.split(" ")[0]);
+        accepted(i);
+      }
+    },
+  }] });
+  const start = Date.now();
+  for (const [i, round] of rounds.entries()) {
+    if (i === fixedAt) failing = false;
+    const { outcomes } = await cycle([watched], (url) => {
+      if (!url.includes("/available/timetable")) return noPage();
+      const times = round[url.includes("other-shop") ? "two" : "one"] ?? ["19:00"];
+      return times === "fail" ? new Response("down", { status: 500 }) : timetable(times.map((time) => [time, "dinner"]));
+    }, { now: start + i * 300_000 });
+    if (outcomes[0].status === "rejected") await watched.watcher.checkFailed(outcomes[0].reason, 60_000);
+  }
+  return Object.groupBy(took.filter((title) => title !== "Check"), (title) => title);
+}
+
+test("a retried alert is not repeated when the batch around it changes its button's wording", async (t) => {
+  // Two leaves the batch: One's button no longer names its shop, but it is the same alert.
+  const took = await retryRounds(t, [{}, {}, { two: [] }, {}], 3);
+  assert.equal(took.One.length, 1);
+  assert.equal(took.Two.length, 1);
+});
+
+test("a failed request for a shop does not end the retry memory of its alerts", async (t) => {
+  // One's request fails in between: that says nothing about its table, so One is not sent again.
+  const took = await retryRounds(t, [{}, { one: "fail" }, {}, { one: "fail" }, {}], 4);
+  assert.equal(took.One.length, 1);
+  assert.equal(took.Two.length, 1);
+});
+
+test("a target that takes an alert after its memory ended does not skip the next one", async (t) => {
+  const config = shopConfig(t);
+  const took = [];
+  let slow = null;
+  const target = (name) => ({
+    name,
+    send: async (embeds, { accepted }) => {
+      if (name === "slow" && slow) await slow.promise;
+      for (const [i, e] of embeds.entries()) {
+        took.push(name);
+        accepted(i);
+      }
+    },
+  });
+  const watched = open(config, { targets: [target("fast"), target("slow")] });
+  const start = Date.now();
+  let i = 0;
+  const round = (open) => cycle([watched], (url) => (url.includes("/available/timetable") ? timetable(open ? [["19:00", "dinner"]] : []) : noPage()), { now: start + i++ * 300_000 });
+  const gone = async () => { for (let k = 0; k < 3; k++) await round(false); };
+  await round(true);
+  await gone();
+  // Back while the slow target hangs: the fast one delivers it, and the next check ends its memory.
+  slow = Promise.withResolvers();
+  await round(true);
+  await round(true);
+  slow.resolve();
+  slow = null;
+  await Bun.sleep(10);
+  took.length = 0;
+  await gone();
+  await round(true);
+  await Bun.sleep(10);
+  assert.deepEqual(took.sort(), ["fast", "slow"], "back again, it is a new alert on both");
 });

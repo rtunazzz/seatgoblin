@@ -1,4 +1,5 @@
-// Notification targets: Discord, Telegram and ntfy.
+// Notification targets: Discord, Telegram, ntfy and a browser's page
+// notifications (hosted mode's Web Push, webpush.mjs).
 //
 // A message is the object embed() returns, plus an optional `{ label, url }`
 // link button (linkButton in embeds.mjs). The title is plain text. Description,
@@ -7,7 +8,8 @@
 // as-is; Telegram and ntfy tokenise it with MARKUP.
 //
 // Discord batches embeds into its per-message limits: 10 embeds and 6000
-// characters of embed text. Telegram and ntfy send one message per embed.
+// characters of embed text. Telegram, ntfy and page notifications send one
+// message per embed. A target tells `accepted(i)` once embed i went out.
 const MAX_EMBEDS = 10;
 const MAX_CHARS = 6000;
 const ICON_URL = "https://raw.githubusercontent.com/rtunazzz/seatgoblin/main/assets/icon.png";
@@ -24,16 +26,19 @@ export const COLORS = {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Every target's URL holds its credential, so an error names the target and a
-// status or system code, never an error message or the URL.
-// `redirect: "error"` keeps a post on the host it was addressed to (hosted mode's allowlist).
+// status or system code, never an error message or the URL; `status` carries
+// the last HTTP status. `redirect: "error"` keeps a post on the host it was
+// addressed to (hosted mode's allowlist).
 async function post(name, url, init, { attempts = 3, timeoutMs = 15000, redirect = "follow" } = {}) {
   let lastError;
+  let status;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       const res = await fetch(url, { method: "POST", redirect, ...init, signal: AbortSignal.timeout(timeoutMs) });
       if (res.ok) return;
+      status = res.status;
       lastError = `HTTP ${res.status}`;
-      if (res.status === 429) {
+      if (res.status === 429 || (res.status === 503 && res.headers.has("retry-after"))) {
         // Discord answers retry_after, Telegram parameters.retry_after, ntfy the header.
         const body = await res.json().catch(() => ({}));
         const wait = (body?.retry_after ?? body?.parameters?.retry_after ?? Number(res.headers.get("retry-after"))) || 1;
@@ -46,7 +51,7 @@ async function post(name, url, init, { attempts = 3, timeoutMs = 15000, redirect
     }
     if (attempt < attempts) await sleep(2000 * attempt);
   }
-  throw new Error(`${name} post failed: ${lastError}`);
+  throw Object.assign(new Error(`${name} post failed: ${lastError}`), { status });
 }
 
 const json = (body) => ({ headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -83,7 +88,7 @@ const embedChars = (e) =>
  * button for `embeds[i]` (or null); each message carries the buttons of its own
  * embeds, five to a row.
  */
-const discord = (webhook, options) => async (embeds, { buttons = [] }) => {
+const discord = (webhook, options) => async (embeds, { buttons = [], accepted }) => {
   for (let i = 0; i < embeds.length; ) {
     let end = i + 1;
     let chars = embedChars(embeds[i]);
@@ -107,6 +112,7 @@ const discord = (webhook, options) => async (embeds, { buttons = [] }) => {
       embeds: embeds.slice(i, end),
       ...(components.length ? { components } : {}),
     }), options);
+    for (let j = i; j < end; j++) accepted?.(j);
     i = end;
   }
 };
@@ -179,7 +185,7 @@ function telegramText(e) {
   ].filter(Boolean).join("\n\n");
 }
 
-const telegram = (token, chatId) => async (embeds, { buttons = [] }) => {
+const telegram = (token, chatId) => async (embeds, { buttons = [], accepted }) => {
   for (const [i, e] of embeds.entries()) {
     const url = link(buttons[i]?.url);
     await post("telegram", `https://api.telegram.org/bot${token}/sendMessage`, json({
@@ -189,6 +195,7 @@ const telegram = (token, chatId) => async (embeds, { buttons = [] }) => {
       link_preview_options: { is_disabled: true },
       ...(url ? { reply_markup: { inline_keyboard: [[{ text: buttons[i].label, url }]] } } : {}),
     }));
+    accepted?.(i);
   }
 };
 
@@ -209,7 +216,7 @@ const ntfyText = (e) => [
 ].filter(Boolean).join("\n\n");
 
 // A JSON publish goes to the server root with the topic in the body.
-const ntfy = (root, topic, options) => async (embeds, { buttons = [] }) => {
+const ntfy = (root, topic, options) => async (embeds, { buttons = [], accepted }) => {
   for (const [i, e] of embeds.entries()) {
     const [priority, tag] = NTFY[e.color] ?? NTFY[COLORS.error];
     const click = link(e.url);
@@ -223,18 +230,61 @@ const ntfy = (root, topic, options) => async (embeds, { buttons = [] }) => {
       ...(click ? { click } : {}),
       ...(action ? { actions: [{ action: "view", label: buttons[i].label, url: action }] } : {}),
     }), options);
+    accepted?.(i);
+  }
+};
+
+/**
+ * A page notification as the service worker shows it: the title, the text as
+ * ntfy shows it, where tapping it goes (the button's link, else the title's),
+ * and when it was found, which the service worker shows in the device's own
+ * time; within what one push message holds once encrypted.
+ */
+export function pushMessage(e, button, max) {
+  const found = Date.parse(e.timestamp);
+  const message = (m) => ({
+    title: clip(m.title, 200),
+    body: ntfyText(m),
+    ...(link(button?.url ?? m.url) ? { url: link(button?.url ?? m.url) } : {}),
+    ...(Number.isFinite(found) ? { found } : {}),
+  });
+  return message(fit(e, max, (m) => Buffer.byteLength(JSON.stringify(message(m)))));
+}
+
+// A table or something to act on may wake the phone; the rest waits for it.
+const URGENT = new Set([COLORS.slot, COLORS.action, COLORS.booked]);
+
+/**
+ * One browser's page notifications: `request(embed, button, urgency, expires)`
+ * gives the encrypted post to its push service (null once its address is off
+ * the allowlist); `gone()` hears that the service no longer knows it,
+ * `failed()` that it refused otherwise, and `delivered()` that it took one.
+ */
+const push = ({ request, gone, failed, delivered }, options) => async (embeds, { buttons = [], expires = [], accepted }) => {
+  for (const [i, e] of embeds.entries()) {
+    const built = request(e, buttons[i], URGENT.has(e.color) ? "high" : "normal", expires[i]);
+    if (!built) throw new Error("push post failed: not a push service");
+    try {
+      await post("push", built.url, built.init, options);
+    } catch (err) {
+      if (err.status === 404 || err.status === 410) gone?.();
+      else failed?.();
+      throw err;
+    }
+    delivered?.();
+    accepted?.(i);
   }
 };
 
 /**
  * Targets as `[{ name, send }]` from a plain spec:
- * `{ discord: webhookUrl, telegram: { token, chatId }, ntfy: publishUrl }`, each
- * optional. An error names the setting by `labels`, never its value.
- * `options` (`attempts`, `timeoutMs`, `redirect`) apply to every Discord and
- * ntfy post.
+ * `{ discord: webhookUrl, telegram: { token, chatId }, ntfy: publishUrl, push: [device] }`,
+ * each optional; a push device is `{ id, request, gone, failed, delivered }` as `push` above takes it.
+ * An error names the setting by `labels`, never its value. `options`
+ * (`attempts`, `timeoutMs`, `redirect`) apply to every Discord, ntfy and push post.
  */
 export function buildTargets(
-  { discord: webhook, telegram: chat, ntfy: ntfyUrl } = {},
+  { discord: webhook, telegram: chat, ntfy: ntfyUrl, push: devices = [] } = {},
   labels = { telegram: "telegram.token and telegram.chatId", ntfy: "ntfy" },
   options = {},
 ) {
@@ -251,6 +301,7 @@ export function buildTargets(
     url.pathname = url.pathname.slice(0, -topic.length);
     targets.push({ name: "ntfy", send: ntfy(url.href, topic, options) });
   }
+  for (const device of devices) targets.push({ name: `push ${device.id}`, send: push(device, options) });
   return targets;
 }
 
@@ -268,16 +319,28 @@ export function notifyTargets(cfg, env = process.env) {
  * every target in parallel and resolves as soon as one accepts, so a slow
  * target never holds up the caller; the others finish in the background and
  * log `notify-target-failed`. It throws only when every target failed.
- * `settled` waits for every send still running and resolves to the target
- * failures since it last asked.
+ * `took[i]`, the caller's memory of a batch it retries, is the set of the
+ * names of the targets that took embed i: each target skips what it took
+ * before, and what it takes now is added. `expires[i]` (unix seconds) is when
+ * embed i stops being of use. `settled`
+ * waits for every send still running and resolves to the target failures
+ * since it last asked.
  */
 export function createNotifier(targets) {
   const running = new Set();
   let failed = 0;
   return {
     targets,
-    async send(embeds, { buttons = [], log } = {}) {
-      const sends = targets.map((target) => target.send(embeds, { buttons }));
+    async send(embeds, { buttons = [], expires = [], log, took } = {}) {
+      const sends = targets.map(async (target) => {
+        const left = embeds.flatMap((_, i) => (took?.[i]?.has(target.name) ? [] : [i]));
+        if (!left.length) return;
+        await target.send(left.map((i) => embeds[i]), {
+          buttons: left.map((i) => buttons[i]),
+          expires: left.map((i) => expires[i]),
+          accepted: (j) => took?.[left[j]]?.add(target.name),
+        });
+      });
       const done = Promise.allSettled(sends).then((results) => {
         running.delete(done);
         const failures = results.flatMap((r, i) => (r.status === "rejected" ? [{ name: targets[i].name, error: r.reason.message }] : []));

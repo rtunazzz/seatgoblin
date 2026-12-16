@@ -104,7 +104,7 @@ export function serveHub(handler = (req, res) => void res.writeHead(404).end()) 
       const chunks = [];
       req.on("data", (chunk) => chunks.push(chunk));
       req.on("end", () => {
-        requests.push({ method: req.method, url: req.url, body: Buffer.concat(chunks).toString() });
+        requests.push({ method: req.method, url: req.url, headers: req.headers, bytes: Buffer.concat(chunks), body: Buffer.concat(chunks).toString() });
         if (req.url === "/offline-probe") {
           res.setHeader("x-offline-probe", "hub");
           return res.end();

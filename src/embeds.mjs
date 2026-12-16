@@ -208,6 +208,12 @@ function priceText(offer) {
   return off > 0 && off < 100 ? `**${now}** ~~${was}~~ (−${off}%)` : `${now} (was ${was})`;
 }
 
+/** When an offer's pickup window closes, in unix seconds, or null when its date or time can't be read. */
+export function offerEnds(offer) {
+  const end = /(\d{2}:\d{2})\s*$/.exec(offer.pickupWindow ?? "")?.[1];
+  return isCalendarDate(offer.pickupDate) && validClock(end) ? Math.floor(epochAt(offer.pickupDate, end, offer.shop.timezone) / 1000) : null;
+}
+
 function pickupText(offer) {
   const tz = offer.shop.timezone;
   const start = /^(\d{2}:\d{2})/.exec(offer.pickupWindow)?.[1];

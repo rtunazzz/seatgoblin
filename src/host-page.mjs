@@ -10,6 +10,7 @@ import { MAX_PARTY, WEEKDAYS } from "./targets.mjs";
 import { MAX_AREAS, MAX_DAYS_AHEAD, MAX_RADIUS_KM, MAX_RESTAURANTS } from "./host-store.mjs";
 import { MIN_QUERY, MIN_RADIUS_KM, approximate, holds } from "./host-places.mjs";
 import { addDays, humanDate, localParts } from "./time.mjs";
+import { qrSvg } from "./qr.mjs";
 
 /** A file of the checkout the host serves itself, under a path that changes with its bytes, so a browser keeps it for good. */
 function asset(file, type) {
@@ -22,7 +23,14 @@ export const FONT = asset("fonts/gabarito.woff2", "font/woff2");
 // leaflet-1.9.4.tgz, integrity sha512-nxS1ynzJOmOlHp+iL3FyWqK89GtNL8U8rvlMOsQdTTssxZwCXh8N2NB3GDQOL+YR3XnWyZAxwQixURb+FA74PA==.
 // Only the screens with a map load it.
 const LEAFLET = { js: asset("vendor/leaflet/leaflet.js", "text/javascript; charset=utf-8"), css: asset("vendor/leaflet/leaflet.css", "text/css; charset=utf-8") };
-export const ASSETS = [FONT, LEAFLET.js, LEAFLET.css];
+// The app's icons: on the Home Screen (opaque, as iOS wants it), in a notification, and its monochrome badge.
+export const ICONS = {
+  small: asset("icons/icon-192.png", "image/png"),
+  large: asset("icons/icon-512.png", "image/png"),
+  touch: asset("icons/apple-touch-icon.png", "image/png"),
+  badge: asset("icons/badge.png", "image/png"),
+};
+export const ASSETS = [FONT, LEAFLET.js, LEAFLET.css, ...Object.values(ICONS)];
 /** Where a map's tiles come from: OpenStreetMap's own, asked by the friend's browser. */
 export const TILES = "https://tile.openstreetmap.org";
 
@@ -52,7 +60,7 @@ p{margin:0}
 .top .wrap{display:flex;justify-content:space-between;align-items:flex-end;gap:8px;padding-top:24px}
 .top div{padding-bottom:22px;min-width:0}.top h1{font-size:30px;overflow-wrap:anywhere}.top p{margin-top:8px;color:var(--header-muted);font-size:16px}
 .goblin{display:block;flex:none;width:140px;height:64px;margin-bottom:-7px}
-.bar{border-bottom:4px solid var(--gold)}.bar .wrap{display:flex;align-items:center;gap:4px;padding:10px 8px}.bar h1{font-size:21px;overflow-wrap:anywhere}
+.bar{border-bottom:4px solid var(--gold)}.bar .wrap{display:flex;align-items:center;gap:4px;padding:10px 8px}.bar h1{font-size:21px;overflow-wrap:anywhere}.bar.solo .wrap{padding:10px 20px}
 .back{flex:none;width:44px;height:44px;display:grid;place-items:center;color:var(--text);border-radius:10px}
 main.wrap{padding-top:20px;padding-bottom:48px}
 .lead{margin:8px 0 16px;color:var(--muted)}.muted{color:var(--muted);font-size:15px}.site{overflow-wrap:anywhere}
@@ -103,7 +111,7 @@ fieldset:has(input[value=custom]:not(:checked)) .custom{display:none}
 .sentence{margin:24px 0 0;padding-top:16px;border-top:1px solid var(--line);font-size:18px}
 .next{margin-top:20px;color:var(--muted);font-size:15px}
 .sentence+.primary,.next+.primary{margin-top:12px}
-details{margin-top:14px}summary{display:flex;align-items:center;min-height:44px;color:var(--accent);font-weight:600;cursor:pointer}
+details{margin-top:14px}summary{display:flex;align-items:center;min-height:44px;color:var(--accent);font-weight:600;cursor:pointer}.help>details{margin:0 0 0 14px;padding-left:12px;border-left:2px solid var(--line)}.help>details summary{font-weight:500}
 .combo{position:relative}
 .combo ul{list-style:none;margin:6px 0 0;padding:4px;border:2px solid var(--control);border-radius:12px;background:var(--field)}
 .combo li{padding:11px 10px;min-height:44px;border-radius:8px;cursor:pointer}
@@ -119,19 +127,31 @@ details{margin-top:14px}summary{display:flex;align-items:center;min-height:44px;
 .handle{touch-action:none;cursor:grab}.handle::after{content:"";position:absolute;inset:9px;border-radius:50%;background:var(--accent);border:4px solid var(--field);box-shadow:0 1px 4px #0008}
 .area-map p{display:flex;justify-content:space-between;flex-wrap:wrap;gap:0 12px;margin-top:4px}.area-map .credit{margin:0}
 .steps{margin:0;padding:0 0 0 24px;display:flex;flex-direction:column;gap:22px}.steps strong{display:block;font-weight:600}.steps .muted{display:block;font-size:16px}
-.steps .done{color:var(--muted)}
+.steps .done{color:var(--muted)}.steps.app{gap:14px}
+.steps.app .do{margin:0;font-size:18px}
+.steps.app .muted{font-size:15px}
 .channel{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:10px}
 .channel code{align-self:stretch;padding:11px 12px;border-radius:10px;background:var(--code);overflow-wrap:anywhere;font:inherit;font-size:15px;user-select:all;-webkit-user-select:all}
 .fixes{margin:8px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
 .phones{margin-top:28px}
 .gap{margin-top:10px}.later{margin-top:28px}h2.later{margin-top:28px}
 .note{margin-top:32px;color:var(--muted);font-size:15px}
+.key{display:inline-flex;align-items:center;gap:5px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--field);font-weight:600;white-space:nowrap}
+.glyph{flex:none}.primary .glyph{margin-right:8px}
+.count{color:var(--muted);font-size:15px;font-weight:600}.do{margin-top:4px;font-size:20px;font-weight:700;line-height:1.6}
+.here{margin-top:4px}.here .primary{margin-top:16px}
+.panel{margin:0 0 24px;padding:16px;border-radius:14px;background:var(--code)}.panel strong{display:block;font-size:19px;font-weight:700}.panel .primary{margin-top:14px}
+.devices{list-style:none;margin:4px 0 8px;padding:0}.devices li{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0 16px;padding:8px 0;border-bottom:1px solid var(--line)}
+.devices .what{min-width:0}.devices strong{display:block;font-weight:600;overflow-wrap:anywhere}.devices .acts{display:flex;gap:18px}
+.quiet.danger{color:var(--danger)}
+.choices.two{margin-top:4px}.choice.plain{background:var(--code);padding:18px 20px}.choice.plain strong{font-size:20px}.choice.plain span{color:var(--muted)}
+.qr-box{width:min(100%,232px);margin:4px 0 14px;padding:10px;border-radius:12px;background:#fff}.qr{display:block;width:100%;height:auto}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 [hidden]{display:none!important}
 @media (min-width:700px){main.wrap{padding-top:28px}}
 /* Pills get too tight for their words and a checkmark below this: four go two to a row, five three, the days four. */
 @media (max-width:439px){.c4{grid-template-columns:repeat(2,minmax(0,1fr))}.c5{grid-template-columns:repeat(3,minmax(0,1fr))}.c7{grid-template-columns:repeat(4,minmax(0,1fr))}}
-@media (max-width:359px){.wrap{padding:0 14px}.goblin{width:110px;height:50px;margin-bottom:-6px}.top h1{font-size:26px}.pill span{font-size:14px}}
+@media (max-width:359px){.wrap{padding:0 14px}.bar.solo .wrap{padding:10px 14px}.goblin{width:110px;height:50px;margin-bottom:-6px}.top h1{font-size:26px}.pill span{font-size:14px}}
 `;
 
 const GOBLIN = `<svg class="goblin" viewBox="30 204 452 206" aria-hidden="true"><path d="M150 252 C103 243 60 224 34 228 C42 294 88 340 150 344 Z M362 252 C409 243 452 224 478 228 C470 294 424 340 362 344 Z" fill="#3FB36B"/><path d="M116 386 C104 284 160 208 256 208 C352 208 408 284 396 386 Z" fill="#7BE495"/><g fill="#FBF8E9"><circle cx="204" cy="318" r="46"/><circle cx="308" cy="318" r="46"/></g><g fill="#10231A"><circle cx="215" cy="325" r="21"/><circle cx="319" cy="325" r="21"/></g><path d="M84 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z M117 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z M150 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z M334 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z M367 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z M400 374 a14 14 0 0 1 28 0 v22 a14 14 0 0 1 -28 0 Z" fill="#3FB36B"/></svg>`;
@@ -523,13 +543,206 @@ addEventListener("pageshow", () => {
   }
 });`;
 
-// iPadOS names itself a Mac; its touch points give it away, and it gets the iPhone's steps.
+// iPadOS names itself a Mac; its touch points and Safari's navigator.standalone,
+// which no Mac browser has, give it away. A cookie tells the server, which
+// shows this screen again with the iPhone and iPad steps, and names the device "iPad".
 const IPAD = `
-if (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) {
-  const url = new URL(location.href);
-  url.searchParams.set("phone", "iphone");
-  location.replace(url);
+if (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 && "standalone" in navigator && !/(?:^|;\\s*)seatgoblin-ipad=1(?:;|$)/.test(document.cookie)) {
+  document.cookie = "seatgoblin-ipad=1; path=/; max-age=34560000; SameSite=Strict" + (location.protocol === "https:" ? "; Secure" : "");
+  location.reload();
 }`;
+
+// Page notifications, shared by every screen that knows the friend's devices
+// (an element with data-devices, data-key and data-csrf): this browser's
+// device id and the address it was saved with, kept in its own storage for the
+// friend signed in (a browser shared by two keeps each one's); its
+// subscription under this server's key, made if need be; and, on opening the
+// page with notifications still allowed, a device of this friend's whose
+// subscription changed, or which the server dropped, is renewed. One the
+// server doesn't know at all (removed by the friend) is forgotten here. An
+// address the server says is gone (410) is dropped for a fresh one, once.
+const PUSH = `
+const STORE = "seatgoblin-device";
+const holder = document.querySelector("[data-devices]");
+const friend = holder?.dataset.csrf.slice(0, 16);
+const supported = window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const mine = () => {
+  try {
+    const value = JSON.parse(localStorage.getItem(STORE));
+    return value?.friend === friend ? value : null;
+  } catch {
+    return null;
+  }
+};
+const remember = (value) => {
+  try {
+    if (value) localStorage.setItem(STORE, JSON.stringify({ ...value, friend }));
+    else if (mine()) localStorage.removeItem(STORE);
+  } catch {}
+};
+const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const sameKey = (sub) => {
+  const key = sub.options?.applicationServerKey;
+  if (!key) return true;
+  const [a, b] = [new Uint8Array(key), bytes(holder.dataset.key)];
+  return a.length === b.length && a.every((x, i) => x === b[i]);
+};
+const subscribed = async () => {
+  await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+  const registration = await navigator.serviceWorker.ready;
+  let sub = await registration.pushManager.getSubscription();
+  if (sub && !sameKey(sub)) {
+    await sub.unsubscribe();
+    sub = null;
+  }
+  return sub ?? registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(holder.dataset.key) });
+};
+const postForm = (path, fields) => fetch(path, {
+  method: "POST",
+  headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+  body: new URLSearchParams({ csrf: holder.dataset.csrf, ...fields }),
+});
+const fieldsOf = (sub) => {
+  const json = sub.toJSON();
+  return { endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth };
+};
+const saved = async (path, fields, sub) => {
+  let response = await postForm(path, { ...fields, ...fieldsOf(sub) });
+  if (response.status === 410) {
+    await sub.unsubscribe();
+    sub = await subscribed();
+    response = await postForm(path, { ...fields, ...fieldsOf(sub) });
+  }
+  return { response, sub };
+};
+(async () => {
+  const me = mine();
+  if (!holder || !me || !supported || Notification.permission !== "granted") return;
+  const listed = holder.dataset.devices.split(" ").includes(me.id);
+  const current = await subscribed();
+  if (listed && current.endpoint === me.endpoint) return;
+  const { response, sub } = await saved("/alerts/device/renew", { device: me.id }, current);
+  if (response.ok) {
+    remember({ id: me.id, endpoint: sub.endpoint });
+    if (!listed) location.reload();
+  } else if (response.status === 404) remember(null);
+})().catch(() => {});`;
+
+// The notifications screen's guide for this device: one state shown, by what
+// this browser can do and has done; once it is on, "Add another device"
+// replaces the other devices' steps. In another app's browser the address
+// becomes the friend's sign-in link, so its "Open in Safari" signs in there.
+const GUIDE_STATE = `
+const here = document.getElementById("here");
+if (here) {
+  const show = (name) => {
+    for (const el of here.querySelectorAll("[data-state]")) el.hidden = el.dataset.state !== name;
+    for (const el of document.querySelectorAll("[data-when-on]")) el.hidden = (el.dataset.whenOn === "yes") !== (name === "on");
+  };
+  const agent = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1 && "standalone" in navigator);
+  const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+  const version = /OS (\\d+)_(\\d+)/.exec(agent) || /Version\\/(\\d+)\\.(\\d+)/.exec(agent);
+  const me = mine();
+  if (me) document.querySelector('[data-device="' + CSS.escape(me.id) + '"] .this')?.removeAttribute("hidden");
+  if (here.dataset.inapp) {
+    try {
+      history.replaceState(null, "", here.dataset.inapp);
+    } catch {}
+    show("inapp");
+  } else if (ios && version && Number(version[1]) * 100 + Number(version[2]) < 1604) show("old");
+  else if (ios && !standalone && !supported) show("install");
+  else if (!supported) show("unsupported");
+  else if (Notification.permission === "denied") show("denied");
+  else if (me && here.dataset.devices.split(" ").includes(me.id) && Notification.permission === "granted") show("on");
+  else show("turn-on");
+  for (const button of here.querySelectorAll("[data-turn-on]")) {
+    button.addEventListener("click", async () => {
+      show("allow");
+      let permission;
+      try {
+        permission = await Notification.requestPermission();
+      } catch {
+        permission = Notification.permission;
+      }
+      if (permission === "denied") return show("denied");
+      if (permission !== "granted") return show("dismissed");
+      show("saving");
+      let answer = null;
+      try {
+        const { response, sub } = await saved("/alerts/device", { device: mine()?.id ?? "" }, await subscribed());
+        answer = await response.json();
+        if (response.ok) {
+          remember({ id: answer.device, endpoint: sub.endpoint });
+          return location.assign(answer.next);
+        }
+      } catch {}
+      here.querySelector("[data-error]").textContent = answer?.error ?? "Notifications couldn't be turned on. Try again.";
+      show("failed");
+    });
+  }
+}`;
+
+// Opened from its Home Screen icon, the app goes on to the next step, or Home once this device is set up.
+const FROM_ICON = `
+if (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches) {
+  let known = null;
+  try {
+    known = localStorage.getItem("seatgoblin-device");
+  } catch {}
+  location.replace(known ? "/" : "/alerts?via=page");
+}`;
+
+/**
+ * The service worker: every push shows a notification, whatever it holds,
+ * with when it was found in the device's own time, and tapping one opens its
+ * link (an https page, else this page). It caches nothing and answers no request.
+ */
+export const SERVICE_WORKER = `// SeatGoblin's notifications.
+const ICON = ${JSON.stringify(ICONS.small.path)};
+const BADGE = ${JSON.stringify(ICONS.badge.path)};
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener("push", (event) => {
+  let message = {};
+  try {
+    message = event.data?.json() ?? {};
+  } catch {}
+  const text = (value) => (typeof value === "string" ? value : "");
+  const url = /^https:\\/\\//.test(text(message.url)) ? message.url : "/";
+  const found = Number.isFinite(message.found) ? "Found at " + new Date(message.found).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + "." : "";
+  const body = [text(message.body), found].filter(Boolean).join("\\n") || "Something new.";
+  event.waitUntil(self.registration.showNotification(text(message.title) || "SeatGoblin", { body, icon: ICON, badge: BADGE, data: { url } }));
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(self.clients.openWindow(event.notification.data?.url ?? "/"));
+});
+// A subscription the browser replaced is renewed with the same key; the page tells the server when next opened.
+self.addEventListener("pushsubscriptionchange", (event) => {
+  const options = event.oldSubscription?.options;
+  if (options) event.waitUntil(self.registration.pushManager.subscribe(options));
+});
+`;
+
+/** The Home Screen app a friend adds on an iPhone: it opens at their own sign-in link, `start`. */
+export const manifest = (start) => JSON.stringify({
+  id: "/",
+  name: "SeatGoblin",
+  short_name: "SeatGoblin",
+  start_url: start,
+  scope: "/",
+  display: "standalone",
+  background_color: "#10231a",
+  theme_color: "#10231a",
+  icons: [
+    { src: ICONS.small.path, sizes: "192x192", type: "image/png", purpose: "any maskable" },
+    { src: ICONS.large.path, sizes: "512x512", type: "image/png", purpose: "any maskable" },
+  ],
+});
+
+/** What a screen needs to keep a device's notifications working: hidden, read by PUSH. */
+const holderOf = ({ alerts, csrf, publicKey }) => `<div hidden data-key="${esc(publicKey)}" data-csrf="${esc(csrf)}" data-devices="${esc(alerts.devices.map((device) => device.id).join(" "))}"></div>`;
 
 const hidden = (name, value) => `<input type="hidden" name="${esc(name)}" value="${esc(value)}">`;
 const form = (action, csrf, inner, attrs = "") => `<form method="post" action="${action}"${attrs}>${hidden("csrf", csrf)}${inner}</form>`;
@@ -583,8 +796,13 @@ function ago(ms) {
   return `${Math.floor(minutes / 60)} hours ago`;
 }
 
+/** "a", "a and b", "a, b and c". */
+const and = (items) => items.join(", ").replace(/, ([^,]*)$/, " and $1");
+
 /** Where notifications go, in a few words. */
-const destination = (alerts) => (alerts.kind === "discord" ? "your Discord channel" : "your phone");
+const destination = (alerts) => (alerts.kind === "discord" ? "your Discord channel" : alerts.kind === "push" ? and(alerts.devices.map((device) => device.label)) : "the ntfy app");
+/** The way alerts go while page notifications wait for a test to arrive, or null. */
+const waiting = (alerts) => (alerts.devices.length && !alerts.page && alerts.kind ? (alerts.kind === "discord" ? "Discord" : "the ntfy app") : null);
 
 /** What the header says of the friend's checks: only what the runner actually did. */
 function checkLine({ alerts, watches, status }) {
@@ -657,13 +875,23 @@ function seenList(watch, sight, now) {
   return `<ul class="seen">${shown.map((item) => seenItem(item, sight.timezone, now)).join("")}</ul>${rest}`;
 }
 
+/** The devices that stopped taking notifications, until they are back or the friend dismisses them; `back` is where dismissing lands. */
+function lostBlock({ alerts, csrf }, back) {
+  if (!alerts.lost.length || !alerts.kind) return "";
+  const names = and(alerts.lost.map((entry) => entry.label));
+  return `<div class="setup"><strong>Notifications stopped on ${esc(names)}</strong><p>${alerts.lost.length === 1 ? "It doesn't" : "They don't"} accept them any more. Your alerts still go to ${esc(destination(alerts))}.</p><a class="primary" href="/alerts?via=page">Turn them on again</a>${form("/alerts/lost/dismiss", csrf, `${hidden("back", back)}${button("quiet gap", "Dismiss", "Saving…")}`)}</div>`;
+}
+
 /** The unfinished notification setup, as the most prominent thing on Home. */
-function setupBlock(alerts) {
-  if (alerts.confirmed) return `<div class="where"><p>Notifications go to ${destination(alerts)}.</p><a href="/alerts">Change</a></div>`;
+function setupBlock(model) {
+  const { alerts } = model;
+  if (alerts.confirmed) return `${lostBlock(model, "home")}<div class="where"><p>Notifications go to ${esc(destination(alerts))}.</p><a href="/alerts">Change</a></div>`;
   const [title, text, action] = alerts.kind
     ? ["Finish setting up notifications", "Send a test and confirm it arrived.", "Finish setup"]
-    : ["One more step: get notifications on your phone", "Nothing is watched until you do.", "Set up notifications"];
-  return `<div class="setup"><strong>${title}</strong><p>${text}</p><a class="primary" href="/alerts">${action}</a></div>`;
+    : alerts.lost.length
+      ? [`Notifications stopped: ${and(alerts.lost.map((entry) => entry.label))} ${alerts.lost.length === 1 ? "doesn't" : "don't"} accept them any more`, "Nothing is watched until you turn them on again.", "Turn them on again"]
+      : ["One more step: turn on notifications", "Nothing is watched until you do.", "Set up notifications"];
+  return `<div class="setup"><strong>${esc(title)}</strong><p>${text}</p><a class="primary" href="/alerts">${action}</a></div>`;
 }
 
 /** One watch: what it looks for, what it sees now, and a way to change it. */
@@ -700,11 +928,14 @@ export function renderHome(model) {
   if (!watches.length) {
     body += choices(model);
   } else {
-    body += `${setupBlock(alerts)}<ul class="watches">${watches.map((w) => `<li><a class="watch" href="/watch?id=${encodeURIComponent(w.id)}"><span class="tile ${w.kind}">${icon(w.kind, 26)}</span><span class="what"><strong>${esc(w.name)}</strong><span>${esc(w.text)}</span><span class="now">${esc(sightLine(w, model.status.now, Boolean(alerts.kind)))}</span></span><span class="go">${NEXT}</span></a></li>`).join("")}</ul>
+    body += `${setupBlock(model)}<ul class="watches">${watches.map((w) => `<li><a class="watch" href="/watch?id=${encodeURIComponent(w.id)}"><span class="tile ${w.kind}">${icon(w.kind, 26)}</span><span class="what"><strong>${esc(w.name)}</strong><span>${esc(w.text)}</span><span class="now">${esc(sightLine(w, model.status.now, Boolean(alerts.kind)))}</span></span><span class="go">${NEXT}</span></a></li>`).join("")}</ul>
 <a class="${alerts.confirmed ? "primary" : "outline wide later"}" href="/add">Add a watch</a>`;
   }
   body += `<p class="note">Keep your invite link private. You'll need it to get back here.</p>`;
-  return shell({ nonce: model.nonce, title: "Your alerts, SeatGoblin", header: top(watches.length && alerts.confirmed ? `I'm on it, ${name}` : `Hi ${name}`, checkLine(model)), body });
+  // Devices are kept working from Home too, and one the server dropped can come back.
+  const page = alerts.page || alerts.devices.length > 0;
+  if (page) body += holderOf(model);
+  return shell({ nonce: model.nonce, title: "Your alerts, SeatGoblin", header: top(watches.length && alerts.confirmed ? `I'm on it, ${name}` : `Hi ${name}`, checkLine(model)), body, scripts: page ? [PUSH] : [] });
 }
 
 /** Add: the two kinds of watch. */
@@ -725,7 +956,7 @@ export function renderTableLink({ nonce, url = "", error, sites }) {
 }
 
 /** The quiet line above a save button while notifications are not set up. */
-const nextStep = (confirmed) => (confirmed ? "" : `<p class="next">Next, set up phone notifications.</p>`);
+const nextStep = (confirmed) => (confirmed ? "" : `<p class="next">Next, turn on notifications.</p>`);
 
 /** A restaurant's details, to add (`id` absent) or edit. */
 export function renderTable(model) {
@@ -855,53 +1086,251 @@ function testStep(model, where) {
     return `<span class="muted">Check that:</span><ul class="fixes">${fixes.map((fix) => `<li>${esc(fix)}</li>`).join("")}</ul>${test("primary", "Send another test")}`;
   }
   if (tested) {
-    return `<p class="gap">Did it appear on ${where}?</p>${form("/alerts/confirm", csrf, `${keep}${hidden("sent", tested)}${button("primary", "Yes, I got it", "Saving…")}`)}<a class="quiet gap" href="${esc(again(alerts.kind === "discord" ? "discord" : "phone"))}&amp;trouble">Nothing arrived</a>`;
+    return `<p class="gap">Did it appear on ${where}?</p>${form("/alerts/confirm", csrf, `${keep}${hidden("sent", tested)}${button("primary", "Yes, I got it", "Saving…")}`)}<a class="quiet gap" href="${esc(again(alerts.kind === "discord" ? "discord" : "ntfy"))}&amp;trouble">Nothing arrived</a>`;
   }
   return test("primary", "Send a test notification");
 }
 
-/** Where notifications go: the friend's phone through ntfy, or a Discord channel. */
+// The buttons the guide names, drawn as the systems draw them, small, beside their words.
+const glyph = (inner, extra = "") => `<svg class="glyph" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>${inner}</svg>`;
+const GLYPHS = {
+  share: glyph(`<path d="M12 3 V15 M7.5 7.5 L12 3 L16.5 7.5 M8 10.5 H6 V21 H18 V10.5 H16"/>`),
+  // Safari's page menu at the left of the address (iOS 27): three lines, the last one short.
+  menu: glyph(`<path d="M4 7 H20 M4 12 H20 M4 17 H13"/>`),
+  more: glyph(`<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>`),
+  add: glyph(`<rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="M12 8 V16 M8 12 H16"/>`),
+  bell: glyph(`<path d="M6 16 V11 A6 6 0 0 1 18 11 V16 L19.5 18 H4.5 Z M10 21 H14"/>`),
+  app: `<svg class="glyph app" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect width="22" height="22" rx="5" fill="#10231A"/><g transform="translate(2.2 4.4) scale(0.0388)"><path d="M150 252 C103 243 60 224 34 228 C42 294 88 340 150 344 Z M362 252 C409 243 452 224 478 228 C470 294 424 340 362 344 Z" fill="#3FB36B"/><path d="M116 386 C104 284 160 208 256 208 C352 208 408 284 396 386 Z" fill="#7BE495"/><circle cx="204" cy="318" r="46" fill="#FBF8E9"/><circle cx="308" cy="318" r="46" fill="#FBF8E9"/><path d="M122 262 C122 176 182 116 256 116 C330 116 390 176 390 262 Z" fill="#F2C14E"/><rect x="48" y="384" width="416" height="38" rx="19" fill="#F2C14E"/></g></svg>`,
+};
+/** A button's name as the friend will see it on screen: its drawing, then its words; a drawing alone (•••, the page menu) is named for screen readers. */
+const key = (glyphName, words) =>
+  words ? `<span class="key">${glyphName ? GLYPHS[glyphName] : ""}${esc(words)}</span>` : `<span class="key" role="img" aria-label="${glyphName === "menu" ? "Menu" : "More"}">${GLYPHS[glyphName]}</span>`;
+
+const DEVICES = { iphone: "iPhone or iPad", android: "Android phone", other: "computer" };
+const tap = (phone) => (phone === "other" ? "Click" : "Tap");
+
+/** The steps of turning on notifications on `phone`, as [what to do, how] in HTML. */
+function steps(phone) {
+  const last = [
+    [`${tap(phone)} ${key("bell", "Turn on notifications")}.`, phone === "iphone" ? "It's on the page that opens from the icon." : "It's on this page, below."],
+    [`${tap(phone)} ${key("", "Allow")}.`, phone === "iphone" ? "Your iPhone asks whether SeatGoblin may send notifications." : "Your browser asks whether this page may send notifications."],
+  ];
+  if (phone !== "iphone") return last;
+  return [
+    // Where Share is depends on the Safari version and its tab layout, which the browser doesn't tell; Chrome has Share on its bar.
+    [`Tap ${key("menu")} beside the address, then ${key("share", "Share")}.`, `No ${key("menu")}? Tap ${key("share", "Share")} on the bar, or ${key("more")} and then Share.`],
+    [`Tap ${key("add", "Add to Home Screen")}.`, "Not in the list? Tap View More, or Edit Actions at the bottom to add it. If you see Open as Web App, leave it on. Then tap Add."],
+    [`Open ${key("app", "SeatGoblin")} from your Home Screen.`, "Find the new goblin icon and tap it. The setup goes on there."],
+    ...last,
+  ];
+}
+
+/** One step of `phone`'s guide: "Step 2 of 5" over what to do and how. */
+const step = (phone, n) => {
+  const all = steps(phone);
+  const [what, how] = all[n - 1];
+  return `<p class="count">Step ${n} of ${all.length}</p><p class="do">${what}</p><p class="muted gap">${how}</p>`;
+};
+
+/** What to check when a test went to `phone` and nothing arrived. */
+const TROUBLE = {
+  iphone: ["Focus or Do Not Disturb is off: swipe down from the top right corner of the screen to check.",
+    "In Settings, Notifications, SeatGoblin, Allow Notifications is on.",
+    "You opened SeatGoblin from its icon on your Home Screen, not in Safari. Only the icon gets notifications."],
+  android: ["Do Not Disturb is off: swipe down from the top of the screen to check.",
+    "In Settings, Apps, your browser (usually Chrome), Notifications, notifications are on.",
+    "Your phone isn't saving battery by stopping your browser in the background."],
+  other: ["Focus or Do Not Disturb is off.",
+    "Your computer lets your browser show notifications: on a Mac in System Settings, Notifications; on Windows in Settings, System, Notifications.",
+    "Your browser is open. Some only show notifications while they run."],
+};
+
+/** How to undo a "Don't Allow" on `phone`. */
+const UNBLOCK = {
+  iphone: "Open Settings, then Notifications, then SeatGoblin, and turn on Allow Notifications. Then come back here and tap Turn on notifications again.",
+  android: "Tap the icon to the left of the address, then Permissions, and allow Notifications. Then reload this page and tap Turn on notifications again.",
+  other: "Click the icon to the left of the address, set Notifications to Allow, then reload this page. In Safari on a Mac: Safari, Settings, Websites, Notifications.",
+};
+
+/** How a device is doing: refusing alerts, its test arrived, or not tested yet. */
+const deviceState = (device) => (device.failing
+  ? `<span class="error">Not getting alerts: the last one didn't go through</span>`
+  : `<span class="muted">${device.confirmed ? "Test arrived" : "Not tested yet"}</span>`);
+
+/** The device rows: what each is called, how it is doing, and a test and remove for each. */
+function deviceList(model) {
+  const { csrf, alerts, keep } = model;
+  return `<ul class="devices">${alerts.devices.map((device) => `<li data-device="${esc(device.id)}"><span class="what"><strong>${esc(device.label)}<span class="muted this" hidden> (this device)</span></strong>${deviceState(device)}</span>
+<span class="acts">${form("/alerts/device/test", csrf, `${keep}${hidden("device", device.id)}${button("quiet", "Send a test", "Sending…")}`)}${form("/alerts/device/remove", csrf, `${keep}${hidden("device", device.id)}${button("quiet danger", "Remove", "Removing…")}`)}</span></li>`).join("")}</ul>`;
+}
+
+/** A test just sent to `device`, the question whether it arrived, and with `trouble` what to check. */
+function deviceTest(model, device) {
+  const { csrf, keep, trouble, tested, again } = model;
+  const kind = device.kind ?? "other";
+  const send = (cls, label) => form("/alerts/device/test", csrf, `${keep}${hidden("device", device.id)}${button(cls, label, "Sending…")}`);
+  if (trouble) {
+    return `<div class="panel"><strong>Nothing arrived on ${esc(device.label)}?</strong><span class="muted">Check that:</span><ul class="fixes">${TROUBLE[kind].map((fix) => `<li>${esc(fix)}</li>`).join("")}</ul>${send("primary", "Send another test")}</div>`;
+  }
+  if (tested !== device.id) return "";
+  return `<div class="panel"><strong>A test is on its way to ${esc(device.label)}</strong><p class="gap">Did it arrive? It can take a few seconds.</p>${form("/alerts/device/confirm", csrf, `${keep}${hidden("device", device.id)}${button("primary", "Yes, I got it", "Saving…")}`)}
+<a class="quiet gap" href="${esc(again("page"))}&amp;device=${esc(device.id)}&amp;trouble">Nothing arrived</a></div>`;
+}
+
+/** What to do on `kind` (or any phone) once the friend's page is open there. */
+const THERE = {
+  iphone: "On your iPhone or iPad, tap Start on the page that opens, then follow the steps there.",
+  android: "On your Android phone, tap Turn on notifications on the page that opens, then Allow.",
+  other: "On your computer, click Turn on notifications on the page that opens, then Allow.",
+  phone: "Then follow the steps on your phone.",
+};
+
+/** The QR code and link that open the friend's own page on another device (`kind`, or any phone), signed in, at this step. */
+function elsewhere(model, kind) {
+  const { link } = model;
+  const computer = kind === "other";
+  const name = kind === "phone" ? "phone" : DEVICES[kind];
+  return `<h2>Get them on your ${esc(name)}</h2><p class="lead">${computer ? "On your computer, open this link." : `Point your ${kind === "iphone" ? "iPhone's or iPad's" : "phone's"} camera at this code. It opens your page there, signed in.`}</p>
+${computer ? "" : `<div class="qr-box">${qrSvg(link, `A code that opens your page on your ${name}`)}</div><p class="muted">Or open this link on your ${esc(name)}:</p>`}
+${copyable("invite", link, "Copy link")}
+<p class="muted gap">Keep it private: it signs in as you.</p>
+<p class="gap">${THERE[kind]} <a href="/alerts?via=page">I've done it</a></p>`;
+}
+
+/** The friend's guide for this device, every state hidden until the script picks one; without it, what to do instead. */
+function guide(model) {
+  const { phone, inApp, publicKey, csrf, alerts, link } = model;
+  const n = phone === "iphone" ? 4 : 1;
+  // A way that works keeps working until a test arrives here.
+  const way = alerts.page ? null : alerts.kind === "discord" ? "Discord" : alerts.kind === "ntfy" ? "the ntfy app" : null;
+  const moves = way ? `<p class="muted gap">Your alerts keep going to ${way} until a test arrives here. Then they move here, so you don't get them twice.</p>` : "";
+  const button = `<button class="primary" type="button" data-turn-on>${GLYPHS.bell}Turn on notifications</button>`;
+  const turnOn = `${button}${moves}`;
+  const state = (name, inner) => `<div data-state="${name}" hidden>${inner}</div>`;
+  const browser = phone === "android" ? "Chrome" : "Safari";
+  return `<div id="here" class="here" data-key="${esc(publicKey)}" data-csrf="${esc(csrf)}" data-phone="${phone}" data-devices="${esc(alerts.devices.map((device) => device.id).join(" "))}"${inApp ? ` data-inapp="${esc(link)}"` : ""}>
+<p data-state="none">Notifications from this page need JavaScript, which is off in this browser. Turn it on and reload, or use one of the other ways below.</p>
+${state("install", `<p>On ${phone === "iphone" ? "an iPhone or iPad" : "this device"}, notifications come through a SeatGoblin icon on your Home Screen. Three steps here, then two more in it.</p><a class="primary" href="/alerts/app">Start</a>`)}
+${state("turn-on", `<p class="count">Step ${n} of ${steps(phone).length}</p>${button}<p class="muted gap">Then ${tap(phone).toLowerCase()} Allow when asked.</p>${moves}`)}
+${state("allow", step(phone, n + 1))}
+${state("saving", `<p class="now">Turning on notifications…</p>`)}
+${state("dismissed", `<p class="now">You closed the question without choosing.</p><p class="muted gap">Tap Turn on notifications again, then Allow.</p>${turnOn}`)}
+${state("denied", `<p class="now">Notifications are blocked for this page.</p><p class="gap">${UNBLOCK[phone]}</p><p class="muted gap">In a private or incognito window they are always blocked: open your page in a normal window instead.</p>${turnOn}`)}
+${state("failed", `<p class="error" role="alert" data-error>Notifications couldn't be turned on. Try again.</p>${turnOn}`)}
+${state("on", "")}
+${state("old", `<p class="now">This ${phone === "iphone" ? "iPhone" : "device"} is too old for notifications from this page.</p><p class="muted gap">They need iOS 16.4 or later: Settings, General, Software Update. Or use one of the other ways below.</p>`)}
+${state("unsupported", `<p class="now">This browser can't show notifications from this page.</p><p class="muted gap">Open your page in Chrome, Edge, Firefox or Safari. In a private or incognito window, open a normal one instead. Or use one of the other ways below.</p>`)}
+${state("inapp", `<p class="now">This page is open inside another app, which can't show its notifications.</p><p class="gap">${phone === "android"
+    ? `Tap ${key(null, "⋮")} at the top, then Open in Chrome (or Open in browser).`
+    : `Tap ${key("more")} or ${key("share", "Share")}, then Open in ${browser} (or Open in browser).`}</p><p class="muted gap">If you can't find it, copy your link and paste it into ${browser}'s address bar. Keep it private: it signs in as you.</p>${inApp ? copyable("invite", link, "Copy link") : ""}`)}
+</div>`;
+}
+
+/** Help for what goes wrong, folded into one line that opens to the list, script or not. */
+function help(phone) {
+  const item = (title, text) => `<details><summary>${title}</summary><p class="muted">${text}</p></details>`;
+  return `<details class="help later"><summary>Something not working?</summary>
+${item("I tapped Don't Allow", esc(UNBLOCK[phone]))}
+${item("The test didn't arrive", `Check that:</p><ul class="fixes">${TROUBLE[phone].map((fix) => `<li>${esc(fix)}</li>`).join("")}</ul><p class="muted">Then send another test from the list above.`)}
+${phone === "iphone" ? item("I removed the SeatGoblin icon", "Notifications stop with it. Open your invite link in Safari, come back here and add the icon again.") : ""}
+${phone === "iphone" ? item("My iPhone is older", "Notifications from this page need iOS 16.4 or later. Update in Settings, General, Software Update, or use the ntfy app or Discord below.") : ""}
+${item("It opened inside Messenger, Instagram or another app", `Open it in ${phone === "android" ? "Chrome" : "Safari"} instead: look for ${phone === "android" ? "⋮" : "•••"} or Share, then Open in ${phone === "android" ? "Chrome" : "Safari"}. Or open your invite link there.`)}
+${item("I'm in a private window", "Notifications don't work in private or incognito windows. Open your invite link in a normal one.")}
+${item("My browser can't do it", "Use Chrome, Edge, Firefox or Safari, or one of the other ways below.")}
+</details>`;
+}
+
+/** Page notifications: the friend's devices, and turning them on for this one or another. */
+function pageWay(model) {
+  const { alerts, phone, detected, asked, where, first, pushable, again } = model;
+  if (!pushable) {
+    return `<h2>Notifications</h2><p class="lead">Notifications from this page aren't available on this server. Use the ntfy app or Discord instead.</p>`;
+  }
+  const lost = alerts.lost.length && !alerts.kind
+    ? `<p class="error top-error" role="alert">Notifications stopped: ${esc(and(alerts.lost.map((entry) => entry.label)))} ${alerts.lost.length === 1 ? "doesn't" : "don't"} accept them any more. Turn them on again.</p>`
+    : lostBlock(model, "alerts");
+  const title = alerts.devices.length ? "Notifications on this page" : first ? "One more step: turn on notifications" : "Get notifications";
+  const still = waiting(alerts);
+  const list = alerts.devices.length
+    ? `<p class="muted">On for:</p>${deviceList(model)}${still ? `<p class="muted">Your alerts also go to ${still} until a test arrives on one of these.</p>` : ""}`
+    : "";
+  let setup;
+  if (where === "another") {
+    const pick = (kind, label, text) => `<a class="choice plain" href="/alerts?via=page&amp;where=phone&amp;phone=${kind}"><strong>${label}</strong><span>${text}</span></a>`;
+    setup = `<h2>Which device?</h2><div class="choices two">${pick("iphone", "iPhone or iPad", "Scan a code with it.")}${pick("android", "Android phone", "Scan a code with it.")}${pick("other", "Computer", "Open a link on it.")}</div>`;
+  } else if ((asked && phone !== detected) || where === "phone") {
+    setup = elsewhere(model, asked ? phone : "phone");
+  } else if (phone === "other" && !where && !alerts.devices.length) {
+    setup = `<h2>Where do you want alerts?</h2><div class="choices two"><a class="choice plain" href="${esc(again("page"))}&amp;where=here"><strong>This computer</strong><span>While your browser is open.</span></a><a class="choice plain" href="${esc(again("page"))}&amp;where=phone"><strong>My phone</strong><span>Scan a code to set it up there.</span></a></div>`;
+  } else {
+    // Once this device is on, the list above says so.
+    setup = `${alerts.devices.length ? `<h2 class="later" data-when-on="no">This ${phone === "other" ? "computer" : "device"}</h2>` : ""}${guide(model)}`;
+  }
+  const guiding = setup.includes('id="here"');
+  // Once this device is on, one quiet way to add another; until then, the steps of another kind of device.
+  const another = `<p class="later"${guiding ? ` data-when-on="yes" hidden` : ""}><a class="quiet" href="/alerts?via=page&amp;where=another">Add another device</a></p>`;
+  const devices = ["iphone", "android", "other"].filter((key) => key !== phone);
+  const pick = `<p class="muted phones"${guiding ? ` data-when-on="no"` : ""}>Not on ${phone === "other" ? "a computer" : phone === "iphone" ? "an iPhone or iPad" : "an Android phone"}? Show the steps for ${devices.map((key) => `<a href="/alerts?via=page&amp;phone=${key}">${key === "iphone" ? "iPhone or iPad" : key === "android" ? "Android" : "a computer"}</a>`).join(" or ")}.</p>`;
+  const others = where === "another" || where === "phone" || (asked && phone !== detected) ? "" : guiding ? `${another}${pick}` : alerts.devices.length ? another : pick;
+  const elsewhereView = !others && !guiding && setup.startsWith("<h2>");
+  const heading = setup.startsWith("<h2>") ? "" : `<h2>${title}</h2>`;
+  return `${lost}${heading}${elsewhereView ? "" : list}${setup}${others}${help(phone)}`;
+}
+
+/** Where notifications go: this page, the ntfy app on the friend's phone, or a Discord channel. */
 export function renderAlerts(input) {
-  const { nonce, csrf, alerts, via, phone, asked, first, notice, error } = input;
-  // A phone picked by hand stays picked through every step.
+  const { nonce, csrf, alerts, via, phone, asked, first, notice, error, pushable } = input;
+  // A device picked by hand stays picked through every step.
   const keep = asked ? hidden("phone", phone) : "";
   const again = (to) => `/alerts?via=${to}${asked ? `&phone=${phone}` : ""}`;
   const model = { ...input, keep, again };
+  const others = (current) => {
+    const ways = [["page", "this page"], ["ntfy", "the ntfy app"], ["discord", "Discord"]].filter(([to]) => to !== current && (to !== "page" || pushable));
+    return `<p class="later muted">Other ways to get alerts: ${ways.map(([to, label]) => `<a href="/alerts?via=${to}">${label}</a>`).join(" or ")}.</p>`;
+  };
+  // Choosing another way turns page notifications off; the button says so.
+  const offPage = alerts.kind === "push" ? `<span class="muted gap">This turns off notifications from this page on every device.</span>` : "";
   let body;
-  if (via === "phone") {
+  // A test just sent, or nothing arrived: the question is the whole screen until it is answered.
+  const testing = via === "page" && model.device && (model.trouble || model.tested === model.device.id);
+  if (testing) {
+    body = `${deviceTest(model, model.device)}<p class="note"><a href="${esc(again("page"))}">Back to notifications</a></p>`;
+  } else if (via === "page") {
+    body = `${pageWay(model)}${others("page")}`;
+  } else if (via === "ntfy") {
     const ntfy = alerts.ntfy;
     const phones = [["iphone", "iPhone"], ["android", "Android"], ["other", "a computer"]].filter(([key]) => key !== phone);
     const install = `<strong>Install ntfy</strong><span class="muted">${phone === "other" ? `${STORES.iphone} or ${STORES.android}` : STORES[phone]}</span>`;
     let topic;
-    if (!ntfy) topic = `<strong>Get your topic</strong>${form("/alerts/ntfy", csrf, `${keep}${button("primary", "Create my topic", "Creating…")}`)}`;
+    if (!ntfy) topic = `<strong>Get your topic</strong>${form("/alerts/ntfy", csrf, `${keep}${button("primary", "Create my topic", "Creating…")}`)}${offPage}`;
     else topic = topicStep(alerts, phone);
     let test;
     if (!ntfy) test = `<strong class="done">Test it</strong>`;
-    else if (alerts.kind !== "ntfy") test = `<strong>Use your phone</strong><span class="muted">Notifications go to Discord now.</span>${form("/alerts/ntfy", csrf, `${keep}${button("primary", "Send them to my phone instead", "Saving…")}`)}`;
+    else if (alerts.kind !== "ntfy") test = `<strong>Use the ntfy app</strong><span class="muted">Notifications go to ${alerts.kind === "push" ? "this page's devices" : alerts.kind === "discord" ? "Discord" : "nowhere"} now.</span>${form("/alerts/ntfy", csrf, `${keep}${button("primary", "Send them to ntfy instead", "Saving…")}`)}${offPage}`;
     else test = `<strong>Test it</strong>${testStep(model, "your phone")}`;
     // Once confirmed, the steps shrink to the topic, to set up another phone, and another test.
     const steps = alerts.confirmed && alerts.kind === "ntfy"
-      ? `<h2>Notifications go to your phone</h2><p class="muted">Your topic in ntfy:</p>${copyable("topic", ntfy.topic, "Copy topic")}${ntfy.server ? `<p class="muted gap">On the server:</p>${copyable("server", ntfy.server, "Copy")}` : ""}<div class="gap">${testStep(model, "your phone")}</div>`
-      : `<h2>${first ? "One more step: get notifications on your phone" : "Get notifications on your phone"}</h2>
+      ? `<h2>Notifications go to the ntfy app</h2><p class="muted">Your topic in ntfy:</p>${copyable("topic", ntfy.topic, "Copy topic")}${ntfy.server ? `<p class="muted gap">On the server:</p>${copyable("server", ntfy.server, "Copy")}` : ""}<div class="gap">${testStep(model, "your phone")}</div>`
+      : `<h2>Get notifications in the ntfy app</h2>
 <ol class="steps">
 <li>${install}</li>
 <li>${topic}</li>
 <li>${test}</li>
 </ol>`;
     body = `${steps}
-<p class="muted phones">Using a different phone? ${phones.map(([key, label]) => `<a href="/alerts?via=phone&amp;phone=${key}">${label === "a computer" ? "A computer" : label}</a>`).join(" or ")}</p>
-<p><a class="quiet" href="/alerts?via=discord">Use Discord instead</a></p>`;
+<p class="muted phones">Using a different phone? ${phones.map(([key, label]) => `<a href="/alerts?via=ntfy&amp;phone=${key}">${label === "a computer" ? "A computer" : label}</a>`).join(" or ")}</p>
+${others("ntfy")}`;
   } else {
     const current = alerts.kind === "discord"
       ? `<p class="lead">Notifications go to your Discord channel, through the webhook ending in <code>${esc(alerts.masked)}</code>.</p>${testStep(model, "your Discord channel")}<h2 class="later">Use a different webhook</h2>`
       : `<h2>Get notifications in Discord</h2>`;
     body = `${current}${form("/alerts/discord", csrf, `<label class="label" for="webhook">Discord webhook link</label><p class="muted">In Discord: the channel's settings, Integrations, Webhooks, New Webhook, Copy Webhook URL.</p>
 <input class="input gap" id="webhook" name="webhook" type="url" inputmode="url" autocomplete="off" placeholder="https://discord.com/api/webhooks/…" required${invalid(error, "webhook")}>${fieldError(error, "webhook")}
-${button(alerts.kind === "discord" ? "outline wide" : "primary", "Use this webhook", "Saving…")}`)}
-<p class="later"><a class="quiet" href="/alerts?via=phone">Use your phone instead</a></p>`;
+${button(alerts.kind === "discord" ? "outline wide" : "primary", "Use this webhook", "Saving…")}${offPage}`)}
+${others("discord")}`;
   }
-  const back = alerts.confirmed ? `<a class="primary later" href="/">Done</a>` : `<p class="note"><a href="/">Back to watches</a></p>`;
-  const scripts = [COPY, ...(model.guessed ? [IPAD] : [])];
+  const back = testing ? "" : alerts.confirmed ? `<a class="primary later" href="/">Done</a>` : `<p class="note"><a href="/">Back to watches</a></p>`;
+  const scripts = [COPY, ...(model.guessed ? [IPAD] : []), ...(via === "page" && pushable ? [PUSH, GUIDE_STATE] : [])];
   return shell({ nonce, title: "Notifications, SeatGoblin", header: bar("Notifications", "/"), body: `${toast(notice)}${topError(error)}${body}${back}`, scripts });
 }
 
@@ -927,6 +1356,32 @@ export function renderSwitch({ nonce, csrf, current, next, invite }) {
 /** A switch to a link that stopped working: the friend stays who they are. */
 export function renderDeadInvite(nonce, current) {
   return shortPage(nonce, "That invite link no longer works", `You're still signed in as ${current}.`, `<a class="primary" href="/">Back to your watches</a>`);
+}
+
+/**
+ * The three iPhone and iPad steps done outside the page, all on one screen,
+ * since the share sheet covers it, at the friend's own sign-in link, which is
+ * what the Home Screen icon opens: `manifest` names it as the app's start.
+ * Opened from the icon, it moves on by itself.
+ */
+export function renderAppStart({ nonce, manifest: href }) {
+  const head = `<link rel="manifest" href="${esc(href)}"><link rel="apple-touch-icon" href="${ICONS.touch.path}"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="SeatGoblin">`;
+  const body = `<p class="muted">Notifications on an iPhone or iPad come through a SeatGoblin icon on your Home Screen.</p>
+<ol class="steps app">${steps("iphone").slice(0, 3).map(([what, how]) => `<li><p class="do">${what}</p><p class="muted">${how}</p></li>`).join("")}</ol>
+<p class="note">Already added? Open SeatGoblin from its icon. <a href="/alerts?via=page">Back to notifications</a></p>`;
+  return shell({ nonce, title: "SeatGoblin", header: `<header class="bar solo"><div class="wrap"><h1>Add SeatGoblin to your Home Screen</h1></div></header>`, body, head, scripts: [FROM_ICON] });
+}
+
+/** A page opened with no sign-in, as from a Home Screen icon added from it: what to do instead. */
+export function renderSignedOut(nonce) {
+  return shortPage(nonce, "Open your invite link", "This browser isn't signed in.", `<p>Open the invite link you were sent to get to your page.</p>
+<p class="muted gap">Opened this from a SeatGoblin icon on your Home Screen? That icon can't sign you in. Delete it (press and hold it, then Remove App), open your invite link in Safari, and add SeatGoblin again from Notifications.</p>`);
+}
+
+/** The Home Screen icon of an invite link that was replaced or revoked. */
+export function renderDeadIcon(nonce) {
+  return shortPage(nonce, "This icon no longer works", "Its invite link was replaced.", `<p>Delete this icon: press and hold it, then Remove App.</p>
+<p class="muted gap">Then open your new invite link in Safari and add SeatGoblin again from Notifications. If you have no new link, ask for one.</p>`);
 }
 
 /** For a browser whose sign-in was replaced or revoked. */

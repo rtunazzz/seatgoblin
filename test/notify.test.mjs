@@ -293,3 +293,23 @@ test("no error names a URL, token or topic, even when fetch quotes them", async 
     return true;
   });
 });
+
+test("each target skips what the caller's memory says it took, adds what it takes, and a send without one remembers nothing", async (t) => {
+  // ntfy takes the first alert and refuses the second, three rounds running, then takes everything.
+  let refuse = true;
+  const { calls } = fake(t, (url, n) => {
+    const body = JSON.parse(calls[n - 1].raw);
+    return refuse && body.title === "second" ? 400 : 200;
+  });
+  const notifier = createNotifier(buildTargets({ ntfy: "https://ntfy.invalid/topic" }));
+  const batch = () => [alert({ title: "first" }), alert({ title: "second" })];
+  const took = [new Set(), new Set()];
+  for (let round = 0; round < 3; round++) await assert.rejects(notifier.send(batch(), { took }));
+  await notifier.send([alert({ title: "other" })]); // another message, as "Check failed", leaves the memory alone
+  refuse = false;
+  await notifier.send(batch(), { took });
+  assert.deepEqual(calls.map((c) => c.body.title), ["first", "second", "second", "second", "other", "second"], "the first went out once");
+  assert.deepEqual(took.map((names) => [...names]), [["ntfy"], ["ntfy"]]);
+  await notifier.send(batch());
+  assert.deepEqual(calls.slice(6).map((c) => c.body.title), ["first", "second"], "without the memory, all of it");
+});
