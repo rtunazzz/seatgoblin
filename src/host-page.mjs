@@ -1397,16 +1397,17 @@ const tap = (phone) => (phone === "other" ? "Click" : "Tap");
 /**
  * Where Share is, by `share` (lookOf in host-guide): Safari's place by its
  * version, else its others; its tab layout, which the browser doesn't tell,
- * can move it, so the other places follow. Other browsers have one place.
+ * can move it, so the other places follow, folded (otherShares), and need no
+ * hint here. Other browsers have one place.
  */
 function firstStep(share) {
   const button = key("share", "Share");
   const beside = (glyphName) => `Tap ${key(glyphName)} beside the address, then ${button}.`;
   return {
-    menu: [beside("menu"), `No ${key("menu")}? Tap ${button} on the bar, or ${key("more")} and then Share.`],
-    more: [beside("more"), `No ${key("more")}? Tap ${button} on the bar, or ${key("menu")} and then Share.`],
-    bar: [`Tap ${button} on the bar.`, `No ${button} there? Tap ${key("menu")} or ${key("more")} beside the address, then Share.`],
-    top: [`Tap ${button} at the top right.`, `No ${button} there? Tap ${key("menu")} or ${key("more")} beside the address at the bottom, then Share.`],
+    menu: [beside("menu"), ""],
+    more: [beside("more"), ""],
+    bar: [`Tap ${button} in the bar at the bottom.`, ""],
+    top: [`Tap ${button} at the top right.`, ""],
     chrome: [`Tap ${button} at the right of the address bar.`, ""],
     firefox: [`Tap ${button} in the address bar.`, `No ${button} there? Open Firefox's menu, then tap Share.`],
     edge: [`Open Edge's menu at the bottom of the screen, then tap ${button}.`, "Can't find it? Open your invite link in Safari instead."],
@@ -1422,8 +1423,8 @@ function steps(phone, look = {}) {
   if (phone !== "iphone") return last;
   return [
     firstStep(look.share ?? "menu"),
-    [`Tap ${key("add", "Add to Home Screen")}.`, "Not in the list? Tap View More, or Edit Actions at the bottom to add it. If you see Open as Web App, leave it on. Then tap Add."],
-    [`Open ${key("app", "SeatGoblin")} from your Home Screen.`, "Find the new goblin icon and tap it. The setup goes on there."],
+    [`Tap ${key("add", "Add to Home Screen")}, then ${key("", "Add")}.`, "Not in the list? Tap View More, or Edit Actions at the bottom to add it. If you see Open as Web App, leave it on."],
+    [`Open ${key("app", "SeatGoblin")} from your Home Screen.`, "The setup goes on there."],
     ...last,
   ];
 }

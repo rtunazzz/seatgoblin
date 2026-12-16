@@ -147,7 +147,7 @@ fieldset:has(input[value=custom]:not(:checked)) .custom,fieldset:has(input[value
 .sentence{margin:26px 0 0;padding-top:16px;border-top:.5px solid var(--hair);font-weight:500}
 .next-step{margin-top:20px;color:var(--muted);font-size:15px}
 .sentence+.primary,.next-step+.primary{margin-top:14px}
-details{margin-top:14px}summary{display:flex;align-items:center;min-height:44px;color:var(--accent);font-weight:500;cursor:pointer;border-radius:8px}
+details{margin-top:14px}summary{display:flex;align-items:center;min-height:44px;padding:6px 0;color:var(--accent);font-weight:500;cursor:pointer;border-radius:8px}
 .help>details{margin:0 0 0 14px;padding-left:12px;border-left:2px solid var(--hair)}.help>details summary{font-weight:400}
 .combo{position:relative}
 .combo ul{list-style:none;margin:6px 0 0;padding:4px;border-radius:14px;background:var(--raised);box-shadow:inset 0 0 0 .5px var(--hair)}
@@ -170,9 +170,9 @@ details{margin-top:14px}summary{display:flex;align-items:center;min-height:44px;
 .channel code{align-self:stretch;padding:12px 14px;border-radius:14px;background:var(--raised);box-shadow:inset 0 0 0 .5px var(--hair);overflow-wrap:anywhere;font:inherit;font-size:15px;user-select:all;-webkit-user-select:all}
 .fixes{margin:8px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
 .phones{margin-top:28px}
-.key{display:inline-flex;align-items:center;gap:5px;padding:0 8px;border-radius:8px;background:var(--raised);box-shadow:inset 0 0 0 .5px var(--hair);font-weight:600;white-space:nowrap}
-.glyph{flex:none}
-.do{margin-top:4px;font-size:20px;font-weight:600;line-height:1.6}
+/* A button named in a sentence: its drawing sits in the line, its words in bold. */
+.key{font-weight:600;white-space:nowrap}.key .glyph{margin-right:4px;vertical-align:-4px}.key[role=img] .glyph{margin:0 1px}
+.do{font-size:18px;line-height:28px}
 .here{margin-top:4px}.here .primary{margin-top:16px}
 .panel{margin:0 0 24px}.alerts .box.acts{margin-top:8px}.alerts .box.acts+.box.acts{margin-top:28px}.r .new{color:var(--accent)}.alerts .lead code{font-size:15px}
 .qr-box{width:min(100%,232px);margin:4px 0 14px;padding:10px;border-radius:16px;background:#fff}.qr{display:block;width:100%;height:auto}
