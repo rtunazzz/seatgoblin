@@ -14,7 +14,7 @@ import { PHOTOS, fit, renderChoose, renderPlaces, renderTabs, stateLine } from "
 import { D, SAMPLE, lookOf } from "../src/host-guide.mjs";
 import { offerEmbed } from "../src/embeds.mjs";
 import { pushMessage } from "../src/notify.mjs";
-import { readUsers, targetSpec, testedTarget, validateHosted } from "../src/host-store.mjs";
+import { places, readUsers, testedTarget, validateHosted } from "../src/host-store.mjs";
 import { browserSubscription, decrypt, vapidClaims } from "./helpers/push.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -143,13 +143,13 @@ async function friend(server, data, name, { alerts = true, confirm = alerts } = 
   const who = { token, cookie: session, csrf, dir, page: (route = "/") => request(server, route, { cookie: session }) };
   if (alerts) {
     const ntfy = await post(server, who, "/alerts/ntfy");
-    assert.deepEqual([ntfy.status, ntfy.headers.location], [303, "/alerts?via=ntfy&done=ntfy"]);
+    assert.deepEqual([ntfy.status, ntfy.headers.location], [303, "/alerts?place=ntfy&done=ntfy"]);
   }
   if (confirm) {
     // As if a test went to their topic, without spending the test's cooldown.
-    const sent = testedTarget(JSON.parse(fs.readFileSync(path.join(dir, "user.json"), "utf8")));
-    const confirmed = await post(server, who, "/alerts/confirm", { sent });
-    assert.deepEqual([confirmed.status, confirmed.headers.location], [303, "/alerts?via=ntfy"]);
+    const sent = testedTarget(JSON.parse(fs.readFileSync(path.join(dir, "user.json"), "utf8")), "ntfy");
+    const confirmed = await post(server, who, "/alerts/confirm", { place: "ntfy", sent });
+    assert.deepEqual([confirmed.status, confirmed.headers.location], [303, "/alerts?done=on&on=ntfy"]);
   }
   return who;
 }
@@ -250,11 +250,14 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.equal(pending.party, "2");
   res = await post(server, alice, "/edit", pending);
   assert.deepEqual([res.status, res.headers.location], [303, "/alerts?done=first"]);
-  // Asked on a computer: the topic to copy, no browser link or code to scan that would look like success.
+  // Alerts lists where alerts can go; nothing is set up, so that comes first.
   let alerts = await alice.page("/alerts?done=first");
-  assert.match(alerts.body, /<h2>Get notifications in the ntfy app<\/h2>/);
-  assert.match(alerts.body, /<button class="primary" type="submit" data-busy="Creating…">Create my topic<\/button>/);
   assert.equal(tabOf(alerts.body), "alerts");
+  assert.match(alerts.body, /<div class="card setup"><strong>One more step: turn on notifications<\/strong>/);
+  assert.match(alerts.body, /<a class="r" href="\/alerts\?place=ntfy"><span class="t">ntfy<span class="sub">An app for your phone<\/span><\/span><span class="go">Set up<\/span>/);
+  // Asked on a computer: the topic to copy, no browser link or code to scan that would look like success.
+  alerts = await alice.page("/alerts?place=ntfy");
+  assert.match(alerts.body, /<button class="primary" type="submit" data-busy="Creating…">Create my topic<\/button>/);
   res = await post(server, alice, "/alerts/ntfy");
   alerts = await alice.page(res.headers.location);
   assert.match(alerts.body, /Your topic is ready\./);
@@ -263,42 +266,47 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.doesNotMatch(alerts.body, new RegExp(`https://ntfy\\.sh/${topic}|ntfy://|<svg class="qr"`));
   assert.doesNotMatch(alerts.body, /ntfy\.sh<|Use another server/, "ntfy.sh is ntfy's own default: no server to type");
   // Each phone gets its own steps, by its User-Agent or by asking.
-  const iphone = (await request(server, "/alerts", { cookie: alice.cookie, headers: { "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" } })).body;
+  const iphone = (await request(server, "/alerts?place=ntfy", { cookie: alice.cookie, headers: { "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" } })).body;
   assert.match(iphone, /apps\.apple\.com/);
   assert.doesNotMatch(iphone, /play\.google\.com|ntfy:\/\//, "no Android link and no open-in-app on an iPhone");
   assert.match(iphone, /Copy it, then in ntfy tap \+ and paste it\./);
-  const android = (await request(server, "/alerts", { cookie: alice.cookie, headers: { "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8)" } })).body;
+  const android = (await request(server, "/alerts?place=ntfy", { cookie: alice.cookie, headers: { "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8)" } })).body;
   assert.match(android, new RegExp(`<a class="outline wide" href="ntfy://ntfy\\.sh/${topic}">Open my topic in ntfy</a>`));
   assert.doesNotMatch(android, /apps\.apple\.com/);
-  assert.match((await alice.page("/alerts?phone=android")).body, /play\.google\.com/, "the switch works without JavaScript");
-  assert.match(alerts.body, /<a href="\/alerts\?via=ntfy&amp;phone=iphone">iPhone<\/a> or <a href="\/alerts\?via=ntfy&amp;phone=android">Android<\/a>/);
+  assert.match((await alice.page("/alerts?place=ntfy&phone=android")).body, /play\.google\.com/, "the switch works without JavaScript");
+  assert.match(alerts.body, /<a href="\/alerts\?place=ntfy&amp;phone=iphone">iPhone<\/a> or <a href="\/alerts\?place=ntfy&amp;phone=android">Android<\/a>/);
   assert.match(alerts.body, /maxTouchPoints/, "an iPad naming itself a Mac is corrected by the script");
   assert.doesNotMatch(android, /maxTouchPoints/);
-  assert.match((await alice.page("/")).body, /<strong>Finish setting up notifications<\/strong>/);
+  assert.match((await alice.page("/")).body, /<strong>Finish setting up notifications<\/strong><p class="sub">Nothing is watched until a test arrives\./);
+  assert.match((await alice.page("/alerts")).body, /<a class="r" href="\/alerts\?place=ntfy"><span class="t">ntfy<span class="sub">Not tested yet<\/span><\/span><span class="go">Set up<\/span>/, "a topic not tested yet is set up from its row, with no switch");
   // Test, then say whether it arrived; nothing arrived says what to check.
   // A phone picked by hand stays picked through each step.
-  res = await post(server, alice, "/alerts/test", { phone: "android" });
+  res = await post(server, alice, "/alerts/test", { place: "ntfy", phone: "android" });
   assert.equal(res.status, 303);
   const sent = new URL(res.headers.location, PUBLIC).searchParams;
-  assert.deepEqual([...sent.keys()], ["via", "phone", "sent", "done"]);
-  assert.deepEqual([sent.get("via"), sent.get("phone"), sent.get("done")], ["ntfy", "android", "test"]);
+  assert.deepEqual([...sent.keys()], ["place", "phone", "sent", "done"]);
+  assert.deepEqual([sent.get("place"), sent.get("phone"), sent.get("done")], ["ntfy", "android", "test"]);
   const asked = (await alice.page(res.headers.location)).body;
-  assert.match(asked, /<strong>Test it<\/strong><p class="gap">Did it appear on your phone\?<\/p><form method="post" action="\/alerts\/confirm">/);
-  assert.match(asked, new RegExp(`<input type="hidden" name="phone" value="android"><input type="hidden" name="sent" value="${sent.get("sent")}">`));
-  assert.match(asked, /<a class="quiet gap" href="\/alerts\?via=ntfy&amp;phone=android&amp;trouble">Nothing arrived<\/a>/);
-  const trouble = (await alice.page("/alerts?via=ntfy&phone=android&trouble")).body;
+  assert.match(asked, /<strong>A test is on its way to the ntfy app<\/strong><p class="sub">Did it arrive\? It can take a few seconds\.<\/p><form method="post" action="\/alerts\/confirm">/);
+  assert.match(asked, new RegExp(`<input type="hidden" name="phone" value="android"><input type="hidden" name="place" value="ntfy"><input type="hidden" name="sent" value="${sent.get("sent")}">`));
+  assert.match(asked, /<a class="quiet gap" href="\/alerts\?place=ntfy&amp;phone=android&amp;trouble">Nothing arrived<\/a>/);
+  assert.match(asked, /<a class="back glass" href="\/alerts" aria-label="Back">/, "the question has only a way back");
+  const trouble = (await alice.page("/alerts?place=ntfy&phone=android&trouble")).body;
   assert.match(trouble, /you added the topic you copied, exactly\.[\s\S]*Notifications are allowed for ntfy/);
-  assert.match(trouble, /<input type="hidden" name="phone" value="android"><button class="primary" type="submit" data-busy="Sending…">Send another test/);
+  assert.match(trouble, /<input type="hidden" name="phone" value="android"><input type="hidden" name="place" value="ntfy"><button class="primary" type="submit" data-busy="Sending…">Send another test/);
   // A confirmation counts only for the target the test went to.
-  res = await post(server, alice, "/alerts/confirm", { sent: "another-target" });
+  res = await post(server, alice, "/alerts/confirm", { place: "ntfy", sent: "another-target" });
   assert.equal(res.status, 409);
-  assert.equal(errorOf(res.body), "Where notifications go changed since that test. Send a new one.");
+  assert.equal(errorOf(res.body), "This changed since that test. Send a new one.");
   assert.match((await alice.page("/")).body, /<strong>Finish setting up notifications<\/strong>/);
-  res = await post(server, alice, "/alerts/confirm", { sent: sent.get("sent"), phone: "android" });
-  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?via=ntfy&phone=android"]);
+  res = await post(server, alice, "/alerts/confirm", { place: "ntfy", sent: sent.get("sent"), phone: "android" });
+  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?done=on&on=ntfy"]);
   const set = (await alice.page(res.headers.location)).body;
+  assert.match(set, /<p class="toast" role="status">ntfy is on\.<\/p>/);
   assert.doesNotMatch(set, /not set up/, "Alerts is unmarked once a test arrived");
-  assert.equal(set.match(/Notifications (go|reach|are set)/g).length, 1, "the confirmed screen says it once");
+  assert.match(set, /<li class="sr"><a class="r" href="\/alerts\?place=ntfy"><span class="t">ntfy<\/span><\/a><form method="post" action="\/alerts\/switch" class="swf">[^]*?<button class="sw" type="submit" name="on" value="0" role="switch" aria-checked="true" aria-label="ntfy"><\/button><\/form><\/li>/, "a switch, on, that works without JavaScript");
+  assert.match(set, /<p class="foot">Used for everything you watch\. You can choose other places when you edit an area or restaurant\.<\/p>/);
+  assert.match(set, /data-busy="Sending…">Send a test alert<\/button>/);
   const watching = (await alice.page("/")).body;
   assert.match(watching, /<p class="checked sub">(Waiting for the first check|Checked .*?)\.<\/p>/);
   assert.doesNotMatch(watching, /class="card setup"/);
@@ -361,7 +369,7 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.equal(fs.existsSync(path.join(alice.dir, "config.json")), false);
   assert.match((await alice.page("/food?done=removed")).body, /Stopped watching\.[\s\S]*What should SeatGoblin watch for you\?/);
   const list = await cli(["list", "--dir", data]);
-  assert.match(list.stdout, /^Alice\talerts: ntfy\t0 restaurants, 0 areas\tinvited /m);
+  assert.match(list.stdout, /^Alice\talerts: ntfy on\t0 restaurants, 0 areas\tinvited /m);
 });
 
 test("a refused form says why, keeps what was typed and lands on what to fix; the hosted limits hold for posts the page would not offer", { timeout: 30_000 }, async (t) => {
@@ -735,7 +743,7 @@ const NOW = Date.parse("2026-12-16T12:00:00Z");
 const tabs = (model = {}) => renderTabs({
   nonce: "n", tab: "food", watches: [], area: null, counts: { restaurants: 0, areas: 0 }, csrf: "c", publicKey: "k", now: NOW, notice: null,
   ...model,
-  alerts: { kind: "ntfy", confirmed: true, devices: [], lost: [], page: false, ...model.alerts },
+  alerts: { watching: true, confirmed: true, places: [{ id: "ntfy", kind: "ntfy", name: "ntfy", on: true, confirmed: true, ready: true }], usual: ["ntfy"], devices: [], lost: [], here: { id: null, name: "This computer" }, ...model.alerts },
   status: { now: 10 * 60_000, failed: false, stale: false, idle: false, check: null, ...model.status },
 });
 const offerItem = (n, rest = {}) => ({ kind: "offer", vendor: `Pekárna <${n}>`, name: "Bag", price: 49 + n, originalPrice: 150, stock: 2, pickupDate: "2026-12-16", pickupWindow: "17:00 - 19:00", url: `https://shop.nesnezeno.eco/product/${n}`, image: `${PHOTOS}/preview/${n}.jpg`, ends: NOW + 3_600_000, ...rest });
@@ -747,8 +755,8 @@ test("the status line says only what the runner did, once there is something to 
   const html = (status, model = {}) => tabs({ watches: [tableWatch("0.x", null)], ...model, status }).match(/<p class="checked sub">(.*?)<\/p>/)?.[1];
   const line = (status, model) => html(status, model)?.replace(/<[^>]+>/g, "");
   assert.equal(line({}, { watches: [] }), undefined, "nothing watched: the choices say it all");
-  assert.equal(line({}, { alerts: { kind: null, confirmed: false } }), undefined, "nowhere to send alerts: the setup card says it all");
-  assert.equal(line({}, { alerts: { kind: "ntfy", confirmed: false } }), "Waiting for the first check.");
+  assert.equal(line({}, { alerts: { watching: false, confirmed: false, places: [], usual: [] } }), undefined, "nowhere to send alerts: the setup card says it all");
+  assert.equal(line({}, { alerts: { watching: true, confirmed: false } }), "Waiting for the first check.");
   assert.equal(line({ failed: true }), "Couldn't check yet. Retrying soon.");
   const idle = "No selected days in range. Try looking further ahead.";
   assert.equal(line({ idle: true }), idle);
@@ -957,13 +965,14 @@ test("one friend can neither read nor change another's data, and forged or forei
   assert.equal((await cli(["revoke", "--dir", data, "--name", "Bob"])).code, 1);
 
   // A new link for a known name: the old one stops working, and so does the old alert channel.
-  const oldTopic = JSON.parse(fs.readFileSync(path.join(alice.dir, "user.json"), "utf8")).ntfy;
+  const oldTopic = JSON.parse(fs.readFileSync(path.join(alice.dir, "user.json"), "utf8")).ntfy.url;
   const again = await cli(["invite", "--dir", data, "--name", "Alice", "--url", PUBLIC]);
   assert.match(again.stderr, /previous link for Alice no longer works\. Their notifications were reset too: they need to set them up again from their page\./);
   assert.match((await alice.page()).body, /Open your invite link again/);
   const newTopic = JSON.parse(fs.readFileSync(path.join(alice.dir, "user.json"), "utf8")).ntfy;
-  assert.match(newTopic, /^https:\/\/ntfy\.sh\/seatgoblin-[a-z2-7]{24}$/);
-  assert.notEqual(newTopic, oldTopic);
+  assert.match(newTopic.url, /^https:\/\/ntfy\.sh\/seatgoblin-[a-z2-7]{24}$/);
+  assert.deepEqual([newTopic.on, newTopic.confirmed], [false, false], "the new topic is off until a test arrives on it");
+  assert.notEqual(newTopic.url, oldTopic);
 });
 
 test("a held request from a replaced link cannot undo the replacement or change anything", { timeout: 30_000 }, async (t) => {
@@ -1010,7 +1019,7 @@ test("an invite link opened while signed in as someone else asks before switchin
   assert.equal(prompt.headers["referrer-policy"], "strict-origin");
   assert.match(prompt.body, /You&#39;re signed in as Bob/);
   assert.match(prompt.body, /<form method="post" action="\/switch">/);
-  const [aliceTopic, bobTopic] = [topicOf((await alice.page("/alerts")).body), topicOf((await bob.page("/alerts")).body)];
+  const [aliceTopic, bobTopic] = [topicOf((await alice.page("/alerts?place=ntfy")).body), topicOf((await bob.page("/alerts?place=ntfy")).body)];
   assert.notEqual(aliceTopic, bobTopic);
 
   // Only the button switches, with Bob's own CSRF value and a link that works.
@@ -1020,8 +1029,8 @@ test("an invite link opened while signed in as someone else asks before switchin
   const switched = await post(server, bob, "/switch", { invite });
   assert.deepEqual([switched.status, switched.headers.location], [303, "/"]);
   const cookie = switched.headers["set-cookie"][0].split(";")[0];
-  assert.equal(topicOf((await request(server, "/alerts", { cookie })).body), aliceTopic);
-  assert.equal(topicOf((await bob.page("/alerts")).body), bobTopic, "Bob's own browser is still Bob's");
+  assert.equal(topicOf((await request(server, "/alerts?place=ntfy", { cookie })).body), aliceTopic);
+  assert.equal(topicOf((await bob.page("/alerts?place=ntfy")).body), bobTopic, "Bob's own browser is still Bob's");
   // A switch to a link that stopped working leaves Bob signed in, and says so.
   const dead = await post(server, bob, "/switch", { invite: bob.token.replace(/^./, (c) => (c === "A" ? "B" : "A")) });
   assert.equal(dead.status, 404);
@@ -1094,7 +1103,7 @@ test("only Discord webhooks may be pasted, and a test alert goes to that friend'
   const server = await serve(t, data);
   const alice = await friend(server, data, "Alice");
   const bob = await friend(server, data, "Bob");
-  const bobTopic = (await bob.page("/alerts")).body.match(/<code id="topic">([^<]+)</)[1];
+  const bobTopic = (await bob.page("/alerts?place=ntfy")).body.match(/<code id="topic">([^<]+)</)[1];
   const userFile = path.join(alice.dir, "user.json");
   const saved = fs.readFileSync(userFile, "utf8");
 
@@ -1118,43 +1127,145 @@ test("only Discord webhooks may be pasted, and a test alert goes to that friend'
   }
   assert.equal(fs.readFileSync(userFile, "utf8"), saved, "nothing refused was saved");
 
-  assert.equal((await post(server, alice, "/alerts/discord", { webhook: WEBHOOK })).status, 303);
-  const page = (await alice.page("/alerts")).body;
+  let res = await post(server, alice, "/alerts/discord", { webhook: WEBHOOK });
+  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?place=discord&done=discord"]);
+  let page = (await alice.page("/alerts?place=discord")).body;
   assert.match(page, /webhook ending in <code>…oken<\/code>/);
-  assert.match(page, /Other ways to get alerts: <a href="\/alerts\?via=ntfy">the ntfy app<\/a>/);
-  assert.match(page, /Send a test notification[\s\S]*<span class="vh">, not set up<\/span>/, "a new target needs its own confirmation");
-  // A test that went to her topic, answered in a tab opened before the switch, confirms nothing here.
-  const stale = await post(server, alice, "/alerts/confirm", { sent: testedTarget(JSON.parse(saved)) });
-  assert.equal(stale.status, 409);
-  assert.match((await alice.page("/alerts")).body, /Send a test notification/);
+  assert.match(page, /Not set up yet: send a test, and once it arrives this switches on\./);
   assert.ok(!page.includes("webhook-secret-token"), "a pasted webhook is never shown back in full");
+  // A new place takes nothing from the others: ntfy stays on, Discord waits for its test.
+  const main = (await alice.page("/alerts")).body;
+  assert.match(main, /aria-checked="true" aria-label="ntfy"/);
+  assert.match(main, /<a class="r" href="\/alerts\?place=discord"><span class="t">Discord<span class="sub">Not tested yet<\/span>/);
+  // A test that went to her topic confirms nothing here.
+  const stale = await post(server, alice, "/alerts/confirm", { place: "discord", sent: testedTarget(JSON.parse(saved), "ntfy") });
+  assert.equal(stale.status, 409);
+  // Switching it on before a test leads to its test instead.
+  res = await post(server, alice, "/alerts/switch", { place: "discord", on: "1" });
+  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?place=discord"]);
+  assert.equal(JSON.parse(fs.readFileSync(userFile, "utf8")).discord.on, false);
 
-  const sent = server.hub.requests.length;
-  const tested = (await post(server, alice, "/alerts/test")).headers.location;
-  assert.match(tested, /^\/alerts\?via=discord&sent=[\w-]{43}&done=test$/);
-  assert.match((await alice.page(tested)).body, /Did it appear on your Discord channel\?/);
+  let sent = server.hub.requests.length;
+  const tested = (await post(server, alice, "/alerts/test", { place: "discord" })).headers.location;
+  assert.match(tested, /^\/alerts\?place=discord&sent=[\w-]{43}&done=test$/);
+  assert.match((await alice.page(tested)).body, /A test is on its way to your Discord channel/);
   const posts = server.hub.requests.slice(sent);
   assert.deepEqual(posts.map((r) => [r.method, r.url]), [["POST", "/api/webhooks/123456/webhook-secret-token"]]);
   assert.equal(JSON.parse(posts[0].body).embeds[0].title, "SeatGoblin test");
-  assert.match(errorOf((await post(server, alice, "/alerts/test")).body), /few seconds/, "one test at a time");
+  assert.match(errorOf((await post(server, alice, "/alerts/test", { place: "discord" })).body), /few seconds/, "one test at a time");
+  res = await post(server, alice, "/alerts/confirm", { place: "discord", sent: new URL(tested, PUBLIC).searchParams.get("sent") });
+  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?done=on&on=discord"]);
+  assert.match((await alice.page(res.headers.location)).body, /<p class="toast" role="status">Discord is on\.<\/p>/);
+  assert.deepEqual(places(JSON.parse(fs.readFileSync(userFile, "utf8")), "https://ntfy.sh").map(({ id, on, confirmed }) => [id, on, confirmed]), [["ntfy", true, true], ["discord", true, true]], "both on");
 
   const bobSent = server.hub.requests.length;
   await post(server, bob, "/alerts/test");
   const bobPosts = server.hub.requests.slice(bobSent);
   assert.deepEqual(bobPosts.map((r) => [r.url, JSON.parse(r.body).topic]), [["/", bobTopic]]);
 
-  // Back to ntfy: her own topic, the same as before, and confirmed as it was.
-  const topic = JSON.parse(saved).ntfy;
-  await post(server, alice, "/alerts/ntfy");
-  assert.equal(JSON.parse(fs.readFileSync(userFile, "utf8")).ntfy, topic);
+  // Send a test alert: to everything that is on, each once, and the result names each.
+  const carol = await friend(server, data, "Carol");
+  await post(server, carol, "/alerts/discord", { webhook: WEBHOOK });
+  await post(server, carol, "/alerts/confirm", { place: "discord", sent: testedTarget(JSON.parse(fs.readFileSync(path.join(carol.dir, "user.json"), "utf8")), "discord") });
+  sent = server.hub.requests.length;
+  res = await post(server, carol, "/alerts/test");
+  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?done=sent&ok=ntfy&ok=Discord"]);
+  assert.deepEqual(server.hub.requests.slice(sent).map((r) => r.url).sort(), ["/", "/api/webhooks/123456/webhook-secret-token"]);
+  assert.match((await carol.page(res.headers.location)).body, /<p class="toast" role="status">Test sent to ntfy and Discord\. Check that it arrived\.<\/p>/);
+
+  // Switched off and on again: no new test.
+  res = await post(server, alice, "/alerts/switch", { place: "ntfy", on: "0" });
+  assert.deepEqual([res.status, res.headers.location], [303, "/alerts"]);
+  page = (await alice.page("/alerts")).body;
+  assert.match(page, /<button class="sw" type="submit" name="on" value="1" role="switch" aria-checked="false" aria-label="ntfy">/);
+  res = await request(server, "/alerts/switch", { method: "POST", cookie: alice.cookie, form: { csrf: alice.csrf, place: "ntfy", on: "1" }, headers: { Accept: "application/json" } });
+  assert.deepEqual(JSON.parse(res.body), { on: true, next: null, off: false }, "the page's script is answered in JSON");
+  // Everything off: said plainly, and nothing to test.
+  await post(server, alice, "/restaurants/add", restaurant);
+  for (const place of ["ntfy", "discord"]) await post(server, alice, "/alerts/switch", { place, on: "0" });
+  page = (await alice.page("/alerts")).body;
+  assert.match(page, /<strong>Alerts are off<\/strong><p class="sub">Nothing is sent until you switch a place on\. Your watches are still checked, so Food and Tables stay current\./);
+  assert.doesNotMatch(page, /Send a test alert/);
+  assert.match((await alice.page("/")).body, /<strong>Alerts are off<\/strong>/);
+  await post(server, alice, "/alerts/switch", { place: "ntfy", on: "1" });
+
+  // Removed: gone, and the topic is kept.
+  const topic = JSON.parse(saved).ntfy.url;
+  res = await post(server, alice, "/alerts/remove", { place: "discord" });
+  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?done=removed"]);
   assert.equal(JSON.parse(fs.readFileSync(userFile, "utf8")).discord, undefined);
-  assert.doesNotMatch((await alice.page("/alerts")).body, /not set up/);
+  assert.equal(JSON.parse(fs.readFileSync(userFile, "utf8")).ntfy.url, topic);
 
   // Nothing secret reaches the log or the server's output.
   const log = fs.readFileSync(path.join(data, "host.log"), "utf8") + server.output();
   for (const secret of ["webhook-secret-token", topic.split("/").at(-1), bobTopic, alice.token, bob.token, alice.csrf]) {
     assert.ok(!log.includes(secret), `the log names ${secret}`);
   }
+});
+
+test("a watch can send its alerts to places of its own, says so in its line, and goes back to the usual places when they are removed", { timeout: 30_000 }, async (t) => {
+  const data = scratch(t);
+  const server = await serve(t, data);
+  const alice = await friend(server, data, "Alice");
+  await post(server, alice, "/restaurants/add", restaurant);
+  const [id] = await watchIds(alice);
+  // With one place there is nothing to choose.
+  assert.doesNotMatch((await alice.page(`/edit?id=${encodeURIComponent(id)}`)).body, /Send alerts to/);
+  await post(server, alice, "/alerts/discord", { webhook: WEBHOOK });
+  await post(server, alice, "/alerts/confirm", { place: "discord", sent: testedTarget(JSON.parse(fs.readFileSync(path.join(alice.dir, "user.json"), "utf8")), "discord") });
+  await post(server, alice, "/alerts/switch", { place: "discord", on: "0" });
+  let form = (await alice.page(`/edit?id=${encodeURIComponent(id)}`)).body;
+  assert.match(form, /<fieldset class="send-to"><legend>Send alerts to<\/legend>[\s\S]*value="usual" checked>[\s\S]*<p class="muted gap usual">Now ntfy\. Change them in Alerts\.<\/p>[\s\S]*name="alerts-to" value="ntfy">[\s\S]*name="alerts-to" value="discord">/, "the usual places, or any set up, off ones too");
+  // Chosen with nothing ticked is refused; a watch's own choice is not part of its version.
+  let res = await post(server, alice, "/edit", { ...formOf(form), alerts: "chosen" });
+  assert.equal(res.status, 400);
+  assert.equal(errorOf(res.body), "Tick where this watch&#39;s alerts go, or send them to the usual places.");
+  res = await post(server, alice, "/edit", { ...formOf(form), alerts: "chosen", "alerts-to": "discord" });
+  assert.equal(res.status, 303, errorOf(res.body));
+  assert.deepEqual(configOf(alice).shops[0].alerts, ["discord"]);
+  const [same] = await watchIds(alice);
+  assert.equal(same, id, "the watch keeps its id");
+  assert.match((await alice.page("/tables")).body, /<p class="sub">Table for 2, Fri, 18:00 to 21:00, next 14 days<span class="to">Alerts go to Discord<\/span><\/p>/);
+  form = (await alice.page(`/edit?id=${encodeURIComponent(id)}`)).body;
+  assert.match(form, /value="chosen" checked>[\s\S]*name="alerts-to" value="discord" checked>/);
+  // An area found by search carries the choice through "Which place do you mean?".
+  res = await post(server, alice, "/offers/add", { place: "Karlin", radius: "3", price: "any", alerts: "chosen", "alerts-to": ["ntfy", "discord"] });
+  assert.match(res.body, /Which place do you mean\?/);
+  for (const [html] of res.body.matchAll(/<form [\s\S]*?<\/form>/g)) {
+    const along = [...html.matchAll(/<input type="hidden" name="(alerts[\w-]*)" value="([^"]*)">/g)].map((m) => `${m[1]}=${m[2]}`);
+    assert.deepEqual(along, ["alerts=chosen", "alerts-to=ntfy", "alerts-to=discord"]);
+  }
+  res = await post(server, alice, "/offers/add", { radius: "3", price: "any", alerts: "chosen", "alerts-to": ["ntfy", "discord"], pick: res.body.match(/name="pick" required value="([^"]+)"/)[1] });
+  assert.equal(res.status, 303, errorOf(res.body));
+  assert.deepEqual(configOf(alice).shops[1].alerts, ["ntfy", "discord"]);
+  // Removing its only place sends its alerts to the usual places again, and says so.
+  res = await post(server, alice, "/alerts/remove", { place: "discord" });
+  assert.equal(res.headers.location, "/alerts?done=removed&watches=1");
+  assert.match((await alice.page(res.headers.location)).body, /Removed\. A watch that sent its alerts only there now uses the usual places\./);
+  assert.equal(configOf(alice).shops[0].alerts, undefined);
+  assert.match((await alice.page("/tables")).body, /<p class="sub">Table for 2, Fri, 18:00 to 21:00, next 14 days<\/p>/, "its line no longer names a place");
+  // A form without the choice leaves it as it is.
+  res = await post(server, alice, "/edit", { ...formOf((await alice.page(`/edit?id=${encodeURIComponent(id)}`)).body), party: "3" });
+  assert.equal(res.status, 303, errorOf(res.body));
+  assert.equal(configOf(alice).shops[0].partySize, 3);
+  assert.equal(configOf(alice).shops[0].alerts, undefined);
+  // The add form sent again with another choice keeps the one it sent last.
+  res = await post(server, alice, "/restaurants/add", { ...restaurant, party: "3", alerts: "chosen", "alerts-to": "ntfy" });
+  assert.equal(res.status, 303, errorOf(res.body));
+  assert.deepEqual(configOf(alice).shops.map((shop) => shop.alerts), [["ntfy"], ["ntfy"]]);
+  // A watch whose chosen places all left another way (a device its service dropped) opens on the usual places, and saves.
+  await post(server, alice, "/alerts/discord", { webhook: WEBHOOK });
+  await post(server, alice, "/alerts/confirm", { place: "discord", sent: testedTarget(JSON.parse(fs.readFileSync(path.join(alice.dir, "user.json"), "utf8")), "discord") });
+  const stored = configOf(alice);
+  stored.shops[0].alerts = ["0123456789abcdef"];
+  fs.writeFileSync(path.join(alice.dir, "config.json"), JSON.stringify(stored));
+  const [left] = await watchIds(alice);
+  form = (await alice.page(`/edit?id=${encodeURIComponent(left)}`)).body;
+  assert.match(form, /value="usual" checked>/);
+  assert.doesNotMatch(form, /name="alerts-to" value="[^"]+" checked>/);
+  res = await post(server, alice, "/edit", { ...formOf(form), party: "4" });
+  assert.equal(res.status, 303, errorOf(res.body));
+  assert.deepEqual([configOf(alice).shops[0].partySize, configOf(alice).shops[0].alerts], [4, undefined]);
 });
 
 test("a test alert is one quick attempt that follows no redirect, and a failure is said in plain words", { timeout: 30_000 }, async (t) => {
@@ -1165,10 +1276,17 @@ test("a test alert is one quick attempt that follows no redirect, and a failure 
   origin = server.hub.origin;
   const alice = await friend(server, data, "Alice");
   const sent = server.hub.requests.length;
-  const res = await post(server, alice, "/alerts/test");
+  const res = await post(server, alice, "/alerts/test", { place: "ntfy" });
   assert.equal(res.status, 400);
   assert.equal(errorOf(res.body), "The test didn&#39;t go through. Try again in a minute.");
   assert.deepEqual(server.hub.requests.slice(sent).map((r) => [r.method, r.url]), [["POST", "/"]]);
+  // Sent to everything that is on, the place it didn't reach is named.
+  const bob = await friend(server, data, "Bob");
+  const all = await post(server, bob, "/alerts/test");
+  assert.deepEqual([all.status, all.headers.location], [303, "/alerts?done=sent&failed=ntfy"]);
+  const page = (await bob.page(all.headers.location)).body;
+  assert.equal(errorOf(page), "The test didn&#39;t reach ntfy. Open it below to check.");
+  assert.match(page, /<span class="sub warn">Alerts aren't getting through<\/span>/);
 });
 
 test("host help and bad options exit before serving", async () => {
@@ -1248,12 +1366,14 @@ test("page notifications: a computer and a phone each turned on, tested and conf
   const publicKey = (await alice.page("/alerts?via=page&where=here")).body.match(/data-key="([\w-]+)"/)[1];
   assert.ok(!fs.readFileSync(path.join(data, "host.log"), "utf8").includes(JSON.parse(fs.readFileSync(keyFile, "utf8")).d), "the private key is never logged");
 
-  // On a computer: the page's way first, asked where alerts should go.
+  // On a computer: this computer first, the most prominent thing, then where else alerts can go.
   let page = await alice.page("/alerts");
   assert.match(page.headers["content-security-policy"], /manifest-src 'self'; worker-src 'self'/);
+  assert.match(page.body, /<div class="card setup"><strong>One more step: turn on notifications<\/strong><p class="sub">Nothing is watched until you do\.<\/p><a class="btn" href="\/alerts\?via=page">Get them on this computer<\/a><\/div>/);
+  assert.match(page.body, /href="\/alerts\?place=ntfy"[\s\S]*href="\/alerts\?place=discord"[\s\S]*href="\/alerts\?via=page&amp;where=another"><span class="t new">Add a phone or computer/);
+  page = await alice.page("/alerts?via=page");
   assert.match(page.body, /<h2>Where do you want alerts\?<\/h2>/);
   assert.match(page.body, /<a class="r" href="\/alerts\?via=page&amp;where=here"><span class="t">This computer<span class="sub">/);
-  assert.match(page.body, /Other ways to get alerts: <a href="\/alerts\?via=ntfy">the ntfy app<\/a> or <a href="\/alerts\?via=discord">Discord<\/a>/);
   // "My phone": a code and a link that open this friend's own page there, signed in, at this step.
   page = await alice.page("/alerts?via=page&where=phone");
   const link = `${SECURE}/i/${alice.token}?to=alerts`;
@@ -1298,7 +1418,7 @@ test("page notifications: a computer and a phone each turned on, tested and conf
   let res = await alice.send("/alerts/device", { endpoint: mac.endpoint, p256dh: mac.p256dh, auth: mac.auth });
   assert.equal(res.status, 200);
   const added = JSON.parse(res.body);
-  assert.match(added.next, new RegExp(`^/alerts\\?via=page&device=${added.device}&done=test$`));
+  assert.equal(added.next, `/alerts?place=${added.device}&sent=${added.device}&done=test`);
   let pushes = server.hub.requests.slice(seen).filter((r) => r.url.startsWith("/fcm/"));
   assert.equal(pushes.length, 1);
   assert.deepEqual([pushes[0].headers["content-encoding"], pushes[0].headers.ttl], ["aes128gcm", "300"]);
@@ -1307,15 +1427,15 @@ test("page notifications: a computer and a phone each turned on, tested and conf
   assert.deepEqual(JSON.parse(decrypt(pushes[0].bytes, mac)), { title: "SeatGoblin test", body: "It works. Your table and food alerts will arrive here.\n\nSeatGoblin", found: JSON.parse(decrypt(pushes[0].bytes, mac)).found });
   assert.throws(() => decrypt(pushes[0].bytes, browserSubscription()), "no one else can read it");
   page = await alice.page(added.next);
-  assert.match(page.body, /<strong>A test is on its way to Chrome on Mac<\/strong><p class="gap">Did it arrive\? It can take a few seconds\.<\/p><form method="post" action="\/alerts\/device\/confirm">/);
-  assert.doesNotMatch(page.body, /class="devices"|Something not working|Other ways to get alerts|Add another device|class="dock"|id="add-sheet"/, "the question is the whole screen until it is answered");
-  assert.match(page.body, /<a class="back glass" href="\/alerts\?via=page" aria-label="Back">/, "with only a way back");
-  assert.match((await alice.page("/alerts?via=page")).body, /<strong>Chrome on Mac<span class="muted this" hidden> \(this device\)<\/span><\/strong><span class="muted">Not tested yet<\/span>/);
+  assert.match(page.body, /<strong>A test is on its way to Chrome on Mac<\/strong><p class="sub">Did it arrive\? It can take a few seconds\.<\/p><form method="post" action="\/alerts\/confirm">/);
+  assert.doesNotMatch(page.body, /Something not working|Remove this|class="dock"|id="add-sheet"/, "the question is the whole screen until it is answered");
+  assert.match(page.body, /<a class="back glass" href="\/alerts" aria-label="Back">/, "with only a way back");
+  assert.match((await alice.page("/alerts")).body, new RegExp(`<a class="r" href="/alerts\\?place=${added.device}"><span class="t">Chrome on Mac<span class="sub">Not tested yet</span></span><span class="go">Set up</span>`), "off until its test arrives");
   assert.match((await alice.page("/")).body, /<strong>Finish setting up notifications<\/strong>/, "unfinished until the friend says it arrived");
-  const trouble = (await alice.page(`/alerts?via=page&device=${added.device}&trouble`)).body;
+  const trouble = (await alice.page(`/alerts?place=${added.device}&trouble`)).body;
   assert.match(trouble, /Nothing arrived on Chrome on Mac\?[\s\S]*Focus or Do Not Disturb is off\./);
-  res = await alice.send("/alerts/device/confirm", { device: added.device });
-  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?via=page"]);
+  res = await alice.send("/alerts/confirm", { place: added.device, sent: added.device });
+  assert.deepEqual([res.status, res.headers.location], [303, `/alerts?done=on&on=${added.device}`]);
   assert.doesNotMatch((await alice.page("/")).body, /class="card setup"|not set up/);
 
   // And a phone, from the code: its own row, its own test.
@@ -1326,13 +1446,16 @@ test("page notifications: a computer and a phone each turned on, tested and conf
   pushes = server.hub.requests.slice(seen).filter((r) => r.url.startsWith("/apple/"));
   assert.equal(JSON.parse(decrypt(pushes[0].bytes, iphone)).title, "SeatGoblin test");
   assert.equal(vapidClaims(pushes[0].headers.authorization).claims.aud, "https://web.push.apple.com");
-  await alice.send("/alerts/device/confirm", { device: phone }, IPHONE);
-  assert.equal([...(await alice.page("/alerts?via=page")).body.matchAll(/<span class="muted">Test arrived<\/span>/g)].length, 2, "both devices, each confirmed");
+  await alice.send("/alerts/confirm", { place: phone, sent: phone }, IPHONE);
+  // This browser's device is named for it, from the cookie its page's script sets, and comes first.
+  page = await request(server, "/alerts", { cookie: `${alice.cookie}; seatgoblin-this=${phone}`, headers: { "User-Agent": IPHONE } });
+  assert.deepEqual([...page.body.matchAll(/aria-checked="true" aria-label="([^"]+)"/g)].map((m) => m[1]), ["This iPhone", "Chrome on Mac"], "both devices, each on");
+  assert.doesNotMatch(page.body, /Get alerts on/, "this device is set up: nothing to offer");
   // One test per device on request, at most one every few seconds.
-  assert.match(errorOf((await alice.send("/alerts/device/test", { device: phone })).body), /few seconds/);
+  assert.match(errorOf((await alice.send("/alerts/test", { place: phone })).body), /few seconds/);
   // Removing one leaves the other.
-  res = await alice.send("/alerts/device/remove", { device: added.device });
-  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?via=page&done=device-removed"]);
+  res = await alice.send("/alerts/remove", { place: added.device });
+  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?done=removed"]);
   assert.deepEqual(alice.user().devices.map((d) => d.label), ["iPhone"]);
 
   // A browser belongs to whoever turned it on last: Bob's sign-in in that browser takes it,
@@ -1358,19 +1481,19 @@ test("page notifications: a computer and a phone each turned on, tested and conf
   const keyId = JSON.parse(fs.readFileSync(path.join(alice.dir, "user.json"), "utf8")).devices?.[0]?.key ?? bob.user().devices[0].key;
   fs.writeFileSync(path.join(carol.dir, "user.json"), JSON.stringify({ ...carol.user(), devices: [{ id: "dying", label: "Chrome on Mac", kind: "other", endpoint: dying.endpoint, p256dh: dying.p256dh, auth: dying.auth, key: keyId, confirmed: true }] }));
   dies = true;
-  res = await carol.send("/alerts/device/test", { device: "dying" });
-  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?via=page"], "the last device gone: the page's own notice says it, once");
+  res = await carol.send("/alerts/test", { place: "dying" });
+  assert.deepEqual([res.status, res.headers.location], [303, "/alerts"], "the last device gone: the page's own notice says it, once");
   assert.deepEqual([carol.user().devices, carol.user().lost.map((entry) => entry.label)], [[], ["Chrome on Mac"]]);
   const home = (await carol.page("/")).body;
   assert.match(home, /Notifications stopped: Chrome on Mac doesn&#39;t accept them any more/);
-  assert.match((await carol.page("/alerts")).body, /<p class="error top-error" role="alert">Notifications stopped: Chrome on Mac doesn't accept them any more\. Turn them on again\.<\/p>/);
+  assert.match((await carol.page("/alerts")).body, /<strong>Notifications stopped: Chrome on Mac doesn&#39;t accept them any more<\/strong><p class="sub">Nothing is watched until you turn them on again\.<\/p><a class="btn" href="\/alerts\?via=page">Turn them on again<\/a>/);
   const dead = browserSubscription("https://fcm.googleapis.com/gone");
   res = await carol.send("/alerts/device", { endpoint: dead.endpoint, p256dh: dead.p256dh, auth: dead.auth });
   assert.equal(res.status, 410, "a browser refused outright is told to make a fresh address");
   // A gone address is never taken back: the page's renewal, or turning on, makes a fresh one, which must be tested again.
   for (const path_ of ["/alerts/device/renew", "/alerts/device"]) {
     res = await carol.send(path_, { device: "dying", endpoint: dying.endpoint, p256dh: dying.p256dh, auth: dying.auth });
-    assert.deepEqual([res.status, JSON.parse(res.body).error], [410, "Notifications on this device stopped working and couldn't be started again. Try again later, or use another way below."]);
+    assert.deepEqual([res.status, JSON.parse(res.body).error], [410, "Notifications on this device stopped working and couldn't be started again. Try again later, or use another place in Alerts."]);
   }
   const fresh = browserSubscription("https://fcm.googleapis.com/fcm/send/fresh");
   res = await carol.send("/alerts/device/renew", { device: "dying", endpoint: fresh.endpoint, p256dh: fresh.p256dh, auth: fresh.auth });
@@ -1385,14 +1508,14 @@ test("page notifications: a computer and a phone each turned on, tested and conf
     { id: "working", label: "Chrome on Mac", kind: "other", endpoint: working.endpoint, p256dh: working.p256dh, auth: working.auth, key: keyId, confirmed: true, failing: "2026-01-01T00:00:00.000Z" },
   ] };
   fs.writeFileSync(path.join(carol.dir, "user.json"), JSON.stringify(both));
-  assert.match((await carol.page("/alerts?via=page")).body, /<strong>Chrome on Mac<span class="muted this" hidden> \(this device\)<\/span><\/strong><span class="error">Not getting alerts: the last one didn't go through<\/span>/);
+  assert.match((await carol.page("/alerts")).body, /<span class="t">Chrome on Mac<span class="sub warn">Alerts aren't getting through<\/span><\/span>/);
   // The server's clock is real; a suite that fakes setTimeout for the whole run can't shorten Bun.sleep.
   await Bun.sleep(15_100);
-  res = await carol.send("/alerts/device/test", { device: "dying" });
+  res = await carol.send("/alerts/test", { place: "dying" });
   assert.deepEqual(carol.user().devices.map((d) => d.label), ["Chrome on Mac"]);
   const stopped = /<strong>Notifications stopped on iPhone<\/strong><p class="sub">It doesn't accept them any more\. Your alerts still go to Chrome on Mac\.<\/p>/;
   assert.match((await carol.page("/")).body, stopped);
-  assert.match((await carol.page("/alerts?via=page")).body, stopped);
+  assert.match((await carol.page("/alerts")).body, stopped);
   // Dismissed from a tab, the friend stays on it.
   const tabsPage = (await carol.page("/")).body;
   assert.match(tabsPage, /data-view="food"[\s\S]*name="back" value="food"[\s\S]*data-view="tables"[\s\S]*name="back" value="tables"/);
@@ -1410,7 +1533,7 @@ test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, wh
   const data = scratch(t);
   const server = await serve(t, data, { url: SECURE });
   const alice = await secureFriend(server, data, "Alice");
-  const guide = (await alice.page("/alerts", IPHONE)).body;
+  const guide = (await alice.page("/alerts?via=page", IPHONE)).body;
   assert.match(guide, /<div data-state="install" hidden><p>On an iPhone or iPad, notifications come through a SeatGoblin icon on your Home Screen\.[^<]*<\/p><a class="primary" href="\/alerts\/app">Start<\/a>/);
   assert.match(guide, /<span class="vh">Step 4: <\/span>Tap <span class="key">[\s\S]*?Turn on notifications<\/span>\.<\/p><\/div><\/div><button class="primary" type="button" data-turn-on>/, "on from the icon, the steps go on from 4");
   assert.match(guide, /<span class="vh">Step 5: <\/span>Tap <span class="key">Allow<\/span>\.<\/p><\/div><\/div><svg class="pic" [^>]*aria-label="Your iPhone asks to send notifications\. Allow is on the right\.">/);
@@ -1451,22 +1574,34 @@ test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, wh
   for (const icon of parsed.icons) assert.equal((await request(server, icon.src)).headers["content-type"], "image/png");
   assert.equal((await request(server, `/i/${"x".repeat(43)}/manifest.webmanifest`)).status, 404);
   assert.equal((await request(server, `/i/${alice.token}/other`)).status, 404);
-  // A working ntfy topic keeps the alerts until a test arrives on the page, then they move, and the page says so.
+  // A working ntfy topic: another browser is asked once whether alerts should come there too, never inside another app.
   await alice.send("/alerts/ntfy");
-  const tested = new URL((await alice.send("/alerts/test")).headers.location, SECURE).searchParams.get("sent");
-  await alice.send("/alerts/confirm", { sent: tested });
+  const tested = new URL((await alice.send("/alerts/test", { place: "ntfy" })).headers.location, SECURE).searchParams.get("sent");
+  await alice.send("/alerts/confirm", { place: "ntfy", sent: tested });
+  await alice.send("/offers/add", area);
+  const ask = /<div class="card setup ask"><strong>Your alerts go to the ntfy app\. Want them on this iPhone too\?<\/strong><form method="post" action="\/alerts\/ask">[\s\S]*?value="yes">Also here<\/button><button [^>]*value="no">Just the ntfy app<\/button>/;
+  assert.match((await alice.page("/", IPHONE)).body, ask);
+  assert.doesNotMatch((await alice.page("/", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) GSA/400.0 Mobile/15E148 Safari/604.1")).body, /class="card setup ask"/);
+  let res = await alice.send("/alerts/ask", { answer: "no", back: "tables" }, IPHONE);
+  assert.deepEqual([res.status, res.headers.location], [303, "/tables"]);
+  assert.match(res.headers["set-cookie"][0], /^seatgoblin-asked=no; Path=\/; SameSite=Strict; Max-Age=\d+; Secure$/);
+  const answered = (await request(server, "/", { cookie: `${alice.cookie}; seatgoblin-asked=no`, headers: { "User-Agent": IPHONE } })).body;
+  assert.doesNotMatch(answered, /class="card setup ask"/, "either answer is kept: never asked again");
+  assert.doesNotMatch((await request(server, "/alerts", { cookie: `${alice.cookie}; seatgoblin-asked=no`, headers: { "User-Agent": IPHONE } })).body, /Get alerts on this iPhone/, "and Alerts no longer leads with it");
+  assert.match((await alice.page("/alerts", IPHONE)).body, /<div class="card setup"><strong>Get alerts on this iPhone<\/strong>[\s\S]*?<a class="btn" href="\/alerts\?via=page">Turn on notifications<\/a>/, "unasked, this device leads Alerts");
+  res = await alice.send("/alerts/ask", { answer: "yes" }, IPHONE);
+  assert.deepEqual([res.status, res.headers.location], [303, "/alerts?via=page&where=here"]);
+  // On a computer, "Also here" goes straight to this computer's steps, not to asking where.
+  assert.match((await alice.page("/alerts?via=page", MAC)).body, /Where do you want alerts\?/);
+  assert.doesNotMatch((await alice.page(res.headers.location, MAC)).body, /Where do you want alerts\?/);
+  // Confirming the device turns nothing else off.
   const sub = browserSubscription("https://web.push.apple.com/apple/a");
   const on = JSON.parse((await alice.send("/alerts/device", { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth }, IPHONE)).body).device;
-  assert.equal(Object.keys(targetSpec(alice.user(), "https://ntfy.sh"))[0], "ntfy", "still ntfy");
-  assert.match((await alice.page("/alerts", IPHONE)).body, /Your alerts also go to the ntfy app until a test arrives on one of these\./);
-  const moved = await alice.send("/alerts/device/confirm", { device: on }, IPHONE);
-  assert.equal(moved.headers.location, "/alerts?via=page&done=moved-ntfy");
-  assert.match((await alice.page(moved.headers.location, IPHONE)).body, /Done\. Your alerts come here now, not to the ntfy app\./);
-  assert.equal(Object.keys(targetSpec(alice.user(), "https://ntfy.sh"))[0], "push");
-  assert.match((await alice.page("/alerts?via=ntfy", IPHONE)).body, /Send them to ntfy instead[\s\S]*This turns off notifications from this page on every device\./);
-  await alice.send("/alerts/ntfy");
-  assert.equal(alice.user().devices, undefined);
-  assert.match(alice.user().ntfy, /seatgoblin-/, "the same topic as before");
+  await alice.send("/alerts/confirm", { place: on, sent: on }, IPHONE);
+  assert.deepEqual(places(alice.user(), "https://ntfy.sh").filter((place) => place.on).map((place) => place.kind), ["iphone", "ntfy"]);
+  // Safari beside the Home Screen icon is not asked about the iPhone that is on; another browser still is.
+  assert.doesNotMatch((await alice.page("/", IPHONE)).body, /class="card setup ask"/);
+  assert.match((await alice.page("/", MAC)).body, /Want them on this computer too\?/);
 
   // An iPad names itself a Mac; once the page's script marks it, it gets the iPhone and iPad steps, and its name.
   const IPAD = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
@@ -1477,7 +1612,7 @@ test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, wh
   assert.doesNotMatch(asIpad, /seatgoblin-ipad=1|<svg class="qr"/);
   const pad = browserSubscription("https://web.push.apple.com/apple/pad");
   await request(server, "/alerts/device", { method: "POST", cookie: `${alice.cookie}; seatgoblin-ipad=1`, form: { csrf: alice.csrf, endpoint: pad.endpoint, p256dh: pad.p256dh, auth: pad.auth }, headers: { Origin: SECURE, "User-Agent": IPAD } });
-  assert.deepEqual(alice.user().devices.map((d) => d.label), ["iPad"]);
+  assert.deepEqual(alice.user().devices.map((d) => d.label), ["iPhone", "iPad"]);
   const ipadApp = (await request(server, `/i/${alice.token}?app`, { cookie: `${alice.cookie}; seatgoblin-ipad=1`, headers: { "User-Agent": IPAD, "Sec-Fetch-Site": "same-origin" } })).body;
   assert.match(ipadApp, /<span class="vh">Step 1: <\/span>Tap <span class="key"><svg[^>]*>.*?<\/svg>Share<\/span> at the top right\.<\/p><p class="muted">[\s\S]*?<\/p><\/div><\/div><svg class="pic wide" [^>]*aria-label="The top of Safari on an iPad\. Share is at the right of the address\.">/, "an iPad's Share is at the top");
   assert.match(ipadApp, /what lets an iPad show its notifications/);
@@ -1590,8 +1725,8 @@ test("over plain http elsewhere than this machine, the page offers only the othe
   const server = await serve(t, data);
   const alice = await friend(server, data, "Alice", { alerts: false });
   const page = (await alice.page("/alerts?via=page")).body;
-  assert.match(page, /Get notifications in the ntfy app/);
-  assert.doesNotMatch(page, /data-turn-on|\/sw\.js/);
+  assert.match(page, /href="\/alerts\?place=ntfy"[\s\S]*href="\/alerts\?place=discord"/);
+  assert.doesNotMatch(page, /data-turn-on|\/sw\.js|via=page/);
   assert.equal((await request(server, "/sw.js")).status, 404);
   assert.equal((await request(server, `/i/${alice.token}/manifest.webmanifest`)).status, 404);
 });

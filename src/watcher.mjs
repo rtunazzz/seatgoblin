@@ -344,7 +344,7 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
         // A table's alert is of no use once its last time has passed.
         const expires = groups.map((group) => Math.max(...group.map((slot) => slot.epoch ?? Math.floor(epochAt(slot.date, fmtClock(slot.seconds), slot.shop.timezone) / 1000))));
         const buttons = slotButtons(groups);
-        await notifier.send(embeds, { buttons, expires, log, took: remember(embeds, buttons, groups) });
+        await notifier.send(embeds, { buttons, expires, log, took: remember(embeds, buttons, groups), shops: groups.map((group) => shopId(group[0].shop)) });
       }
     } catch (err) {
       for (const leased of leases.values()) settleLease(leased, false);
@@ -373,7 +373,7 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
     if (offers.length) {
       const embeds = offers.map(offerEmbed);
       const buttons = offers.map(offerButton);
-      await notifier.send(embeds, { buttons, expires: offers.map(offerEnds), log, took: remember(embeds, buttons, offers.map((offer) => [offer])) });
+      await notifier.send(embeds, { buttons, expires: offers.map(offerEnds), log, took: remember(embeds, buttons, offers.map((offer) => [offer])), shops: offers.map((offer) => shopId(offer.shop)) });
       commitObservations(state, offers);
       saveState();
       for (const offer of offers) log.info("notified", { kind: offer.kind, provider: offer.shop.provider, shop: offer.shop.shop, offer: offer.name, stock: offer.stock });

@@ -5,8 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  MAX_AREAS, MAX_CHECKS, MAX_DAYS_AHEAD, MAX_DEVICES, MAX_RADIUS_KM, MAX_RESTAURANTS, addDevice, confirmDevice, dismissLost, dropDevice, renewDevice, confirmTarget, confirmedTarget, testedTarget, csrfFor, findUser, inviteUser, readUsers, targetSpec,
-  updateUser, validateHosted,
+  MAX_AREAS, MAX_CHECKS, MAX_DAYS_AHEAD, MAX_DEVICES, MAX_RADIUS_KM, MAX_RESTAURANTS, addDevice, confirmPlace, confirmed, csrfFor, dismissLost, dropDevice, findUser, inviteUser,
+  places, readUsers, readWatchList, ready, removePlace, renewDevice, routeOf, saveUser, saveWatchList, switchPlace, testedTarget, updateUser, validateHosted, watchKey,
 } from "../src/host-store.mjs";
 import { addDays, localParts } from "../src/time.mjs";
 import { subscription } from "../src/webpush.mjs";
@@ -53,12 +53,21 @@ test("a hosted watch list carries only what the page writes: no booking, no othe
   assert.equal(refusal({ shops: [{ provider: "guestplan", shop: "50315", targets: [{ days: 3 }] }] }), "site");
 });
 
+test("a watch may name its own places, and only places; where it alerts is no part of its version", () => {
+  assert.equal(refusal({ shops: [{ ...restaurant("a"), alerts: ["discord", "0123456789abcdef"] }] }), null);
+  for (const alerts of [[], ["slack"], "discord", ["ntfy", "ntfy"], ["https://discord.com/api/webhooks/1/x"]]) {
+    assert.equal(refusal({ shops: [{ ...restaurant("a"), alerts }] }), "shape", JSON.stringify(alerts));
+  }
+  assert.equal(watchKey({ ...restaurant("a"), alerts: ["discord"] }), watchKey(restaurant("a")));
+});
+
 test("a user is changed only by the token that signs in as them now; a replaced one changes nothing", (t) => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "sg-host-store-"));
   t.after(() => fs.rmSync(data, { recursive: true, force: true }));
   const { token: old } = inviteUser(data, "Alice");
   const { dir } = findUser(data, old);
-  assert.equal(updateUser(dir, old, (user) => ({ ...user, ntfy: "https://ntfy.sh/seatgoblin-first" })).ntfy, "https://ntfy.sh/seatgoblin-first");
+  const first = { url: "https://ntfy.sh/seatgoblin-first", on: true, confirmed: true };
+  assert.deepEqual(updateUser(dir, old, (user) => ({ ...user, ntfy: first })).ntfy, first);
 
   const { token, replaced } = inviteUser(data, "Alice");
   assert.equal(replaced, true);
@@ -66,13 +75,14 @@ test("a user is changed only by the token that signs in as them now; a replaced 
   assert.equal(updateUser(dir, old, (user) => ({ ...user, discord: "x" })), null);
   const stored = JSON.parse(fs.readFileSync(path.join(dir, "user.json"), "utf8"));
   assert.equal(stored.discord, undefined);
-  // The new link's channel is new too: whoever had the old link may know the old one.
-  assert.match(stored.ntfy, /^https:\/\/ntfy\.sh\/seatgoblin-[a-z2-7]{24}$/);
+  // The new link's topic is new too, and off: whoever had the old link may know the old one, and nobody follows the new one yet.
+  assert.match(stored.ntfy.url, /^https:\/\/ntfy\.sh\/seatgoblin-[a-z2-7]{24}$/);
+  assert.deepEqual([stored.ntfy.on, stored.ntfy.confirmed], [false, false]);
   assert.equal(findUser(data, token).id, path.basename(dir));
   assert.notEqual(csrfFor(token), csrfFor(old));
 });
 
-test("a user.json that is not an object is unreadable, and no target is built from one off the allowlist", (t) => {
+test("a user.json that is not an object is unreadable, and no place is made of one off the allowlist", (t) => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "sg-host-store-"));
   t.after(() => fs.rmSync(data, { recursive: true, force: true }));
   const { token } = inviteUser(data, "Alice");
@@ -83,64 +93,123 @@ test("a user.json that is not an object is unreadable, and no target is built fr
     assert.equal(findUser(data, token), null);
   }
   const base = "https://ntfy.sh";
-  assert.deepEqual(targetSpec({ ntfy: `${base}/seatgoblin-abc` }, base), { ntfy: `${base}/seatgoblin-abc` });
+  const way = (url) => ({ url, on: true, confirmed: true });
+  assert.deepEqual(places({ ntfy: way(`${base}/seatgoblin-abc`) }, base).map((place) => place.spec), [{ ntfy: `${base}/seatgoblin-abc` }]);
   for (const user of [
-    { ntfy: "https://ntfy.sh.evil.example/seatgoblin-abc" },
-    { ntfy: "https://ntfy.sh/a/b" },
-    { ntfy: "http://ntfy.sh/seatgoblin-abc" },
-    { discord: "https://discord.com/api/v10/channels/1/messages" },
-    { discord: "https://discordapp.com.evil.example/api/webhooks/1/x" },
-  ]) assert.equal(targetSpec(user, base), null, JSON.stringify(user));
+    { ntfy: way("https://ntfy.sh.evil.example/seatgoblin-abc") },
+    { ntfy: way("https://ntfy.sh/a/b") },
+    { ntfy: way("http://ntfy.sh/seatgoblin-abc") },
+    { discord: way("https://discord.com/api/v10/channels/1/messages") },
+    { discord: way("https://discordapp.com.evil.example/api/webhooks/1/x") },
+  ]) assert.deepEqual(places(user, base), [], JSON.stringify(user));
+  assert.equal(confirmed({ ntfy: way("https://ntfy.sh.evil.example/seatgoblin-abc") }, base), false, "a place off the allowlist is never confirmed");
 });
 
-test("a confirmed test is of one exact target: a new topic or webhook, or one off the allowlist, is unconfirmed", (t) => {
-  const data = fs.mkdtempSync(path.join(os.tmpdir(), "sg-host-confirm-"));
+test("a test arrived turns a place on, only for what it went to; switching on needs a test that arrived; removing a place sends its watches back to the usual places", (t) => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "sg-host-places-"));
   t.after(() => fs.rmSync(data, { recursive: true, force: true }));
   const base = "https://ntfy.sh";
   const topic = `${base}/seatgoblin-${"a".repeat(24)}`;
   const webhook = "https://discord.com/api/webhooks/1/secret";
-  assert.equal(confirmedTarget({ ntfy: topic }, base), false, "a friend from before confirmations is unconfirmed");
-  const tested = testedTarget({ ntfy: topic });
-  assert.deepEqual(confirmTarget({ ntfy: topic }, base, testedTarget({ discord: webhook })), { ntfy: topic }, "a test that went elsewhere confirms nothing");
-  assert.deepEqual(confirmTarget({ ntfy: topic }, base), { ntfy: topic }, "nor does no test");
-  const confirmed = confirmTarget({ ntfy: topic }, base, tested);
-  assert.equal(confirmedTarget(confirmed, base), true);
-  assert.ok(!JSON.stringify(confirmed.confirmed).includes("seatgoblin-"), "the confirmation holds no second copy of the target");
-  assert.equal(confirmedTarget({ ...confirmed, ntfy: `${base}/seatgoblin-${"b".repeat(24)}` }, base), false, "a new topic");
-  assert.equal(confirmedTarget({ ...confirmed, discord: webhook }, base), false, "a webhook instead");
-  assert.equal(confirmedTarget(confirmed, "https://ntfy.example"), false, "a topic off the allowlist is no target");
-  assert.equal(confirmedTarget(confirmed), true, "without the server, what is stored is read");
-  assert.deepEqual(confirmTarget({ name: "x" }, base, tested), { name: "x" }, "nothing to confirm");
+  const { token } = inviteUser(data, "Eva");
+  const { dir } = findUser(data, token);
+  updateUser(dir, token, (user) => ({ ...user, ntfy: { url: topic, on: false, confirmed: false } }));
+  const tested = testedTarget(findUser(data, token).user, "ntfy");
+  assert.ok(!tested.includes("seatgoblin-"), "a test names its target by a hash, not the topic");
+  assert.equal(switchPlace(dir, token, "ntfy", true).changed, false, "not without a test that arrived");
+  // A webhook pasted since: a test of the topic confirms nothing else.
+  updateUser(dir, token, (user) => ({ ...user, discord: { url: webhook, on: false, confirmed: false } }));
+  assert.equal(confirmPlace(dir, token, "discord", tested).counted, false);
+  assert.equal(confirmPlace(dir, token, "ntfy", testedTarget({ ntfy: { url: `${base}/seatgoblin-${"b".repeat(24)}` } }, "ntfy")).counted, false, "nor does a test of another topic");
+  assert.equal(confirmPlace(dir, token, "ntfy", tested).counted, true);
+  assert.equal(confirmPlace(dir, token, "discord", testedTarget(findUser(data, token).user, "discord")).counted, true);
+  let user = findUser(data, token).user;
+  assert.deepEqual(places(user, base).map(({ id, on, confirmed }) => [id, on, confirmed]), [["ntfy", true, true], ["discord", true, true]], "confirming one never turns another off");
+  assert.equal(confirmed(user, base), true);
+  // Off and on again with no new test.
+  switchPlace(dir, token, "ntfy", false);
+  assert.deepEqual(routeOf(undefined, places(findUser(data, token).user, base)), ["discord"]);
+  assert.equal(switchPlace(dir, token, "ntfy", true).changed, true);
+  // Everything off: alerts are off, a watch's own choice too.
+  switchPlace(dir, token, "ntfy", false);
+  switchPlace(dir, token, "discord", false);
+  user = findUser(data, token).user;
+  assert.deepEqual(routeOf(undefined, places(user, base)), []);
+  assert.deepEqual(routeOf(["discord"], places(user, base)), []);
+  switchPlace(dir, token, "ntfy", true);
+  assert.deepEqual(routeOf(["discord"], places(findUser(data, token).user, base)), ["discord"], "a watch may choose a place that is off for the others");
+  switchPlace(dir, token, "ntfy", false);
+  assert.deepEqual(places(user, base).filter(ready).map((place) => place.id), ["ntfy", "discord"], "both stay set up");
 
-  // A new invite link for a known name replaces their topic, so their setup is unfinished again.
-  inviteUser(data, "Eva");
-  const [{ dir, user }] = readUsers(data);
-  fs.writeFileSync(path.join(dir, "user.json"), JSON.stringify(confirmTarget({ ...user, ntfy: topic }, base, tested)));
-  assert.equal(confirmedTarget(readUsers(data)[0].user, base), true);
-  inviteUser(data, "Eva");
-  assert.equal(confirmedTarget(readUsers(data)[0].user, base), false);
+  // Removing Discord takes it out of every watch; one left with nothing goes back to the usual places.
+  switchPlace(dir, token, "ntfy", true);
+  saveWatchList(dir, { shops: [{ ...restaurant("a"), alerts: ["discord"] }, { ...restaurant("b"), alerts: ["ntfy", "discord"] }, restaurant("c")] });
+  assert.deepEqual(removePlace(dir, token, "discord"), { removed: "Discord", watches: 1 });
+  assert.deepEqual(readWatchList(dir).shops.map((shop) => shop.alerts), [undefined, ["ntfy"], undefined]);
+  assert.equal(findUser(data, token).user.discord, undefined);
+  assert.equal(removePlace(dir, token, "discord"), null, "nothing to remove");
+
+  // A list stored under rules it no longer passes still loses the place, with the place: nothing is left half done.
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ shops: [{ ...restaurant("a"), alerts: ["ntfy"], booking: { enabled: true } }] }));
+  assert.deepEqual(removePlace(dir, token, "ntfy"), { removed: "ntfy", watches: 1 });
+  assert.deepEqual([findUser(data, token).user.ntfy, readWatchList(dir).shops[0].alerts], [undefined, undefined]);
 });
 
-test("a friend's devices: one record per browser, a capped list, page notifications take precedence, and a re-invite turns them off", (t) => {
+test("a friend's file from before places converts at load: their way on and confirmed as it was, a way kept for switching back off, every device on", (t) => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "sg-host-legacy-"));
+  t.after(() => fs.rmSync(data, { recursive: true, force: true }));
+  const base = "https://ntfy.sh";
+  const topic = `${base}/seatgoblin-${"c".repeat(24)}`;
+  const webhook = "https://discord.com/api/webhooks/1/secret";
+  const { token } = inviteUser(data, "Old");
+  const { dir, user } = findUser(data, token);
+  const hashOf = (spec) => {
+    // The old confirmation: the hash a test's target had, as `testedTarget` computes it.
+    const kind = Object.keys(spec)[0];
+    return testedTarget({ [kind]: { url: spec[kind] } }, kind);
+  };
+  const device = (id, extra = {}) => ({ id, label: "iPhone", kind: "iphone", ...subscription(browserSubscription()), key: "k", ...extra });
+  const converted = (legacy) => {
+    saveUser(dir, { ...user, ...legacy });
+    return findUser(data, token).user;
+  };
+  // Discord was the way, confirmed; the topic was kept for switching back.
+  let now = converted({ ntfy: topic, discord: webhook, confirmed: hashOf({ discord: webhook }) });
+  assert.deepEqual([now.discord, now.ntfy, now.confirmed], [{ url: webhook, on: true, confirmed: true }, { url: topic, on: false, confirmed: false }, undefined]);
+  // A confirmation of another target is none.
+  now = converted({ ntfy: topic, confirmed: hashOf({ discord: webhook }) });
+  assert.deepEqual(now.ntfy, { url: topic, on: true, confirmed: false });
+  // Page notifications took over: the devices are on, as they were, and the topic is off.
+  now = converted({ ntfy: topic, page: true, devices: [device("0000000000000001", { confirmed: true }), device("0000000000000002")] });
+  assert.deepEqual([now.ntfy.on, now.page, now.devices.map((d) => [d.on, Boolean(d.confirmed)])], [false, undefined, [[true, true], [true, false]]]);
+  // Trying a device beside a topic: both kept getting alerts, and both still do.
+  now = converted({ ntfy: topic, confirmed: hashOf({ ntfy: topic }), devices: [device("0000000000000003")] });
+  assert.deepEqual(routeOf(undefined, places(now, base)), ["0000000000000003", "ntfy"]);
+  assert.equal(confirmed(now, base), true);
+  // A file already converted stays as it is.
+  saveUser(dir, now);
+  assert.deepEqual(findUser(data, token).user, now);
+});
+
+test("a friend's devices: one record per browser, a capped list, a new one off until its test arrives, and a re-invite turns them off", (t) => {
   const data = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "seatgoblin-devices-"));
   t.after(() => fs.rmSync(data, { recursive: true, force: true }));
   const { token } = inviteUser(data, "Alice");
   const { dir } = findUser(data, token);
-  updateUser(dir, token, (user) => ({ ...user, ntfy: "https://ntfy.sh/seatgoblin-aaaaaaaaaaaaaaaaaaaaaaaa" }));
+  updateUser(dir, token, (user) => ({ ...user, ntfy: { url: "https://ntfy.sh/seatgoblin-aaaaaaaaaaaaaaaaaaaaaaaa", on: true, confirmed: true } }));
   const NTFY = "https://ntfy.sh";
   const phone = subscription(browserSubscription());
   const first = addDevice(dir, token, phone, { label: "iPhone", kind: "iphone" }, "k1");
-  assert.deepEqual(Object.keys(targetSpec(first.user, NTFY)), ["ntfy", "push"], "the topic, though never tested, keeps alerts beside the device");
-  assert.equal(confirmedTarget(first.user, NTFY), false, "until a test arrives");
-  assert.deepEqual(targetSpec(first.user, NTFY).push, [{ id: first.device.id, ...phone }], "only what a post needs");
-  confirmDevice(dir, token, first.device.id);
-  // The same browser again (its keys renewed) is the same device, still confirmed.
+  assert.deepEqual(places(first.user, NTFY).map(({ id, on }) => [id, on]), [[first.device.id, false], ["ntfy", true]], "a new device is off until its test arrives");
+  assert.deepEqual(places(first.user, NTFY)[0].spec.push, [{ id: first.device.id, ...phone }], "only what a post needs");
+  confirmPlace(dir, token, first.device.id, first.device.id);
+  // The same browser again (its keys renewed) is the same device, still confirmed and on.
   const renewed = subscription(browserSubscription(phone.endpoint));
   const again = addDevice(dir, token, renewed, { label: "iPhone", kind: "iphone" }, "k1");
   assert.equal(again.device.id, first.device.id);
   assert.equal(again.user.devices.length, 1);
   assert.equal(again.user.devices[0].p256dh, renewed.p256dh);
-  assert.equal(confirmedTarget(again.user, NTFY), true);
+  assert.deepEqual([again.device.on, again.device.confirmed], [true, true]);
   // Another iPhone gets a name of its own; the list stops at its cap.
   assert.equal(addDevice(dir, token, subscription(browserSubscription()), { label: "iPhone", kind: "iphone" }, "k1").device.label, "iPhone 2");
   for (let i = 2; i < MAX_DEVICES; i++) addDevice(dir, token, subscription(browserSubscription()), { label: "Chrome on Mac", kind: "other" }, "k1");
@@ -154,14 +223,14 @@ test("a friend's devices: one record per browser, a capped list, page notificati
   assert.ok(findUser(data, token).user.lost.every((entry) => !("endpoint" in entry) && !("p256dh" in entry)));
   dropDevice(dir, () => true, "gone");
   assert.deepEqual([findUser(data, token).user.devices, findUser(data, token).user.lost.at(-1)], [[], { id: first.device.id, label: "iPhone", kind: "iphone", confirmed: true }]);
-  assert.equal(targetSpec(findUser(data, token).user, NTFY), null, "off, not back to ntfy");
+  assert.deepEqual(routeOf(undefined, places(findUser(data, token).user, NTFY)), ["ntfy"], "the topic was on all along");
   assert.equal(user.devices.length, MAX_DEVICES);
   // An address a push service said is gone is never taken again, renewed or turned on.
   assert.throws(() => renewDevice(dir, token, first.device.id, renewed, "k2"), (err) => err.code === "dead");
   assert.throws(() => addDevice(dir, token, renewed, { label: "iPhone", kind: "iphone" }, "k2", first.device.id), (err) => err.code === "dead");
-  // The dropped device renews itself from its own page with a fresh address: back with its name, to be tested again.
+  // The dropped device renews itself from its own page with a fresh address: back with its name, off, to be tested again.
   const back = renewDevice(dir, token, first.device.id, subscription(browserSubscription()), "k2");
-  assert.deepEqual([back.device.id, back.device.label, Boolean(back.device.confirmed), back.device.key], [first.device.id, "iPhone", false, "k2"]);
+  assert.deepEqual([back.device.id, back.device.label, Boolean(back.device.confirmed), back.device.on, back.device.key], [first.device.id, "iPhone", false, false, "k2"]);
   assert.ok(!findUser(data, token).user.lost.some((entry) => entry.id === first.device.id), "no longer reported");
   assert.equal(renewDevice(dir, token, "nobody", subscription(browserSubscription()), "k2"), null, "an unknown device is not made up");
   // Dropped again before its test, it is still one whose test once arrived: the page says it stopped.
@@ -187,28 +256,4 @@ test("a friend's devices: one record per browser, a capped list, page notificati
   assert.equal(reinvited.channelChanged, true);
   const after = findUser(data, reinvited.token).user;
   assert.deepEqual([after.devices, after.lost], [[], undefined]);
-});
-
-test("trying page notifications keeps a confirmed ntfy topic or webhook until a test arrives on a device", (t) => {
-  const data = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "seatgoblin-devices-"));
-  t.after(() => fs.rmSync(data, { recursive: true, force: true }));
-  const NTFY = "https://ntfy.sh";
-  const { token } = inviteUser(data, "Bob");
-  const { dir } = findUser(data, token);
-  const topic = "https://ntfy.sh/seatgoblin-bbbbbbbbbbbbbbbbbbbbbbbb";
-  updateUser(dir, token, (user) => confirmTarget({ ...user, ntfy: topic }, NTFY, testedTarget({ ntfy: topic })));
-  const added = addDevice(dir, token, subscription(browserSubscription()), { label: "iPhone", kind: "iphone" }, "k");
-  assert.deepEqual(Object.keys(targetSpec(added.user, NTFY)), ["ntfy", "push"], "alerts keep going to ntfy, and to the device");
-  assert.equal(confirmedTarget(added.user, NTFY), true);
-  // A failed or abandoned try leaves them as they were.
-  dropDevice(dir, () => true, "gone");
-  assert.deepEqual(targetSpec(findUser(data, token).user, NTFY), { ntfy: topic });
-  const second = addDevice(dir, token, subscription(browserSubscription()), { label: "iPhone", kind: "iphone" }, "k");
-  const moved = confirmDevice(dir, token, second.device.id);
-  assert.equal(moved.moved, "ntfy");
-  assert.deepEqual(Object.keys(targetSpec(moved.user, NTFY)), ["push"], "the page has them now");
-  assert.equal(moved.user.ntfy, topic, "the topic is kept for switching back");
-  assert.equal(moved.user.confirmed, undefined);
-  dropDevice(dir, () => true, "gone");
-  assert.equal(targetSpec(findUser(data, token).user, NTFY), null, "a dead device does not quietly revive the topic");
 });
