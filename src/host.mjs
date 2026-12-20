@@ -275,6 +275,9 @@ function sessionToken(request) {
 const cookieOf = (request, name) => (request.headers.get("cookie") ?? "").split(";").map((part) => part.trim().split("=")).find(([key]) => key === name)?.[1] ?? null;
 const THIS = { iPhone: "This iPhone", iPad: "This iPad", "Android phone": "This phone" };
 
+// When a device was added, as its row says it: "16 Dec".
+const ADDED = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+
 /**
  * What the pages show of where alerts go: each place by name, this browser's
  * device first as "This iPhone" and the like, whether it is on, set up (a
@@ -286,7 +289,10 @@ function alertsView(user, request) {
   const mine = cookieOf(request, "seatgoblin-this");
   const self = deviceOf(request);
   const name = THIS[self.label] ?? "This computer";
-  const all = places(user, ntfy).map((place) => ({
+  const found = places(user, ntfy);
+  // One phone can be there twice (its icon added again): the one that isn't this browser says when it was added.
+  const base = (label) => label.replace(/ \d+$/, "");
+  const all = found.map((place) => ({
     id: place.id,
     kind: place.kind,
     name: place.id === mine ? name : place.label,
@@ -295,6 +301,7 @@ function alertsView(user, request) {
     failing: place.failing,
     ready: ready(place),
     here: place.id === mine,
+    added: place.id !== mine && place.added && found.some((other) => other !== place && other.added && base(other.label) === base(place.label)) ? ADDED.format(new Date(place.added)) : null,
   })).sort((a, b) => b.here - a.here);
   const topic = all.some((place) => place.kind === "ntfy") && new URL(user.ntfy.url);
   const here = all.find((place) => place.here);

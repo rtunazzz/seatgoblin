@@ -88,8 +88,11 @@ a.hero,a.item,a.next,a.r,a.time,a.chip{transition:opacity .15s}a.hero:active,a.i
 .r .t{flex:1;min-width:0;overflow-wrap:anywhere}.r .t .sub{display:block}.r .ch{flex:none;color:var(--muted);opacity:.6}.r .go{flex:none;font-size:15px;color:var(--muted)}
 .gs .foot{padding:8px 16px 0;font-size:13px;line-height:18px;color:var(--muted)}
 button.r{width:100%;border:0;background:none;text-align:left;color:var(--accent)}.r.danger{color:var(--danger)}.warn{color:var(--danger)!important}
-/* A row with a switch: its name opens its screen; the switch, 44 px tall, flips it. */
-.sr{display:flex;align-items:center}.sr .r{flex:1;min-width:0}.swf{flex:none;padding:0 12px 0 4px}
+/* A row with a switch: its name opens its screen; the switch, 44 px tall, flips it. Swiped left it shows Remove, as a list row does on an iPhone: the row scrolls sideways and snaps, with no script. */
+.swipe{display:flex;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scrollbar-width:none}.swipe::-webkit-scrollbar{display:none}
+.sr{display:flex;align-items:center}.sr .r{flex:1;min-width:0}.sr>.swipe{flex:1;min-width:0}
+.front{flex:none;width:100%;display:flex;align-items:center;scroll-snap-align:start}.swf{flex:none;padding:0 12px 0 4px}
+.rm{flex:none;display:flex;scroll-snap-align:end}.del{min-width:92px;padding:0 20px;border:0;background:var(--danger);color:#fff;font-weight:600}
 .sw{position:relative;display:block;width:64px;height:44px;padding:0;border:0;background:none}
 .sw::before{content:"";position:absolute;left:1px;right:1px;top:8px;height:28px;border-radius:14px;background:var(--track);transition:background .25s}
 .sw::after{content:"";position:absolute;top:10px;left:3px;width:37px;height:24px;border-radius:12px;background:#fff;box-shadow:0 2px 4px rgba(0,0,0,.18),0 0 0 .5px rgba(0,0,0,.06);transition:transform .3s var(--ease)}

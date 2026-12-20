@@ -261,7 +261,7 @@ function current(user) {
 export function places(user, base) {
   const devices = (Array.isArray(user.devices) ? user.devices : []).flatMap((device) => {
     const sub = subscription(device);
-    return sub ? [{ id: device.id, kind: device.kind ?? "other", label: device.label, on: device.on, confirmed: Boolean(device.confirmed), failing: Boolean(device.failing), spec: { push: [{ id: device.id, ...sub }] } }] : [];
+    return sub ? [{ id: device.id, kind: device.kind ?? "other", label: device.label, added: device.added, on: device.on, confirmed: Boolean(device.confirmed), failing: Boolean(device.failing), spec: { push: [{ id: device.id, ...sub }] } }] : [];
   });
   const way = (kind, label, spec) => ({ id: kind, kind, label, on: user[kind].on, confirmed: user[kind].confirmed, failing: Boolean(user[kind].failing), spec });
   let discord = null;
