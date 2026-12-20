@@ -288,7 +288,7 @@ function alertsView(user, request) {
   const name = THIS[self.label] ?? "This computer";
   const found = places(user, ntfy);
   // One phone can be there twice (its icon added again): each that isn't this browser says whether it was added
-  // "earlier" or "later" than this one, or with this one elsewhere, than the others of its name.
+  // "earlier" or "later" than this one; with this one elsewhere, only the newest of the name is the later one.
   const base = (label) => label.replace(/ \d+$/, "");
   const order = (place) => {
     const twins = found.filter((other) => other !== place && other.added && base(other.label) === base(place.label));

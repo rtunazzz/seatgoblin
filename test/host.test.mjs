@@ -1849,6 +1849,13 @@ test("page notifications: a computer and a phone each turned on, tested and conf
   const from = (await carol.page("/alerts")).body;
   assert.match(from, /<span class="t">iPhone<span class="sub">Added earlier<\/span><\/span>[^]*?<span class="t">iPhone 2<span class="sub">Added later<\/span><\/span>/);
   assert.match(from, /<div class="swipe"><div class="front"><a class="r" href="\/alerts\?place=phone0">/, "a device's row swipes");
+  // Three of a name: against this one when it is among them, else only the newest is the later one.
+  const third = { ...twice[1], id: "phone2", label: "iPhone 3", endpoint: `${dying.endpoint}2`, added: "2026-12-18T09:00:00.000Z" };
+  fs.writeFileSync(path.join(carol.dir, "user.json"), JSON.stringify({ ...carol.user(), devices: [...twice, third] }));
+  const subs = (body) => [...body.matchAll(/<span class="t">(This iPhone|iPhone(?: \d)?)(?:<span class="sub">([^<]*)<\/span>)?<\/span>/g)].map((m) => [m[1], m[2] ?? ""]);
+  assert.deepEqual(subs((await request(server, "/alerts", { cookie: `${carol.cookie}; seatgoblin-this=phone1`, headers: { "User-Agent": IPHONE } })).body), [["This iPhone", ""], ["iPhone", "Added earlier"], ["iPhone 3", "Added later"]]);
+  assert.deepEqual(subs((await request(server, "/alerts", { cookie: `${carol.cookie}; seatgoblin-this=phone0`, headers: { "User-Agent": IPHONE } })).body), [["This iPhone", ""], ["iPhone 2", "Added later"], ["iPhone 3", "Added later"]]);
+  assert.deepEqual(subs((await carol.page("/alerts")).body), [["iPhone", "Added earlier"], ["iPhone 2", "Added earlier"], ["iPhone 3", "Added later"]]);
   assert.match(two, /name="place" value="phone0"><button class="del" type="submit" data-busy="Removing…" aria-label="Remove iPhone">Remove</);
   // One of two stops: said on Home and the screen until it is back or dismissed; one that refuses is shown as not getting alerts.
   const working = browserSubscription("https://fcm.googleapis.com/fcm/send/working");
