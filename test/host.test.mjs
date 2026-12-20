@@ -307,7 +307,7 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   const set = (await alice.page(res.headers.location)).body;
   assert.match(set, /<p class="toast" role="status">ntfy is on\.<\/p>/);
   assert.doesNotMatch(set, /not set up/, "Alerts is unmarked once a test arrived");
-  assert.match(set, /<li class="sr"><div class="swipe"><div class="front"><a class="r" href="\/alerts\?place=ntfy"><span class="t">ntfy<\/span><\/a><form method="post" action="\/alerts\/switch" class="swf">[^]*?<button class="sw" type="submit" name="on" value="0" role="switch" aria-checked="true" aria-label="ntfy"><\/button><\/form><\/div><form method="post" action="\/alerts\/remove" class="rm">[^]*?<input type="hidden" name="place" value="ntfy"><button class="del" type="submit" data-busy="Removing…" aria-label="Remove ntfy">Remove<\/button><\/form><\/div><\/li>/, "a switch, on, and Remove behind a swipe, both working without JavaScript");
+  assert.match(set, /<li class="sr"><a class="r" href="\/alerts\?place=ntfy"><span class="t">ntfy<\/span><\/a><form method="post" action="\/alerts\/switch" class="swf">[^]*?<button class="sw" type="submit" name="on" value="0" role="switch" aria-checked="true" aria-label="ntfy"><\/button><\/form><\/li>/, "a switch, on, that works without JavaScript; a topic is removed on its own screen alone");
   assert.match(set, /<p class="foot">Used for everything you watch\. You can choose other places when you edit an area or restaurant\.<\/p>/);
   assert.match(set, /data-busy="Sending…">Send a test alert<\/button>/);
   const watching = (await alice.page("/")).body;
@@ -1839,12 +1839,16 @@ test("page notifications: a computer and a phone each turned on, tested and conf
   assert.deepEqual(carol.user().devices.map((d) => [d.id, d.label, Boolean(d.confirmed)]), [["dying", "Chrome on Mac", false]], "back, to be tested again");
   assert.match((await carol.page("/")).body, /<strong>Finish setting up notifications<\/strong>/);
 
-  // One phone there twice, as after its icon was added again: the one that isn't this browser says when it was added.
-  const twice = ["2026-12-16T11:44:38.114Z", "2026-12-17T18:28:54.800Z"].map((added, i) => ({ id: `phone${i}`, label: i ? "iPhone 2" : "iPhone", kind: "iphone", endpoint: `${dying.endpoint}${i}`, p256dh: dying.p256dh, auth: dying.auth, key: keyId, confirmed: true, on: true, added }));
+  // One phone there twice, as after its icon was added again: the one that isn't this browser says whether it was added earlier or later.
+  const twice = ["2026-12-16T11:44:38.114Z", "2026-12-16T18:28:54.800Z"].map((added, i) => ({ id: `phone${i}`, label: i ? "iPhone 2" : "iPhone", kind: "iphone", endpoint: `${dying.endpoint}${i}`, p256dh: dying.p256dh, auth: dying.auth, key: keyId, confirmed: true, on: true, added }));
   fs.writeFileSync(path.join(carol.dir, "user.json"), JSON.stringify({ ...carol.user(), devices: twice }));
   const two = (await request(server, "/alerts", { cookie: `${carol.cookie}; seatgoblin-this=phone1`, headers: { "User-Agent": IPHONE } })).body;
-  assert.match(two, /<span class="t">This iPhone<\/span>[^]*?<span class="t">iPhone<span class="sub">Added 16 Dec<\/span><\/span>/);
-  assert.equal(two.match(/Added \d/g).length, 1);
+  assert.match(two, /<span class="t">This iPhone<\/span>[^]*?<span class="t">iPhone<span class="sub">Added earlier<\/span><\/span>/);
+  assert.equal(two.match(/>Added /g).length, 1);
+  // From a browser that is neither: the newest of the name is the later one. A device of another name says nothing.
+  const from = (await carol.page("/alerts")).body;
+  assert.match(from, /<span class="t">iPhone<span class="sub">Added earlier<\/span><\/span>[^]*?<span class="t">iPhone 2<span class="sub">Added later<\/span><\/span>/);
+  assert.match(from, /<div class="swipe"><div class="front"><a class="r" href="\/alerts\?place=phone0">/, "a device's row swipes");
   assert.match(two, /name="place" value="phone0"><button class="del" type="submit" data-busy="Removing…" aria-label="Remove iPhone">Remove</);
   // One of two stops: said on Home and the screen until it is back or dismissed; one that refuses is shown as not getting alerts.
   const working = browserSubscription("https://fcm.googleapis.com/fcm/send/working");
