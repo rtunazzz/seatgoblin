@@ -286,7 +286,17 @@ function alertsView(user, request) {
   const mine = cookieOf(request, "seatgoblin-this");
   const self = deviceOf(request);
   const name = THIS[self.label] ?? "This computer";
-  const all = places(user, ntfy).map((place) => ({
+  const found = places(user, ntfy);
+  // One phone can be there twice (its icon added again): each that isn't this browser says whether it was added
+  // "earlier" or "later" than this one; with this one elsewhere, only the newest of the name is the later one.
+  const base = (label) => label.replace(/ \d+$/, "");
+  const order = (place) => {
+    const twins = found.filter((other) => other !== place && other.added && base(other.label) === base(place.label));
+    if (place.id === mine || !place.added || !twins.length) return null;
+    const mark = twins.find((other) => other.id === mine)?.added ?? twins.map((other) => other.added).sort().at(-1);
+    return place.added < mark ? "earlier" : "later";
+  };
+  const all = found.map((place) => ({
     id: place.id,
     kind: place.kind,
     name: place.id === mine ? name : place.label,
@@ -295,6 +305,7 @@ function alertsView(user, request) {
     failing: place.failing,
     ready: ready(place),
     here: place.id === mine,
+    added: order(place),
   })).sort((a, b) => b.here - a.here);
   const topic = all.some((place) => place.kind === "ntfy") && new URL(user.ntfy.url);
   const here = all.find((place) => place.here);

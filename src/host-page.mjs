@@ -1697,11 +1697,14 @@ ${button(cls, label, "Saving…")}`);
 
 /** A place's row: its name, which opens its screen, and its switch; one not set up yet leads to setting it up. */
 function placeRow(place, csrf) {
-  const state = place.failing ? `<span class="sub warn">Alerts aren't getting through</span>` : !place.confirmed ? `<span class="sub">Not tested yet</span>` : "";
+  const state = place.failing ? `<span class="sub warn">Alerts aren't getting through</span>` : !place.confirmed ? `<span class="sub">Not tested yet</span>` : place.added ? `<span class="sub">Added ${esc(place.added)}</span>` : "";
   const name = `<span class="t">${esc(place.name)}${state}</span>`;
   if (!place.on && !place.confirmed) return `<li><a class="r" href="${esc(placeHref(place.id))}">${name}<span class="go">Set up</span>${CHEVRON}</a></li>`;
   const toggle = form("/alerts/switch", csrf, `${hidden("place", place.id)}<button class="sw" type="submit" name="on" value="${place.on ? "0" : "1"}" role="switch" aria-checked="${place.on}" aria-label="${esc(place.name)}"></button>`, ` class="swf"`);
-  return `<li class="sr"><a class="r" href="${esc(placeHref(place.id))}">${name}</a>${toggle}</li>`;
+  // A device swiped to the left shows Remove, as a list row on an iPhone: it is set up again in a moment. A topic or webhook can't be had back, so it is removed on its own screen.
+  const front = `<a class="r" href="${esc(placeHref(place.id))}">${name}</a>${toggle}`;
+  if (place.kind === "ntfy" || place.kind === "discord") return `<li class="sr">${front}</li>`;
+  return `<li class="sr"><div class="swipe"><div class="front">${front}</div>${form("/alerts/remove", csrf, `${hidden("place", place.id)}${button("del", "Remove", "Removing…", ` aria-label="${esc(`Remove ${place.name}`)}"`)}`, ` class="rm"`)}</div></li>`;
 }
 
 /** A way to get alerts not set up yet, as a row that sets it up. */
