@@ -133,9 +133,8 @@ export function findUser(data, token) {
  * Invite `name`: a new user, or a fresh token for an existing one, whose old
  * link stops working. Whoever had the old link may know their ntfy topic, or
  * have added a device or a Discord webhook of their own, so every place goes:
- * the topic is replaced by a new one, off until a test arrives on it, and the
- * devices and webhook are dropped. The token is returned once and only its
- * hash is kept.
+ * they set alerts up as a new friend does. The token is returned once and only
+ * its hash is kept.
  */
 export function inviteUser(data, name) {
   if (!LABEL.test(name)) throw new Error("--name must be 1-40 letters, digits, spaces, dots, dashes or underscores");
@@ -146,7 +145,6 @@ export function inviteUser(data, name) {
     saveUser(existing.dir, {
       ...user,
       tokenHash: hashToken(token),
-      ...(ntfy && { ntfy: { url: newNtfyTopic(ntfy.url.slice(0, ntfy.url.lastIndexOf("/"))), on: false, confirmed: false } }),
       ...(devices && { devices: [] }),
     });
     return { token, replaced: true, channelChanged: Boolean(ntfy || devices?.length || discord) };

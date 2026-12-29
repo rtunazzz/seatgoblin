@@ -104,10 +104,8 @@ test("a user is changed only by the token that signs in as them now; a replaced 
   assert.equal(findUser(data, old), null);
   assert.equal(updateUser(dir, old, (user) => ({ ...user, discord: "x" })), null);
   const stored = JSON.parse(fs.readFileSync(path.join(dir, "user.json"), "utf8"));
-  assert.equal(stored.discord, undefined);
-  // The new link's topic is new too, and off: whoever had the old link may know the old one, and nobody follows the new one yet.
-  assert.match(stored.ntfy.url, /^https:\/\/ntfy\.sh\/seatgoblin-[a-z2-7]{24}$/);
-  assert.deepEqual([stored.ntfy.on, stored.ntfy.confirmed], [false, false]);
+  // Whoever had the old link may know the topic; no half-made one is left to finish instead of what the friend turns on next.
+  assert.deepEqual([stored.discord, stored.ntfy], [undefined, undefined]);
   assert.equal(findUser(data, token).id, path.basename(dir));
   assert.notEqual(csrfFor(token), csrfFor(old));
 });

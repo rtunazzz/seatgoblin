@@ -20,7 +20,7 @@ import { and, failingAlert, summaryAlert, validPause, verdict, waiting } from ".
 import { MAX_PLAINTEXT, pushRequest } from "./webpush.mjs";
 
 // Seconds between cycles, raised to the slowest watched provider's minimum.
-export const HOST_EVERY_SECONDS = 120;
+export const HOST_EVERY_SECONDS = 60;
 
 /** The cycle in ms for every watched shop: HOST_EVERY_SECONDS, or a slower provider's minimum. */
 export function hostInterval(shops) {

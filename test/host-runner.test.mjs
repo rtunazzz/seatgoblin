@@ -601,7 +601,7 @@ test("an edit takes effect at the next cycle, with the state kept", async (t) =>
   assert.equal(moved.ntfy.length, 1);
 });
 
-test("a re-invite's new topic is off until a test arrives on it, and switching a place alone replaces the watcher", async (t) => {
+test("a re-invite drops every place, and switching a place alone replaces the watcher", async (t) => {
   const { data, runner } = setup(t);
   const on = (url) => ({ url, on: true, confirmed: true });
   const dir = user(data, "rotating", { ntfy: on(ntfyTopic("first")), discord: { url: DISCORD, on: false, confirmed: true } }, [fakeShop({ before: "12:00" })]);
@@ -611,11 +611,10 @@ test("a re-invite's new topic is off until a test arrives on it, and switching a
   saveUser(dir, { ...stored, ntfy: { ...stored.ntfy, on: false }, discord: { ...stored.discord, on: true } });
   const next = await cycle(runner, answering(() => json({ data: { slots: slots(["11:30", "lunch"]) } })));
   assert.deepEqual([next.ntfy.length, next.discord.length], [0, 1]);
-  // A re-invite replaces the topic and turns it off: nobody follows the new one yet.
-  // The webhook goes: whoever had the old link may have pasted it.
+  // Whoever had the old link may know the topic, or have pasted the webhook.
   inviteUser(data, "rotating");
-  assert.deepEqual(readUsers(data)[0].user.ntfy.on, false);
-  assert.equal(readUsers(data)[0].user.discord, undefined);
+  const { ntfy, discord } = readUsers(data)[0].user;
+  assert.deepEqual([ntfy, discord], [undefined, undefined]);
 });
 
 const on = (url) => ({ url, on: true, confirmed: true });
@@ -661,7 +660,7 @@ test("a friend's file from before places keeps working: the one way they had is 
   const first = await cycle(runner);
   assert.deepEqual([first.discord.length, first.ntfy.length], [1, 0]);
   // The first change writes the file whole, in the new form.
-  inviteUser(data, "legacy");
+  saveUser(legacy, readUsers(data).find((entry) => entry.dir === legacy).user);
   const written = JSON.parse(fs.readFileSync(path.join(legacy, "user.json"), "utf8"));
   assert.deepEqual([typeof written.ntfy, written.confirmed, written.page], ["object", undefined, undefined]);
 });

@@ -896,6 +896,15 @@ const TEST = embed({ title: "SeatGoblin test", description: "It works. Your tabl
 // A 410 tells the page's script to drop the browser's address and make a fresh one; this is said only when that failed too.
 const DEAD = "Notifications on this device stopped working and couldn't be started again. Try again later, or use another place in Alerts.";
 
+/**
+ * A device is set up and on once its push service took a test: its owner has
+ * just allowed notifications there, so nothing is left for them to confirm. An
+ * ntfy topic takes a test whether or not anyone listens, so there they say so.
+ */
+function turnedOn(entry, token, id) {
+  if (confirmPlace(entry.dir, token, id, id)?.counted) log.info("alerts-confirmed", { user: entry.id, place: "device" });
+}
+
 /** A browser's subscription from a form, or null. */
 const subscriptionFrom = (form) => subscription({ endpoint: form.get("endpoint"), p256dh: form.get("p256dh"), auth: form.get("auth") });
 
@@ -1048,6 +1057,7 @@ const ROUTES = {
     const [tested] = await testPlaces({ ...entry, user: added.user }, places(added.user, ntfy).filter((place) => place.id === added.device.id));
     // Refused outright, it has already left the list, and the browser makes a fresh address.
     if (tested?.gone) return json(410, { error: DEAD });
+    if (tested?.ok) turnedOn(entry, token, added.device.id);
     return json(200, { device: added.device.id, next: `${next}&done=${tested?.ok ? "test" : "unsent"}` });
   },
   // A device's subscription that changed since, from its page: only a device
@@ -1223,6 +1233,7 @@ const ROUTES = {
       return respond(303, "", { headers: { Location: `/alerts?done=sent${query}` } });
     }
     const [{ place, ok, gone: dropped }] = results;
+    if (ok && place.spec.push && !place.confirmed) turnedOn(entry, token, id);
     if (ok) return done(`${placePath(id, form)}&sent=${encodeURIComponent(testedTarget(entry.user, id))}`, "test");
     // A device whose test once arrived: the page's own "stopped" notice says it.
     const device = entry.user.devices?.find((one) => one.id === id);

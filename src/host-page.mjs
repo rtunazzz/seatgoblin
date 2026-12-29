@@ -877,7 +877,7 @@ export function fit(root, tab, area) {
 /**
  * Food and Tables kept current: every age on them counts on as time passes,
  * by the server's clock, and the page asks for itself again once it is older
- * than a round, whenever it comes back to the front or a tab is tapped. The
+ * than a round, while it is open, comes back to the front or a tab is tapped. The
  * tab, area, scroll position and focus the friend has when the answer lands
  * stay; never under an open sheet (it waits for the sheet to close) or a form
  * being used, nor while the page is in the background. Offline it keeps what
@@ -940,7 +940,7 @@ const refresh = async () => {
   loaded = Date.now();
   tick();
 };
-setInterval(() => document.visibilityState === "visible" && tick(), 20_000);
+setInterval(() => document.visibilityState === "visible" && (tick(), refresh()), 20_000);
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && (tick(), refresh()));
 addEventListener("pageshow", (event) => event.persisted && (tick(), refresh()));
 document.addEventListener("sheetclosed", () => {
@@ -1632,7 +1632,7 @@ function fixesOf(place, alerts) {
   return TROUBLE[place.kind] ?? TROUBLE.other;
 }
 
-/** A test just sent to `place` and whether it arrived, or with `trouble` what to check: the whole screen until answered. Null otherwise. */
+/** A test just sent to `place`: that a device is set up, or whether it arrived elsewhere; with `trouble`, what to check. The whole screen; null otherwise. */
 function placeTest(model, place) {
   const { csrf, alerts, tested, trouble, keep } = model;
   const where = whereOf(place);
@@ -1640,8 +1640,12 @@ function placeTest(model, place) {
     return `<div class="card panel"><strong>Nothing arrived ${esc(where)}?</strong><span class="muted">Check that:</span><ul class="fixes">${fixesOf(place, alerts).map((fix) => `<li>${esc(fix)}</li>`).join("")}</ul>${form("/alerts/test", csrf, `${keep}${hidden("place", place.id)}${button("primary", "Send a test alert", "Sending…")}`)}</div>`;
   }
   if (!tested) return null;
+  const nothing = `<a class="quiet gap" href="${esc(placeHref(place.id))}${model.asked ? `&amp;phone=${model.phone}` : ""}&amp;trouble">Nothing arrived</a>`;
+  if (place.kind !== "ntfy" && place.kind !== "discord") {
+    return `<div class="card panel"><strong>Notifications are set up on ${esc(targetOf(place))}</strong><p class="sub">A test is on its way. It can take a few seconds.</p><a class="btn" href="/">Done</a>${nothing}</div>`;
+  }
   return `<div class="card panel"><strong>A test is on its way to ${esc(targetOf(place))}</strong><p class="sub">Did it arrive? It can take a few seconds.</p>${form("/alerts/confirm", csrf, `${keep}${hidden("place", place.id)}${hidden("sent", tested)}${button("primary", "Yes, I got it", "Saving…")}`)}
-<a class="quiet gap" href="${esc(placeHref(place.id))}${model.asked ? `&amp;phone=${model.phone}` : ""}&amp;trouble">Nothing arrived</a></div>`;
+${nothing}</div>`;
 }
 
 /** How a place is doing, in a line. */
