@@ -59,12 +59,12 @@ h2{font-size:22px;line-height:28px;font-weight:700;letter-spacing:-.2px;overflow
 .hero{display:block;margin-top:14px;color:var(--text)}.hero .photo{aspect-ratio:16/10;border-radius:20px}.hero .line{margin-top:12px}
 .line{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;align-items:baseline}
 .line strong{font-weight:600;letter-spacing:-.1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.line .price{font-weight:600;text-align:right}
-.line s{text-align:right;font-size:15px;color:var(--muted)}
+.line .sub{grid-column:1}.line s{text-align:right;font-size:15px;color:var(--muted)}
 .low{color:var(--low);white-space:nowrap}
 .list{list-style:none;margin-top:8px}
 .item{display:flex;align-items:center;gap:14px;padding:12px 0;color:var(--text)}
 .item .photo{flex:none;width:76px;height:76px;border-radius:14px}
-.item .line{flex:1;min-width:0}
+.item .line{flex:1;min-width:0}.item strong,.hero strong{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 a.hero,a.item,a.next,a.r,a.time,a.chip{transition:opacity .15s}a.hero:active,a.item:active,a.r:active,a.time:active,a.chip:active{opacity:.55}a.next:active{opacity:.75}
 .list li+li .item{position:relative}.list li+li .item::before{content:"";position:absolute;top:0;left:90px;right:0;height:.5px;background:var(--hair)}
 .state{margin-top:10px;padding-top:12px;border-top:.5px solid var(--hair);color:var(--muted)}.state.first{border:0;padding-top:0;margin-top:8px}

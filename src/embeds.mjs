@@ -216,9 +216,16 @@ function pickupText(offer) {
   return validClock(start) ? `${day}\n${relative(Math.floor(epochAt(offer.pickupDate, start, tz) / 1000))}` : day;
 }
 
+/** An offer's shop and name, the shop once when the name already starts with it. */
+function offerTitle({ vendor, name }, separator) {
+  const [shop, item] = [vendor, name].map((text) => text.toLowerCase());
+  const named = item.startsWith(shop) && !/^[\p{L}\p{N}]/u.test(item.slice(shop.length));
+  return named ? name : `${vendor}${separator}${name}`;
+}
+
 export function offerEmbed(offer) {
   return embed({
-    title: trim(`${offer.vendor}: ${offer.name}`, 256),
+    title: trim(offerTitle(offer, ": "), 256),
     url: offer.url,
     description: offer.change === "restock"
       ? `**Restocked** · ${offer.previous} → ${offer.stock} left`
@@ -233,7 +240,7 @@ export function offerEmbed(offer) {
   });
 }
 
-export const offerButton = (offer) => linkButton(`${offer.vendor} · ${offer.name}`, offer.url);
+export const offerButton = (offer) => linkButton(offerTitle(offer, " · "), offer.url);
 
 function reservationId(result) {
   const r = result.reservation || {};

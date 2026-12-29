@@ -1043,7 +1043,7 @@ test("Food shows each area's offers, escaped, linked only to https pages, with p
   assert.equal((food.match(/<li>/g) ?? []).length, 19 + 1, "the first area shows 20 offers in all; the second its one");
   assert.match(food, /And 10 more\. <a href="https:\/\/shop\.nesnezeno\.eco" rel="noreferrer">See them on Nesnězeno<\/a>/);
   assert.doesNotMatch(food, /javascript:|http:\/\/shop|elsewhere\.example|http:\/\/ecommerce/, "only https links, and photos only from the one host");
-  assert.match(food, /<div class="item"><span class="photo">(?:(?!<\/span>)[\s\S])*<\/span><span class="line"><strong>Pekárna &lt;1&gt;/, "an offer without an https link is text");
+  assert.match(food, /<div class="item"><span class="photo">(?:(?!<\/span>)[\s\S])*<\/span><span class="line"><strong>Bag<\/strong><span class="price num">50 Kč<\/span><span class="sub">Pekárna &lt;1&gt;<\/span>/, "an offer without an https link is text");
   const photos = [...food.matchAll(/<img src="([^"]+)" alt="" loading="(\w+)"/g)];
   assert.equal(photos.length, 18, "no photo for the three that have none from the host");
   assert.ok(photos.slice(1).every(([, , loading]) => loading === "lazy"));

@@ -1074,7 +1074,7 @@ const sheetData = (data) => ` data-sheet="${esc(JSON.stringify(data))}"`;
 const PH = draw(BAG, 28).replace("<svg", `<svg class="ph"`);
 const photo = (url, eager) => `<span class="photo">${PH}${url ? `<img src="${esc(url)}" alt="" loading="${eager ? "eager" : "lazy"}" decoding="async" referrerpolicy="no-referrer">` : ""}</span>`;
 
-/** One offer: its photo, shop, price, and when pickup ends; `hero` large. */
+/** One offer: its photo, name, shop, price, and when pickup ends; `hero` large. */
 function offer(item, watch, now, hero) {
   const url = httpsUrl(item.url);
   const pic = photoUrl(item.image);
@@ -1082,7 +1082,7 @@ function offer(item, watch, now, hero) {
   const when = day(item.pickupDate, watch.sight.timezone, now);
   const until = when === "Today" ? `Until ${to}` : `${when} until ${to}`;
   const was = item.originalPrice > item.price ? crowns(item.originalPrice) : "";
-  const inner = `${photo(pic, hero)}<span class="line"><strong>${esc(item.vendor)}</strong><span class="price num">${esc(crowns(item.price))}</span><span class="sub">${esc(until)}${item.stock === 1 ? `, <span class="low">last one</span>` : ""}</span>${was ? `<s class="num"><span class="vh">usually </span>${esc(was)}</s>` : ""}</span>`;
+  const inner = `${photo(pic, hero)}<span class="line"><strong>${esc(item.name)}</strong><span class="price num">${esc(crowns(item.price))}</span><span class="sub">${esc(item.vendor)}</span>${was ? `<s class="num"><span class="vh">usually </span>${esc(was)}</s>` : ""}<span class="sub">${esc(until)}${item.stock === 1 ? `, <span class="low">last one</span>` : ""}</span></span>`;
   const cls = hero ? "hero" : "item";
   if (!url) return `<div class="${cls}">${inner}</div>`;
   const data = { shop: item.vendor, what: item.name, pickup: `Pick up ${when === "Today" || when === "Tomorrow" ? when.toLowerCase() : `on ${when}`}`, window: `${from} to ${to}`, price: crowns(item.price), was, left: String(item.stock), pic: pic ?? "", go: `Open in ${watch.site}`, vendor: item.vendorId ?? "" };

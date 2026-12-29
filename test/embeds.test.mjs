@@ -311,3 +311,11 @@ test("money reads the same everywhere: crowns as Kč, other currencies by their 
   assert.deepEqual([money(89, "CZK"), money("89.5", "CZK"), money(12000, "JPY"), money(250, "EUR"), money(5, ""), money("free", "CZK")],
     ["89 Kč", "89.5 Kč", "¥12,000", "€250", "5", "free"]);
 });
+
+test("an offer whose name starts with its shop says the shop once", () => {
+  const title = (vendor, name) => offerEmbed(offer({ vendor, name })).title;
+  assert.equal(title("Další Místo", "Další místo sladký balíček"), "Další místo sladký balíček");
+  assert.equal(title("Bistro", "Bistrovka"), "Bistro: Bistrovka");
+  assert.equal(title("Bakery", "Mix bag"), "Bakery: Mix bag");
+  assert.equal(offerButton(offer({ vendor: "Bakery", name: "Bakery – mix bag" })).label, "Bakery – mix bag");
+});
