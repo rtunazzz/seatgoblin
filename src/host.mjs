@@ -1304,6 +1304,20 @@ function appManifest(request, token) {
   return respond(200, manifest(`/i/${token}?app`), { type: "application/manifest+json; charset=utf-8", referrer: "no-referrer" });
 }
 
+/** Whoever the cookie's token names; no id comes from the request. */
+function visitor(request) {
+  const token = sessionToken(request);
+  return { token, entry: token && findUser(data, token) };
+}
+
+/** The answer to a request that is no friend's. */
+function signedOut(request) {
+  if (sessionToken(request)) return gone();
+  // A page opened with no sign-in at all, as from an icon added to the Home Screen from it: what to do instead.
+  // A form posted from a page whose sign-in is gone says so, as that page would now.
+  return request.method === "GET" || wantsPage(request) ? screen(request.method === "GET" ? 404 : 403, ({ nonce }) => renderSignedOut(nonce)) : notFound(request);
+}
+
 async function handle(request) {
   if (!knownHost(request.headers.get("host"))) return respond(400, "Unknown host\n", { type: "text/plain; charset=utf-8" });
   const { pathname } = new URL(request.url);
@@ -1326,18 +1340,18 @@ async function handle(request) {
   if (request.method === "POST") {
     if (request.headers.get("origin") !== url.origin) return forbidden();
     if (!(request.headers.get("content-type") ?? "").startsWith("application/x-www-form-urlencoded")) return forbidden();
-    form = new URLSearchParams(await request.text());
+    // Nobody signed in: their body is never read, so a stranger can't fail one into the log.
+    if (!visitor(request).entry) return signedOut(request);
+    try {
+      form = new URLSearchParams(await request.text());
+    } catch {
+      // Too large, or dropped on the way.
+      return respond(413, "Too large\n", { type: "text/plain; charset=utf-8" });
+    }
   }
-  // The user is whoever the cookie's token names, looked up once the body is
-  // in, so a link replaced meanwhile is not honoured. No id comes from the request.
-  const token = sessionToken(request);
-  const entry = token && findUser(data, token);
-  // A page opened with no sign-in at all, as from an icon added to the Home Screen from it: what to do instead.
-  if (!entry) {
-    if (token) return gone();
-    // A form posted from a page whose sign-in is gone says so, as that page would now.
-    return request.method === "GET" || wantsPage(request) ? screen(request.method === "GET" ? 404 : 403, ({ nonce }) => renderSignedOut(nonce)) : notFound(request);
-  }
+  // Looked up once the body is in, so a link replaced meanwhile is not honoured.
+  const { token, entry } = visitor(request);
+  if (!entry) return signedOut(request);
   if (form && !sameSecret(form.get("csrf") ?? "", csrfFor(token))) return forbidden();
   // A list that can't be read is the host's to fix; the runner logs why.
   if (!listReadable(entry.dir)) return screen(500, ({ nonce }) => renderBrokenList(nonce));

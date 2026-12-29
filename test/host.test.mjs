@@ -1404,6 +1404,25 @@ test("a request that fails gets a page that names nothing of the failure, or a p
   assert.equal(server.child.exitCode, null, "the server is still up");
 });
 
+test("a post that is too large or nobody's is refused without a line in the log", { timeout: 30_000 }, async (t) => {
+  const data = scratch(t);
+  const server = await serve(t, data);
+  const alice = await friend(server, data, "Alice");
+  // Chunked, so no Content-Length gives its size away before it is read.
+  const send = (cookie) => new Promise((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port: server.port, path: "/pause", method: "POST", headers: { Host: "alerts.test", Origin: PUBLIC, "Content-Type": "application/x-www-form-urlencoded", ...(cookie && { Cookie: cookie }) } }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on("error", reject);
+    for (let i = 0; i < 5; i++) req.write("x".repeat(8 * 1024));
+    req.end();
+  });
+  assert.equal(await send(), 404);
+  assert.equal(await send(alice.cookie), 413);
+  assert.doesNotMatch(server.output(), /request-failed/);
+});
+
 test("the host unit restarts serve only on failure, and reads no .env", () => {
   const unit = fs.readFileSync(path.join(root, "deploy", "seatgoblin-host.service"), "utf8");
   assert.match(unit, /^Restart=on-failure$/m);
