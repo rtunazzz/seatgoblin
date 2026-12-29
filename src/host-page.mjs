@@ -951,11 +951,18 @@ document.addEventListener("sheetclosed", () => {
 // Alerts is another page, with nothing to refresh here.
 tabs.addEventListener("click", (event) => views().some((v) => v.dataset.view === event.target.closest("[data-to]")?.dataset.to) && refresh());`;
 
+/**
+ * What names an icon added to the Home Screen, from whichever page. The
+ * manifest makes it open at the friend's own sign-in link; it is asked for with
+ * their cookie, as the link is on no page of theirs.
+ */
+const homeScreen = (href) => `${href ? `<link rel="manifest" href="${esc(href)}" crossorigin="use-credentials">` : ""}<link rel="apple-touch-icon" href="${ICONS.touch.path}"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="SeatGoblin">`;
+
 /** A screen's head: its theme colour is its ground, so the status bar is part of the page in either scheme. */
-function shell({ nonce, title, small, body, scripts = [], head = "", map = false, style = "", grouped = false, back = null, dock = "", sheets = "" }) {
+function shell({ nonce, title, small, body, scripts = [], head = "", map = false, style = "", grouped = false, back = null, dock = "", sheets = "", manifest: start = "/manifest.webmanifest" }) {
   return `<!doctype html>
 <html lang="en"${grouped ? ` class="grouped"` : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="${grouped ? "#f2f2f7" : "#ffffff"}" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">${head}${map ? `<link rel="stylesheet" id="leaflet-css" href="${LEAFLET.css.path}" nonce="${nonce}">` : ""}
+<meta name="theme-color" content="${grouped ? "#f2f2f7" : "#ffffff"}" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">${homeScreen(start)}${head}${map ? `<link rel="stylesheet" id="leaflet-css" href="${LEAFLET.css.path}" nonce="${nonce}">` : ""}
 <title>${esc(title)}</title><style nonce="${nonce}">${STYLE}${style}</style></head><body>
 <div class="bar" aria-hidden="true"><span>${esc(small ?? "")}</span></div>${back ? `<a class="back glass" href="${esc(back)}" aria-label="Back">${BACK}</a>` : ""}
 <div class="app${dock ? " docked" : ""}${back ? " pushed" : ""}"><main>${body}</main></div>
@@ -968,8 +975,8 @@ ${dock}${sheets}${map ? `<script nonce="${nonce}" id="leaflet" src="${LEAFLET.js
 const titled = (h1, inner, extra = "") => `<div class="title"><h1>${esc(h1)}</h1>${extra}</div>${inner}`;
 
 /** A pushed screen: a form or a step, with a way back. */
-const pushed = ({ nonce, title, h1, small = h1, back, body, scripts, map, head, style }) =>
-  shell({ nonce, title: `${title}, SeatGoblin`, small, back, grouped: true, body: titled(h1, `<div class="wrap">${body}</div>`), scripts, map, head, style });
+const pushed = ({ nonce, title, h1, small = h1, back, body, scripts, map, head, style, manifest: start }) =>
+  shell({ nonce, title: `${title}, SeatGoblin`, small, back, grouped: true, body: titled(h1, `<div class="wrap">${body}</div>`), scripts, map, head, style, manifest: start });
 
 const TABS = [["food", "/food", BAG, "Food"], ["tables", "/tables", TABLE, "Tables"], ["alerts", "/alerts", BELL, "Alerts"]];
 
@@ -1796,7 +1803,7 @@ export function renderHidden({ nonce, csrf, hidden: list, area, notice }) {
 
 /** A short screen of its own: the goblin, what happened, and what to do. */
 const shortPage = (nonce, title, lead, inner = "", head = "") =>
-  shell({ nonce, title: "SeatGoblin", small: title, head, body: `<div class="plain">${MARK}<h1>${esc(title)}</h1>${lead ? `<p class="sub">${esc(lead)}</p>` : ""}${inner}</div>` });
+  shell({ nonce, title: "SeatGoblin", small: title, head, manifest: null, body: `<div class="plain">${MARK}<h1>${esc(title)}</h1>${lead ? `<p class="sub">${esc(lead)}</p>` : ""}${inner}</div>` });
 
 /** A watch the friend opened that is no longer on their list. */
 export function renderMissingWatch(nonce) {
@@ -1826,13 +1833,12 @@ export function renderDeadInvite(nonce, current) {
  * Opened from the icon, it moves on by itself.
  */
 export function renderAppStart({ nonce, manifest: href, look }) {
-  const head = `<link rel="manifest" href="${esc(href)}"><link rel="apple-touch-icon" href="${ICONS.touch.path}"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="SeatGoblin">`;
   const pics = pictures("iphone", look);
   const outside = steps("iphone", look).slice(0, 3).map(([what, how], i) => block(i + 1, what, how, i === 0 ? [...pics[0], otherShares(look.share)] : pics[i]));
   const body = `<p class="lead">This makes SeatGoblin open like an app. It's what lets ${look.ipad ? "an iPad" : "an iPhone"} show its notifications.</p>
 ${DEFS}${guideList(outside)}
 <p class="note">Already added? Open SeatGoblin from its icon. <a href="/alerts?via=page">Back to notifications</a></p>`;
-  return pushed({ nonce, title: "Add to Home Screen", h1: "Add SeatGoblin to your Home Screen", back: "/alerts?via=page", body, head, scripts: [FROM_ICON], style: GUIDE_STYLE });
+  return pushed({ nonce, title: "Add to Home Screen", h1: "Add SeatGoblin to your Home Screen", back: "/alerts?via=page", body, manifest: href, scripts: [FROM_ICON], style: GUIDE_STYLE });
 }
 
 /** A page opened with no sign-in, as from a Home Screen icon added from it: what to do instead. */

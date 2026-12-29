@@ -219,12 +219,12 @@ function plainError(err) {
 }
 
 /**
- * A response; a screen with a `map` may show OpenStreetMap's tiles, one with
- * `photos` Nesnězeno's offer photos, and only those come from another site;
- * one with `icons` names this host's app icon.
+ * A response; a screen may show this host's app icon, one with a `map`
+ * OpenStreetMap's tiles and one with `photos` Nesnězeno's offer photos, and
+ * only those come from another site.
  */
-function respond(status, body, { nonce, map, photos, icons, type = "text/html; charset=utf-8", referrer = "same-origin", headers = {} } = {}) {
-  const sources = `${nonce ? `style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; ` : ""}${map ? `img-src ${TILES}; ` : photos ? `img-src ${PHOTOS}; ` : icons ? "img-src 'self'; " : ""}`;
+function respond(status, body, { nonce, map, photos, type = "text/html; charset=utf-8", referrer = "same-origin", headers = {} } = {}) {
+  const sources = `${nonce ? `style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src 'self'${map ? ` ${TILES}` : photos ? ` ${PHOTOS}` : ""}; ` : ""}`;
   return new Response(body, {
     status,
     headers: {
@@ -1293,14 +1293,14 @@ function invite(request, token) {
     return respond(200, renderSwitch({ nonce, csrf: csrfFor(current), current: signedIn.user.name, next: entry.user.name, invite: token }), { nonce, referrer: "strict-origin" });
   }
   if (app && pushable) {
-    return respond(200, renderAppStart({ nonce, manifest: `/i/${token}/manifest.webmanifest`, look: lookOf(request.headers.get("user-agent") ?? "", ipad(request)) }), { nonce, icons: true, referrer: "no-referrer", headers: { "Set-Cookie": cookie(token) } });
+    return respond(200, renderAppStart({ nonce, manifest: `/i/${token}/manifest.webmanifest`, look: lookOf(request.headers.get("user-agent") ?? "", ipad(request)) }), { nonce, referrer: "no-referrer", headers: { "Set-Cookie": cookie(token) } });
   }
   return respond(200, renderContinue(nonce, next), { nonce, referrer: "no-referrer", headers: { "Set-Cookie": cookie(token) } });
 }
 
 /** The Home Screen app's manifest: it starts at the friend's own sign-in link, so it is theirs alone. */
 function appManifest(request, token) {
-  if (!pushable || !findUser(data, token)) return notFound(request);
+  if (!pushable || !token || !findUser(data, token)) return notFound(request);
   return respond(200, manifest(`/i/${token}?app`), { type: "application/manifest+json; charset=utf-8", referrer: "no-referrer" });
 }
 
@@ -1331,6 +1331,7 @@ async function handle(request) {
   if (request.method === "GET" && pathname === "/sw.js" && pushable) {
     return new Response(SERVICE_WORKER, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": "default-src 'none'; img-src 'self'", "X-Content-Type-Options": "nosniff" } });
   }
+  if (request.method === "GET" && pathname === "/manifest.webmanifest") return appManifest(request, sessionToken(request));
   // The map's script and style are the same for everyone, and each path changes with its file.
   const asset = request.method === "GET" && ASSETS.find((file) => file.path === pathname);
   if (asset) return new Response(asset.bytes, { headers: { "Content-Type": asset.type, "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" } });

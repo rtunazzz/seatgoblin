@@ -203,7 +203,7 @@ test("a friend's first restaurant, their alerts, an area by search, an edit and 
   assert.equal(home.headers["x-content-type-options"], "nosniff");
   assert.equal(home.headers["referrer-policy"], "same-origin");
   const csp = home.headers["content-security-policy"];
-  assert.match(csp, /^default-src 'none'; style-src 'nonce-[^']+'; script-src 'nonce-[^']+'; img-src https:\/\/ecommerce-assets\.service\.munch\.eco; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'$/, "offer photos, from Nesnězeno's image host only");
+  assert.match(csp, /^default-src 'none'; style-src 'nonce-[^']+'; script-src 'nonce-[^']+'; img-src 'self' https:\/\/ecommerce-assets\.service\.munch\.eco; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'$/, "offer photos, from Nesnězeno's image host only");
   // The status bar is the page's own colour, in either scheme.
   assert.match(home.body, /<meta name="theme-color" content="#ffffff" media="\(prefers-color-scheme: light\)"><meta name="theme-color" content="#000000" media="\(prefers-color-scheme: dark\)">/);
   assert.equal(tabOf(home.body), "food");
@@ -911,7 +911,7 @@ test("only the screens that show an area load Leaflet, from this host, and may l
   const data = scratch(t);
   const server = await serve(t, data);
   const alice = await friend(server, data, "Alice");
-  const POLICY = (tiles) => new RegExp(`^default-src 'none'; style-src 'nonce-([^']+)'; script-src 'nonce-\\1'; ${tiles ? "img-src https://tile\\.openstreetmap\\.org; " : ""}connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'$`);
+  const POLICY = (tiles) => new RegExp(`^default-src 'none'; style-src 'nonce-([^']+)'; script-src 'nonce-\\1'; img-src 'self'${tiles ? " https://tile\\.openstreetmap\\.org" : ""}; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'$`);
   const leaflet = (body) => [...body.matchAll(/<(?:script|link)\b[^>]*leaflet[^>]*>/g)].map(([tag]) => tag);
 
   await post(server, alice, "/restaurants/add", restaurant);
@@ -1949,8 +1949,17 @@ test("on an iPhone, the Home Screen icon opens the friend's own sign-in link, wh
   assert.equal(app.status, 200);
   assert.match(app.headers["set-cookie"][0], /^__Host-seatgoblin=/, "a Home Screen app with its own cookies is signed in from here");
   assert.equal(app.headers["referrer-policy"], "no-referrer");
-  assert.match(app.body, new RegExp(`<link rel="manifest" href="/i/${alice.token}/manifest\\.webmanifest">`));
+  assert.match(app.body, new RegExp(`<link rel="manifest" href="/i/${alice.token}/manifest\\.webmanifest" crossorigin="use-credentials">`));
   assert.match(app.body, /<link rel="apple-touch-icon" href="\/icons\/apple-touch-icon-[0-9a-f]{12}\.png">/);
+  // Added from any other page instead, the icon has the same name and picture and opens the same link.
+  for (const route of ["/food", "/alerts", "/add/food"]) {
+    const { body } = await alice.page(route, IPHONE);
+    assert.match(body, /<link rel="manifest" href="\/manifest\.webmanifest" crossorigin="use-credentials"><link rel="apple-touch-icon" [^>]*>.*<meta name="apple-mobile-web-app-title" content="SeatGoblin">/, route);
+    assert.doesNotMatch(body, new RegExp(alice.token), "the sign-in link is not on the page");
+  }
+  const mine = await request(server, "/manifest.webmanifest", { cookie: alice.cookie });
+  assert.deepEqual([mine.status, mine.headers["cache-control"], JSON.parse(mine.body).start_url], [200, "no-store", `/i/${alice.token}?app`]);
+  assert.equal((await request(server, "/manifest.webmanifest")).status, 404, "nobody's without their cookie");
   // All three on one screen, each with what the screen looks like: the share sheet covers the page.
   assert.match(app.body, /<p class="lead">This makes SeatGoblin open like an app\. It's what lets an iPhone show its notifications\.<\/p>/);
   assert.equal((app.body.match(/class="[^"]*\bapp\b/g) ?? []).length, 1, "only the page itself is laid out as one, not an icon in a step");
