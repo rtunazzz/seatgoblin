@@ -71,7 +71,11 @@ test("the package is a bin-only CLI with no required dependency", () => {
   assert.equal(manifest.peerDependenciesMeta.playwright.optional, true);
   for (const [name, file] of Object.entries(manifest.bin)) {
     const full = path.join(root, file);
-    assert.equal(fs.readFileSync(full, "utf8").split("\n")[0], "#!/usr/bin/env -S bun --no-env-file", `${name} runs on Bun and reads no .env`);
+    assert.equal(
+      fs.readFileSync(full, "utf8").split("\n")[0],
+      "#!/usr/bin/env -S bun --no-env-file",
+      `${name} runs on Bun and reads no .env`,
+    );
     assert.notEqual(fs.statSync(full).mode & 0o111, 0, `${name} is executable`);
   }
 });
@@ -101,7 +105,16 @@ test("the packed package installs offline and its bins keep state in the working
     fs.mkdirSync(path.dirname(path.join(source, file)), { recursive: true });
     fs.copyFileSync(path.join(root, file), path.join(source, file));
   }
-  const JUNK = [".env", "config.json", "src/.env", "src/pocketconcierge.session.json", "src/state.json", "src/watcher.log", "tools/.env", "deploy/.env.local"];
+  const JUNK = [
+    ".env",
+    "config.json",
+    "src/.env",
+    "src/pocketconcierge.session.json",
+    "src/state.json",
+    "src/watcher.log",
+    "tools/.env",
+    "deploy/.env.local",
+  ];
   for (const file of JUNK) fs.writeFileSync(path.join(source, file), "secret");
   const pack = spawnSync(bun, ["pm", "pack", "--destination", scratch], { cwd: source, env: installer, encoding: "utf8" });
   assert.equal(pack.status, 0, pack.stderr);
@@ -119,7 +132,11 @@ test("the packed package installs offline and its bins keep state in the working
   const installed = path.join(consumer, "node_modules", "seatgoblin");
 
   await t.test("the install ships the CLI and nothing else", () => {
-    assert.deepEqual(fs.readdirSync(path.join(consumer, "node_modules")).sort(), [".bin", "seatgoblin"], "an optional peer is not installed");
+    assert.deepEqual(
+      fs.readdirSync(path.join(consumer, "node_modules")).sort(),
+      [".bin", "seatgoblin"],
+      "an optional peer is not installed",
+    );
     const shipped = files(installed);
     assert.equal(shipped.filter((file) => NEVER_SHIPPED.test(file)).join("\n"), "", "tests, site, secrets, or state are shipped");
     for (const file of JUNK) assert.equal(fs.existsSync(path.join(installed, file)), false, `${file} is shipped`);
@@ -128,7 +145,8 @@ test("the packed package installs offline and its bins keep state in the working
       assert.notEqual(fs.statSync(path.join(installed, file)).mode & 0o111, 0, `${file} lost its executable bit`);
     }
     // Every file named outright ships: Leaflet and the icons are read when the host starts.
-    for (const file of manifest.files.filter((file) => !file.includes("*"))) assert.equal(fs.existsSync(path.join(installed, file)), true, `${file} is not shipped`);
+    for (const file of manifest.files.filter((file) => !file.includes("*")))
+      assert.equal(fs.existsSync(path.join(installed, file)), true, `${file} is not shipped`);
   });
 
   // A bin is started as an installer starts it: the linked file and its
@@ -159,14 +177,21 @@ test("the packed package installs offline and its bins keep state in the working
     BUN_OPTIONS: `--preload=${offline}`,
     ...extra,
   });
-  fs.writeFileSync(path.join(watch, ".env"), `AUTO_BOOK=1\nAUTO_PAY=1\nCARD_NUMBER=4111111111111111\nDISCORD_WEBHOOK_URL=${hub.origin}/env-webhook\n`);
+  fs.writeFileSync(
+    path.join(watch, ".env"),
+    `AUTO_BOOK=1\nAUTO_PAY=1\nCARD_NUMBER=4111111111111111\nDISCORD_WEBHOOK_URL=${hub.origin}/env-webhook\n`,
+  );
   const bin = (name, args) => [path.join(consumer, "node_modules", ".bin", name), args];
   const run = (cwd, name, args = [], extra = {}) => launch(...bin(name, args), { cwd, env: env(extra) }).exited;
   const before = files(installed).map((file) => `${file} ${fs.statSync(path.join(installed, file)).mtimeMs}`);
 
   // Not a subtest: a failed one would let the bins after it start.
   await guardSuite([
-    ...[watch, other].map((cwd) => [`BUN_OPTIONS in ${path.basename(cwd)}`, (file, extra) => launch(bun, [file], { cwd, env: env(extra) }).exited, { cwd }]),
+    ...[watch, other].map((cwd) => [
+      `BUN_OPTIONS in ${path.basename(cwd)}`,
+      (file, extra) => launch(bun, [file], { cwd, env: env(extra) }).exited,
+      { cwd },
+    ]),
     // The linked bins and their shebang: started as an installer starts them.
     ...[watch, other].map((cwd) => [
       `a bin's shebang in ${path.basename(cwd)}`,
@@ -178,7 +203,10 @@ test("the packed package installs offline and its bins keep state in the working
   await t.test("the watcher finds config.json in the working directory, and nothing in another", async () => {
     const dry = await run(watch, "seatgoblin", ["--once", "--dry-run"]);
     assert.equal(dry.code, 0, dry.stderr || dry.stdout);
-    assert.match(fs.readFileSync(path.join(watch, "watcher.log"), "utf8"), new RegExp(`"event":"slot".*"date":"${DATE}".*"time":"19:00".*"dryRun":true`));
+    assert.match(
+      fs.readFileSync(path.join(watch, "watcher.log"), "utf8"),
+      new RegExp(`"event":"slot".*"date":"${DATE}".*"time":"19:00".*"dryRun":true`),
+    );
     assert.equal(fs.existsSync(path.join(watch, "state.json")), false, "a dry run writes no ledger");
 
     const missing = await run(other, "seatgoblin", ["--once", "--dry-run"]);
@@ -248,10 +276,22 @@ test("the packed package installs offline and its bins keep state in the working
     assert.ok(book.stdout.includes("(seatgoblin-cli discover prints them)"), book.stdout);
 
     const session = path.join(watch, "tabelog.session.json");
-    const saved = await run(other, "seatgoblin-cli", ["login", "--provider", "tabelog", "--config", path.join(watch, "config.json"), "--cookies", "a=b"]);
+    const saved = await run(other, "seatgoblin-cli", [
+      "login",
+      "--provider",
+      "tabelog",
+      "--config",
+      path.join(watch, "config.json"),
+      "--cookies",
+      "a=b",
+    ]);
     assert.equal(saved.code, 0, saved.stderr);
     assert.equal(fs.statSync(session).mode & 0o777, 0o600);
-    assert.equal((await run(other, "seatgoblin-cli", ["login", "--provider", "tabelog", "--config", path.join(watch, "config.json"), "--logout"])).code, 0);
+    assert.equal(
+      (await run(other, "seatgoblin-cli", ["login", "--provider", "tabelog", "--config", path.join(watch, "config.json"), "--logout"]))
+        .code,
+      0,
+    );
     assert.equal(fs.existsSync(session), false);
 
     const missing = await run(watch, "seatgoblin-cli", ["book", "--shop", "nope", "--date", DATE, "--epoch", String(EPOCH)]);
@@ -260,7 +300,11 @@ test("the packed package installs offline and its bins keep state in the working
 
     const probe = await run(watch, "seatgoblin-cli", ["discover", "--shop", "fake-shop", "--date", DATE, "--party", "2"]);
     assert.equal(probe.code, 0, probe.stderr);
-    assert.equal(fs.existsSync(path.join(watch, "data", `discover-fake-shop-${DATE}.json`)), true, "the report lands in the config directory");
+    assert.equal(
+      fs.existsSync(path.join(watch, "data", `discover-fake-shop-${DATE}.json`)),
+      true,
+      "the report lands in the config directory",
+    );
   });
 
   await t.test("installed URL discovery is config-free JSON and writes only with --save", async () => {
@@ -282,7 +326,10 @@ test("the packed package installs offline and its bins keep state in the working
     assert.equal(answer.operation, "discover");
     assert.equal(answer.data.shop, "fake-shop");
     assert.equal(answer.data.locale, "en");
-    assert.deepEqual(answer.data.slots.map((slot) => slot.epoch), [EPOCH]);
+    assert.deepEqual(
+      answer.data.slots.map((slot) => slot.epoch),
+      [EPOCH],
+    );
     assert.equal(answer.data.saved, undefined);
     assert.equal(fs.existsSync(path.join(other, "config.json")), false);
     assert.equal(fs.existsSync(path.join(other, "state.json")), false);
@@ -319,7 +366,11 @@ test("the packed package installs offline and its bins keep state in the working
   });
 
   await t.test("the .env beside the config was never read", () => {
-    assert.deepEqual(hub.requests.filter((request) => request.url === "/env-webhook"), [], "a run posted to the .env webhook");
+    assert.deepEqual(
+      hub.requests.filter((request) => request.url === "/env-webhook"),
+      [],
+      "a run posted to the .env webhook",
+    );
     assert.doesNotMatch(fs.readFileSync(path.join(watch, "watcher.log"), "utf8"), /"event":"booking-/, "a run started a checkout");
   });
 

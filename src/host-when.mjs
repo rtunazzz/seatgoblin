@@ -32,7 +32,9 @@ export function daysText(weekdays) {
     if (run && WEEKDAYS.indexOf(day) === WEEKDAYS.indexOf(run.at(-1)) + 1) run.push(day);
     else runs.push([day]);
   }
-  return and(runs.flatMap((run) => (run.length > 2 ? [`${DAY_NAMES[run[0]]} to ${DAY_NAMES[run.at(-1)]}`] : run.map((day) => DAY_NAMES[day]))));
+  return and(
+    runs.flatMap((run) => (run.length > 2 ? [`${DAY_NAMES[run[0]]} to ${DAY_NAMES[run.at(-1)]}`] : run.map((day) => DAY_NAMES[day]))),
+  );
 }
 
 /** An area's alert times in words: "Mon to Fri, 9:00 to 17:00". */
@@ -47,12 +49,19 @@ export function validWindow(window) {
   if (!window || typeof window !== "object" || Array.isArray(window)) return false;
   const { weekdays, after, before, ...rest } = window;
   if (Object.keys(rest).length || !validClock(after) || !validClock(before) || after >= before) return false;
-  return weekdays === undefined || (Array.isArray(weekdays) && weekdays.length > 0 && weekdays.length < WEEKDAYS.length &&
-    weekdays.every((day, i) => WEEKDAYS.includes(day) && (i === 0 || WEEKDAYS.indexOf(day) > WEEKDAYS.indexOf(weekdays[i - 1]))));
+  return (
+    weekdays === undefined ||
+    (Array.isArray(weekdays) &&
+      weekdays.length > 0 &&
+      weekdays.length < WEEKDAYS.length &&
+      weekdays.every((day, i) => WEEKDAYS.includes(day) && (i === 0 || WEEKDAYS.indexOf(day) > WEEKDAYS.indexOf(weekdays[i - 1]))))
+  );
 }
 
 /** Whether `paused` is a stored pause: true until resumed, or the instant it ends. */
-export const validPause = (paused) => paused === true || (typeof paused === "string" && Number.isFinite(Date.parse(paused)) && new Date(Date.parse(paused)).toISOString() === paused);
+export const validPause = (paused) =>
+  paused === true ||
+  (typeof paused === "string" && Number.isFinite(Date.parse(paused)) && new Date(Date.parse(paused)).toISOString() === paused);
 
 /** Whether a pause holds at `ms`. */
 export const pausedAt = (paused, ms) => paused === true || (typeof paused === "string" && Date.parse(paused) > ms);
@@ -76,14 +85,19 @@ export function pauseText(paused, now, timezone) {
   const at = Date.parse(paused);
   const { date, hour, minute } = localParts(at, timezone);
   const today = localParts(now, timezone).date;
-  const day = date === today ? "today" : date === addDays(today, 1) ? "tomorrow" : SHORT_DATE.format(new Date(`${date}T12:00:00Z`)).replace(",", "");
+  const day =
+    date === today ? "today" : date === addDays(today, 1) ? "tomorrow" : SHORT_DATE.format(new Date(`${date}T12:00:00Z`)).replace(",", "");
   return `until ${day}, ${hour}:${String(minute).padStart(2, "0")}`;
 }
 
 /** Whether alert times `window` are open at `ms`, by the clock of `timezone`. */
 export function openAt(window, ms, timezone) {
   const { date, seconds } = localParts(ms, timezone);
-  return (!window.weekdays || window.weekdays.includes(weekdayOf(date))) && seconds >= parseClock(window.after) && seconds < parseClock(window.before);
+  return (
+    (!window.weekdays || window.weekdays.includes(weekdayOf(date))) &&
+    seconds >= parseClock(window.after) &&
+    seconds < parseClock(window.before)
+  );
 }
 
 /** Whether an offer can be picked up within alert times `window` on its own pickup day. */
@@ -113,7 +127,10 @@ export function verdict(items, watch, friend, now) {
 const SUMMARY_LINES = 8;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 // A name a friend or a site chose, in a description: nothing Discord, Telegram or ntfy would read as markup.
-const plain = (name) => String(name).replace(/[*_~`|[\]<>\\]/g, "").replace(/^[#>\s-]+/, "");
+const plain = (name) =>
+  String(name)
+    .replace(/[*_~`|[\]<>\\]/g, "")
+    .replace(/^[#>\s-]+/, "");
 
 /**
  * The one alert that stands for `alerts`, each `{ names, items }` (the watches
@@ -133,18 +150,26 @@ export function summaryAlert(alerts, origin) {
     const { items } = alert;
     const name = and(alert.names.map(plain));
     if (food) {
-      for (const offer of items) lines.push(`${several ? `${name}: ` : ""}**${plain(offer.vendor)}** · ${crowns(offer.price)} · ${humanDate(offer.pickupDate, offer.shop.timezone)} ${offer.pickupWindow.replace(" - ", "–")}`);
+      for (const offer of items)
+        lines.push(
+          `${several ? `${name}: ` : ""}**${plain(offer.vendor)}** · ${crowns(offer.price)} · ${humanDate(offer.pickupDate, offer.shop.timezone)} ${offer.pickupWindow.replace(" - ", "–")}`,
+        );
       count += items.length;
       continue;
     }
     const days = new Map();
     for (const slot of items) days.set(slot.date, [...(days.get(slot.date) ?? []), fmtClock(slot.seconds)]);
-    for (const [date, times] of days) lines.push(`${several ? `**${name}** ` : ""}${humanDate(date, items[0].shop.timezone)} · ${[...new Set(times)].join(", ")}`);
+    for (const [date, times] of days)
+      lines.push(`${several ? `**${name}** ` : ""}${humanDate(date, items[0].shop.timezone)} · ${[...new Set(times)].join(", ")}`);
     count += items.length;
   }
   const title = food
-    ? several ? `${plural(count, "offer")} in ${names.length} areas` : `${plural(count, "offer")} near ${names[0]}`
-    : several ? `${plural(count, "table")} at ${names.length} restaurants` : `${plural(count, "table")} at ${names[0]}`;
+    ? several
+      ? `${plural(count, "offer")} in ${names.length} areas`
+      : `${plural(count, "offer")} near ${names[0]}`
+    : several
+      ? `${plural(count, "table")} at ${names.length} restaurants`
+      : `${plural(count, "table")} at ${names[0]}`;
   const rest = lines.length - SUMMARY_LINES;
   const description = [...lines.slice(0, SUMMARY_LINES), ...(rest > 0 ? [`And ${rest} more.`] : [])].join("\n");
   const url = origin ? `${origin}/${food ? "food" : "tables"}` : PROVIDERS[shop.provider].shopUrl(shop);
@@ -179,7 +204,11 @@ export function failingAlert(kind, names, food, origin) {
       `The site says ${several ? "these restaurants' pages don't" : "this restaurant's page doesn't"} exist, so nothing there can be alerted. Check ${several ? "their links" : "its link"} on ${page}: stop the watch and add it again with the right one.`,
       COLORS.warn,
     ],
-    back: [`${who} ${several ? "work" : "works"} again`, `${several ? "Their" : "Its"} checks are answered again, so alerts come as before.`, COLORS.info],
+    back: [
+      `${who} ${several ? "work" : "works"} again`,
+      `${several ? "Their" : "Its"} checks are answered again, so alerts come as before.`,
+      COLORS.info,
+    ],
   }[kind];
   return { embed: embed({ title, url, description, color }), button: linkButton(`Open ${page}`, url) };
 }

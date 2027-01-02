@@ -3,7 +3,17 @@
 // message is encrypted for the browser alone (RFC 8291, aes128gcm, RFC 8188).
 // A subscription arrives from a browser, so its endpoint is checked against
 // the real push services both when it is saved and when it is sent to.
-import { createECDH, createHash, createPrivateKey, createPublicKey, createCipheriv, generateKeyPairSync, hkdfSync, randomBytes, sign } from "node:crypto";
+import {
+  createECDH,
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  createCipheriv,
+  generateKeyPairSync,
+  hkdfSync,
+  randomBytes,
+  sign,
+} from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -19,13 +29,19 @@ const MAX_ENDPOINT = 2048;
 export const MAX_PLAINTEXT = 4096 - 86 - 1 - 16;
 
 const b64 = (bytes) => Buffer.from(bytes).toString("base64url");
-const unb64 = (text) => (typeof text === "string" && /^[A-Za-z0-9_-]+={0,2}$/.test(text) ? Buffer.from(text, "base64url") : Buffer.alloc(0));
+const unb64 = (text) =>
+  typeof text === "string" && /^[A-Za-z0-9_-]+={0,2}$/.test(text) ? Buffer.from(text, "base64url") : Buffer.alloc(0);
 
 /** A push service endpoint, or null: https on the default port, no credentials, one of the known hosts. */
 export function pushEndpoint(value) {
   if (typeof value !== "string" || value.length > MAX_ENDPOINT || !URL.canParse(value)) return null;
   const url = new URL(value);
-  const ok = url.protocol === "https:" && !url.port && !url.username && !url.password && !url.hash &&
+  const ok =
+    url.protocol === "https:" &&
+    !url.port &&
+    !url.username &&
+    !url.password &&
+    !url.hash &&
     (PUSH_HOSTS.includes(url.hostname) || SUBDOMAINS.test(url.hostname));
   return ok ? url.href : null;
 }
@@ -67,7 +83,11 @@ export function loadPushKeys(data) {
     if (err.code !== "ENOENT") throw err;
     // Written whole under another name, then linked into place, which fails if another start won the race.
     const temp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(temp, JSON.stringify(generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ format: "jwk" })) + "\n", { mode: 0o600 });
+    fs.writeFileSync(
+      temp,
+      JSON.stringify(generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ format: "jwk" })) + "\n",
+      { mode: 0o600 },
+    );
     try {
       fs.linkSync(temp, file);
     } catch (raced) {
@@ -81,7 +101,9 @@ export function loadPushKeys(data) {
   try {
     return pushKeys(JSON.parse(text));
   } catch {
-    throw new Error(`${file} is damaged. Restore it from a backup, or delete it to make a new one: every friend then has to turn notifications on again.`);
+    throw new Error(
+      `${file} is damaged. Restore it from a backup, or delete it to make a new one: every friend then has to turn notifications on again.`,
+    );
   }
 }
 
@@ -111,7 +133,11 @@ export function encrypt(plaintext, { p256dh, auth }, { salt = randomBytes(16), s
   const key = hkdf(ikm, salt, Buffer.from("Content-Encoding: aes128gcm\0"), 16);
   const nonce = hkdf(ikm, salt, Buffer.from("Content-Encoding: nonce\0"), 12);
   const cipher = createCipheriv("aes-128-gcm", key, nonce);
-  const body = Buffer.concat([cipher.update(Buffer.concat([Buffer.from(plaintext), Buffer.from([2])])), cipher.final(), cipher.getAuthTag()]);
+  const body = Buffer.concat([
+    cipher.update(Buffer.concat([Buffer.from(plaintext), Buffer.from([2])])),
+    cipher.final(),
+    cipher.getAuthTag(),
+  ]);
   const header = Buffer.alloc(21);
   salt.copy(header, 0);
   header.writeUInt32BE(4096, 16);

@@ -18,12 +18,40 @@ const AREA = "tokyo/A1301/A130101";
 const RESTAURANT = (id) => `https://tabelog.com/en/${AREA}/${id}/`;
 const SUSHI_IKOU = RESTAURANT(13300481);
 // The synthetic shops of the transport, by their restaurant id.
-const SHOP = { open: 13000101, beyond: 13000102, soldout: 13000103, "partial-slots": 13000104, "partial-empty": 13000105, "malformed-calendar": 13000106, "malformed-vacancy": 13000107, "other-party": 13000108, "vacancy-blocked": 13000109, "vacancy-rate-limited": 13000110, "vacancy-network": 13000111, blocked: 13000112, "calendar-rate-limited": 13000113 };
+const SHOP = {
+  open: 13000101,
+  beyond: 13000102,
+  soldout: 13000103,
+  "partial-slots": 13000104,
+  "partial-empty": 13000105,
+  "malformed-calendar": 13000106,
+  "malformed-vacancy": 13000107,
+  "other-party": 13000108,
+  "vacancy-blocked": 13000109,
+  "vacancy-rate-limited": 13000110,
+  "vacancy-network": 13000111,
+  blocked: 13000112,
+  "calendar-rate-limited": 13000113,
+};
 const search = (...args) => ["venues", "search", "--provider", "tabelog", ...args];
 const listing = (...args) => search("--area", AREA, ...args);
 const get = (...args) => ["venues", "get", "--provider", "tabelog", ...args];
-const availability = (shop, extra = []) => ["availability", "search", "--url", RESTAURANT(shop), "--date", "2026-12-20", "--party", "2", ...extra];
-const CURSORS = { keyword: { area: AREA.split("/"), cuisine: null, query: "sushi" }, area: { area: AREA.split("/"), cuisine: null, query: null }, cuisine: { area: AREA.split("/"), cuisine: "sushi", query: null } };
+const availability = (shop, extra = []) => [
+  "availability",
+  "search",
+  "--url",
+  RESTAURANT(shop),
+  "--date",
+  "2026-12-20",
+  "--party",
+  "2",
+  ...extra,
+];
+const CURSORS = {
+  keyword: { area: AREA.split("/"), cuisine: null, query: "sushi" },
+  area: { area: AREA.split("/"), cuisine: null, query: null },
+  cuisine: { area: AREA.split("/"), cuisine: "sushi", query: null },
+};
 // A cursor built as the CLI builds one, for filters and at a next-page link.
 const issued = (filters, value) => encodeCursor(filters, value);
 const LIMITATIONS = [
@@ -39,9 +67,16 @@ function expectAnonymousReads(log) {
   for (const call of log_) {
     assert.equal(call.method, "GET", call.path);
     assert.equal(call.host, "tabelog.com", call.path);
-    assert.match(call.path, /^\/(?:en\/)?(?:[a-z]+\/A\d{4}\/A\d{6}\/(?:rstLst\/(?:[^/]+\/)?(?:\d+\/)?|\d{4,9}\/)|suggest\/keyword_suggest|booking\/calendar\/(?:initial_vacancy|find_vacancy))$/, call.path);
+    assert.match(
+      call.path,
+      /^\/(?:en\/)?(?:[a-z]+\/A\d{4}\/A\d{6}\/(?:rstLst\/(?:[^/]+\/)?(?:\d+\/)?|\d{4,9}\/)|suggest\/keyword_suggest|booking\/calendar\/(?:initial_vacancy|find_vacancy))$/,
+      call.path,
+    );
     assert.equal(call.body, null, call.path);
-    assert.ok(call.headers.every((header) => ["user-agent", "accept", "accept-language", "referer", "x-requested-with"].includes(header)), `${call.path}: ${call.headers}`);
+    assert.ok(
+      call.headers.every((header) => ["user-agent", "accept", "accept-language", "referer", "x-requested-with"].includes(header)),
+      `${call.path}: ${call.headers}`,
+    );
   }
   return log_;
 }
@@ -61,7 +96,11 @@ test("providers list reports the Tabelog reads, their options and their limits",
   const result = await run(["providers", "list"]);
   assert.equal(result.code, 0);
   const tabelog = Object.fromEntries(result.body.data.providers.map((item) => [item.provider, item.capabilities])).tabelog;
-  assert.deepEqual(tabelog["venues.search"], { supported: true, options: ["query", "area", "cuisine", "cursor"], limitations: LIMITATIONS });
+  assert.deepEqual(tabelog["venues.search"], {
+    supported: true,
+    options: ["query", "area", "cuisine", "cursor"],
+    limitations: LIMITATIONS,
+  });
   assert.deepEqual(tabelog["venues.get"], { supported: true, options: ["url"], limitations: [LIMITATIONS[1]] });
   assert.match(tabelog["availability.search"].limitations[0], /without a saved session/);
   assert.match(tabelog["availability.search"].limitations[0], /throttled by IP/);
@@ -83,15 +122,64 @@ test("a keyword search returns Tabelog's suggestions: restaurants with their id 
         station: "Oji Koen Sta.",
         cuisines: ["Sushi"],
       },
-      { id: "24000363", name: "Sushi Dojo kuwana ten", url: "https://tabelog.com/en/mie/A2402/A240203/24000363/", area: "mie/A2402/A240203", station: "Kuwana City", cuisines: ["Kaiten sushi (Conveyor belt sushi)"] },
-      { id: "27018336", name: "Hiro Sushi", url: "https://tabelog.com/en/osaka/A2701/A270101/27018336/", area: "osaka/A2701/A270101", station: "Osaka Sta.", cuisines: ["Sushi"] },
-      { id: "22014142", name: "Sushi KOH Iori", url: "https://tabelog.com/en/shizuoka/A2202/A220201/22014142/", area: "shizuoka/A2202/A220201", station: "Chuo Ward, Hamamatsu City", cuisines: ["Japanese Cuisine"] },
+      {
+        id: "24000363",
+        name: "Sushi Dojo kuwana ten",
+        url: "https://tabelog.com/en/mie/A2402/A240203/24000363/",
+        area: "mie/A2402/A240203",
+        station: "Kuwana City",
+        cuisines: ["Kaiten sushi (Conveyor belt sushi)"],
+      },
+      {
+        id: "27018336",
+        name: "Hiro Sushi",
+        url: "https://tabelog.com/en/osaka/A2701/A270101/27018336/",
+        area: "osaka/A2701/A270101",
+        station: "Osaka Sta.",
+        cuisines: ["Sushi"],
+      },
+      {
+        id: "22014142",
+        name: "Sushi KOH Iori",
+        url: "https://tabelog.com/en/shizuoka/A2202/A220201/22014142/",
+        area: "shizuoka/A2202/A220201",
+        station: "Chuo Ward, Hamamatsu City",
+        cuisines: ["Japanese Cuisine"],
+      },
       { id: "13300481", name: "Sushi Ikkou", url: SUSHI_IKOU, area: AREA, station: "Higashi Ginza Sta.", cuisines: ["Sushi"] },
-      { id: "27095402", name: "Sushi Sanshin", url: "https://tabelog.com/en/osaka/A2701/A270204/27095402/", area: "osaka/A2701/A270204", station: "Tanimachi 6 Chome Sta.", cuisines: ["Sushi"] },
+      {
+        id: "27095402",
+        name: "Sushi Sanshin",
+        url: "https://tabelog.com/en/osaka/A2701/A270204/27095402/",
+        area: "osaka/A2701/A270204",
+        station: "Tanimachi 6 Chome Sta.",
+        cuisines: ["Sushi"],
+      },
       { id: "13188186", name: "Sushi Arai", url: RESTAURANT(13188186), area: AREA, station: "Higashi Ginza Sta.", cuisines: ["Sushi"] },
-      { id: "13015251", name: "Sushi Saitou", url: "https://tabelog.com/en/tokyo/A1308/A130802/13015251/", area: "tokyo/A1308/A130802", station: "Roppongi Itchome Sta.", cuisines: ["Sushi"] },
-      { id: "19012518", name: "TSUSHIMI", url: "https://tabelog.com/en/yamanashi/A1902/A190202/19012518/", area: "yamanashi/A1902/A190202", station: "Nirasaki City", cuisines: ["French"] },
-      { id: "40034544", name: "Sushi Sakai", url: "https://tabelog.com/en/fukuoka/A4001/A400103/40034544/", area: "fukuoka/A4001/A400103", station: "Nakasu Kawabata Sta.", cuisines: ["Sushi"] },
+      {
+        id: "13015251",
+        name: "Sushi Saitou",
+        url: "https://tabelog.com/en/tokyo/A1308/A130802/13015251/",
+        area: "tokyo/A1308/A130802",
+        station: "Roppongi Itchome Sta.",
+        cuisines: ["Sushi"],
+      },
+      {
+        id: "19012518",
+        name: "TSUSHIMI",
+        url: "https://tabelog.com/en/yamanashi/A1902/A190202/19012518/",
+        area: "yamanashi/A1902/A190202",
+        station: "Nirasaki City",
+        cuisines: ["French"],
+      },
+      {
+        id: "40034544",
+        name: "Sushi Sakai",
+        url: "https://tabelog.com/en/fukuoka/A4001/A400103/40034544/",
+        area: "fukuoka/A4001/A400103",
+        station: "Nakasu Kawabata Sta.",
+        cuisines: ["Sushi"],
+      },
     ],
     count: 10,
     limit: 20,
@@ -129,7 +217,16 @@ test("a keyword search returns Tabelog's suggestions: restaurants with their id 
   // Suggestions that find nothing are an empty success.
   const empty = await run(search("--query", "empty"), { mock, log });
   assert.equal(empty.code, 0, empty.stdout);
-  assert.deepEqual(empty.body.data, { provider: "tabelog", source: "suggest", venues: [], count: 0, limit: 20, areas: [], cuisines: [], limitations: LIMITATIONS });
+  assert.deepEqual(empty.body.data, {
+    provider: "tabelog",
+    source: "suggest",
+    venues: [],
+    count: 0,
+    limit: 20,
+    areas: [],
+    cuisines: [],
+    limitations: LIMITATIONS,
+  });
   expectAnonymousReads(log);
 });
 
@@ -141,7 +238,10 @@ test("a listing returns one bounded page, and its opaque cursor reaches another 
   const data = first.body.data;
   assert.equal(data.provider, "tabelog");
   assert.equal(data.source, "listing");
-  assert.deepEqual(data.venues.slice(0, 3).map((venue) => venue.id), ids);
+  assert.deepEqual(
+    data.venues.slice(0, 3).map((venue) => venue.id),
+    ids,
+  );
   assert.deepEqual(data.venues[0], {
     id: "13300481",
     name: "Sushi Ikkou",
@@ -171,11 +271,17 @@ test("a listing returns one bounded page, and its opaque cursor reaches another 
 
   const second = await run(listing("--query", "sushi", "--cursor", data.nextCursor), { mock, log });
   assert.equal(second.code, 0, second.stdout);
-  assert.deepEqual(second.body.data.venues.slice(0, 2).map((venue) => venue.id), ["13287552", "13295533"]);
+  assert.deepEqual(
+    second.body.data.venues.slice(0, 2).map((venue) => venue.id),
+    ["13287552", "13295533"],
+  );
   assert.ok(second.body.data.venues.every((venue) => !ids.includes(venue.id)));
   assert.deepEqual([second.body.data.count, second.body.data.totalCount, second.body.data.hasMore], [20, 191, true]);
   assert.equal(calls(log).at(-1).path, `/en/${AREA}/rstLst/2/`);
-  assert.deepEqual(calls(log).at(-1).query, [["SrtT", "rt"], ["sw", "sushi"]]);
+  assert.deepEqual(calls(log).at(-1).query, [
+    ["SrtT", "rt"],
+    ["sw", "sushi"],
+  ]);
 
   const third = await run(listing("--query", "sushi", "--cursor", second.body.data.nextCursor), { mock, log });
   assert.equal(third.code, 0, third.stdout);
@@ -189,7 +295,10 @@ test("a listing returns one bounded page, and its opaque cursor reaches another 
   // A first page can be the last one.
   const last = await run(listing("--query", "last"), { mock, log });
   assert.equal(last.code, 0, last.stdout);
-  assert.deepEqual([last.body.data.count, last.body.data.totalCount, last.body.data.hasMore, last.body.data.nextCursor], [3, 3, false, null]);
+  assert.deepEqual(
+    [last.body.data.count, last.body.data.totalCount, last.body.data.hasMore, last.body.data.nextCursor],
+    [3, 3, false, null],
+  );
   expectAnonymousReads(log);
 });
 
@@ -197,10 +306,17 @@ test("a cuisine listing and a plain area listing continue the same way", async (
   const log = mockLog(t);
   const cuisine = await run(listing("--cuisine", "sushi"), { mock, log });
   assert.equal(cuisine.code, 0, cuisine.stdout);
-  assert.deepEqual(cuisine.body.data.venues.slice(0, 2).map((venue) => venue.id), ["13323643", "13277198"]);
+  assert.deepEqual(
+    cuisine.body.data.venues.slice(0, 2).map((venue) => venue.id),
+    ["13323643", "13277198"],
+  );
   assert.equal(cuisine.body.data.venues[0].name, "Ginza Yotsumi Gokujou Seafood Buffet Dining");
   assert.deepEqual(cuisine.body.data.venues[0].cuisines, ["Buffet", "Sushi", "Shabu shabu (Japanese hotpot)"]);
-  assert.deepEqual(cuisine.body.data.venues[0].budget, { currency: "JPY", dinner: { min: 10000, max: 14999 }, lunch: { min: 10000, max: 14999 } });
+  assert.deepEqual(cuisine.body.data.venues[0].budget, {
+    currency: "JPY",
+    dinner: { min: 10000, max: 14999 },
+    lunch: { min: 10000, max: 14999 },
+  });
   assert.deepEqual([cuisine.body.data.totalCount, cuisine.body.data.hasMore], [235, true]);
   // The cuisine listing is a path, without a keyword or a sort parameter.
   assert.deepEqual([calls(log)[0].path, calls(log)[0].query], [`/en/${AREA}/rstLst/sushi/`, []]);
@@ -208,18 +324,27 @@ test("a cuisine listing and a plain area listing continue the same way", async (
   const next = await run(listing("--cuisine", "sushi", "--cursor", cuisine.body.data.nextCursor), { mock, log });
   assert.equal(next.code, 0, next.stdout);
   assert.equal(calls(log).at(-1).path, `/en/${AREA}/rstLst/sushi/2/`);
-  assert.deepEqual([next.body.data.count, next.body.data.totalCount, next.body.data.hasMore, next.body.data.nextCursor], [2, 22, false, null]);
+  assert.deepEqual(
+    [next.body.data.count, next.body.data.totalCount, next.body.data.hasMore, next.body.data.nextCursor],
+    [2, 22, false, null],
+  );
   assert.ok(next.body.data.venues.every((venue) => !cuisine.body.data.venues.some((seen) => seen.id === venue.id)));
 
   // Without a cuisine or a keyword the listing is the area's, highest rated first.
   const area = await run(listing(), { mock, log });
   assert.equal(area.code, 0, area.stdout);
-  assert.deepEqual(area.body.data.venues.slice(0, 3).map((venue) => venue.id), ["13300481", "13188186", "13024076"]);
+  assert.deepEqual(
+    area.body.data.venues.slice(0, 3).map((venue) => venue.id),
+    ["13300481", "13188186", "13024076"],
+  );
   assert.deepEqual(calls(log).at(-1).query, [["SrtT", "rt"]]);
   const more = await run(listing("--cursor", area.body.data.nextCursor), { mock, log });
   assert.equal(more.code, 0, more.stdout);
   assert.deepEqual([calls(log).at(-1).path, calls(log).at(-1).query], [`/en/${AREA}/rstLst/2/`, [["SrtT", "rt"]]]);
-  assert.deepEqual(more.body.data.venues.slice(0, 2).map((venue) => venue.id), ["13287552", "13295533"]);
+  assert.deepEqual(
+    more.body.data.venues.slice(0, 2).map((venue) => venue.id),
+    ["13287552", "13295533"],
+  );
   expectAnonymousReads(log);
 });
 
@@ -316,7 +441,10 @@ test("an invalid or unverified filter fails before any request", async (t) => {
     [get("--url", "https://example.com/en/tokyo/A1301/A130101/13300481/"), /--url must be a Tabelog restaurant URL/],
     [get("--url", "13300481"), /--url must be a Tabelog restaurant URL/],
     [availability(SHOP.open, ["--url", SUSHI_IKOU]), /--url was provided more than once/],
-    [availability(SHOP.open).map((arg) => (arg === RESTAURANT(SHOP.open) ? "https://tabelog.com/en/tokyo/" : arg)), /--url must be a Tabelog restaurant URL/],
+    [
+      availability(SHOP.open).map((arg) => (arg === RESTAURANT(SHOP.open) ? "https://tabelog.com/en/tokyo/" : arg)),
+      /--url must be a Tabelog restaurant URL/,
+    ],
     // The date, party and clock options every availability read shares.
     [availability(SHOP.open).map((arg) => (arg === "2026-12-20" ? "2026-02-30" : arg)), /--date must be a real date in YYYY-MM-DD form/],
     [availability(SHOP.open).map((arg) => (arg === "2" ? "21" : arg)), /--party must be an integer from 1 to 20/],
@@ -344,11 +472,7 @@ test("an invalid or unverified filter fails before any request", async (t) => {
 
 test("options Tabelog does not take are refused before any request", async (t) => {
   const log = mockLog(t);
-  const reads = [
-    search(),
-    get(),
-    ["availability", "search", "--provider", "tabelog", "--date", "2026-12-20", "--party", "2"],
-  ];
+  const reads = [search(), get(), ["availability", "search", "--provider", "tabelog", "--date", "2026-12-20", "--party", "2"]];
   for (const [read, options] of [
     [reads[0], ["page", "lat"]],
     [reads[1], ["id", "slug"]],
@@ -365,12 +489,19 @@ test("options Tabelog does not take are refused before any request", async (t) =
     expectError(await run(args, { mock, log }), 2, "INVALID_ARGUMENT");
   }
   // An explicit provider must agree with the URL, which otherwise names Tabelog by itself.
-  expectError(await run(["availability", "search", "--provider", "resy", "--url", SUSHI_IKOU, "--date", "2026-12-20", "--party", "2"], { mock, log }), 2, "INVALID_ARGUMENT");
+  expectError(
+    await run(["availability", "search", "--provider", "resy", "--url", SUSHI_IKOU, "--date", "2026-12-20", "--party", "2"], { mock, log }),
+    2,
+    "INVALID_ARGUMENT",
+  );
   expectError(await run(get("--provider", "resy"), { mock, log }), 2, "INVALID_ARGUMENT");
   const inferred = await run(get("--url", SUSHI_IKOU), { mock, log });
   assert.equal(inferred.code, 0, inferred.stdout);
   assert.equal(inferred.body.data.provider, "tabelog");
-  assert.deepEqual(calls(log).map((call) => call.path), [`/en/${AREA}/13300481/`]);
+  assert.deepEqual(
+    calls(log).map((call) => call.path),
+    [`/en/${AREA}/13300481/`],
+  );
 });
 
 test("an open-ended budget and an unrated restaurant read as missing bounds, not as a malformed page", async (t) => {
@@ -408,7 +539,11 @@ test("a malformed listing is never an empty or truncated success", async (t) => 
   for (const keyword of faults) {
     const result = await run(listing("--query", keyword), { mock, log });
     invalidResponse(result);
-    assert.deepEqual(calls(log).map((call) => call.query.at(-1)), [["sw", keyword]], keyword);
+    assert.deepEqual(
+      calls(log).map((call) => call.query.at(-1)),
+      [["sw", keyword]],
+      keyword,
+    );
   }
 });
 
@@ -416,7 +551,10 @@ test("a short non-final page is invalid instead of skipping to the next 20-resul
   const log = mockLog(t);
   const result = await run(listing("--query", "short-nonfinal"), { mock, log });
   invalidResponse(result);
-  assert.deepEqual(calls(log).map((call) => call.path), [`/en/${AREA}/rstLst/`]);
+  assert.deepEqual(
+    calls(log).map((call) => call.path),
+    [`/en/${AREA}/rstLst/`],
+  );
   assert.ok(!("data" in result.body));
 });
 
@@ -463,10 +601,23 @@ test("a malformed, blocked or failed suggestion answer is never an empty search"
   // Each answer is read once and refuses the read.
   const once = async (args, path) => {
     const result = await run(args, { mock, log });
-    assert.deepEqual(calls(log).map((call) => call.path), [path]);
+    assert.deepEqual(
+      calls(log).map((call) => call.path),
+      [path],
+    );
     return result;
   };
-  for (const keyword of ["malformed-object", "malformed-null-row", "malformed-id", "malformed-url", "malformed-other-id", "malformed-station", "malformed-subname", "malformed-cuisine", "non-json"]) {
+  for (const keyword of [
+    "malformed-object",
+    "malformed-null-row",
+    "malformed-id",
+    "malformed-url",
+    "malformed-other-id",
+    "malformed-station",
+    "malformed-subname",
+    "malformed-cuisine",
+    "non-json",
+  ]) {
     invalidResponse(await once(search("--query", keyword), "/en/suggest/keyword_suggest"));
   }
   for (const keyword of ["http-error", "rate-limited", "blocked", "redirect", "network"]) {
@@ -496,7 +647,11 @@ test("venues get reads a restaurant by its page URL, in any locale", async (t) =
       reviewCount: 206,
       budget: { currency: "JPY", dinner: { min: 60000, max: 79999 }, lunch: null },
       address: "東京都中央区銀座5-11-12 日総第26ビル 3F",
-      transportation: ["4 minutes walk from Ginza Station A1 exit", "2 minutes walk from Higashi-Ginza Station, Exit A1", "144 meters from Higashi Ginza."],
+      transportation: [
+        "4 minutes walk from Ginza Station A1 exit",
+        "2 minutes walk from Higashi-Ginza Station, Exit A1",
+        "144 meters from Higashi Ginza.",
+      ],
       businessHours: [
         "Mon, Tue, Thu, Fri, Sat, Sun, Public Holiday, Day before public holiday, Day after public holiday: 5:30 PM - 7:30 PM, 8:30 PM - 10:30 PM",
         "Wed: Closed",
@@ -504,10 +659,24 @@ test("venues get reads a restaurant by its page URL, in any locale", async (t) =
       reservation: "Reservation only",
     },
   });
-  assert.deepEqual(calls(log), [{ at: NOW, method: "GET", host: "tabelog.com", path: `/en/${AREA}/13300481/`, query: [], headers: ["user-agent", "accept", "accept-language"], body: null, redirect: "error" }]);
+  assert.deepEqual(calls(log), [
+    {
+      at: NOW,
+      method: "GET",
+      host: "tabelog.com",
+      path: `/en/${AREA}/13300481/`,
+      query: [],
+      headers: ["user-agent", "accept", "accept-language"],
+      body: null,
+      redirect: "error",
+    },
+  ]);
 
   // Another locale and host of the same page read the same canonical English page.
-  for (const url of ["https://tabelog.com/cn/tokyo/A1301/A130101/13300481/?utm=1", "https://www.tabelog.com/tokyo/A1301/A130101/13300481"]) {
+  for (const url of [
+    "https://tabelog.com/cn/tokyo/A1301/A130101/13300481/?utm=1",
+    "https://www.tabelog.com/tokyo/A1301/A130101/13300481",
+  ]) {
     const other = await run(get("--url", url), { mock, log });
     assert.equal(other.code, 0, other.stdout);
     assert.equal(other.body.data.venue.url, SUSHI_IKOU);
@@ -554,10 +723,54 @@ test("availability lists the date's open times for the party, within the request
     party: 2,
     coverage: "full",
     slots: [
-      { date: "2026-12-20", time: "11:00", timezone: "Asia/Tokyo", epoch: 1797732000, course: null, mode: null, price: null, cancellationFee: null, meal: null, url: RESTAURANT(SHOP.open) },
-      { date: "2026-12-20", time: "17:30", timezone: "Asia/Tokyo", epoch: 1797755400, course: null, mode: null, price: null, cancellationFee: null, meal: null, url: RESTAURANT(SHOP.open) },
-      { date: "2026-12-20", time: "18:00", timezone: "Asia/Tokyo", epoch: 1797757200, course: null, mode: null, price: null, cancellationFee: null, meal: null, url: RESTAURANT(SHOP.open) },
-      { date: "2026-12-20", time: "20:00", timezone: "Asia/Tokyo", epoch: 1797764400, course: null, mode: null, price: null, cancellationFee: null, meal: null, url: RESTAURANT(SHOP.open) },
+      {
+        date: "2026-12-20",
+        time: "11:00",
+        timezone: "Asia/Tokyo",
+        epoch: 1797732000,
+        course: null,
+        mode: null,
+        price: null,
+        cancellationFee: null,
+        meal: null,
+        url: RESTAURANT(SHOP.open),
+      },
+      {
+        date: "2026-12-20",
+        time: "17:30",
+        timezone: "Asia/Tokyo",
+        epoch: 1797755400,
+        course: null,
+        mode: null,
+        price: null,
+        cancellationFee: null,
+        meal: null,
+        url: RESTAURANT(SHOP.open),
+      },
+      {
+        date: "2026-12-20",
+        time: "18:00",
+        timezone: "Asia/Tokyo",
+        epoch: 1797757200,
+        course: null,
+        mode: null,
+        price: null,
+        cancellationFee: null,
+        meal: null,
+        url: RESTAURANT(SHOP.open),
+      },
+      {
+        date: "2026-12-20",
+        time: "20:00",
+        timezone: "Asia/Tokyo",
+        epoch: 1797764400,
+        course: null,
+        mode: null,
+        price: null,
+        cancellationFee: null,
+        meal: null,
+        url: RESTAURANT(SHOP.open),
+      },
     ],
   });
   // Both date lists are read once, then the English vacancy call for the date and party.
@@ -566,13 +779,23 @@ test("availability lists the date's open times for the party, within the request
     [
       ["/en/booking/calendar/initial_vacancy", [["rst_id", String(SHOP.open)]]],
       ["/booking/calendar/initial_vacancy", [["rst_id", String(SHOP.open)]]],
-      ["/en/booking/calendar/find_vacancy", [["rst_id", String(SHOP.open)], ["svd", "20261220"], ["svps", "2"]]],
+      [
+        "/en/booking/calendar/find_vacancy",
+        [
+          ["rst_id", String(SHOP.open)],
+          ["svd", "20261220"],
+          ["svps", "2"],
+        ],
+      ],
     ],
   );
 
   // `after` is inclusive and `before` exclusive.
   const window = await run(availability(SHOP.open, ["--after", "17:30", "--before", "20:00"]), { mock, log });
-  assert.deepEqual(window.body.data.slots.map((slot) => slot.time), ["17:30", "18:00"]);
+  assert.deepEqual(
+    window.body.data.slots.map((slot) => slot.time),
+    ["17:30", "18:00"],
+  );
   assert.deepEqual(calls(log).at(-1).query.at(-1), ["svps", "2"]);
   const four = await run(["availability", "search", "--url", RESTAURANT(SHOP.open), "--date", "2026-12-20", "--party", "4"], { mock, log });
   assert.equal(four.body.data.party, 4);
@@ -594,7 +817,14 @@ test("availability that is outside the calendar, contradicted or unreadable is n
   for (const shop of [SHOP["malformed-calendar"], SHOP["malformed-vacancy"], SHOP["other-party"]]) {
     invalidResponse(await run(availability(shop), { mock, log }));
   }
-  for (const shop of [SHOP.blocked, SHOP["calendar-rate-limited"], SHOP["vacancy-blocked"], SHOP["vacancy-rate-limited"], SHOP["vacancy-network"], 13999999]) {
+  for (const shop of [
+    SHOP.blocked,
+    SHOP["calendar-rate-limited"],
+    SHOP["vacancy-blocked"],
+    SHOP["vacancy-rate-limited"],
+    SHOP["vacancy-network"],
+    13999999,
+  ]) {
     failedRequest(await run(availability(shop), { mock, log }));
   }
   expectAnonymousReads(log);
@@ -606,7 +836,10 @@ test("a partial read reports its slots with the coverage it is missing", async (
   assert.equal(result.code, 0, result.stdout);
   assert.equal(result.body.data.coverage, "partial");
   assert.equal(result.body.data.coverageDetail, "English calendar request failed");
-  assert.deepEqual(result.body.data.slots.map((slot) => slot.time), ["11:00", "17:30", "18:00", "20:00"]);
+  assert.deepEqual(
+    result.body.data.slots.map((slot) => slot.time),
+    ["11:00", "17:30", "18:00", "20:00"],
+  );
   // A full read has no coverage detail.
   assert.ok(!("coverageDetail" in (await run(availability(SHOP.open), { mock, log })).body.data));
 });
@@ -625,26 +858,44 @@ test("every request is anonymous and spaced as the calendar's are", async (t) =>
 
   // Each request of a read starts 1.5 s after the previous one, on the catalogue pages too.
   for (const [args, paths] of [
-    [availability(SHOP.open), ["/en/booking/calendar/initial_vacancy", "/booking/calendar/initial_vacancy", "/en/booking/calendar/find_vacancy"]],
-    [listing("--query", "sushi", "--cursor", issued(CURSORS.keyword, `https://tabelog.com/en/${AREA}/rstLst/2/?SrtT=rt&sw=sushi`)), [`/en/${AREA}/rstLst/2/`]],
+    [
+      availability(SHOP.open),
+      ["/en/booking/calendar/initial_vacancy", "/booking/calendar/initial_vacancy", "/en/booking/calendar/find_vacancy"],
+    ],
+    [
+      listing("--query", "sushi", "--cursor", issued(CURSORS.keyword, `https://tabelog.com/en/${AREA}/rstLst/2/?SrtT=rt&sw=sushi`)),
+      [`/en/${AREA}/rstLst/2/`],
+    ],
     [search("--query", "sushi"), ["/en/suggest/keyword_suggest"]],
     [get("--url", SUSHI_IKOU), [`/en/${AREA}/13300481/`]],
   ]) {
     const log = mockLog(t);
     const result = await run(args, { mock, log });
     assert.equal(result.code, 0, result.stdout);
-    assert.deepEqual(calls(log).map((call) => call.path), paths);
-    assert.deepEqual(calls(log).map((call) => call.at), paths.map((_, index) => NOW + 1500 * index));
+    assert.deepEqual(
+      calls(log).map((call) => call.path),
+      paths,
+    );
+    assert.deepEqual(
+      calls(log).map((call) => call.at),
+      paths.map((_, index) => NOW + 1500 * index),
+    );
     assert.ok(calls(log).every((call) => !call.headers.includes("cookie")));
     expectAnonymousReads(log);
   }
   // A catalogue page follows no redirect; the calendar's requests are the watcher's own.
   const catalogue = mockLog(t);
   await run(get("--url", SUSHI_IKOU), { mock, log: catalogue });
-  assert.deepEqual(calls(catalogue).map((call) => call.redirect), ["error"]);
+  assert.deepEqual(
+    calls(catalogue).map((call) => call.redirect),
+    ["error"],
+  );
   const calendar = mockLog(t);
   await run(availability(SHOP.open), { mock, log: calendar });
-  assert.deepEqual(calls(calendar).map((call) => call.redirect), ["follow", "follow", "follow"]);
+  assert.deepEqual(
+    calls(calendar).map((call) => call.redirect),
+    ["follow", "follow", "follow"],
+  );
 });
 
 test("no read touches a session, the state or the config beside it", async (t) => {
@@ -658,10 +909,22 @@ test("no read touches a session, the state or the config beside it", async (t) =
     "config.json": JSON.stringify({ shops: [] }),
   };
   for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), body);
-  const snapshot = () => Object.fromEntries(fs.readdirSync(dir).sort().map((name) => [name, fs.readFileSync(path.join(dir, name), "utf8")]));
+  const snapshot = () =>
+    Object.fromEntries(
+      fs
+        .readdirSync(dir)
+        .sort()
+        .map((name) => [name, fs.readFileSync(path.join(dir, name), "utf8")]),
+    );
 
   const outputs = [];
-  for (const args of [search("--query", "sushi"), listing("--cuisine", "sushi"), get("--url", SUSHI_IKOU), availability(SHOP.open), availability(SHOP["partial-empty"])]) {
+  for (const args of [
+    search("--query", "sushi"),
+    listing("--cuisine", "sushi"),
+    get("--url", SUSHI_IKOU),
+    availability(SHOP.open),
+    availability(SHOP["partial-empty"]),
+  ]) {
     const result = await run(args, { mock, log, cwd: dir });
     assert.notEqual(result.code, 1, result.stdout);
     outputs.push(result.stdout);

@@ -46,10 +46,8 @@ export const lookupLimited = (limit) =>
   );
 export const ambiguous = (message = "venue slug resolved to more than one venue") =>
   new OperationError("AMBIGUOUS_VENUE", message, EXIT.INVALID);
-export const providerFailure = () =>
-  new OperationError("PROVIDER_REQUEST_FAILED", "provider request failed", EXIT.PROVIDER);
-export const providerSchema = () =>
-  new OperationError("PROVIDER_RESPONSE_INVALID", "provider returned an invalid response", EXIT.PROVIDER);
+export const providerFailure = () => new OperationError("PROVIDER_REQUEST_FAILED", "provider request failed", EXIT.PROVIDER);
+export const providerSchema = () => new OperationError("PROVIDER_RESPONSE_INVALID", "provider returned an invalid response", EXIT.PROVIDER);
 export const availabilityDisabled = () =>
   new OperationError("AVAILABILITY_DISABLED", "availability is disabled for this venue", EXIT.PROVIDER);
 export const availabilityIncomplete = () =>
@@ -83,10 +81,7 @@ export function success(operation, data) {
 }
 
 export function failure(operation, err) {
-  const error =
-    err instanceof OperationError
-      ? err
-      : new OperationError("INTERNAL_ERROR", "internal error", EXIT.INTERNAL);
+  const error = err instanceof OperationError ? err : new OperationError("INTERNAL_ERROR", "internal error", EXIT.INTERNAL);
   return {
     version: CONTRACT_VERSION,
     ok: false,
@@ -130,7 +125,9 @@ const checksum = (payload) => createHash("sha256").update(payload).digest("base6
 function cursorPayload(segment) {
   try {
     const { filters, value } = JSON.parse(Buffer.from(segment, "base64url").toString());
-    return filters && typeof filters === "object" && !Array.isArray(filters) && typeof value === "string" && value ? { filters, value } : null;
+    return filters && typeof filters === "object" && !Array.isArray(filters) && typeof value === "string" && value
+      ? { filters, value }
+      : null;
   } catch {
     return null;
   }
@@ -148,7 +145,8 @@ export function decodeCursor(cursor, filters) {
   // A cursor of another shape or version, damaged, or edited is not one this CLI issued.
   const payload = match && checksum(match[1]) === match[2] ? cursorPayload(match[1]) : null;
   if (!payload) throw invalid("--cursor must be the opaque cursor a previous search returned");
-  if (!isDeepStrictEqual(payload.filters, filters)) throw invalid("--cursor was issued for different filters; continue with the filters of the search that returned it");
+  if (!isDeepStrictEqual(payload.filters, filters))
+    throw invalid("--cursor was issued for different filters; continue with the filters of the search that returned it");
   return payload.value;
 }
 

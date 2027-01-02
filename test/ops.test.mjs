@@ -13,7 +13,18 @@ test("providers list is an offline capability matrix", async () => {
   assert.equal(result.body.ok, true);
   assert.equal(result.body.operation, "providers.list");
   const providers = Object.fromEntries(result.body.data.providers.map((item) => [item.provider, item.capabilities]));
-  assert.deepEqual(Object.keys(providers), ["tablecheck", "tabelog", "pocketconcierge", "hotpepper", "resy", "dishcult", "restaurantweek", "zenchef", "guestplan", "nesnezeno"]);
+  assert.deepEqual(Object.keys(providers), [
+    "tablecheck",
+    "tabelog",
+    "pocketconcierge",
+    "hotpepper",
+    "resy",
+    "dishcult",
+    "restaurantweek",
+    "zenchef",
+    "guestplan",
+    "nesnezeno",
+  ]);
   assert.equal(providers.tablecheck["venues.search"].supported, true);
   assert.equal(providers.hotpepper["venues.search"].supported, false);
   assert.deepEqual(providers.hotpepper["venues.get"].options, ["id", "url"]);
@@ -40,11 +51,33 @@ test("a client error is a failed request for the transport or a status, and an i
     assert.equal(code(Object.assign(new TypeError(failed), { code: failed })), "PROVIDER_REQUEST_FAILED");
   }
   // Reading a field of an answer that lacks it is the answer's fault, not the network's.
-  assert.equal(code((() => { try { null.slots; } catch (err) { return err; } })()), "PROVIDER_RESPONSE_INVALID");
+  assert.equal(
+    code(
+      (() => {
+        try {
+          null.slots;
+        } catch (err) {
+          return err;
+        }
+      })(),
+    ),
+    "PROVIDER_RESPONSE_INVALID",
+  );
   for (const name of ["TimeoutError", "AbortError"]) assert.equal(code(new DOMException("stopped", name)), "PROVIDER_REQUEST_FAILED");
   assert.equal(code(new Error("unexpected Resy response")), "PROVIDER_RESPONSE_INVALID");
   // An unparseable link the provider sent is what it read, not the transport.
-  assert.equal(code((() => { try { new URL("https://[/x"); } catch (err) { return err; } })()), "PROVIDER_RESPONSE_INVALID");
+  assert.equal(
+    code(
+      (() => {
+        try {
+          new URL("https://[/x");
+        } catch (err) {
+          return err;
+        }
+      })(),
+    ),
+    "PROVIDER_RESPONSE_INVALID",
+  );
   const missing = notFound();
   assert.equal(providerError(missing), missing);
 });
@@ -117,7 +150,22 @@ test("invalid availability arguments and unknown flags fail before network", asy
     ["availability", "search", "--provider", "resy", "--id", "101", "--date", "2026-02-30", "--party", "2"],
     ["availability", "search", "--provider", "resy", "--id", "101", "--date", "2026-12-20", "--party", "0"],
     ["availability", "search", "--provider", "resy", "--id", "101", "--date", "2026-12-20", "--party", "2", "--after", "24:00"],
-    ["availability", "search", "--provider", "resy", "--id", "101", "--date", "2026-12-20", "--party", "2", "--after", "20:00", "--before", "19:00"],
+    [
+      "availability",
+      "search",
+      "--provider",
+      "resy",
+      "--id",
+      "101",
+      "--date",
+      "2026-12-20",
+      "--party",
+      "2",
+      "--after",
+      "20:00",
+      "--before",
+      "19:00",
+    ],
     ["availability", "search", "--provider", "resy", "--id", "101", "--date", "2026-12-20", "--party", "2", "--meal", "dinner"],
   ];
   for (const args of cases) {
@@ -196,7 +244,10 @@ test("Resy exact slug lookup treats a malformed search page as invalid, never mi
     { mock: "resy", log },
   );
   expectError(byAvailability, 5, "PROVIDER_RESPONSE_INVALID");
-  assert.deepEqual(calls(log).map((call) => call.path), ["/3/venuesearch/search"]);
+  assert.deepEqual(
+    calls(log).map((call) => call.path),
+    ["/3/venuesearch/search"],
+  );
 
   // Search only projects hits, so a slug-less hit stays a null field there.
   const search = await run(["venues", "search", "--provider", "resy", "--query", "malformed-beside-exact"], { mock: "resy" });
@@ -238,10 +289,9 @@ test("Resy get distinguishes missing venues from invalid and failed responses", 
 });
 
 test("Resy availability emits local times, epochs, prices, and safe URLs only", async () => {
-  const result = await run(
-    ["availability", "search", "--provider", "resy", "--id", "101", "--date", "2026-12-20", "--party", "2"],
-    { mock: "resy" },
-  );
+  const result = await run(["availability", "search", "--provider", "resy", "--id", "101", "--date", "2026-12-20", "--party", "2"], {
+    mock: "resy",
+  });
   assert.equal(result.code, 0, result.stdout);
   assert.equal(result.body.data.slots.length, 3);
   assert.deepEqual(result.body.data.slots[0], {
@@ -266,18 +316,35 @@ test("Resy availability emits local times, epochs, prices, and safe URLs only", 
 test("Resy availability filters party size and the after-inclusive/before-exclusive window", async () => {
   const window = await run(
     [
-      "availability", "search", "--provider", "resy", "--id", "101", "--date", "2026-12-20", "--party", "2",
-      "--after", "18:00", "--before", "20:00",
+      "availability",
+      "search",
+      "--provider",
+      "resy",
+      "--id",
+      "101",
+      "--date",
+      "2026-12-20",
+      "--party",
+      "2",
+      "--after",
+      "18:00",
+      "--before",
+      "20:00",
     ],
     { mock: "resy" },
   );
-  assert.deepEqual(window.body.data.slots.map((slot) => slot.time), ["19:00"]);
-
-  const solo = await run(
-    ["availability", "search", "--provider", "resy", "--id", "101", "--date", "2026-12-20", "--party", "1"],
-    { mock: "resy" },
+  assert.deepEqual(
+    window.body.data.slots.map((slot) => slot.time),
+    ["19:00"],
   );
-  assert.deepEqual(solo.body.data.slots.map((slot) => slot.time), ["17:00", "20:00"]);
+
+  const solo = await run(["availability", "search", "--provider", "resy", "--id", "101", "--date", "2026-12-20", "--party", "1"], {
+    mock: "resy",
+  });
+  assert.deepEqual(
+    solo.body.data.slots.map((slot) => slot.time),
+    ["17:00", "20:00"],
+  );
 });
 
 test("empty, malformed, disabled, incomplete, rate-limited, and failed availability stay distinct", async () => {
@@ -298,20 +365,23 @@ test("empty, malformed, disabled, incomplete, rate-limited, and failed availabil
     { date: "2027-01-03", code: 5, error: "PROVIDER_RESPONSE_INVALID" },
   ];
   for (const item of cases) {
-    const result = await run(
-      ["availability", "search", "--provider", "resy", "--id", "101", "--date", item.date, "--party", "2"],
-      { mock: "resy" },
-    );
+    const result = await run(["availability", "search", "--provider", "resy", "--id", "101", "--date", item.date, "--party", "2"], {
+      mock: "resy",
+    });
     assert.equal(result.code, item.code, result.stdout);
     if (item.error) expectError(result, item.code, item.error);
     else assert.deepEqual(result.body.data.slots, []);
     assert.equal(result.body.ok, item.code === 0);
-    if (item.error) assert.equal(result.body.error.message, {
-      PROVIDER_RESPONSE_INVALID: "provider returned an invalid response",
-      AVAILABILITY_DISABLED: "availability is disabled for this venue",
-      AVAILABILITY_INCOMPLETE: "provider returned incomplete availability",
-      PROVIDER_REQUEST_FAILED: "provider request failed",
-    }[item.error]);
+    if (item.error)
+      assert.equal(
+        result.body.error.message,
+        {
+          PROVIDER_RESPONSE_INVALID: "provider returned an invalid response",
+          AVAILABILITY_DISABLED: "availability is disabled for this venue",
+          AVAILABILITY_INCOMPLETE: "provider returned incomplete availability",
+          PROVIDER_REQUEST_FAILED: "provider request failed",
+        }[item.error],
+      );
     assert.doesNotMatch(
       result.stdout,
       /private rate-limit detail|private network detail|nested-invalid-fee-secret|private non-json availability|private":/,
@@ -332,6 +402,9 @@ test("all read operations avoid Resy booking endpoints", async (t) => {
     assert.equal(result.code, 0, result.stdout);
     const paths = calls(log).map((call) => call.path);
     assert.ok(paths.length > 0);
-    assert.ok(paths.every((name) => ["/3/venuesearch/search", "/3/venue", "/4/find"].includes(name)), paths.join(", "));
+    assert.ok(
+      paths.every((name) => ["/3/venuesearch/search", "/3/venue", "/4/find"].includes(name)),
+      paths.join(", "),
+    );
   }
 });

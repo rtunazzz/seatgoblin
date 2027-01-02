@@ -4,14 +4,8 @@ import { parseImage, shopImage } from "../src/shopimage.mjs";
 import { against, rawResponse } from "./helpers/http.mjs";
 
 test("reads og:image in either attribute order and decodes entities", () => {
-  assert.equal(
-    parseImage("hotpepper", `<meta property="og:image" content="https://img/x.jpg?a=1&amp;b=2">`),
-    "https://img/x.jpg?a=1&b=2",
-  );
-  assert.equal(
-    parseImage("pocketconcierge", `<meta content='https://img/y.jpg' property='og:image' />`),
-    "https://img/y.jpg",
-  );
+  assert.equal(parseImage("hotpepper", `<meta property="og:image" content="https://img/x.jpg?a=1&amp;b=2">`), "https://img/x.jpg?a=1&b=2");
+  assert.equal(parseImage("pocketconcierge", `<meta content='https://img/y.jpg' property='og:image' />`), "https://img/y.jpg");
 });
 
 test("tabelog falls back to the shop photo when og:image is absent", () => {
@@ -20,7 +14,10 @@ test("tabelog falls back to the shop photo when og:image is absent", () => {
 });
 
 test("a site-wide preview is not a shop photo", () => {
-  assert.equal(parseImage("resy", `<meta property="og:image" content="https://s3.amazonaws.com/resy.com/images/social/facebook-preview.png">`), null);
+  assert.equal(
+    parseImage("resy", `<meta property="og:image" content="https://s3.amazonaws.com/resy.com/images/social/facebook-preview.png">`),
+    null,
+  );
 });
 
 test("tablecheck reads the shop header image from its CDN path", () => {
@@ -40,6 +37,7 @@ test("a shop without a page URL caches nothing for the shop", async () => {
   assert.equal(bare.result, null);
   assert.deepEqual(bare.calls, []);
   const full = await against(page, () =>
-    shopImage({ provider: "pocketconcierge", shop: "photo-test", url: "https://pocket-concierge.jp/restaurants/1" }));
+    shopImage({ provider: "pocketconcierge", shop: "photo-test", url: "https://pocket-concierge.jp/restaurants/1" }),
+  );
   assert.equal(full.result, "https://img/pc.jpg");
 });

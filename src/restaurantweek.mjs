@@ -108,13 +108,7 @@ const catalogRow = memoAsync(
 export function availabilitySlots(rows, { date, partySize, timezone, fee, url }) {
   const slots = [];
   for (const row of rows) {
-    if (
-      !Array.isArray(row.sizes) ||
-      !Number.isInteger(row.slot) ||
-      row.date !== date ||
-      row.slot < 0 ||
-      row.slot >= 1440
-    ) {
+    if (!Array.isArray(row.sizes) || !Number.isInteger(row.slot) || row.date !== date || row.slot < 0 || row.slot >= 1440) {
       throw new Error("unexpected RestaurantWeek slot payload");
     }
     if (!row.sizes.includes(partySize)) continue;

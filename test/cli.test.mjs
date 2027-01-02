@@ -17,7 +17,11 @@ const PRELOAD = preloadFile(OFFLINE);
 // operator's shell, such as a BUN_OPTIONS, reaches it) plus what the proof
 // names. With no arguments, `script` runs in place of the command.
 function start(script, args, cwd, env = {}) {
-  return spawn(process.execPath, ["--no-env-file", "--import", PRELOAD, script, ...args], { cwd, env: { PATH: process.env.PATH, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  return spawn(process.execPath, ["--no-env-file", "--import", PRELOAD, script, ...args], {
+    cwd,
+    env: { PATH: process.env.PATH, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
 }
 
 function run(args, cwd) {
@@ -32,11 +36,10 @@ function run(args, cwd) {
   const cwd = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "seatgoblin-cli-proof-"));
   try {
     await guardSuite(
-      [["the --import, from the checkout", root], ["the --import, from a working directory", cwd]].map(([where, dir]) => [
-        where,
-        (file, env) => readChild(start(file, [], dir, env)),
-        { cwd: dir },
-      ]),
+      [
+        ["the --import, from the checkout", root],
+        ["the --import, from a working directory", cwd],
+      ].map(([where, dir]) => [where, (file, env) => readChild(start(file, [], dir, env)), { cwd: dir }]),
     );
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true });

@@ -17,11 +17,14 @@ state, checkout claim and pending alerts. It never books or changes files.
 
 The server binds to 127.0.0.1 and prints its actual URL. Stop it with Ctrl-C.`;
 
-const args = cliArgs({
-  config: { type: "string", default: "config.json" },
-  log: { type: "string", default: "watcher.log" },
-  port: { type: "string", default: "8787" },
-}, USAGE);
+const args = cliArgs(
+  {
+    config: { type: "string", default: "config.json" },
+    log: { type: "string", default: "watcher.log" },
+    port: { type: "string", default: "8787" },
+  },
+  USAGE,
+);
 const port = Number(args.port);
 if (!/^(?:0|[1-9]\d*)$/.test(args.port) || !Number.isInteger(port) || port > 65535) {
   console.error("Error: --port must be an integer from 0 to 65535");

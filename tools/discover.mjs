@@ -71,16 +71,23 @@ function validParty(value) {
 function configuredShop(cfg, id) {
   const shops = cfg.shops.filter((shop) => shop.provider === "tablecheck" && (id === undefined || shop.shop === id));
   if (!shops.length) {
-    throw invalid(`unknown shop "${id ?? ""}" on tablecheck (configured: ${cfg.shops.map((shop) => `${shop.provider}:${shop.shop}`).join(", ")})`);
+    throw invalid(
+      `unknown shop "${id ?? ""}" on tablecheck (configured: ${cfg.shops.map((shop) => `${shop.provider}:${shop.shop}`).join(", ")})`,
+    );
   }
   return shops[0];
 }
 
 function resolve(args) {
   if (args.url !== undefined && args.shop !== undefined) throw invalid("--url cannot be combined with --shop");
-  if (args.url !== undefined && args.config !== undefined) throw invalid("--url cannot be combined with --config; URL discovery reads no config");
+  if (args.url !== undefined && args.config !== undefined)
+    throw invalid("--url cannot be combined with --config; URL discovery reads no config");
   if (args.provider !== undefined && args.provider !== "tablecheck") {
-    throw invalid(args.url !== undefined ? "--provider conflicts with --url: discover supports tablecheck URLs only" : "--provider must be tablecheck for discover");
+    throw invalid(
+      args.url !== undefined
+        ? "--provider conflicts with --url: discover supports tablecheck URLs only"
+        : "--provider must be tablecheck for discover",
+    );
   }
   if (args.date !== undefined) validDate(args.date);
   if (args.party !== undefined) validParty(args.party);
@@ -100,10 +107,13 @@ function resolve(args) {
       throw invalid("--url is not a valid TableCheck shop URL");
     }
     try {
-      const cfg = validateConfig({
-        timezone: args.timezone,
-        shops: [{ ...identity, partySize: Number(args.party), targets: [{ date: args.date }] }],
-      }, process.cwd());
+      const cfg = validateConfig(
+        {
+          timezone: args.timezone,
+          shops: [{ ...identity, partySize: Number(args.party), targets: [{ date: args.date }] }],
+        },
+        process.cwd(),
+      );
       const shop = cfg.shops[0];
       // The validator's display/default zone is not an explicit constraint.
       // Without --timezone the hub must use the venue's own metadata instead.
@@ -221,13 +231,18 @@ function printHuman(report, hubSlots) {
   console.log(`shop      ${report.shop} (${report.locale})`);
   console.log(`date      ${report.date}, party ${report.partySize}`);
   console.log(`reserve   HTTP ${report.reserve.status}  common form: ${report.reserve.commonForm ? "yes" : "no"}`);
-  console.log(`timetable HTTP ${report.timetable.status} ${report.timetable.contentType}  slots: ${report.timetable.error ? `unreadable (${report.timetable.error})` : report.slots.length}`);
+  console.log(
+    `timetable HTTP ${report.timetable.status} ${report.timetable.contentType}  slots: ${report.timetable.error ? `unreadable (${report.timetable.error})` : report.slots.length}`,
+  );
   for (const slot of report.slots.slice(0, 8)) console.log(`  ${fmtClock(slot.seconds)}  epoch ${slot.epoch}`);
   if (report.slots.length > 8) console.log(`  ... ${report.slots.length - 8} more`);
   if (report.hub) {
-    console.log(`v2 hub     ${report.hub.status === "error" ? `error: ${report.hub.error.message}` : report.hub.detected ? `detected, normalized slots: ${hubSlots.length}` : "not detected"}`);
+    console.log(
+      `v2 hub     ${report.hub.status === "error" ? `error: ${report.hub.error.message}` : report.hub.detected ? `detected, normalized slots: ${hubSlots.length}` : "not detected"}`,
+    );
     if (report.hub.error?.retryAfterMs) console.log(`  retry after ${report.hub.error.retryAfterMs}ms`);
-    if (report.hub.coverage) console.log(`  coverage ${report.hub.coverage}: ${report.hub.coverageDetail || report.hub.diagnostics.join("; ")}`);
+    if (report.hub.coverage)
+      console.log(`  coverage ${report.hub.coverage}: ${report.hub.coverageDetail || report.hub.diagnostics.join("; ")}`);
     if (report.hub.reservationUrl) console.log(`  reserve ${report.hub.reservationUrl}`);
     for (const slot of hubSlots.slice(0, 8)) console.log(`  ${fmtClock(slot.seconds)}  epoch ${slot.epoch}`);
     if (hubSlots.length > 8) console.log(`  ... ${hubSlots.length - 8} more`);

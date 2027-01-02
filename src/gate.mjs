@@ -25,12 +25,14 @@ export function slotKey(shop, date, seconds, mode, party, epoch) {
  * (they count only when both are known).
  */
 export function sameSeating(a, b, epoch) {
-  return a.provider === b.provider &&
+  return (
+    a.provider === b.provider &&
     a.shop === b.shop &&
     a.date === b.date &&
     a.seconds === b.seconds &&
     (a.mode || null) === (b.mode || null) &&
-    (a.epoch === b.epoch || (epoch === "known" && (a.epoch == null || b.epoch == null)));
+    (a.epoch === b.epoch || (epoch === "known" && (a.epoch == null || b.epoch == null)))
+  );
 }
 
 /**
@@ -57,8 +59,14 @@ export function mergePartySlots(found) {
   const merged = new Map();
   for (const slot of found) {
     const id = JSON.stringify([
-      slot.shop.provider, slot.shop.shop, slot.date, slot.seconds, slot.mode || null, slot.epoch,
-      slot.offerKey || null, slot.bookingSupported === false,
+      slot.shop.provider,
+      slot.shop.shop,
+      slot.date,
+      slot.seconds,
+      slot.mode || null,
+      slot.epoch,
+      slot.offerKey || null,
+      slot.bookingSupported === false,
     ]);
     const same = merged.get(id);
     merged.set(id, same ? joinParties(same, slot) : slot);
@@ -89,7 +97,10 @@ export function slotIdentity(shop, date, seconds, mode, epoch) {
 }
 
 /** What an alert, and the page's opening time, names: a seating, or an offer's observation. */
-export const matchId = (item) => (isSlot(item) ? JSON.stringify(slotIdentity(item.shop, item.date, item.seconds, item.mode, item.epochKey ? item.epoch : undefined)) : item.stateKey);
+export const matchId = (item) =>
+  isSlot(item)
+    ? JSON.stringify(slotIdentity(item.shop, item.date, item.seconds, item.mode, item.epochKey ? item.epoch : undefined))
+    : item.stateKey;
 
 /** The seating a found or pending slot names, for `sameSeating`. */
 export const seatingOf = (slot) => slotIdentity(slot.shop, slot.date, slot.seconds, slot.mode, slot.epoch);
@@ -136,7 +147,14 @@ export function checkoutMode(shop, env) {
 
 /** The first slot allowed to attempt checkout: a supported, unblocked slot and provider, not a waitlist. */
 export function pickBookingSlot(found, env) {
-  return found.find(
-    (item) => isSlot(item) && !item.bookingBlocked && bookingEnabled(item.shop, env) && item.bookingSupported !== false && item.mode !== "waitlist",
-  ) || null;
+  return (
+    found.find(
+      (item) =>
+        isSlot(item) &&
+        !item.bookingBlocked &&
+        bookingEnabled(item.shop, env) &&
+        item.bookingSupported !== false &&
+        item.mode !== "waitlist",
+    ) || null
+  );
 }

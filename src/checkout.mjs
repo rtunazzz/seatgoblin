@@ -111,9 +111,7 @@ class Session {
 /* -------------------------------------------------------------------- flow */
 
 function menuEntries({ menuItems, htmlItems, epoch, courseId }) {
-  const available = (menuItems || []).filter((item) =>
-    (item.online_time_steps || []).some((step) => Number(step[0]) === Number(epoch)),
-  );
+  const available = (menuItems || []).filter((item) => (item.online_time_steps || []).some((step) => Number(step[0]) === Number(epoch)));
   if (!available.length) throw new Error("no menu item is available for this slot");
 
   if (courseId) {
@@ -380,7 +378,9 @@ const PAYMENT_FAILURE = new Map([
 
 function classifyOutcome({ url, text }) {
   // innerText retains visual line breaks; evidence phrases are logical text.
-  const normalized = String(text || "").replace(/\s+/g, " ").trim();
+  const normalized = String(text || "")
+    .replace(/\s+/g, " ")
+    .trim();
   const clauses = normalized
     .split(/[.!?。！？]+/)
     .map((clause) => clause.trim().toLowerCase())

@@ -106,7 +106,12 @@ export function heldList(dir) {
       return {};
     }
   };
-  const sets = (value) => new Map(Object.entries(value).filter(([, list]) => Array.isArray(list)).map(([key, list]) => [key, new Set(list.filter((one) => typeof one === "string"))]));
+  const sets = (value) =>
+    new Map(
+      Object.entries(value)
+        .filter(([, list]) => Array.isArray(list))
+        .map(([key, list]) => [key, new Set(list.filter((one) => typeof one === "string"))]),
+    );
   const held = sets(read(file));
   const given = sets(read(givenFile));
   // When a complete answer first lacked a held match; as for a seen table, a second absence GONE_AFTER_MS later ends its hold.
@@ -262,25 +267,28 @@ export function routedNotifier(targets, route, owed, { log, result, watches, fri
     for (const entry of mine) busy.add(entry);
     let error = null;
     try {
-      await target.send(mine.map((entry) => entry.embed), {
-        buttons: mine.map((entry) => entry.button),
-        expires: mine.map((entry) => entry.expires),
-        accepted: (j) => {
-          const entry = mine[j];
-          try {
-            for (const offer of entry.offers ?? []) holding?.give(offer, target.name);
-          } catch (err) {
-            log?.error("held-not-saved", { error: err.code ?? err.message });
-          }
-          entry.to = entry.to.filter((name) => name !== target.name);
-          entry.taken = true;
-          if (owed.list.includes(entry)) {
-            if (!entry.to.length) owed.list.splice(owed.list.indexOf(entry), 1);
-            save();
-          }
-          took?.(entry);
+      await target.send(
+        mine.map((entry) => entry.embed),
+        {
+          buttons: mine.map((entry) => entry.button),
+          expires: mine.map((entry) => entry.expires),
+          accepted: (j) => {
+            const entry = mine[j];
+            try {
+              for (const offer of entry.offers ?? []) holding?.give(offer, target.name);
+            } catch (err) {
+              log?.error("held-not-saved", { error: err.code ?? err.message });
+            }
+            entry.to = entry.to.filter((name) => name !== target.name);
+            entry.taken = true;
+            if (owed.list.includes(entry)) {
+              if (!entry.to.length) owed.list.splice(owed.list.indexOf(entry), 1);
+              save();
+            }
+            took?.(entry);
+          },
         },
-      });
+      );
     } catch (err) {
       error = err;
       log?.warn("notify-target-failed", { target: target.name, error: err.message });
@@ -301,7 +309,13 @@ export function routedNotifier(targets, route, owed, { log, result, watches, fri
     const shops = members.map((one) => one.alert.shop);
     const out = { ...alert, shops, to };
     if (!watches.get(alert.shop).food || !alert.embed.footer) return out;
-    return { ...out, embed: { ...alert.embed, footer: { ...alert.embed.footer, text: `${and(shops.map((shop) => watches.get(shop).name))} · ${alert.embed.footer.text}` } } };
+    return {
+      ...out,
+      embed: {
+        ...alert.embed,
+        footer: { ...alert.embed.footer, text: `${and(shops.map((shop) => watches.get(shop).name))} · ${alert.embed.footer.text}` },
+      },
+    };
   };
 
   /**
@@ -342,7 +356,10 @@ export function routedNotifier(targets, route, owed, { log, result, watches, fri
     // Each alert's places: an offer's leave out those it is owed to already, and those that took it while a watch held it.
     const to = alerts.map((alert, i) => {
       if (!offers[i]) return route(alert.shop);
-      const had = new Set([...holding.given(offers[i]), ...owed.list.filter((entry) => entry.offers?.includes(offers[i])).flatMap((entry) => entry.to)]);
+      const had = new Set([
+        ...holding.given(offers[i]),
+        ...owed.list.filter((entry) => entry.offers?.includes(offers[i])).flatMap((entry) => entry.to),
+      ]);
       return new Set([...route(alert.shop)].filter((place) => !had.has(place)));
     });
     const going = new Map();
@@ -409,7 +426,10 @@ export function routedNotifier(targets, route, owed, { log, result, watches, fri
         out.push(named(group[0]));
         continue;
       }
-      const summary = summaryAlert(group.map(({ members }) => ({ names: members.map((one) => watches.get(one.alert.shop).name), items: members[0].alert.items })), origin);
+      const summary = summaryAlert(
+        group.map(({ members }) => ({ names: members.map((one) => watches.get(one.alert.shop).name), items: members[0].alert.items })),
+        origin,
+      );
       const shops = [...new Set(group.flatMap(({ members }) => members.map((one) => one.alert.shop)))];
       out.push({ ...summary, shop: shops[0], shops, to: group[0].to, items: group.flatMap(({ members }) => members[0].alert.items) });
     }
@@ -419,14 +439,27 @@ export function routedNotifier(targets, route, owed, { log, result, watches, fri
   return {
     targets,
     async send(embeds, { buttons = [], expires = [], shops = [], items: about = [] } = {}) {
-      let posts = embeds.map((embed, index) => ({ embed, button: buttons[index] ?? null, expires: expires[index] ?? null, shop: shops[index] ?? null, items: about[index] ?? null, index }));
+      let posts = embeds.map((embed, index) => ({
+        embed,
+        button: buttons[index] ?? null,
+        expires: expires[index] ?? null,
+        shop: shops[index] ?? null,
+        items: about[index] ?? null,
+        index,
+      }));
       const held = new Set();
       const stands = new Map();
       if (watches) posts = judged(posts, held, stands);
       // An alert is of use until what it names ends, and at most as long as a push service keeps one.
       const until = Math.floor(Date.now() / 1000) + ALERT_TTL;
       const items = posts.map(({ embed, button, expires: ends, shop, shops: about, to, items: named }) => ({
-        embed, button, expires: ends, until: Math.min(ends ?? until, until), shop, to: [...(to ?? route(shop))], taken: false,
+        embed,
+        button,
+        expires: ends,
+        until: Math.min(ends ?? until, until),
+        shop,
+        to: [...(to ?? route(shop))],
+        taken: false,
         // An alert that stands for several watches goes where any of them still alerts.
         ...(about?.length > 1 && { shops: about }),
         // An offer's shop, so what is owed of it is dropped if the friend hides it.
@@ -486,23 +519,32 @@ export function routedNotifier(targets, route, owed, { log, result, watches, fri
       // Whether `entry` may go now: its watch not waiting. One of a shop the friend hid is dropped.
       const may = (entry) => {
         const mates = friend();
-        if (!mates.hidden.has(entry.vendor)) return watchesOf(entry).some((shop) => !watches?.has(shop) || !waiting(watches.get(shop), mates, Date.now()));
+        if (!mates.hidden.has(entry.vendor))
+          return watchesOf(entry).some((shop) => !watches?.has(shop) || !waiting(watches.get(shop), mates, Date.now()));
         if (owed.list.includes(entry)) {
           owed.list.splice(owed.list.indexOf(entry), 1);
           save();
         }
         return false;
       };
-      await Promise.all(targets.map(async (target) => {
-        if (owed.busy.get(target.name)?.size) return;
-        for (const entry of owed.list.filter((one) => one.to.includes(target.name))) {
-          // Unless dropped, expired or taken meanwhile, no longer for this place, or not to go now.
-          if (!owed.list.includes(entry) || entry.until <= Math.floor(Date.now() / 1000) || !entry.to.includes(target.name) || !may(entry)) continue;
-          const error = await post(target, [entry]);
-          // A bad request, too large or unprocessable: that message alone.
-          if (error && ![400, 413, 422].includes(error.status)) break;
-        }
-      }));
+      await Promise.all(
+        targets.map(async (target) => {
+          if (owed.busy.get(target.name)?.size) return;
+          for (const entry of owed.list.filter((one) => one.to.includes(target.name))) {
+            // Unless dropped, expired or taken meanwhile, no longer for this place, or not to go now.
+            if (
+              !owed.list.includes(entry) ||
+              entry.until <= Math.floor(Date.now() / 1000) ||
+              !entry.to.includes(target.name) ||
+              !may(entry)
+            )
+              continue;
+            const error = await post(target, [entry]);
+            // A bad request, too large or unprocessable: that message alone.
+            if (error && ![400, 413, 422].includes(error.status)) break;
+          }
+        }),
+      );
     },
   };
 }
@@ -517,10 +559,32 @@ const MAX_SEEN = 200;
 function seenItem(item, opened) {
   const shop = item.shop;
   if (isSlot(item)) {
-    return { kind: "slot", date: item.date, time: fmtClock(item.seconds), party: item.party, mode: item.mode ?? null, ends: item.epoch * 1000, url: item.url || PROVIDERS[shop.provider].shopUrl(shop), opened };
+    return {
+      kind: "slot",
+      date: item.date,
+      time: fmtClock(item.seconds),
+      party: item.party,
+      mode: item.mode ?? null,
+      ends: item.epoch * 1000,
+      url: item.url || PROVIDERS[shop.provider].shopUrl(shop),
+      opened,
+    };
   }
   const { vendor, vendorId, name, price, originalPrice, stock, pickupDate, pickupWindow, url, image } = item;
-  return { kind: "offer", vendor, vendorId: vendorId ?? null, name, price, originalPrice, stock, pickupDate, pickupWindow, url, image: image ?? null, ends: (offerEnds(item) ?? 0) * 1000 };
+  return {
+    kind: "offer",
+    vendor,
+    vendorId: vendorId ?? null,
+    name,
+    price,
+    originalPrice,
+    stock,
+    pickupDate,
+    pickupWindow,
+    url,
+    image: image ?? null,
+    ends: (offerEnds(item) ?? 0) * 1000,
+  };
 }
 
 /**
@@ -567,10 +631,12 @@ function sights(entry, jobs, results, outcome, at, gap) {
     // is known. The party is part of the watch's version, so it never changes here.
     const complete = before?.opened && !before.partial && !before.failed && at - before.at <= gap;
     const asked = new Set(jobs.flatMap((job) => (job.target && shopId(job.shop) === shopId(shop) ? [job.target.date] : [])));
-    const opened = new Map(items.filter(isSlot).map((item) => {
-      const id = matchId(item);
-      return [id, before?.opened?.has(id) ? before.opened.get(id) : complete && before.asked.has(item.date) ? at : null];
-    }));
+    const opened = new Map(
+      items.filter(isSlot).map((item) => {
+        const id = matchId(item);
+        return [id, before?.opened?.has(id) ? before.opened.get(id) : complete && before.asked.has(item.date) ? at : null];
+      }),
+    );
     const partial = answered < mine.length || outcome.partialShops.has(shopId(shop));
     if (!partial) entry.holding.found(shopId(shop), new Set(items.map(matchId)), at);
     next.set(key, {
@@ -611,20 +677,23 @@ export function createHostRunner({ data, ntfy, push, origin, log }) {
   // A write a post leads to that fails (a friend revoked mid-round, a
   // directory that can't be written) is logged and costs only itself: no
   // alert waits on it, and no other friend's round.
-  const quietly = (id, write) => (...args) => {
-    try {
-      write(...args);
-    } catch (err) {
-      log.error("user-not-saved", { user: id, error: err.code ?? err.message });
-    }
-  };
+  const quietly =
+    (id, write) =>
+    (...args) => {
+      try {
+        write(...args);
+      } catch (err) {
+        log.error("user-not-saved", { user: id, error: err.code ?? err.message });
+      }
+    };
 
   // A device its push service no longer knows leaves the friend's list, by
   // the address that failed: one renewed meanwhile stays. The next cycle's
   // reload sees the change, as it does a device marked failing or working again.
   const devices = (id, dir) => ({
     gone: quietly(id, (device) => {
-      if (dropDevice(dir, (d) => d.id === device.id && d.endpoint === device.endpoint, "gone")) log.info("push-device-gone", { user: id, device: device.id });
+      if (dropDevice(dir, (d) => d.id === device.id && d.endpoint === device.endpoint, "gone"))
+        log.info("push-device-gone", { user: id, device: device.id });
     }),
     failed: quietly(id, (device) => markFailing(dir, device.endpoint, true)),
     delivered: quietly(id, (device) => markFailing(dir, device.endpoint, false)),
@@ -643,14 +712,20 @@ export function createHostRunner({ data, ntfy, push, origin, log }) {
     const raw = JSON.parse(text).shops;
     const chosen = new Map(cfg.shops.flatMap((shop, i) => (raw[i].alerts ? [[shopId(shop), raw[i].alerts]] : [])));
     // When each watch alerts, and what its alerts call it.
-    const watches = new Map(cfg.shops.map((shop, i) => [shopId(shop), {
-      name: raw[i].label || shop.name,
-      food: Boolean(PROVIDERS[shop.provider].dateless),
-      timezone: shop.timezone,
-      ...(raw[i].window && { window: raw[i].window }),
-      ...(raw[i].paused !== undefined && { paused: raw[i].paused }),
-    }]));
-    for (const shop of cfg.shops) if (PROVIDERS[shop.provider].statePrefix) holding.rebase(shopId(shop), PROVIDERS[shop.provider].statePrefix(shop));
+    const watches = new Map(
+      cfg.shops.map((shop, i) => [
+        shopId(shop),
+        {
+          name: raw[i].label || shop.name,
+          food: Boolean(PROVIDERS[shop.provider].dateless),
+          timezone: shop.timezone,
+          ...(raw[i].window && { window: raw[i].window }),
+          ...(raw[i].paused !== undefined && { paused: raw[i].paused }),
+        },
+      ]),
+    );
+    for (const shop of cfg.shops)
+      if (PROVIDERS[shop.provider].statePrefix) holding.rebase(shopId(shop), PROVIDERS[shop.provider].statePrefix(shop));
     const names = new Map(all.map((place) => [place.id, targetName(place)]));
     const to = (shop) => new Set(routeOf(chosen.get(shop), all).map((place) => names.get(place)));
     // An alert of a watch no longer on the list goes nowhere.
@@ -663,7 +738,12 @@ export function createHostRunner({ data, ntfy, push, origin, log }) {
     // A topic or webhook that refuses alerts is marked, so its row says so; a device is marked by its own post.
     const result = quietly(id, (name, ok) => (name === "ntfy" || name === "discord") && markFailing(dir, name, !ok));
     const notifier = routedNotifier(buildTargets(pushSpec(spec, push, devices(id, dir)), undefined, { redirect: "error" }), route, owed, {
-      log: own, result, watches, holding, origin, friend: () => users.get(id)?.friend ?? NOBODY,
+      log: own,
+      result,
+      watches,
+      holding,
+      origin,
+      friend: () => users.get(id)?.friend ?? NOBODY,
     });
     return {
       cfg,
@@ -763,7 +843,26 @@ export function createHostRunner({ data, ntfy, push, origin, log }) {
         const holding = current?.holding ?? heldList(dir);
         const failing = current?.failing ?? failingList(dir);
         forget(id, new Set(cfg?.shops.map(shopId)), owed, holding, failing);
-        const entry = { id, key, text, dir, keys, sights: kept, watcher: null, notifier: null, cfg: null, owed, holding, failing, friend, backoff: current?.backoff ?? 0, nextAt: current?.nextAt ?? 0, check: current?.check, failure: current?.failure, idle: current?.idle };
+        const entry = {
+          id,
+          key,
+          text,
+          dir,
+          keys,
+          sights: kept,
+          watcher: null,
+          notifier: null,
+          cfg: null,
+          owed,
+          holding,
+          failing,
+          friend,
+          backoff: current?.backoff ?? 0,
+          nextAt: current?.nextAt ?? 0,
+          check: current?.check,
+          failure: current?.failure,
+          idle: current?.idle,
+        };
         // Nothing to watch, or no place set up yet: not polled at all. With
         // every place switched off it is, so the page stays current, and its
         // alerts go nowhere.
@@ -771,10 +870,30 @@ export function createHostRunner({ data, ntfy, push, origin, log }) {
         // As a watcher does when it opens, so a watch added again looks afresh: without one, here.
         else quietly(id, () => keepObservations(id, dir, cfg?.shops ?? []))();
         users.set(id, entry);
-        log.info("user-loaded", { user: id, shops: entry.cfg?.shops.length ?? 0, alerts: all.filter((place) => place.on).map((place) => place.kind) });
+        log.info("user-loaded", {
+          user: id,
+          shops: entry.cfg?.shops.length ?? 0,
+          alerts: all.filter((place) => place.on).map((place) => place.kind),
+        });
       } catch (err) {
         if (current?.error !== String(err)) log.error("user-refused", { user: id, error: String(err) });
-        users.set(id, { id, key: null, dir, keys: [], sights: new Map(), watcher: null, cfg: null, owed: current?.owed, holding: current?.holding, failing: current?.failing, backoff: current?.backoff ?? 0, nextAt: current?.nextAt ?? 0, error: String(err), check: current?.check, failure: { text } });
+        users.set(id, {
+          id,
+          key: null,
+          dir,
+          keys: [],
+          sights: new Map(),
+          watcher: null,
+          cfg: null,
+          owed: current?.owed,
+          holding: current?.holding,
+          failing: current?.failing,
+          backoff: current?.backoff ?? 0,
+          nextAt: current?.nextAt ?? 0,
+          error: String(err),
+          check: current?.check,
+          failure: { text },
+        });
       }
     }
     for (const id of users.keys()) {
@@ -817,10 +936,22 @@ export function createHostRunner({ data, ntfy, push, origin, log }) {
     }
     const posts = [...groups].map(([key, shops]) => {
       const [kind, food] = JSON.parse(key);
-      return { shop: shops[0], ...failingAlert(kind, shops.map((shop) => watches.get(shop).name), food, origin) };
+      return {
+        shop: shops[0],
+        ...failingAlert(
+          kind,
+          shops.map((shop) => watches.get(shop).name),
+          food,
+          origin,
+        ),
+      };
     });
-    for (const { shop, kind } of news) log.info(kind === "back" ? "friend-told-working" : "friend-told-failing", { user: entry.id, shop, kind });
-    await notifier.send(posts.map((post) => post.embed), { buttons: posts.map((post) => post.button), shops: posts.map((post) => post.shop) });
+    for (const { shop, kind } of news)
+      log.info(kind === "back" ? "friend-told-working" : "friend-told-failing", { user: entry.id, shop, kind });
+    await notifier.send(
+      posts.map((post) => post.embed),
+      { buttons: posts.map((post) => post.button), shops: posts.map((post) => post.shop) },
+    );
   }
 
   let nextRound = null;
@@ -832,59 +963,67 @@ export function createHostRunner({ data, ntfy, push, origin, log }) {
     // What a place is owed goes again at the start of every round, for every
     // friend with somewhere to send, due or not and whatever the sites answer,
     // holding this round back in no way.
-    for (const entry of users.values()) entry.notifier?.retry().catch((err) => log.error("owed-not-sent", { user: entry.id, error: String(err) }));
-    const due = [...users.values()].filter((entry) => entry.watcher && entry.nextAt <= now).map((entry) => {
-      try {
-        return { entry, jobs: entry.watcher.jobs(now) };
-      } catch (error) {
-        return { entry, jobs: [], error };
-      }
-    });
-    const results = await poll(due.flatMap(({ jobs }) => jobs), { now, retryAt, log });
+    for (const entry of users.values())
+      entry.notifier?.retry().catch((err) => log.error("owed-not-sent", { user: entry.id, error: String(err) }));
+    const due = [...users.values()]
+      .filter((entry) => entry.watcher && entry.nextAt <= now)
+      .map((entry) => {
+        try {
+          return { entry, jobs: entry.watcher.jobs(now) };
+        } catch (error) {
+          return { entry, jobs: [], error };
+        }
+      });
+    const results = await poll(
+      due.flatMap(({ jobs }) => jobs),
+      { now, retryAt, log },
+    );
     let next = 0;
-    await Promise.allSettled(due.map(async ({ entry, jobs, error }) => {
-      const own = results.slice(next, (next += jobs.length));
-      const { watcher } = entry;
-      let result = null;
-      let at;
-      let failed;
-      try {
-        if (error) throw error;
+    await Promise.allSettled(
+      due.map(async ({ entry, jobs, error }) => {
+        const own = results.slice(next, (next += jobs.length));
+        const { watcher } = entry;
+        let result = null;
+        let at;
+        let failed;
         try {
-          result = await watcher.interpret(jobs, own, now);
-        } finally {
-          failed = sights(entry, jobs, own, result, (at = Date.now()), 2 * interval());
-        }
-        await watcher.handle(result.found);
-        // After the round's alerts and state are on disk: see routedNotifier.
-        try {
-          entry.holding.save();
+          if (error) throw error;
+          try {
+            result = await watcher.interpret(jobs, own, now);
+          } finally {
+            failed = sights(entry, jobs, own, result, (at = Date.now()), 2 * interval());
+          }
+          await watcher.handle(result.found);
+          // After the round's alerts and state are on disk: see routedNotifier.
+          try {
+            entry.holding.save();
+          } catch (err) {
+            log.error("held-not-saved", { user: entry.id, error: err.code ?? err.message });
+          }
+          entry.backoff = 0;
+          // No date of the list is in range: nothing to ask, so nothing checked or failed.
+          entry.idle = result.empty ? { text: entry.text } : null;
+          if (result.empty) entry.failure = null;
+          // Only answers received count: a request deferred for a provider's
+          // Retry-After came back null and checked nothing, and a round whose
+          // only answers failed is a failure.
+          const answered = own.filter((r) => r?.status === "fulfilled").length;
+          if (answered) {
+            entry.check = { at, text: entry.text, partial: answered < jobs.length };
+            entry.failure = null;
+          } else if (result.failures.length) {
+            entry.failure = { text: entry.text };
+          }
         } catch (err) {
-          log.error("held-not-saved", { user: entry.id, error: err.code ?? err.message });
-        }
-        entry.backoff = 0;
-        // No date of the list is in range: nothing to ask, so nothing checked or failed.
-        entry.idle = result.empty ? { text: entry.text } : null;
-        if (result.empty) entry.failure = null;
-        // Only answers received count: a request deferred for a provider's
-        // Retry-After came back null and checked nothing, and a round whose
-        // only answers failed is a failure.
-        const answered = own.filter((r) => r?.status === "fulfilled").length;
-        if (answered) {
-          entry.check = { at, text: entry.text, partial: answered < jobs.length };
-          entry.failure = null;
-        } else if (result.failures.length) {
           entry.failure = { text: entry.text };
+          entry.backoff = nextBackoff(entry.backoff, err);
+          entry.nextAt = Date.now() + entry.backoff;
+          await watcher.checkFailed(err, entry.backoff);
         }
-      } catch (err) {
-        entry.failure = { text: entry.text };
-        entry.backoff = nextBackoff(entry.backoff, err);
-        entry.nextAt = Date.now() + entry.backoff;
-        await watcher.checkFailed(err, entry.backoff);
-      }
-      // A friend revoked while this cycle ran hears nothing more.
-      if (failed && fs.existsSync(path.join(entry.dir, "user.json"))) await tell(entry, failed);
-    }));
+        // A friend revoked while this cycle ran hears nothing more.
+        if (failed && fs.existsSync(path.join(entry.dir, "user.json"))) await tell(entry, failed);
+      }),
+    );
   }
 
   return {
@@ -899,7 +1038,12 @@ export function createHostRunner({ data, ntfy, push, origin, log }) {
     lastCheck(id, text) {
       const entry = users.get(id);
       const check = entry?.check ?? null;
-      return { check, stale: Boolean(check) && check.text !== text, failed: entry?.failure?.text === text, idle: entry?.idle?.text === text };
+      return {
+        check,
+        stale: Boolean(check) && check.text !== text,
+        failed: entry?.failure?.text === text,
+        idle: entry?.idle?.text === text,
+      };
     },
     /**
      * What `id`'s watch `shop` (as their list holds it now) last saw, or null:

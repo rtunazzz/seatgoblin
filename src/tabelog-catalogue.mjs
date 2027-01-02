@@ -229,9 +229,10 @@ function nextPage(href, filters) {
     return null;
   }
   const path = listingPath(filters);
-  const page = url.origin === ORIGIN && !url.username && !url.password && !url.hash && url.pathname.startsWith(path)
-    ? /^(\d{1,6})\/?$/.exec(url.pathname.slice(path.length))
-    : null;
+  const page =
+    url.origin === ORIGIN && !url.username && !url.password && !url.hash && url.pathname.startsWith(path)
+      ? /^(\d{1,6})\/?$/.exec(url.pathname.slice(path.length))
+      : null;
   // Both are compared in one key order.
   url.searchParams.sort();
   const expected = listingParams(filters);
@@ -312,7 +313,12 @@ function parseSuggest(body) {
       if (typeof row.pal !== "string" || !PREFECTURE.test(row.pal)) throw providerSchema();
       out.areas.push({ name: text(row.name), prefecture: row.pal, area: null });
     } else if (row.datatype === "RailroadStation") {
-      if (typeof row.pal !== "string" || !PREFECTURE.test(row.pal) || ![row.LstPrf, row.LstAre].every((code, index) => typeof code === "string" && AREA_CODES[index].test(code))) throw providerSchema();
+      if (
+        typeof row.pal !== "string" ||
+        !PREFECTURE.test(row.pal) ||
+        ![row.LstPrf, row.LstAre].every((code, index) => typeof code === "string" && AREA_CODES[index].test(code))
+      )
+        throw providerSchema();
       out.areas.push({ name: text(row.name), prefecture: row.pal, area: [row.pal, row.LstPrf, row.LstAre].join("/") });
     } else if (row.datatype === "Genre2") {
       if (typeof row.site_name !== "string" || !CUISINE.test(row.site_name)) throw providerSchema();
@@ -384,12 +390,20 @@ function parseDetail(html, venue) {
   const [address] = cell("Address") === undefined ? [] : elements(cell("Address"), "rstinfo-table__address").map((item) => text(item.html));
   if (cell("Address") !== undefined && address === undefined) throw providerSchema();
   const access = cell("Transportation");
-  const paragraphs = access === undefined ? [] : [...access.replace(/<br\s*\/?>/gi, "\n").matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/g)].flatMap((match) => match[1].split("\n").map(text)).filter(Boolean);
-  const hours = cell("Business hours") === undefined ? [] : elements(cell("Business hours"), "rstinfo-table__business-item").map((item) => {
-    const [days] = elements(item.html, "rstinfo-table__business-title").map((entry) => text(entry.html));
-    const times = elements(item.html, "rstinfo-table__business-dtl-text").map((entry) => text(entry.html));
-    return [days, times.join(", ")].filter(Boolean).join(": ");
-  });
+  const paragraphs =
+    access === undefined
+      ? []
+      : [...access.replace(/<br\s*\/?>/gi, "\n").matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/g)]
+          .flatMap((match) => match[1].split("\n").map(text))
+          .filter(Boolean);
+  const hours =
+    cell("Business hours") === undefined
+      ? []
+      : elements(cell("Business hours"), "rstinfo-table__business-item").map((item) => {
+          const [days] = elements(item.html, "rstinfo-table__business-title").map((entry) => text(entry.html));
+          const times = elements(item.html, "rstinfo-table__business-dtl-text").map((entry) => text(entry.html));
+          return [days, times.join(", ")].filter(Boolean).join(": ");
+        });
 
   return {
     id: venue.id,

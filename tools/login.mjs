@@ -7,7 +7,10 @@ import { PROVIDERS } from "../src/providers.mjs";
 import { LOGIN } from "../src/commands.mjs";
 import { clearSession, loadSession as readSession, parseCookieHeader, saveSession } from "../src/auth.mjs";
 
-const names = (kind) => Object.keys(PROVIDERS).filter((name) => PROVIDERS[name].signIn === kind).join(", ");
+const names = (kind) =>
+  Object.keys(PROVIDERS)
+    .filter((name) => PROVIDERS[name].signIn === kind)
+    .join(", ");
 
 const USAGE = `
 usage: ${LOGIN} --provider <name> [--config config.json] [options]
@@ -26,20 +29,23 @@ Cookie header you copy from a signed-in browser tab.
   --logout               delete the saved session
   -h, --help             show this help`;
 
-const args = cliArgs({
-  provider: { type: "string" },
-  config: { type: "string" },
-  logout: { type: "boolean", default: false },
-  confirm: { type: "string" },
-  signup: { type: "boolean", default: false },
-  email: { type: "string" },
-  password: { type: "string" },
-  first: { type: "string", default: "Seat" },
-  last: { type: "string", default: "Goblin" },
-  birthday: { type: "string", default: "1990-01-01" },
-  cookies: { type: "string" },
-  "cookie-file": { type: "string" },
-}, USAGE);
+const args = cliArgs(
+  {
+    provider: { type: "string" },
+    config: { type: "string" },
+    logout: { type: "boolean", default: false },
+    confirm: { type: "string" },
+    signup: { type: "boolean", default: false },
+    email: { type: "string" },
+    password: { type: "string" },
+    first: { type: "string", default: "Seat" },
+    last: { type: "string", default: "Goblin" },
+    birthday: { type: "string", default: "1990-01-01" },
+    cookies: { type: "string" },
+    "cookie-file": { type: "string" },
+  },
+  USAGE,
+);
 
 const providerName = args.provider;
 if (!providerName) {
@@ -62,7 +68,9 @@ if (args.logout) {
 }
 
 if (!api.signIn) {
-  console.error(`Error: ${api.label} has no sign-in; watching it needs no session. Sign-in providers: ${names("credentials")}, ${names("cookies")}`);
+  console.error(
+    `Error: ${api.label} has no sign-in; watching it needs no session. Sign-in providers: ${names("credentials")}, ${names("cookies")}`,
+  );
   process.exit(1);
 }
 

@@ -12,12 +12,18 @@ const b64 = (text) => Buffer.from(text, "base64url");
 
 test("encryption matches RFC 8291's example byte for byte", () => {
   // RFC 8291, section 5 and appendix A.
-  const body = encrypt(b64("V2hlbiBJIGdyb3cgdXAsIEkgd2FudCB0byBiZSBhIHdhdGVybWVsb24"), {
-    p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
-    auth: "BTBZMqHH6r4Tts7J_aSIgg",
-  }, { salt: b64("DGv6ra1nlYgDCS1FRnbzlw"), senderKey: b64("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw") });
-  assert.equal(body.toString("base64url"),
-    "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN");
+  const body = encrypt(
+    b64("V2hlbiBJIGdyb3cgdXAsIEkgd2FudCB0byBiZSBhIHdhdGVybWVsb24"),
+    {
+      p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+      auth: "BTBZMqHH6r4Tts7J_aSIgg",
+    },
+    { salt: b64("DGv6ra1nlYgDCS1FRnbzlw"), senderKey: b64("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw") },
+  );
+  assert.equal(
+    body.toString("base64url"),
+    "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN",
+  );
   // And the RFC's receiver decrypts it, as a browser would.
   const ecdh = createECDH("prime256v1");
   ecdh.setPrivateKey(b64("q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94"));
@@ -41,7 +47,8 @@ test("only the real push services' https endpoints are taken", () => {
     // Apple asks servers to allow *.push.apple.com; Chrome Beta, Dev and Canary use Google's staging host.
     "https://api.push.apple.com/3/device/abc",
     "https://jmt17.google.com/fcm/send/abc:APA91b",
-  ]) assert.equal(pushEndpoint(ok), ok, ok);
+  ])
+    assert.equal(pushEndpoint(ok), ok, ok);
   for (const bad of [
     "http://fcm.googleapis.com/fcm/send/x",
     "https://fcm.googleapis.com:8443/fcm/send/x",
@@ -63,7 +70,8 @@ test("only the real push services' https endpoints are taken", () => {
     "",
     42,
     null,
-  ]) assert.equal(pushEndpoint(bad), null, String(bad));
+  ])
+    assert.equal(pushEndpoint(bad), null, String(bad));
 });
 
 test("a subscription's keys must be a P-256 point and a 16-byte secret", () => {
@@ -80,7 +88,8 @@ test("a subscription's keys must be a P-256 point and a 16-byte secret", () => {
     { auth: b64(sub.auth).subarray(0, 15).toString("base64url") },
     { auth: undefined },
     { endpoint: "https://evil.example/push" },
-  ]) assert.equal(subscription({ ...sub, ...change }), null, JSON.stringify(change));
+  ])
+    assert.equal(subscription({ ...sub, ...change }), null, JSON.stringify(change));
 });
 
 test("the key pair is made once, 0600, and read back the same", (t) => {
@@ -99,7 +108,11 @@ test("the key pair is made once, 0600, and read back the same", (t) => {
   const other = JSON.parse(fs.readFileSync((fs.rmSync(file), loadPushKeys(dir), file), "utf8"));
   for (const broken of ["{", "", "null", "{}", '{"kty":"EC"}', JSON.stringify({ ...jwk, d: other.d })]) {
     fs.writeFileSync(file, broken);
-    assert.throws(() => loadPushKeys(dir), /push-key\.json is damaged\. Restore it from a backup, or delete it/, `refused: ${broken.slice(0, 20)}`);
+    assert.throws(
+      () => loadPushKeys(dir),
+      /push-key\.json is damaged\. Restore it from a backup, or delete it/,
+      `refused: ${broken.slice(0, 20)}`,
+    );
     assert.equal(fs.readFileSync(file, "utf8"), broken, "a broken file is never replaced: devices depend on it");
   }
   assert.deepEqual(fs.readdirSync(dir), ["push-key.json"], "no temporary file is left");
@@ -114,7 +127,11 @@ test("a VAPID token is reused per push service while it has more than an hour le
   const first = apple(now);
   assert.equal(apple(now + 10 * 3600_000), first, "the same token ten hours on");
   assert.notEqual(apple(now + 11.5 * 3600_000), first, "a new one with less than an hour left");
-  assert.notEqual(vapid("https://fcm.googleapis.com/x", keys, "https://alerts.example.com", now), first, "each service has its own audience");
+  assert.notEqual(
+    vapid("https://fcm.googleapis.com/x", keys, "https://alerts.example.com", now),
+    first,
+    "each service has its own audience",
+  );
   assert.equal(vapidClaims(first).claims.exp, Math.floor(now / 1000) + 12 * 3600);
 });
 
@@ -135,12 +152,22 @@ test("a request is signed for its push service, carries a TTL and urgency, and d
   assert.ok(claims.exp > now / 1000 && claims.exp <= now / 1000 + 24 * 3600, "at most a day ahead");
   assert.equal(key, keys.publicKey);
   assert.deepEqual(JSON.parse(decrypt(body, sub)), { title: "Hi" });
-  assert.equal(pushRequest({ ...sub, endpoint: "https://evil.example/x" }, {}, { keys, subject: "x", ttl: 1 }), null, "checked again when sent");
+  assert.equal(
+    pushRequest({ ...sub, endpoint: "https://evil.example/x" }, {}, { keys, subject: "x", ttl: 1 }),
+    null,
+    "checked again when sent",
+  );
   assert.throws(() => vapid("not a url", keys, "x"));
 });
 
 test("a long alert is shortened to fit one push message, keeping its link", () => {
-  const long = embed({ title: "T".repeat(500), url: "https://example.com/t", description: Array.from({ length: 400 }, (_, i) => `Line ${i} **bold** [link](https://x.example/${i}) ${"ž".repeat(20)}`).join("\n"), color: COLORS.slot, fields: [{ name: "F", value: "v".repeat(1000) }] });
+  const long = embed({
+    title: "T".repeat(500),
+    url: "https://example.com/t",
+    description: Array.from({ length: 400 }, (_, i) => `Line ${i} **bold** [link](https://x.example/${i}) ${"ž".repeat(20)}`).join("\n"),
+    color: COLORS.slot,
+    fields: [{ name: "F", value: "v".repeat(1000) }],
+  });
   const message = pushMessage(long, { label: "Book", url: "https://example.com/book" }, MAX_PLAINTEXT);
   assert.ok(Buffer.byteLength(JSON.stringify(message)) <= MAX_PLAINTEXT);
   assert.equal(message.url, "https://example.com/book", "the button's link first");

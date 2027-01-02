@@ -23,7 +23,10 @@ const VENUE_URL = "https://www.pocket-concierge.jp/restaurants/245375";
 // Returns the handler's data, or the error the CLI reported.
 async function call(operation, args) {
   const flags = Object.entries(args).flatMap(([name, value]) =>
-    [].concat(value).filter((item) => item !== undefined).flatMap((item) => [`--${name}`, item]),
+    []
+      .concat(value)
+      .filter((item) => item !== undefined)
+      .flatMap((item) => [`--${name}`, item]),
   );
   const result = await run([...operation.split("."), "--provider", "pocketconcierge", ...flags], {
     mock: "pocketconcierge",
@@ -112,9 +115,10 @@ read("search pages through 204 venues without a gap or a repeat", async () => {
     assert.equal(calls().at(-1).variables.pagination.page, page);
     ids.push(...result.data.venues.map((venue) => venue.id));
   }
-  assert.deepEqual([ids[0], ids[49], ids[50], ids[99], ids[100], ids[149], ids[150], ids[199], ids[203]], [
-    "245001", "245050", "245051", "245100", "245101", "245150", "245151", "245200", "245204",
-  ]);
+  assert.deepEqual(
+    [ids[0], ids[49], ids[50], ids[99], ids[100], ids[149], ids[150], ids[199], ids[203]],
+    ["245001", "245050", "245051", "245100", "245101", "245150", "245151", "245200", "245204"],
+  );
   assert.equal(new Set(ids).size, 204);
 
   // A page past the end stays empty with the totals intact.
@@ -139,7 +143,10 @@ read("pagination follows the requested page when metadata.currentPage is stuck",
 
   const last = await call("venues.search", { query: "stuck", page: "5" });
   assert.equal(last.code, 0, last.message);
-  assert.deepEqual(last.data.venues.map((venue) => venue.id), ["245201", "245202", "245203", "245204"]);
+  assert.deepEqual(
+    last.data.venues.map((venue) => venue.id),
+    ["245201", "245202", "245203", "245204"],
+  );
   assert.equal(last.data.hasMore, false);
 });
 
@@ -201,18 +208,16 @@ read("area and cuisine filters repeat, and names resolve to ids", async () => {
   expectError(unknown, 2, "INVALID_ARGUMENT");
   assert.match(unknown.message, /--area must be a Pocket Concierge id or exact name/);
   // The name is checked against the property list before any search is made.
-  assert.deepEqual(calls().slice(-1).map((request) => request.operation), ["SearchProperties"]);
+  assert.deepEqual(
+    calls()
+      .slice(-1)
+      .map((request) => request.operation),
+    ["SearchProperties"],
+  );
 });
 
 read("invalid search arguments fail before the network", async () => {
-  const cases = [
-    { query: "   " },
-    { page: "0" },
-    { page: "-1" },
-    { page: "1.5" },
-    { area: ["  "] },
-    { cuisine: [""] },
-  ];
+  const cases = [{ query: "   " }, { page: "0" }, { page: "-1" }, { page: "1.5" }, { area: ["  "] }, { cuisine: [""] }];
   for (const args of cases) {
     const result = await call("venues.search", { query: "sushi", ...args });
     expectError(result, 2, "INVALID_ARGUMENT");
@@ -248,11 +253,23 @@ read("a null or malformed nested label is an invalid response, never a failed re
     expectError(await call("venues.search", { cuisine: [cuisine] }), 5, "PROVIDER_RESPONSE_INVALID");
   }
   // Only the property request was made; no search followed it.
-  assert.deepEqual(calls().slice(-4).map((request) => request.operation), ["SearchProperties", "SearchProperties", "SearchProperties", "SearchProperties"]);
+  assert.deepEqual(
+    calls()
+      .slice(-4)
+      .map((request) => request.operation),
+    ["SearchProperties", "SearchProperties", "SearchProperties", "SearchProperties"],
+  );
 });
 
 read("malformed search responses are never an empty success", async () => {
-  for (const query of ["malformed-null", "malformed-no-metadata", "malformed-item", "malformed-numeric-id", "malformed-no-data", "malformed-html"]) {
+  for (const query of [
+    "malformed-null",
+    "malformed-no-metadata",
+    "malformed-item",
+    "malformed-numeric-id",
+    "malformed-no-data",
+    "malformed-html",
+  ]) {
     const result = await call("venues.search", { query });
     expectError(result, 5, "PROVIDER_RESPONSE_INVALID");
     assert.equal(result.message, "provider returned an invalid response");
@@ -445,7 +462,13 @@ read("availability emits normalized slots without seat identifiers", async () =>
 
 read("availability keeps the party and time-window filters", async () => {
   const large = await call("availability.search", { id: "245375", date: "2026-12-20", party: "6" });
-  assert.deepEqual(large.data.slots.map((slot) => [slot.time, slot.mode]), [["11:30", "waitlist"], ["18:00", "instant"]]);
+  assert.deepEqual(
+    large.data.slots.map((slot) => [slot.time, slot.mode]),
+    [
+      ["11:30", "waitlist"],
+      ["18:00", "instant"],
+    ],
+  );
 
   const window = await call("availability.search", {
     id: "245375",
@@ -454,11 +477,17 @@ read("availability keeps the party and time-window filters", async () => {
     after: "17:30",
     before: "20:00",
   });
-  assert.deepEqual(window.data.slots.map((slot) => slot.time), ["18:00"]);
+  assert.deepEqual(
+    window.data.slots.map((slot) => slot.time),
+    ["18:00"],
+  );
 
   // after is inclusive and before exclusive.
   const edge = await call("availability.search", { id: "245375", date: "2026-12-20", party: "2", after: "11:30", before: "17:00" });
-  assert.deepEqual(edge.data.slots.map((slot) => slot.time), ["11:30"]);
+  assert.deepEqual(
+    edge.data.slots.map((slot) => slot.time),
+    ["11:30"],
+  );
 });
 
 read("a session time is read in Tokyo time whatever offset it was written with", async () => {
@@ -575,7 +604,10 @@ read("a seatingType that is not a string is invalid, whatever filter would hide 
   // Null and absent are the shapes the query returns.
   const shapes = await call("availability.search", { id: "245375", date: "2027-01-26", party: "2" });
   assert.equal(shapes.code, 0, shapes.message);
-  assert.deepEqual(shapes.data.slots.map((slot) => slot.time), ["17:00", "18:00"]);
+  assert.deepEqual(
+    shapes.data.slots.map((slot) => slot.time),
+    ["17:00", "18:00"],
+  );
 });
 
 read("a malformed course is invalid, never a coerced id, name, or price", async () => {
@@ -649,7 +681,10 @@ read("a seat sold without a course is a slot with null course fields", async () 
 read("a session without a price is returned with a null price", async () => {
   const result = await call("availability.search", { id: "245375", date: "2026-12-25", party: "2" });
   assert.equal(result.code, 0, result.message);
-  assert.deepEqual(result.data.slots.map((slot) => [slot.time, slot.course, slot.price]), [["17:00", "おまかせコース", null]]);
+  assert.deepEqual(
+    result.data.slots.map((slot) => [slot.time, slot.course, slot.price]),
+    [["17:00", "おまかせコース", null]],
+  );
 });
 
 read("empty availability succeeds; a dropped, partial, or misdated session is invalid, not empty", async () => {
@@ -731,7 +766,11 @@ read("invalid availability arguments fail before the network", async () => {
   }
   // The public session query is verified for numeric venue ids only.
   expectError(await call("availability.search", { ...base, id: HASH }), 2, "INVALID_ARGUMENT");
-  expectError(await call("availability.search", { ...base, id: undefined, url: `https://www.pocket-concierge.jp/restaurants/${HASH}` }), 2, "INVALID_ARGUMENT");
+  expectError(
+    await call("availability.search", { ...base, id: undefined, url: `https://www.pocket-concierge.jp/restaurants/${HASH}` }),
+    2,
+    "INVALID_ARGUMENT",
+  );
   assert.deepEqual(calls(), []);
 });
 
@@ -767,8 +806,16 @@ read("repeated --area and --cuisine flags reach one search as arrays, in either 
   const options = { mock: "pocketconcierge", log: logFile };
   const repeated = await run(
     [
-      "venues", "search", "--provider", "pocketconcierge",
-      "--area", "Ginza/Shimbashi/Yurakucho", "--area=Shibuya/Ebisu", "--cuisine=sushi", "--cuisine", "French",
+      "venues",
+      "search",
+      "--provider",
+      "pocketconcierge",
+      "--area",
+      "Ginza/Shimbashi/Yurakucho",
+      "--area=Shibuya/Ebisu",
+      "--cuisine=sushi",
+      "--cuisine",
+      "French",
     ],
     options,
   );
@@ -785,7 +832,20 @@ read("every option other than --area and --cuisine is rejected when repeated", a
     ["venues", "search", "--provider", "pocketconcierge", "--query", "sushi", "--query=sushi"],
     ["venues", "search", "--provider", "pocketconcierge", "--page", "1", "--page", "2"],
     ["venues", "get", "--provider", "pocketconcierge", "--id", "245375", "--id", HASH],
-    ["availability", "search", "--provider", "pocketconcierge", "--id", "245375", "--date", "2026-12-20", "--date", "2026-12-21", "--party", "2"],
+    [
+      "availability",
+      "search",
+      "--provider",
+      "pocketconcierge",
+      "--id",
+      "245375",
+      "--date",
+      "2026-12-20",
+      "--date",
+      "2026-12-21",
+      "--party",
+      "2",
+    ],
     ["availability", "search", "--provider", "pocketconcierge", "--id", "245375", "--date", "2026-12-20", "--party", "2", "--party", "2"],
   ];
   for (const args of cases) {
@@ -813,7 +873,10 @@ read("a provider without these reads says so, as does a flag the provider does n
     ["venues.get", ["--slug", "245375"], "--slug"],
     ["availability.search", ["--slug", "245375", "--date", "2026-12-20", "--party", "2"], "--slug"],
   ]) {
-    const result = await run([...operation.split("."), "--provider", "pocketconcierge", ...args], { mock: "pocketconcierge", log: logFile });
+    const result = await run([...operation.split("."), "--provider", "pocketconcierge", ...args], {
+      mock: "pocketconcierge",
+      log: logFile,
+    });
     expectCliError(result, 3, "UNSUPPORTED_OPTION");
     assert.deepEqual(result.body.error.details, { provider: "pocketconcierge", option });
   }

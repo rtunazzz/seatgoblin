@@ -24,11 +24,15 @@ const TRANSPORTS = new Map([
 // operator's shell, such as a BUN_OPTIONS, reaches it) plus what a test names.
 // With `script`, that runs in place of the CLI and without a command.
 function startCli(args, { cwd = root, preload = offline, env = {}, script = cli } = {}) {
-  return spawn(process.execPath, ["--no-env-file", "--import", TRANSPORTS.get(preload), script, ...(script === cli ? ["discover", ...args] : [])], {
-    cwd,
-    env: { PATH: process.env.PATH, ...env },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  return spawn(
+    process.execPath,
+    ["--no-env-file", "--import", TRANSPORTS.get(preload), script, ...(script === cli ? ["discover", ...args] : [])],
+    {
+      cwd,
+      env: { PATH: process.env.PATH, ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
 }
 
 function launch(args, { cwd = root, preload = offline, env = {} } = {}) {
@@ -125,29 +129,46 @@ test("URL discovery needs no config and preserves identity, locale, slots, cours
   assert.equal(data.partySize, 2);
   assert.equal(data.saved, undefined);
   assert.equal(data.reserve.commonForm, true);
-  assert.deepEqual(data.reserve.menuItems.map((item) => item.id), ["course-lunch", "course-dinner"]);
-  assert.deepEqual(data.reserve.questions.map((question) => [question.qid, question.required, question.kind]), [
-    ["question-terms", true, "checkbox"],
-    ["question-note", false, "textarea"],
-  ]);
-  assert.deepEqual(data.slots.map((slot) => [slot.epoch, slot.seconds, slot.meal]), [
-    [1799978400, 39600, "lunch"],
-    [1800005400, 66600, "dinner"],
-  ]);
-  assert.deepEqual(data.courses.map((course) => course.id), ["course-lunch", "course-dinner"]);
+  assert.deepEqual(
+    data.reserve.menuItems.map((item) => item.id),
+    ["course-lunch", "course-dinner"],
+  );
+  assert.deepEqual(
+    data.reserve.questions.map((question) => [question.qid, question.required, question.kind]),
+    [
+      ["question-terms", true, "checkbox"],
+      ["question-note", false, "textarea"],
+    ],
+  );
+  assert.deepEqual(
+    data.slots.map((slot) => [slot.epoch, slot.seconds, slot.meal]),
+    [
+      [1799978400, 39600, "lunch"],
+      [1800005400, 66600, "dinner"],
+    ],
+  );
+  assert.deepEqual(
+    data.courses.map((course) => course.id),
+    ["course-lunch", "course-dinner"],
+  );
   assert.equal(data.timetable.queriedDate, DATE);
   assert.equal(data.menuItems.status, 200);
   assert.deepEqual(fs.readdirSync(cwd), [], "URL discovery wrote without --save");
 
   const calls = log.calls();
-  assert.deepEqual(calls.map((call) => call.path), [
-    "/ja/shops/ginza-x/reserve",
-    "/ja/shops/ginza-x/available/timetable",
-    "/ja/shops/ginza-x/menu_items",
-  ]);
+  assert.deepEqual(
+    calls.map((call) => call.path),
+    ["/ja/shops/ginza-x/reserve", "/ja/shops/ginza-x/available/timetable", "/ja/shops/ginza-x/menu_items"],
+  );
   assert.ok(calls.every((call) => call.method === "GET"));
-  assert.deepEqual(calls[1].query, [["reservation[start_date]", DATE], ["reservation[num_people_adult]", "2"]]);
-  assert.deepEqual(calls[2].query.slice(0, 2), [["num_people", "2"], ["date", DATE]]);
+  assert.deepEqual(calls[1].query, [
+    ["reservation[start_date]", DATE],
+    ["reservation[num_people_adult]", "2"],
+  ]);
+  assert.deepEqual(calls[2].query.slice(0, 2), [
+    ["num_people", "2"],
+    ["date", DATE],
+  ]);
 
   const human = await launch(urlArgs, { cwd, preload: fixtures, env: log.fixtureEnv });
   assert.equal(human.code, 0, human.stderr);
@@ -168,7 +189,10 @@ test("URL v2 discovery uses the venue timezone instead of the validator's fallba
   const data = success(await launch(args, { cwd, preload: fixtures, env: log.fixtureEnv }));
   assert.equal(data.hub.status, "ok");
   assert.equal(data.hub.timeZone, "Europe/Paris");
-  assert.deepEqual(data.hub.slots.map((slot) => [slot.epoch, slot.seconds]), [[Date.parse("2027-01-15T18:00:00.000Z") / 1000, 19 * 3600]]);
+  assert.deepEqual(
+    data.hub.slots.map((slot) => [slot.epoch, slot.seconds]),
+    [[Date.parse("2027-01-15T18:00:00.000Z") / 1000, 19 * 3600]],
+  );
   assert.deepEqual(data.hub.diagnostics, []);
   const posts = log.calls().filter((call) => call.method === "POST");
   assert.ok(posts.length > 0);
@@ -243,11 +267,13 @@ test("configured discovery inherits its target and party and keeps its legacy sa
   const raw = { shops: [{ shop: "configured-shop", partySize: 3, targets: [{ date: DATE }] }] };
   fs.writeFileSync(file, JSON.stringify(raw));
   const log = fetchLog(t);
-  const data = success(await launch(["--config", file, "--shop", "configured-shop", "--provider", "tablecheck", "--json"], {
-    cwd: root,
-    preload: fixtures,
-    env: log.fixtureEnv,
-  }));
+  const data = success(
+    await launch(["--config", file, "--shop", "configured-shop", "--provider", "tablecheck", "--json"], {
+      cwd: root,
+      preload: fixtures,
+      env: log.fixtureEnv,
+    }),
+  );
   assert.equal(data.shop, "configured-shop");
   assert.equal(data.date, DATE);
   assert.equal(data.partySize, 3);
@@ -264,7 +290,9 @@ test("configured discovery inherits its target and party and keeps its legacy sa
 test("configured discovery prints why a v2 hub shop's meal filter is unsupported", async (t) => {
   const dir = scratch(t);
   const file = path.join(dir, "config.json");
-  const raw = { shops: [{ shop: "paris-shop", timezone: "Europe/Paris", partySize: 2, filter: { meal: ["dinner"] }, targets: [{ date: DATE }] }] };
+  const raw = {
+    shops: [{ shop: "paris-shop", timezone: "Europe/Paris", partySize: 2, filter: { meal: ["dinner"] }, targets: [{ date: DATE }] }],
+  };
   fs.writeFileSync(file, JSON.stringify(raw));
   const result = await launch(["--config", file, "--shop", "paris-shop", "--provider", "tablecheck"], { cwd: root, preload: fixtures });
   assert.equal(result.code, 0, result.stderr);
@@ -286,15 +314,11 @@ test("--save opts URL discovery into ./data with the complete raw report", async
 test("provider failures use the stable JSON error envelope without diagnostics on stdout", async (t) => {
   const cwd = scratch(t);
   const log = fetchLog(t);
-  const result = await launch([
-    "--url",
-    "https://www.tablecheck.com/en/shops/network/reserve",
-    "--date",
-    DATE,
-    "--party",
-    "2",
-    "--json",
-  ], { cwd, preload: fixtures, env: log.fixtureEnv });
+  const result = await launch(["--url", "https://www.tablecheck.com/en/shops/network/reserve", "--date", DATE, "--party", "2", "--json"], {
+    cwd,
+    preload: fixtures,
+    env: log.fixtureEnv,
+  });
   error(result, 5, "PROVIDER_REQUEST_FAILED", /^provider request failed$/);
   assert.doesNotMatch(result.stdout, /private/);
   assert.deepEqual(fs.readdirSync(cwd), []);

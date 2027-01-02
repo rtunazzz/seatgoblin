@@ -100,11 +100,7 @@ function normalizeTarget(raw, at) {
   const unknown = Object.keys(raw).filter((key) => !allowed.includes(key));
   if (unknown.length) {
     const key = unknown[0];
-    fail(
-      key === "weekdays"
-        ? `${at}: "weekdays" narrows a range or a rolling window, not one date`
-        : `${at}: unknown key "${key}"`,
-    );
+    fail(key === "weekdays" ? `${at}: "weekdays" narrows a range or a rolling window, not one date` : `${at}: unknown key "${key}"`);
   }
 
   const target = {};

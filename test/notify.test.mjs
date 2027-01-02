@@ -52,15 +52,27 @@ test("Discord batches by embed count and size, each message with its own buttons
   const embeds = Array.from({ length: 5 }, (_, i) => big(i));
   const buttons = embeds.map((e, i) => linkButton(`b${i}`, `https://x/${i}`));
   await sendEmbeds([discord], embeds, { buttons });
-  assert.deepEqual(calls.map((c) => c.body.embeds.map((e) => e.title)), [["e0", "e1"], ["e2", "e3"], ["e4"]]);
-  assert.deepEqual(calls.map((c) => c.body.components[0].components.map((b) => b.label)), [["b0", "b1"], ["b2", "b3"], ["b4"]]);
+  assert.deepEqual(
+    calls.map((c) => c.body.embeds.map((e) => e.title)),
+    [["e0", "e1"], ["e2", "e3"], ["e4"]],
+  );
+  assert.deepEqual(
+    calls.map((c) => c.body.components[0].components.map((b) => b.label)),
+    [["b0", "b1"], ["b2", "b3"], ["b4"]],
+  );
   for (const c of calls) assert.equal(c.url, `${WEBHOOK}?thread_id=9&with_components=true`);
 
   calls.length = 0;
   const twelve = Array.from({ length: 12 }, (_, i) => embed({ title: `s${i}` }));
   await sendEmbeds([discord], twelve, { buttons: twelve.map((e, i) => linkButton(`b${i}`, `https://x/${i}`)) });
-  assert.deepEqual(calls.map((c) => c.body.embeds.length), [10, 2]);
-  assert.deepEqual(calls[0].body.components.map((row) => row.components.length), [5, 5]);
+  assert.deepEqual(
+    calls.map((c) => c.body.embeds.length),
+    [10, 2],
+  );
+  assert.deepEqual(
+    calls[0].body.components.map((row) => row.components.length),
+    [5, 5],
+  );
 
   // Discord gets the message and its grammar byte for byte.
   calls.length = 0;
@@ -125,8 +137,14 @@ test("ntfy publishes JSON to the server root with priority and tags by colour", 
     [COLORS.info, 2, "information_source"],
   ];
   calls.length = 0;
-  await sendEmbeds([ntfy], table.map(([color]) => embed({ title: "t", color })));
-  assert.deepEqual(calls.map((c) => [c.body.priority, c.body.tags[0]]), table.map(([, p, tag]) => [p, tag]));
+  await sendEmbeds(
+    [ntfy],
+    table.map(([color]) => embed({ title: "t", color })),
+  );
+  assert.deepEqual(
+    calls.map((c) => [c.body.priority, c.body.tags[0]]),
+    table.map(([, p, tag]) => [p, tag]),
+  );
   assert.equal(calls[0].body.click, undefined);
   assert.equal(calls[0].body.actions, undefined);
   // A link that is not web is dropped, not sent.
@@ -145,7 +163,14 @@ test("a relative time reads as Discord shows it", () => {
 
 test("fit drops trailing fields, then clips the description", () => {
   const size = (m) => JSON.stringify([m.description, m.fields]).length;
-  const message = { title: "t", description: "d".repeat(100), fields: [{ name: "a", value: "1" }, { name: "b", value: "2" }] };
+  const message = {
+    title: "t",
+    description: "d".repeat(100),
+    fields: [
+      { name: "a", value: "1" },
+      { name: "b", value: "2" },
+    ],
+  };
   assert.equal(fit(message, 1000, size), message);
   const oneField = fit(message, size({ ...message, fields: message.fields.slice(0, 1) }), size);
   assert.deepEqual(oneField.fields, message.fields.slice(0, 1));
@@ -258,20 +283,37 @@ test("two notifiers keep their own in-flight sends and failure counts", async (t
 
 test("targets build from a plain spec, and a bad one is refused without its value", () => {
   assert.deepEqual(buildTargets({}), []);
-  assert.deepEqual(buildTargets({ discord: WEBHOOK, telegram: { token: TOKEN, chatId: "-100" }, ntfy: NTFY }).map((target) => target.name), ["discord", "telegram", "ntfy"]);
+  assert.deepEqual(
+    buildTargets({ discord: WEBHOOK, telegram: { token: TOKEN, chatId: "-100" }, ntfy: NTFY }).map((target) => target.name),
+    ["discord", "telegram", "ntfy"],
+  );
   assert.throws(() => buildTargets({ telegram: { token: TOKEN } }), { message: "telegram.token and telegram.chatId must be set together" });
-  assert.throws(() => buildTargets({ ntfy: "https://ntfy.invalid/" }), { message: "ntfy must be an http(s) publish URL ending in its topic" });
+  assert.throws(() => buildTargets({ ntfy: "https://ntfy.invalid/" }), {
+    message: "ntfy must be an http(s) publish URL ending in its topic",
+  });
 });
 
 test("targets come from the env only, and a bad variable is named without its value", () => {
   assert.deepEqual(targets({}), []);
-  assert.deepEqual(targets(ENV).map((target) => target.name), ["discord", "telegram", "ntfy"]);
-  assert.deepEqual(targets({ NTFY_URL: NTFY }).map((target) => target.name), ["ntfy"]);
-  assert.deepEqual(notifyTargets({ notify: { discordWebhookEnv: "HOOK" } }, { HOOK: WEBHOOK }).map((target) => target.name), ["discord"]);
+  assert.deepEqual(
+    targets(ENV).map((target) => target.name),
+    ["discord", "telegram", "ntfy"],
+  );
+  assert.deepEqual(
+    targets({ NTFY_URL: NTFY }).map((target) => target.name),
+    ["ntfy"],
+  );
+  assert.deepEqual(
+    notifyTargets({ notify: { discordWebhookEnv: "HOOK" } }, { HOOK: WEBHOOK }).map((target) => target.name),
+    ["discord"],
+  );
   assert.throws(() => targets({ TELEGRAM_BOT_TOKEN: TOKEN }), { message: "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set together" });
   assert.throws(() => targets({ TELEGRAM_CHAT_ID: "-100" }), /must be set together/);
   for (const bad of ["ntfy-secret", "ftp://ntfy.invalid/ntfy-secret", "https://ntfy.invalid/"]) {
-    assert.throws(() => targets({ NTFY_URL: bad }), (err) => err.message === "NTFY_URL must be an http(s) publish URL ending in its topic");
+    assert.throws(
+      () => targets({ NTFY_URL: bad }),
+      (err) => err.message === "NTFY_URL must be an http(s) publish URL ending in its topic",
+    );
   }
 });
 
@@ -308,8 +350,19 @@ test("each target skips what the caller's memory says it took, adds what it take
   await notifier.send([alert({ title: "other" })]); // another message, as "Check failed", leaves the memory alone
   refuse = false;
   await notifier.send(batch(), { took });
-  assert.deepEqual(calls.map((c) => c.body.title), ["first", "second", "second", "second", "other", "second"], "the first went out once");
-  assert.deepEqual(took.map((names) => [...names]), [["ntfy"], ["ntfy"]]);
+  assert.deepEqual(
+    calls.map((c) => c.body.title),
+    ["first", "second", "second", "second", "other", "second"],
+    "the first went out once",
+  );
+  assert.deepEqual(
+    took.map((names) => [...names]),
+    [["ntfy"], ["ntfy"]],
+  );
   await notifier.send(batch());
-  assert.deepEqual(calls.slice(6).map((c) => c.body.title), ["first", "second"], "without the memory, all of it");
+  assert.deepEqual(
+    calls.slice(6).map((c) => c.body.title),
+    ["first", "second"],
+    "without the memory, all of it",
+  );
 });

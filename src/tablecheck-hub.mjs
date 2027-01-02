@@ -14,7 +14,16 @@ const evidenceText = (value) => String(value ?? "").slice(0, 4000);
 
 /** Per-cycle state: one timetable read per shop, date and party, one hub metadata read per shop, shared calendar responses, and each window's request plan. */
 export function createContext() {
-  return { metadata: memoCycle(hubInspection), timetables: memoCycle((key, ask) => fetchTimetable(ask)), requests: new Map(), responses: new Map(), groups: new Map(), plans: new Map(), tail: Promise.resolve(), blocked: null };
+  return {
+    metadata: memoCycle(hubInspection),
+    timetables: memoCycle((key, ask) => fetchTimetable(ask)),
+    requests: new Map(),
+    responses: new Map(),
+    groups: new Map(),
+    plans: new Map(),
+    tail: Promise.resolve(),
+    blocked: null,
+  };
 }
 
 export async function hubJson(res, label, request) {
@@ -54,7 +63,10 @@ async function loadHubInspection(shop, timeoutMs) {
     if (!validTimezone(metadata.time_zone)) throw new Error(`v2 shop metadata has unknown timezone "${metadata.time_zone}"`);
     return { id: metadata._id, timeZone: metadata.time_zone };
   } catch (err) {
-    err.evidence ||= { request, response: res && body !== undefined ? { status: res.status, body: evidenceText(JSON.stringify(body)) } : null };
+    err.evidence ||= {
+      request,
+      response: res && body !== undefined ? { status: res.status, body: evidenceText(JSON.stringify(body)) } : null,
+    };
     throw err;
   }
 }
@@ -199,7 +211,10 @@ function requestCalendar(context, shop, metadata, anchor, targetDate, cover, tim
     } catch (err) {
       err.hubDetected = true;
       if (err.retryAfterMs) context.blocked = err;
-      err.evidence ||= { request, response: res && body !== undefined ? { status: res.status, body: evidenceText(JSON.stringify(body)) } : null };
+      err.evidence ||= {
+        request,
+        response: res && body !== undefined ? { status: res.status, body: evidenceText(JSON.stringify(body)) } : null,
+      };
       throw err;
     }
   });
@@ -262,7 +277,16 @@ export async function fetchHubAvailability(shop, target, { timeoutMs = 20000, co
   // Checkout is legacy-only, so a v2 shop is monitor-only even before a slot appears.
   if (shop.timezone && shop.timezone !== metadata.timeZone) {
     const diagnostics = [`TableCheck v2 shop timezone ${metadata.timeZone} differs from configured timezone ${shop.timezone}`];
-    return { status: "unsupported", source: "v2", url, bookingSupported: false, limits: HUB_LIMITS, slots: [], coverage: "unknown", diagnostics };
+    return {
+      status: "unsupported",
+      source: "v2",
+      url,
+      bookingSupported: false,
+      limits: HUB_LIMITS,
+      slots: [],
+      coverage: "unknown",
+      diagnostics,
+    };
   }
 
   const group = groupKey(shop, metadata);
@@ -277,7 +301,11 @@ export async function fetchHubAvailability(shop, target, { timeoutMs = 20000, co
     // Recheck all validated fragments after every queued response: one response
     // commonly covers the same local times on many dates.
     const before = readEvidence(context, group, target.date);
-    if (before.closed || (item.cover.length && item.cover.every((epoch) => before.normal.has(epoch))) || (!item.cover.length && before.present)) {
+    if (
+      before.closed ||
+      (item.cover.length && item.cover.every((epoch) => before.normal.has(epoch))) ||
+      (!item.cover.length && before.present)
+    ) {
       continue;
     }
     await requestCalendar(context, shop, metadata, item.anchor, target.date, item.cover, timeoutMs);
@@ -300,7 +328,17 @@ export async function fetchHubAvailability(shop, target, { timeoutMs = 20000, co
     .map(({ epoch, seconds }) => ({ epoch, seconds, meal: null, bookingSupported: false, epochKey: true, url }));
   const missing = expected.filter((epoch) => !evidence.normal.has(epoch)).length;
   if (missing && !notes.some((note) => note.startsWith("target date"))) notes.push(`${missing} requested normal time(s) had no response`);
-  return { status: "ok", source: "v2", url, bookingSupported: false, limits: HUB_LIMITS, timeZone: metadata.timeZone, slots, coverage: "partial", coverageDetail: notes.join("; ") };
+  return {
+    status: "ok",
+    source: "v2",
+    url,
+    bookingSupported: false,
+    limits: HUB_LIMITS,
+    timeZone: metadata.timeZone,
+    slots,
+    coverage: "partial",
+    coverageDetail: notes.join("; "),
+  };
 }
 
 /** The legacy timetable's answer, or the hub's when legacy booking is disabled. */

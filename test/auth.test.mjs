@@ -25,7 +25,10 @@ test("a missing session file reads as null; a corrupt or unreadable one throws, 
   const dir = tmp();
   assert.equal(loadSession(dir, "missing"), null);
   fs.writeFileSync(sessionFile(dir, "broken"), "{not json secret-cookie");
-  assert.throws(() => loadSession(dir, "broken"), (err) => err.message.includes(sessionFile(dir, "broken")) && !err.message.includes("secret-cookie"));
+  assert.throws(
+    () => loadSession(dir, "broken"),
+    (err) => err.message.includes(sessionFile(dir, "broken")) && !err.message.includes("secret-cookie"),
+  );
   fs.writeFileSync(sessionFile(dir, "array"), "[]");
   assert.throws(() => loadSession(dir, "array"), /not a JSON object/);
   fs.mkdirSync(sessionFile(dir, "dir"));

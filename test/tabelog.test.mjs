@@ -44,11 +44,19 @@ test("mapCalendar keys dates and keeps Tabelog's status code", () => {
 
 test("an unreadable date status stays unknown through the merge, and only that date is affected", () => {
   // An unreadable status must not read as "not bookable": an empty answer that marks seen seats gone.
-  const en = mapCalendar([{ year: 2026, month: 12, day: 9, available: "2" }, { year: 2026, month: 12, day: 10 }, { year: 2026, month: 12, day: 11, available: 0 }]);
+  const en = mapCalendar([
+    { year: 2026, month: 12, day: 9, available: "2" },
+    { year: 2026, month: 12, day: 10 },
+    { year: 2026, month: 12, day: 11, available: 0 },
+  ]);
   assert.equal(en.get("2026-12-09"), null);
   assert.equal(en.get("2026-12-10"), null);
   assert.equal(en.get("2026-12-11"), 0);
-  const ja = mapCalendar([{ year: 2026, month: 12, day: 9, available: 0 }, { year: 2026, month: 12, day: 10, available: 2 }, { year: 2026, month: 12, day: 11, available: "x" }]);
+  const ja = mapCalendar([
+    { year: 2026, month: 12, day: 9, available: 0 },
+    { year: 2026, month: 12, day: 10, available: 2 },
+    { year: 2026, month: 12, day: 11, available: "x" },
+  ]);
   const days = mergeCalendars(en, ja);
   assert.equal(days.get("2026-12-09"), null, "a readable 'closed' cannot outvote an unreadable side");
   assert.equal(days.get("2026-12-10"), 2, "either side's seats still count");
@@ -97,46 +105,50 @@ test("vacancySlots rejects malformed entries instead of filtering them into a no
     { 0: { time: "24:00" } },
     { 0: { time: "18:00" }, 1: {} },
   ]) {
-    assert.throws(() => vacancySlots({ members: 1, selection }, "2026-12-20", 1, "Asia/Tokyo"), /unexpected vacancy payload/, JSON.stringify(selection));
+    assert.throws(
+      () => vacancySlots({ members: 1, selection }, "2026-12-20", 1, "Asia/Tokyo"),
+      /unexpected vacancy payload/,
+      JSON.stringify(selection),
+    );
   }
 });
 
 test("vacancySlots refuses a response that does not echo the request", () => {
-  assert.throws(
-    () => vacancySlots({ members: 4, selection: {} }, "2026-12-20", 2, "Asia/Tokyo"),
-    /unexpected vacancy payload/,
-  );
-  assert.throws(
-    () => vacancySlots({ base_date: {}, members: 2 }, "2026-12-20", 2, "Asia/Tokyo"),
-    /unexpected vacancy payload/,
-  );
+  assert.throws(() => vacancySlots({ members: 4, selection: {} }, "2026-12-20", 2, "Asia/Tokyo"), /unexpected vacancy payload/);
+  assert.throws(() => vacancySlots({ base_date: {}, members: 2 }, "2026-12-20", 2, "Asia/Tokyo"), /unexpected vacancy payload/);
 });
 
 test("a saved session rides along on the availability requests", async (t) => {
   const seen = [];
   t.mock.method(globalThis, "fetch", async (url, opts = {}) => {
     seen.push({ url, cookie: opts.headers?.Cookie });
-    return json(String(url).includes("initial_vacancy")
-      ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 20, available: 2 }] } }
-      : { members: 1, selection: { 0: { time: "18:00", url: "/en/booking/form_course/new?member=1" } } });
+    return json(
+      String(url).includes("initial_vacancy")
+        ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 20, available: 2 }] } }
+        : { members: 1, selection: { 0: { time: "18:00", url: "/en/booking/form_course/new?member=1" } } },
+    );
   });
 
-  await withSession(async (dir) => {
-    const slots = await availability(
-      { url: "https://tabelog.com/en/tokyo/A1301/A130101/1/", shop: "session-test", partySize: 1 },
-      { date: "2026-12-20" },
-      { dir },
-    );
-    assert.equal(slots.status, "ok");
-    assert.equal(slots.slots.length, 1);
-    assert.equal(seen.length, 3);
-    for (const request of seen) assert.match(request.cookie, /SID=abc123/);
-  }, { SID: "abc123" });
+  await withSession(
+    async (dir) => {
+      const slots = await availability(
+        { url: "https://tabelog.com/en/tokyo/A1301/A130101/1/", shop: "session-test", partySize: 1 },
+        { date: "2026-12-20" },
+        { dir },
+      );
+      assert.equal(slots.status, "ok");
+      assert.equal(slots.slots.length, 1);
+      assert.equal(seen.length, 3);
+      for (const request of seen) assert.match(request.cookie, /SID=abc123/);
+    },
+    { SID: "abc123" },
+  );
 });
 
 test("a corrupt session fails every check until it is repaired", async (t) => {
   t.mock.method(globalThis, "fetch", async (url) =>
-    json(String(url).includes("initial_vacancy") ? { date_with_status: { dateList: [] } } : { members: 1, selection: {} }));
+    json(String(url).includes("initial_vacancy") ? { date_with_status: { dateList: [] } } : { members: 1, selection: {} }),
+  );
   await withSession(async (dir) => {
     const file = path.join(dir, "tabelog.session.json");
     fs.writeFileSync(file, "{not json sg-secret-cookie");
@@ -154,25 +166,36 @@ test("two config directories in one process keep their own cookies", async (t) =
   t.mock.method(globalThis, "fetch", async (url, opts = {}) => {
     seen.push({ asking, cookie: opts.headers?.Cookie || "" });
     // Each answer sets a cookie named after the directory that asked.
-    return json(String(url).includes("initial_vacancy")
-      ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 20, available: 2 }] } }
-      : { members: 1, selection: { 0: { time: "18:00" } } }, 200, { "set-cookie": `seen_${asking}=1; Path=/` });
+    return json(
+      String(url).includes("initial_vacancy")
+        ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 20, available: 2 }] } }
+        : { members: 1, selection: { 0: { time: "18:00" } } },
+      200,
+      { "set-cookie": `seen_${asking}=1; Path=/` },
+    );
   });
 
-  await withSession((one) => withSession(async (two) => {
-    const dirs = { one, two };
-    for (const name of ["one", "two", "one", "two"]) {
-      asking = name;
-      const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/11/", shop: "two-dirs", partySize: 1 };
-      assert.equal((await availability(shop, { date: "2026-12-20" }, { dir: dirs[name] })).slots.length, 1);
-    }
-    const other = { one: "two", two: "one" };
-    for (const { asking: name, cookie } of seen) {
-      assert.match(cookie, new RegExp(`SID=${name}`), cookie);
-      assert.doesNotMatch(cookie, new RegExp(`${other[name]}`), cookie);
-    }
-    assert.ok(seen.some(({ cookie }) => /seen_one/.test(cookie)) && seen.some(({ cookie }) => /seen_two/.test(cookie)));
-  }, { SID: "two" }), { SID: "one" });
+  await withSession(
+    (one) =>
+      withSession(
+        async (two) => {
+          const dirs = { one, two };
+          for (const name of ["one", "two", "one", "two"]) {
+            asking = name;
+            const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/11/", shop: "two-dirs", partySize: 1 };
+            assert.equal((await availability(shop, { date: "2026-12-20" }, { dir: dirs[name] })).slots.length, 1);
+          }
+          const other = { one: "two", two: "one" };
+          for (const { asking: name, cookie } of seen) {
+            assert.match(cookie, new RegExp(`SID=${name}`), cookie);
+            assert.doesNotMatch(cookie, new RegExp(`${other[name]}`), cookie);
+          }
+          assert.ok(seen.some(({ cookie }) => /seen_one/.test(cookie)) && seen.some(({ cookie }) => /seen_two/.test(cookie)));
+        },
+        { SID: "two" },
+      ),
+    { SID: "one" },
+  );
 });
 
 test("one cycle's calendar read with a session is not another config's answer", async (t) => {
@@ -185,14 +208,24 @@ test("one cycle's calendar read with a session is not another config's answer", 
     return json({ members: 1, selection: {} });
   });
 
-  await withSession((one) => withSession(async (two) => {
-    const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/12/", shop: "shared-cycle", partySize: 1 };
-    const context = createContext();
-    for (const dir of [one, two, one, undefined]) await availability(shop, { date: "2026-12-20" }, { context, dir });
-    // Each config's session reads the calendar once (both paths); the anonymous read reads its own.
-    assert.equal(calendars.length, 6);
-    assert.deepEqual(calendars.map((cookie) => /SID=(\w+)/.exec(cookie)?.[1] ?? null), ["one", "one", "two", "two", null, null]);
-  }, { SID: "two" }), { SID: "one" });
+  await withSession(
+    (one) =>
+      withSession(
+        async (two) => {
+          const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/12/", shop: "shared-cycle", partySize: 1 };
+          const context = createContext();
+          for (const dir of [one, two, one, undefined]) await availability(shop, { date: "2026-12-20" }, { context, dir });
+          // Each config's session reads the calendar once (both paths); the anonymous read reads its own.
+          assert.equal(calendars.length, 6);
+          assert.deepEqual(
+            calendars.map((cookie) => /SID=(\w+)/.exec(cookie)?.[1] ?? null),
+            ["one", "one", "two", "two", null, null],
+          );
+        },
+        { SID: "two" },
+      ),
+    { SID: "one" },
+  );
 });
 
 test("a rejected session is dropped instead of blocking the watch", async (t) => {
@@ -202,21 +235,29 @@ test("a rejected session is dropped instead of blocking the watch", async (t) =>
     seen.push({ url: String(url), cookie });
     if (String(url).includes("/en/tokyo/")) return new Response("<html></html>", { status: 200 });
     if (/SID=stale/.test(cookie)) return new Response("throttled", { status: 403 });
-    return json(String(url).includes("initial_vacancy")
-      ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 20, available: 2 }] } }
-      : { members: 1, selection: { 0: { time: "18:00", url: "/en/booking/form_course/new?member=1" } } });
+    return json(
+      String(url).includes("initial_vacancy")
+        ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 20, available: 2 }] } }
+        : { members: 1, selection: { 0: { time: "18:00", url: "/en/booking/form_course/new?member=1" } } },
+    );
   });
 
-  await withSession(async (dir) => {
-    const slots = await availability(
-      { url: "https://tabelog.com/en/tokyo/A1301/A130101/2/", shop: "stale-session-test", partySize: 1 },
-      { date: "2026-12-20" },
-      { dir },
-    );
-    assert.equal(slots.status, "ok");
-    assert.equal(slots.slots.length, 1);
-    assert.ok(seen.some((r) => !r.cookie), "should retry without the rejected cookies");
-  }, { SID: "stale" });
+  await withSession(
+    async (dir) => {
+      const slots = await availability(
+        { url: "https://tabelog.com/en/tokyo/A1301/A130101/2/", shop: "stale-session-test", partySize: 1 },
+        { date: "2026-12-20" },
+        { dir },
+      );
+      assert.equal(slots.status, "ok");
+      assert.equal(slots.slots.length, 1);
+      assert.ok(
+        seen.some((r) => !r.cookie),
+        "should retry without the rejected cookies",
+      );
+    },
+    { SID: "stale" },
+  );
 });
 
 // A Tabelog API whose English calendar, Japanese calendar, or Japanese
@@ -247,7 +288,12 @@ async function withSession(run, cookies = { SID: "test" }) {
 test("a failed Japanese fallback makes an empty English vacancy incomplete", async () => {
   await withSession(async (dir) => {
     const { result } = await against(partialTabelog({ failJapaneseVacancy: true }), () =>
-      availability({ url: "https://tabelog.com/en/tokyo/A1301/A130101/5/", shop: "ja-fallback-failure", partySize: 1 }, { date: "2026-12-30" }, { dir }));
+      availability(
+        { url: "https://tabelog.com/en/tokyo/A1301/A130101/5/", shop: "ja-fallback-failure", partySize: 1 },
+        { date: "2026-12-30" },
+        { dir },
+      ),
+    );
     assert.deepEqual(result.slots, []);
     assert.equal(result.coverage, "partial");
     assert.match(result.coverageDetail, /Japanese vacancy fallback failed: .*500/);
@@ -273,9 +319,12 @@ test("a failed calendar makes an otherwise empty vacancy incomplete, and keeps a
 
 test("the calendar decides a date: listed and not bookable is empty, unlisted is disabled", async () => {
   const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/7/", shop: "calendar-authority", partySize: 1 };
-  const respond = (url) => json(url.includes("initial_vacancy")
-    ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 30, available: 0 }] } }
-    : { members: 1, selection: {} });
+  const respond = (url) =>
+    json(
+      url.includes("initial_vacancy")
+        ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 30, available: 0 }] } }
+        : { members: 1, selection: {} },
+    );
   const { result: full, calls } = await against(respond, () => availability(shop, { date: "2026-12-30" }));
   assert.deepEqual(full, { status: "ok", slots: [] }, "a sold-out day is a complete empty answer");
   assert.equal(calls.filter((url) => url.includes("find_vacancy")).length, 0);
@@ -285,12 +334,27 @@ test("the calendar decides a date: listed and not bookable is empty, unlisted is
 
 test("an unreadable far-off date fails only a check of that date", async () => {
   const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/9/", shop: "odd-date", partySize: 1 };
-  const respond = (url) => json(url.includes("initial_vacancy")
-    ? { date_with_status: { dateList: [{ year: 2026, month: 12, day: 30, available: 0 }, { year: 2027, month: 2, day: 1, available: null }] } }
-    : { members: 1, selection: {} });
+  const respond = (url) =>
+    json(
+      url.includes("initial_vacancy")
+        ? {
+            date_with_status: {
+              dateList: [
+                { year: 2026, month: 12, day: 30, available: 0 },
+                { year: 2027, month: 2, day: 1, available: null },
+              ],
+            },
+          }
+        : { members: 1, selection: {} },
+    );
   const { result: watched } = await against(respond, () => availability(shop, { date: "2026-12-30" }));
   assert.deepEqual(watched, { status: "ok", slots: [] });
-  const { result: odd } = await against(respond, () => availability(shop, { date: "2027-02-01" }).then(() => "no error", (err) => err.message));
+  const { result: odd } = await against(respond, () =>
+    availability(shop, { date: "2027-02-01" }).then(
+      () => "no error",
+      (err) => err.message,
+    ),
+  );
   assert.match(odd, /unexpected calendar payload/);
 });
 
@@ -311,14 +375,18 @@ test("an empty English vacancy is incomplete when the Japanese status cannot be 
 
 test("one cycle reads the calendar once for every target date; the next cycle reads it again", async () => {
   const shop = { url: "https://tabelog.com/en/tokyo/A1301/A130101/4/", shop: "cycle-test", partySize: 1 };
-  const respond = (url) => json(url.includes("initial_vacancy")
-    ? { date_with_status: { dateList: [20, 21].map((day) => ({ year: 2026, month: 12, day, available: 2 })) } }
-    : { members: 1, selection: {} });
+  const respond = (url) =>
+    json(
+      url.includes("initial_vacancy")
+        ? { date_with_status: { dateList: [20, 21].map((day) => ({ year: 2026, month: 12, day, available: 2 })) } }
+        : { members: 1, selection: {} },
+    );
   const calendars = (calls) => calls.filter((url) => url.includes("initial_vacancy")).length;
 
   const context = createContext();
   const cycle = await against(respond, () =>
-    Promise.all(["2026-12-20", "2026-12-21"].map((date) => availability(shop, { date }, { context }))));
+    Promise.all(["2026-12-20", "2026-12-21"].map((date) => availability(shop, { date }, { context }))),
+  );
   // The English and the Japanese calendar, once each, then one vacancy call per date.
   assert.equal(calendars(cycle.calls), 2);
   assert.equal(cycle.calls.length, 4);
@@ -344,9 +412,28 @@ test("a failed calendar is shared by the rest of its cycle", async () => {
 });
 
 test("mergeCalendars takes a date as bookable when either path says so", () => {
-  const en = new Map([["a", 2], ["b", 0], ["c", 3], ["d", 0]]);
-  const ja = new Map([["a", 1], ["b", 2], ["c", 2], ["e", 0]]);
-  assert.deepEqual([...mergeCalendars(en, ja)], [["a", 2], ["b", 2], ["c", 2], ["d", 0], ["e", 0]]);
+  const en = new Map([
+    ["a", 2],
+    ["b", 0],
+    ["c", 3],
+    ["d", 0],
+  ]);
+  const ja = new Map([
+    ["a", 1],
+    ["b", 2],
+    ["c", 2],
+    ["e", 0],
+  ]);
+  assert.deepEqual(
+    [...mergeCalendars(en, ja)],
+    [
+      ["a", 2],
+      ["b", 2],
+      ["c", 2],
+      ["d", 0],
+      ["e", 0],
+    ],
+  );
   assert.deepEqual([...mergeCalendars(new Map([["x", 4]]), new Map([["x", 0]]))], [["x", 4]]);
 });
 
@@ -365,17 +452,20 @@ test("a session lets the Japanese vacancy call fill a date the English path left
     return json({ members: 1, selection });
   });
 
-  await withSession(async (dir) => {
-    const result = await availability(
-      { url: "https://tabelog.com/en/tokyo/A1301/A130101/3/", shop: "ja-fallback-test", partySize: 1 },
-      { date: "2026-12-30" },
-      { dir },
-    );
-    assert.equal(result.status, "ok");
-    assert.equal(result.slots.length, 1);
-    assert.equal(result.slots[0].seconds, 18 * 3600);
-    assert.ok(seen.some((u) => !u.includes("/en/") && u.includes("find_vacancy")));
-  }, { SID: "live" });
+  await withSession(
+    async (dir) => {
+      const result = await availability(
+        { url: "https://tabelog.com/en/tokyo/A1301/A130101/3/", shop: "ja-fallback-test", partySize: 1 },
+        { date: "2026-12-30" },
+        { dir },
+      );
+      assert.equal(result.status, "ok");
+      assert.equal(result.slots.length, 1);
+      assert.equal(result.slots[0].seconds, 18 * 3600);
+      assert.ok(seen.some((u) => !u.includes("/en/") && u.includes("find_vacancy")));
+    },
+    { SID: "live" },
+  );
 });
 
 test("a rate-limited warm-up defers Tabelog like a rate-limited calendar", async () => {

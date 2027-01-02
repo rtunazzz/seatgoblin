@@ -174,7 +174,12 @@ test("only exact supported affirmative clauses book, with case, newline, and pun
 
 test("success URLs, unsupported wording, and unrecognized negations are not confirmation", () => {
   for (const path of ["complete", "completed", "confirmed", "done"]) {
-    for (const text of ["", "Processing your payment", "Reservation successfully finalized", "Your reservation has not yet been validated"]) {
+    for (const text of [
+      "",
+      "Processing your payment",
+      "Reservation successfully finalized",
+      "Your reservation has not yet been validated",
+    ]) {
       assertUnknown(`https://www.tablecheck.com/en/shops/x/reserve/${path}`, text);
     }
   }
@@ -221,12 +226,7 @@ test("only exact supported payment failure clauses without reservation evidence 
 });
 
 test("negated payment failures remain unknown alone and do not contradict confirmation", () => {
-  const negated = [
-    "Your payment has not failed.",
-    "Your payment was not declined.",
-    "Your card has not expired.",
-    "No payment failed.",
-  ];
+  const negated = ["Your payment has not failed.", "Your payment was not declined.", "Your card has not expired.", "No payment failed."];
   for (const url of outcomeUrls) {
     for (const text of negated) {
       assertUnknown(url, text);
@@ -240,12 +240,6 @@ test("negated payment failures remain unknown alone and do not contradict confir
 });
 
 test("3-D Secure pages retain their classifications", () => {
-  assert.equal(
-    paymentOutcome({ url: "https://acs.example.com/challenge", text: "Enter the code from your bank" }).status,
-    "3ds",
-  );
-  assert.equal(
-    paymentOutcome({ url: "https://acs.example.com/challenge", text: "Your payment was declined." }).definite,
-    true,
-  );
+  assert.equal(paymentOutcome({ url: "https://acs.example.com/challenge", text: "Enter the code from your bank" }).status, "3ds");
+  assert.equal(paymentOutcome({ url: "https://acs.example.com/challenge", text: "Your payment was declined." }).definite, true);
 });

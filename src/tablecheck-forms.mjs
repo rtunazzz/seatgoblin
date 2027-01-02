@@ -67,7 +67,8 @@ export function formEntries(form) {
 export function csrfToken(html) {
   const meta = html.match(/<meta[^>]+name="csrf-token"[^>]+content="([^"]+)"/i);
   if (meta) return meta[1];
-  const input = html.match(/<input[^>]+name="authenticity_token"[^>]+value="([^"]+)"/i) ||
+  const input =
+    html.match(/<input[^>]+name="authenticity_token"[^>]+value="([^"]+)"/i) ||
     html.match(/<input[^>]+value="([^"]+)"[^>]+name="authenticity_token"/i);
   return input?.[1] ?? null;
 }
@@ -102,7 +103,8 @@ export function parseQuestions(html) {
     const qid = attr(idInput[0], "value");
     if (!qid) continue;
     const selected = /<input\b[^>]*name="reservation\[enquete_drafts_attributes\]\[\d+\]\[is_selected\]"[^>]*>/.test(block);
-    const kind = ["checkboxes", "checkbox", "radio", "textarea"].find((name) => block.includes(`question-item-${name}`)) ??
+    const kind =
+      ["checkboxes", "checkbox", "radio", "textarea"].find((name) => block.includes(`question-item-${name}`)) ??
       (selected ? "checkbox" : "other");
     questions.push({
       index: Number(idInput[1]),

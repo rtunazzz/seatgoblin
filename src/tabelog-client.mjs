@@ -248,7 +248,8 @@ export async function availability(request, target, { context = createContext(),
   // A calendar read with one config's cookies is never another config's answer.
   const { days, jaDays, gap } = await context.calendar(`${shop.shop}\0${dir ?? ""}`, shop);
   // Positives from a partial read still alert; its empty answer is not a proven absence.
-  const answer = (slots, missed = gap) => (missed ? { status: "ok", slots, coverage: "partial", coverageDetail: missed } : { status: "ok", slots });
+  const answer = (slots, missed = gap) =>
+    missed ? { status: "ok", slots, coverage: "partial", coverageDetail: missed } : { status: "ok", slots };
   // Beyond the calendar's window nothing is known. A date it lists as not
   // bookable is an empty answer: a seat seen there before has gone.
   if (!days.has(target.date)) return { status: "disabled", slots: [] };

@@ -73,18 +73,11 @@ test("a weekday filter keeps the named days of a range or a rolling window", () 
   // 2026-12-10 is a Thursday, so the next Friday and Saturday fall inside.
   assert.deepEqual(dates([{ days: 3, weekdays: ["fri", "sat"] }], "2026-12-10"), ["2026-12-11", "2026-12-12"]);
   assert.deepEqual(dates([{ days: 3, weekdays: ["sun"] }], "2026-12-10"), []);
-  assert.deepEqual(dates([{ from: "2026-12-07", to: "2026-12-13", weekdays: ["sat", "sun"] }], "2026-12-01"), [
-    "2026-12-12",
-    "2026-12-13",
-  ]);
+  assert.deepEqual(dates([{ from: "2026-12-07", to: "2026-12-13", weekdays: ["sat", "sun"] }], "2026-12-01"), ["2026-12-12", "2026-12-13"]);
 });
 
 test("the first selector to match a date supplies its window", () => {
-  const selectors = [
-    { date: "2026-12-24", before: "16:00" },
-    { from: "2026-12-20", to: "2026-12-26", after: "17:00" },
-    { days: 30 },
-  ];
+  const selectors = [{ date: "2026-12-24", before: "16:00" }, { from: "2026-12-20", to: "2026-12-26", after: "17:00" }, { days: 30 }];
   const targets = expandTargets(selectors, "2026-12-20");
   assert.equal(targets.length, 30);
   assert.deepEqual(targets[0], { date: "2026-12-20", after: "17:00" });
@@ -96,24 +89,22 @@ test("the first selector to match a date supplies its window", () => {
 
 test("a weekday rule yields to an exact date it covers, but not to a later one", () => {
   const targets = expandTargets(
-    [{ from: "2026-12-07", to: "2026-12-13", weekdays: ["sat"] }, { date: "2026-12-12", after: "12:00" }],
+    [
+      { from: "2026-12-07", to: "2026-12-13", weekdays: ["sat"] },
+      { date: "2026-12-12", after: "12:00" },
+    ],
     "2026-12-10",
   );
   assert.deepEqual(targets, [{ date: "2026-12-12" }]);
 });
 
 test("targets come out sorted and unique whatever the selector order", () => {
-  assert.deepEqual(
-    dates(
-      [
-        { date: "2026-01-05" },
-        { from: "2026-01-03", to: "2026-01-06" },
-        { date: "2026-01-03" },
-      ],
-      "2026-01-01",
-    ),
-    ["2026-01-03", "2026-01-04", "2026-01-05", "2026-01-06"],
-  );
+  assert.deepEqual(dates([{ date: "2026-01-05" }, { from: "2026-01-03", to: "2026-01-06" }, { date: "2026-01-03" }], "2026-01-01"), [
+    "2026-01-03",
+    "2026-01-04",
+    "2026-01-05",
+    "2026-01-06",
+  ]);
 });
 
 test("expansion leaves the selectors alone and hands out fresh targets", () => {

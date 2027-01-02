@@ -19,13 +19,79 @@ import { createHostRunner, friendOf, pushSpec } from "./host-runner.mjs";
 import { loadPushKeys, subscription } from "./webpush.mjs";
 import { LookupRefusal, MIN_QUERY, MIN_RADIUS_KM, approximate, createPlaceLookup, validCoordinates } from "./host-places.mjs";
 import {
-  AHEAD, ASSETS, DEFAULT_ZONE, MAX_DATES, PHOTOS, PRICES, SERVICE_WORKER, TILES, RADII, TIMES, manifest, renderAlerts, renderAppStart, renderChoose, renderContinue, renderDeadInvite,
-  renderDeadIcon, renderFailed, renderFood, renderBrokenList, renderGone, renderNotFound, renderHidden, renderMissingWatch, renderPlaces, renderSignedOut, renderSwitch, renderTable, renderTableLink, renderTabs, inSentence, summary,
+  AHEAD,
+  ASSETS,
+  DEFAULT_ZONE,
+  MAX_DATES,
+  PHOTOS,
+  PRICES,
+  SERVICE_WORKER,
+  TILES,
+  RADII,
+  TIMES,
+  manifest,
+  renderAlerts,
+  renderAppStart,
+  renderChoose,
+  renderContinue,
+  renderDeadInvite,
+  renderDeadIcon,
+  renderFailed,
+  renderFood,
+  renderBrokenList,
+  renderGone,
+  renderNotFound,
+  renderHidden,
+  renderMissingWatch,
+  renderPlaces,
+  renderSignedOut,
+  renderSwitch,
+  renderTable,
+  renderTableLink,
+  renderTabs,
+  inSentence,
+  summary,
 } from "./host-page.mjs";
 import {
-  HostedRefusal, LINK_PROVIDERS, MAX_AREAS, MAX_DAYS_AHEAD, MAX_DEVICES, MAX_RADIUS_KM, MAX_RESTAURANTS, addDevice, confirmPlace, confirmed as confirmedUser,
-  MAX_HIDDEN, csrfFor, discordWebhook, dismissLost, dropDevice, findUser, hideShop, inviteUser, markFailing, newNtfyTopic, ntfyBase, pauseAll, places, readUsers, readWatchList, ready,
-  removePlace, renewDevice, revokeUser, routeOf, sameSecret, saveWatchList, showShop, switchPlace, testedTarget, updateUser, usersDir, validateHosted, watchKey,
+  HostedRefusal,
+  LINK_PROVIDERS,
+  MAX_AREAS,
+  MAX_DAYS_AHEAD,
+  MAX_DEVICES,
+  MAX_RADIUS_KM,
+  MAX_RESTAURANTS,
+  addDevice,
+  confirmPlace,
+  confirmed as confirmedUser,
+  MAX_HIDDEN,
+  csrfFor,
+  discordWebhook,
+  dismissLost,
+  dropDevice,
+  findUser,
+  hideShop,
+  inviteUser,
+  markFailing,
+  newNtfyTopic,
+  ntfyBase,
+  pauseAll,
+  places,
+  readUsers,
+  readWatchList,
+  ready,
+  removePlace,
+  renewDevice,
+  revokeUser,
+  routeOf,
+  sameSecret,
+  saveWatchList,
+  showShop,
+  switchPlace,
+  testedTarget,
+  updateUser,
+  usersDir,
+  validateHosted,
+  watchKey,
 } from "./host-store.mjs";
 
 const USAGE = `
@@ -57,14 +123,17 @@ if (["-h", "--help", "help"].includes(command)) {
   process.exit(0);
 }
 process.argv = [process.argv[0], process.argv[1], ...rest];
-const args = cliArgs({
-  dir: { type: "string" },
-  url: { type: "string" },
-  name: { type: "string" },
-  port: { type: "string", default: "8788" },
-  bind: { type: "string", default: "127.0.0.1" },
-  ntfy: { type: "string", default: "https://ntfy.sh" },
-}, USAGE);
+const args = cliArgs(
+  {
+    dir: { type: "string" },
+    url: { type: "string" },
+    name: { type: "string" },
+    port: { type: "string", default: "8788" },
+    bind: { type: "string", default: "127.0.0.1" },
+    ntfy: { type: "string", default: "https://ntfy.sh" },
+  },
+  USAGE,
+);
 
 function exit(message) {
   console.error(`Error: ${message}`);
@@ -78,7 +147,15 @@ const data = path.resolve(args.dir);
 /** The public address: http(s), an origin only, since the page's routes start at /. */
 function publicUrl(value) {
   const url = URL.canParse(value ?? "") ? new URL(value) : null;
-  if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+  if (
+    !url ||
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
     exit("--url must be the http(s) address friends open, with no path, e.g. https://alerts.example.com");
   }
   return url;
@@ -94,7 +171,9 @@ if (command === "invite") {
     exit(err.message);
   }
   if (invited.replaced) {
-    console.error(`The previous link for ${args.name} no longer works.${invited.channelChanged ? " Every place their alerts went was reset too (ntfy, page notifications, Discord): nothing reaches them until they set alerts up again from their page." : ""}`);
+    console.error(
+      `The previous link for ${args.name} no longer works.${invited.channelChanged ? " Every place their alerts went was reset too (ntfy, page notifications, Discord): nothing reaches them until they set alerts up again from their page." : ""}`,
+    );
   }
   console.log(`${url.origin}/i/${invited.token}`);
   process.exit(0);
@@ -127,10 +206,17 @@ if (command === "list") {
     }
     const areas = shops?.filter((shop) => shop.provider === "nesnezeno").length;
     // Each place by its kind, never its address: on, off (a test arrived, switched off), or not confirmed yet.
-    const all = [...(user.devices ?? []).map((device) => ["page", device]), ...["ntfy", "discord"].filter((kind) => user[kind]).map((kind) => [kind, user[kind]])];
-    const alerts = all.length ? all.map(([kind, place]) => `${kind} ${place.on ? "on" : place.confirmed ? "off" : "not confirmed"}`).join(", ") : "not set up";
+    const all = [
+      ...(user.devices ?? []).map((device) => ["page", device]),
+      ...["ntfy", "discord"].filter((kind) => user[kind]).map((kind) => [kind, user[kind]]),
+    ];
+    const alerts = all.length
+      ? all.map(([kind, place]) => `${kind} ${place.on ? "on" : place.confirmed ? "off" : "not confirmed"}`).join(", ")
+      : "not set up";
     const own = shops?.filter((shop) => shop.alerts).length;
-    const watching = shops ? `${shops.length - areas} restaurants, ${areas} areas${own ? ` (${own} with their own places)` : ""}` : "unreadable config.json";
+    const watching = shops
+      ? `${shops.length - areas} restaurants, ${areas} areas${own ? ` (${own} with their own places)` : ""}`
+      : "unreadable config.json";
     console.log(`${user.name}\talerts: ${alerts}\t${watching}\tinvited ${user.created}`);
   }
   process.exit(0);
@@ -179,9 +265,14 @@ const NOTICES = {
   ntfy: "Your topic is ready.",
   discord: "Webhook saved.",
   // Once this version has been checked, when it was is on the page already.
-  added: (watch) => (watch.sight ? "Saved." : `Saved. The first check is ${firstCheck()}. ${watch.kind === "food"
-    ? "What's on sale nearby will show here, and you'll get an alert for each offer that goes on sale from then on."
-    : "Free tables will show here, and you'll get an alert for each one it finds."}`),
+  added: (watch) =>
+    watch.sight
+      ? "Saved."
+      : `Saved. The first check is ${firstCheck()}. ${
+          watch.kind === "food"
+            ? "What's on sale nearby will show here, and you'll get an alert for each offer that goes on sale from then on."
+            : "Free tables will show here, and you'll get an alert for each one it finds."
+        }`,
   saved: (watch) => (watch.sight ? "Changes saved." : `Changes saved. The next check is ${firstCheck()}.`),
   removed: "Stopped watching.",
   paused: "Alerts paused.",
@@ -250,7 +341,10 @@ function screen(status, render, model = {}, { map = false, photos = false } = {}
 const json = (status, body) => respond(status, JSON.stringify(body), { type: "application/json; charset=utf-8" });
 /** Whether a browser asked for something to show, as a link or a form does, rather than a file or the page's script's JSON. */
 const wantsPage = (request) => (request.headers.get("accept") ?? "").includes("text/html");
-const notFound = (request) => (wantsPage(request) ? screen(404, ({ nonce }) => renderNotFound(nonce)) : respond(404, "Not found\n", { type: "text/plain; charset=utf-8" }));
+const notFound = (request) =>
+  wantsPage(request)
+    ? screen(404, ({ nonce }) => renderNotFound(nonce))
+    : respond(404, "Not found\n", { type: "text/plain; charset=utf-8" });
 const forbidden = () => respond(403, "Forbidden\n", { type: "text/plain; charset=utf-8" });
 const done = (where, key) => respond(303, "", { headers: { Location: `${where}${where.includes("?") ? "&" : "?"}done=${key}` } });
 const cookie = (token) => `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=34560000${secure ? "; Secure" : ""}`;
@@ -272,7 +366,11 @@ function sessionToken(request) {
 
 // This browser's device of the friend's, as the page's script names it in a
 // cookie, and whether it was asked once about alerts here ("yes" or "no").
-const cookieOf = (request, name) => (request.headers.get("cookie") ?? "").split(";").map((part) => part.trim().split("=")).find(([key]) => key === name)?.[1] ?? null;
+const cookieOf = (request, name) =>
+  (request.headers.get("cookie") ?? "")
+    .split(";")
+    .map((part) => part.trim().split("="))
+    .find(([key]) => key === name)?.[1] ?? null;
 const THIS = { iPhone: "This iPhone", iPad: "This iPad", "Android phone": "This phone" };
 
 /**
@@ -293,23 +391,32 @@ function alertsView(user, request) {
   const order = (place) => {
     const twins = found.filter((other) => other !== place && other.added && base(other.label) === base(place.label));
     if (place.id === mine || !place.added || !twins.length) return null;
-    const mark = twins.find((other) => other.id === mine)?.added ?? twins.map((other) => other.added).sort().at(-1);
+    const mark =
+      twins.find((other) => other.id === mine)?.added ??
+      twins
+        .map((other) => other.added)
+        .sort()
+        .at(-1);
     return place.added < mark ? "earlier" : "later";
   };
-  const all = found.map((place) => ({
-    id: place.id,
-    kind: place.kind,
-    name: place.id === mine ? name : place.label,
-    on: place.on,
-    confirmed: place.confirmed,
-    failing: place.failing,
-    ready: ready(place),
-    here: place.id === mine,
-    added: order(place),
-  })).sort((a, b) => b.here - a.here);
+  const all = found
+    .map((place) => ({
+      id: place.id,
+      kind: place.kind,
+      name: place.id === mine ? name : place.label,
+      on: place.on,
+      confirmed: place.confirmed,
+      failing: place.failing,
+      ready: ready(place),
+      here: place.id === mine,
+      added: order(place),
+    }))
+    .sort((a, b) => b.here - a.here);
   const topic = all.some((place) => place.kind === "ntfy") && new URL(user.ntfy.url);
   const here = all.find((place) => place.here);
-  const lost = (Array.isArray(user.lost) ? user.lost : []).filter((entry) => entry.confirmed && !entry.dismissed).map(({ id, label }) => ({ id, label }));
+  const lost = (Array.isArray(user.lost) ? user.lost : [])
+    .filter((entry) => entry.confirmed && !entry.dismissed)
+    .map(({ id, label }) => ({ id, label }));
   return {
     places: all,
     usual: all.filter((place) => place.on).map((place) => place.name),
@@ -319,10 +426,19 @@ function alertsView(user, request) {
     failing: all.some((place) => place.on) && all.every((place) => !place.on || place.failing),
     devices: (user.devices ?? []).map((device) => device.id),
     // `twin`: an iPhone's or iPad's Safari beside its Home Screen app that is on, which gets its notifications in its place.
-    here: { id: here?.id ?? null, ready: Boolean(here?.ready), name, kind: self.kind, asked: cookieOf(request, "seatgoblin-asked"), twin: self.kind === "iphone" && all.some((place) => place.on && place.name === self.label) },
+    here: {
+      id: here?.id ?? null,
+      ready: Boolean(here?.ready),
+      name,
+      kind: self.kind,
+      asked: cookieOf(request, "seatgoblin-asked"),
+      twin: self.kind === "iphone" && all.some((place) => place.on && place.name === self.label),
+    },
     lost,
     // Whether a device that stopped may be this browser, by its name: "iPhone", or "iPhone 2" for a second one.
-    lostHere: lost.some(({ label }) => label === self.label || (label.startsWith(`${self.label} `) && /^\d+$/.test(label.slice(self.label.length + 1)))),
+    lostHere: lost.some(
+      ({ label }) => label === self.label || (label.startsWith(`${self.label} `) && /^\d+$/.test(label.slice(self.label.length + 1))),
+    ),
     masked: user.discord && `…${user.discord.url.slice(-4)}`,
     ntfy: topic && {
       topic: topic.pathname.split("/").at(-1),
@@ -350,7 +466,9 @@ const wantsJson = (request) => (request.headers.get("accept") ?? "").includes("a
 const IN_APP = /FBAN|FBAV|FB_IAB|Instagram|Messenger|\bLine\/|MicroMessenger|Snapchat|TikTok|musical_ly|LinkedInApp|\bGSA\/|; wv\)/;
 
 // iPadOS names itself a Mac; the page's script sets the seatgoblin-ipad cookie on one, whose touch screen gives it away.
-const ipad = (request) => /Macintosh/.test(request.headers.get("user-agent") ?? "") && /(?:^|;\s*)seatgoblin-ipad=1(?:;|$)/.test(request.headers.get("cookie") ?? "");
+const ipad = (request) =>
+  /Macintosh/.test(request.headers.get("user-agent") ?? "") &&
+  /(?:^|;\s*)seatgoblin-ipad=1(?:;|$)/.test(request.headers.get("cookie") ?? "");
 
 /**
  * Which device's steps the alerts screen shows: the one asked for, else what
@@ -375,8 +493,26 @@ function deviceOf(request) {
   if (/iPhone|iPod/.test(agent)) return { kind: "iphone", label: "iPhone" };
   if (/iPad/.test(agent) || ipad(request)) return { kind: "iphone", label: "iPad" };
   if (/Android/.test(agent)) return { kind: "android", label: "Android phone" };
-  const browser = /Edg\//.test(agent) ? "Edge" : /OPR\//.test(agent) ? "Opera" : /Firefox\//.test(agent) ? "Firefox" : /Chrome\//.test(agent) ? "Chrome" : /Safari\//.test(agent) ? "Safari" : "Browser";
-  const system = /Macintosh|Mac OS X/.test(agent) ? "Mac" : /Windows/.test(agent) ? "Windows" : /CrOS/.test(agent) ? "Chromebook" : /Linux/.test(agent) ? "Linux" : "computer";
+  const browser = /Edg\//.test(agent)
+    ? "Edge"
+    : /OPR\//.test(agent)
+      ? "Opera"
+      : /Firefox\//.test(agent)
+        ? "Firefox"
+        : /Chrome\//.test(agent)
+          ? "Chrome"
+          : /Safari\//.test(agent)
+            ? "Safari"
+            : "Browser";
+  const system = /Macintosh|Mac OS X/.test(agent)
+    ? "Mac"
+    : /Windows/.test(agent)
+      ? "Windows"
+      : /CrOS/.test(agent)
+        ? "Chromebook"
+        : /Linux/.test(agent)
+          ? "Linux"
+          : "computer";
   return { kind: "other", label: `${browser} on ${system}` };
 }
 
@@ -429,8 +565,14 @@ function watchesView(entry, raw, alerts) {
     const site = PROVIDERS[providerOf(shop)]?.label ?? "The site";
     const sight = runner.sight(entry.id, shop);
     return {
-      id: idOf(shop, i), kind, name: shop.label || shop.name || shop.shop, place: shop.label ? shop.name : null, text: summary(kind, fieldsOf(shop)), site,
-      sight: kind === "food" ? unhidden(sight, hidden) : sight, to: ownPlaces(shop, alerts),
+      id: idOf(shop, i),
+      kind,
+      name: shop.label || shop.name || shop.shop,
+      place: shop.label ? shop.name : null,
+      text: summary(kind, fieldsOf(shop)),
+      site,
+      sight: kind === "food" ? unhidden(sight, hidden) : sight,
+      to: ownPlaces(shop, alerts),
       when: shop.window ? `Alerts ${windowText(shop.window)}` : null,
       paused: pausedAt(shop.paused, now) ? pauseText(shop.paused, now, zoneOf(shop)) : null,
       past: kind === "table" && datesPassed(shop, now),
@@ -474,7 +616,14 @@ function fieldsOf(shop, alerts) {
   if (isFood(shop)) {
     const [lat, lon] = shop.shop.split(",");
     // The place's words are its name: unchanged, they keep its coordinates.
-    for (const [name, value] of [["place", shop.name ?? ""], ["picked", shop.name ?? ""], ["lat", lat], ["lon", lon], ["picked-at", shop.shop]]) fields.set(name, value);
+    for (const [name, value] of [
+      ["place", shop.name ?? ""],
+      ["picked", shop.name ?? ""],
+      ["lat", lat],
+      ["lon", lon],
+      ["picked-at", shop.shop],
+    ])
+      fields.set(name, value);
     preset(fields, "radius", String(shop.radius), RADII.map(String));
     if (shop.filter?.maxPrice) preset(fields, "price", String(shop.filter.maxPrice), PRICES.map(String));
     else fields.set("price", "any");
@@ -494,7 +643,11 @@ function fieldsOf(shop, alerts) {
   fields.set("span", target.from ? "range" : "list");
   if (target.days) preset(fields, "ahead", String(target.days), AHEAD.map(String));
   else fields.set("ahead", "dates");
-  if (target.from) [["from-date", target.from], ["to-date", target.to]].forEach(([name, value]) => fields.set(name, value));
+  if (target.from)
+    [
+      ["from-date", target.from],
+      ["to-date", target.to],
+    ].forEach(([name, value]) => fields.set(name, value));
   for (const { date } of targets) if (date) fields.append("dates", date);
   if (shop.timezone) fields.set("timezone", shop.timezone);
   return fields;
@@ -503,7 +656,7 @@ function fieldsOf(shop, alerts) {
 /** An area's alert times as its form shows them; any time opens on weekdays from 9:00 to 17:00, should the friend choose. */
 function windowFields(fields, window) {
   fields.set("when", window ? "custom" : "any");
-  for (const day of window ? window.weekdays ?? WEEKDAYS : WEEKDAYS.slice(0, 5)) fields.append("alert-days", day);
+  for (const day of window ? (window.weekdays ?? WEEKDAYS) : WEEKDAYS.slice(0, 5)) fields.append("alert-days", day);
   fields.set("alert-after", window?.after ?? "09:00");
   fields.set("alert-before", window?.before ?? "17:00");
 }
@@ -523,16 +676,28 @@ const check = (ok, message, field, sites) => {
 const wholeNumber = (value, min, max) => /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max;
 // A decimal comma, as Czech keyboards type it, is a decimal point.
 const decimal = (value) => (/^-?\d+(?:[.,]\d+)?$/.test(value) ? Number(value.replace(",", ".")) : NaN);
-const titleCase = (slug) => slug.split(/[-_]+/).map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+const titleCase = (slug) =>
+  slug
+    .split(/[-_]+/)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
 // One line of display text: no control characters, as a place's words arrive from a form.
-const oneLine = (value) => String(value ?? "").replace(/\s+/g, " ").replace(/\p{C}/gu, "").trim();
+const oneLine = (value) =>
+  String(value ?? "")
+    .replace(/\s+/g, " ")
+    .replace(/\p{C}/gu, "")
+    .trim();
 const field = (fields, name) => (fields.get(name) ?? "").trim();
 const choice = (fields, name) => (fields.get(name) === "custom" ? field(fields, `${name}-custom`) : field(fields, name));
 
 /** A pasted restaurant link: the site it is from and the restaurant it names, or a plain refusal. */
 function restaurantLink(value) {
   check(value, "Paste a link to the restaurant's page.", "url");
-  check(URL.canParse(value) && new URL(value).protocol === "https:", "Paste the whole link from the address bar, starting with https://.", "url");
+  check(
+    URL.canParse(value) && new URL(value).protocol === "https:",
+    "Paste the whole link from the address bar, starting with https://.",
+    "url",
+  );
   const provider = detectProvider(value);
   check(provider, "That link isn't from a booking site this page knows.", "url", true);
   const api = PROVIDERS[provider];
@@ -542,7 +707,11 @@ function restaurantLink(value) {
   try {
     shop = api.parseShop({ shop: value }).shop;
   } catch {
-    check(false, `That doesn't look like a ${api.label} restaurant page. Open the restaurant on ${api.label} and copy the link from the address bar.`, "url");
+    check(
+      false,
+      `That doesn't look like a ${api.label} restaurant page. Open the restaurant on ${api.label} and copy the link from the address bar.`,
+      "url",
+    );
   }
   // A numeric id says nothing in an alert; a slug reads as the restaurant's name.
   return { provider, api, url: value, named: /^\d+$/.test(shop) ? "" : titleCase(shop) };
@@ -558,7 +727,10 @@ function storedLink(shop) {
   } catch (err) {
     if (!(err instanceof Invalid)) throw err;
     const label = PROVIDERS[shop.provider ?? detectProvider(String(shop.shop))]?.label ?? "its site";
-    return { link: { url: String(shop.shop), api: { label, timezone: true } }, refused: { message: "This page can't watch this link any more. You can stop watching it." } };
+    return {
+      link: { url: String(shop.shop), api: { label, timezone: true } },
+      refused: { message: "This page can't watch this link any more. You can stop watching it." },
+    };
   }
 }
 
@@ -576,10 +748,15 @@ function restaurantFrom(fields, link) {
   check(wholeNumber(party, 1, MAX_PARTY), `People must be a whole number from 1 to ${MAX_PARTY}.`, "party");
   const dated = fields.get("ahead") === "dates";
   check(dated || wholeNumber(ahead, 1, MAX_DAYS_AHEAD), `Days ahead must be a whole number from 1 to ${MAX_DAYS_AHEAD}.`, aheadField);
-  for (const key of ["after", "before"]) check(!(key === "after" ? after : before) || validClock(key === "after" ? after : before), "Times must look like 18:30.", key);
+  for (const key of ["after", "before"])
+    check(!(key === "after" ? after : before) || validClock(key === "after" ? after : before), "Times must look like 18:30.", key);
   check(!after || !before || after < before, "End time must be after start time.", "before");
   check(!timezone || validTimezone(timezone), "Pick a time zone from the list.", "timezone");
-  check(timezone || link.api.timezone || link.api.usualCountry, "Pick the restaurant's time zone: the city or region it is in.", "timezone");
+  check(
+    timezone || link.api.timezone || link.api.usualCountry,
+    "Pick the restaurant's time zone: the city or region it is in.",
+    "timezone",
+  );
   const weekdays = fields.getAll("weekdays").filter((day) => WEEKDAYS.includes(day));
   const days = weekdays.length && weekdays.length < WEEKDAYS.length ? { weekdays: WEEKDAYS.filter((day) => weekdays.includes(day)) } : {};
   const times = { ...(after && { after }), ...(before && { before }) };
@@ -597,7 +774,14 @@ function restaurantFrom(fields, link) {
       targets = [{ from: from < today ? today : from, to, ...days, ...times }];
     } else {
       // A list of dates is those days, whatever the weekdays say.
-      const dates = [...new Set(fields.getAll("dates").map((date) => date.trim()).filter(Boolean))].sort();
+      const dates = [
+        ...new Set(
+          fields
+            .getAll("dates")
+            .map((date) => date.trim())
+            .filter(Boolean),
+        ),
+      ].sort();
       check(dates.length, "Pick a date.", "dates");
       check(dates.length <= MAX_DATES && dates.every(isCalendarDate), "Pick dates from the calendar.", "dates");
       // A date that passed is dropped, so an edit of a list under way saves.
@@ -637,14 +821,22 @@ function offerFrom(fields) {
   const price = fields.get("price") === "any" ? "" : choice(fields, "price");
   const customField = (name) => (fields.get(name) === "custom" ? `${name}-custom` : undefined);
   // Rounding moves a spot up to about 0.8 km: an area of at least 1 km still holds where the friend is.
-  check(decimal(radius) >= MIN_RADIUS_KM && decimal(radius) <= MAX_RADIUS_KM, `Distance must be from ${MIN_RADIUS_KM} to ${MAX_RADIUS_KM} km.`, customField("radius"));
+  check(
+    decimal(radius) >= MIN_RADIUS_KM && decimal(radius) <= MAX_RADIUS_KM,
+    `Distance must be from ${MIN_RADIUS_KM} to ${MAX_RADIUS_KM} km.`,
+    customField("radius"),
+  );
   check(!price || wholeNumber(price, 1, 100_000), "The highest price must be a whole number of crowns.", customField("price"));
   areaOwn(fields);
   if (!latText && !lonText) {
     check(place, "Type an address or area, or use your location.", "place");
     return { search: place };
   }
-  check(picked || !place, "You typed an address and coordinates. Clear the address to use the coordinates, or clear the coordinates to look the address up.", "place");
+  check(
+    picked || !place,
+    "You typed an address and coordinates. Clear the address to use the coordinates, or clear the coordinates to look the address up.",
+    "place",
+  );
   const [exactLat, exactLon] = [decimal(latText), decimal(lonText)];
   check(Number.isFinite(exactLat) && Number.isFinite(exactLon), "Latitude and longitude must be numbers, like 50.08 and 14.44.", "lat");
   check(validCoordinates(exactLat, exactLon), "Latitude goes from -90 to 90 and longitude from -180 to 180, like 50.08 and 14.44.", "lat");
@@ -720,10 +912,26 @@ function formScreen(status, entry, token, { kind, id, fields, error, link, name 
   const shop = raw?.shops[indexOf(raw, id)];
   // A watch's pause is its Edit screen's.
   const paused = pausedAt(shop?.paused, Date.now()) ? pauseText(shop.paused, Date.now(), zoneOf(shop)) : null;
-  const model = { csrf: csrfFor(token), id, fields, error, name, confirmed: confirmed(entry.user), alerts: alertsView(entry.user, entry.request), paused };
+  const model = {
+    csrf: csrfFor(token),
+    id,
+    fields,
+    error,
+    name,
+    confirmed: confirmed(entry.user),
+    alerts: alertsView(entry.user, entry.request),
+    paused,
+  };
   if (kind === "food") return screen(status, renderFood, { ...model, hidden: friendOf(entry.user).hidden.size }, { map: true });
   const chosen = fields.get("timezone");
-  const zone = typeof link.api.timezone === "string" ? link.api.timezone : chosen && validTimezone(chosen) ? chosen : link.api.usualCountry ? DEFAULT_ZONE : LAST_ZONE;
+  const zone =
+    typeof link.api.timezone === "string"
+      ? link.api.timezone
+      : chosen && validTimezone(chosen)
+        ? chosen
+        : link.api.usualCountry
+          ? DEFAULT_ZONE
+          : LAST_ZONE;
   return screen(status, renderTable, {
     ...model,
     site: link.api.label,
@@ -737,7 +945,19 @@ function formScreen(status, entry, token, { kind, id, fields, error, link, name 
 }
 
 // The form fields a places screen carries along to its next post; the place itself is what it asks.
-const CARRIED = ["radius", "radius-custom", "price", "price-custom", "alerts", "alerts-to", "label", "when", "alert-days", "alert-after", "alert-before"];
+const CARRIED = [
+  "radius",
+  "radius-custom",
+  "price",
+  "price-custom",
+  "alerts",
+  "alerts-to",
+  "label",
+  "when",
+  "alert-days",
+  "alert-after",
+  "alert-before",
+];
 
 async function placesScreen(entry, token, { fields, id, query }) {
   let found = null;
@@ -746,7 +966,8 @@ async function placesScreen(entry, token, { fields, id, query }) {
     found = await lookup.search(entry.id, query);
   } catch (err) {
     if (!(err instanceof LookupRefusal)) throw err;
-    if (err.code === "short") return formScreen(400, entry, token, { kind: "food", id, fields, error: { message: LOOKUP.short, field: "place" } });
+    if (err.code === "short")
+      return formScreen(400, entry, token, { kind: "food", id, fields, error: { message: LOOKUP.short, field: "place" } });
     refusal = LOOKUP[err.code];
   }
   return screen(200, renderPlaces, {
@@ -782,7 +1003,8 @@ async function save(entry, token, fields, { kind, raw, index }) {
     }
   }
   // Until a test is confirmed, every save leads on to finishing the setup; after it, to the tab the watch is on.
-  const saved = (shop, at, key) => (confirmed(entry.user) ? done(`/${tabOf(kind)}?watch=${encodeURIComponent(idOf(shop, at))}`, key) : done("/alerts", "first"));
+  const saved = (shop, at, key) =>
+    confirmed(entry.user) ? done(`/${tabOf(kind)}?watch=${encodeURIComponent(idOf(shop, at))}`, key) : done("/alerts", "first");
   let shop;
   try {
     const built = kind === "table" ? restaurantFrom(fields, link) : offerFrom(fields);
@@ -801,7 +1023,8 @@ async function save(entry, token, fields, { kind, raw, index }) {
         if (shop[key]) next[key] = shop[key];
         else delete next[key];
       }
-      if (JSON.stringify(next) !== JSON.stringify(raw.shops[again])) saveWatchList(entry.dir, { ...raw, shops: raw.shops.with(again, next) });
+      if (JSON.stringify(next) !== JSON.stringify(raw.shops[again]))
+        saveWatchList(entry.dir, { ...raw, shops: raw.shops.with(again, next) });
       return saved(next, again, "added");
     }
     // Compared as the config names shops, so two links to one restaurant are
@@ -809,13 +1032,18 @@ async function save(entry, token, fields, { kind, raw, index }) {
     const spot = (name) => (kind === "food" ? name.split(",").map(Number).map(approximate).join(",") : name);
     const same = spot(PROVIDERS[shop.provider].parseShop(shop).shop);
     const others = raw.shops.filter((_, i) => i !== index);
-    const watched = (others.length ? validateHosted({ ...raw, shops: others }, entry.dir).shops : []).filter((other) => other.provider === shop.provider);
+    const watched = (others.length ? validateHosted({ ...raw, shops: others }, entry.dir).shops : []).filter(
+      (other) => other.provider === shop.provider,
+    );
     if (kind === "food" && old && spot(old.shop) === same) {
       // An area edited where it was is never refused for a neighbour it
       // already had: should that one hold the rounded spot, it keeps its own.
       if (watched.some((other) => other.shop === same)) shop.shop = old.shop;
     } else {
-      check(!watched.some((other) => spot(other.shop) === same), kind === "food" ? "You're already watching that spot." : "You're already watching that restaurant.");
+      check(
+        !watched.some((other) => spot(other.shop) === same),
+        kind === "food" ? "You're already watching that spot." : "You're already watching that restaurant.",
+      );
     }
     saveWatchList(entry.dir, { ...raw, shops: old ? raw.shops.with(index, shop) : [...raw.shops, shop] });
   } catch (err) {
@@ -866,29 +1094,33 @@ function alertsScreen(status, entry, token, { request, form, place, via, notice,
  * message goes through.
  */
 function testPlaces(entry, list) {
-  return Promise.all(list.map(async (place) => {
-    let gone = false;
-    const callbacks = {
-      ttl: 5 * 60,
-      gone: (d) => {
-        gone = Boolean(dropDevice(entry.dir, (other) => other.id === d.id && other.endpoint === d.endpoint, "gone"));
-        if (gone) log.info("push-device-gone", { user: entry.id, device: d.id });
-      },
-      failed: (d) => markFailing(entry.dir, d.endpoint, true),
-      delivered: (d) => markFailing(entry.dir, d.endpoint, false),
-    };
-    const way = !place.spec.push && place.kind;
-    try {
-      await createNotifier(buildTargets(pushSpec(place.spec, push, callbacks), undefined, { attempts: 1, timeoutMs: 5000, redirect: "error" })).send([TEST]);
-    } catch (err) {
-      // A target's error names it and a status, never its URL.
-      log.warn("test-alert-failed", { user: entry.id, error: err.message });
-      if (way) markFailing(entry.dir, way, true);
-      return { place, ok: false, gone };
-    }
-    if (way) markFailing(entry.dir, way, false);
-    return { place, ok: true, gone: false };
-  }));
+  return Promise.all(
+    list.map(async (place) => {
+      let gone = false;
+      const callbacks = {
+        ttl: 5 * 60,
+        gone: (d) => {
+          gone = Boolean(dropDevice(entry.dir, (other) => other.id === d.id && other.endpoint === d.endpoint, "gone"));
+          if (gone) log.info("push-device-gone", { user: entry.id, device: d.id });
+        },
+        failed: (d) => markFailing(entry.dir, d.endpoint, true),
+        delivered: (d) => markFailing(entry.dir, d.endpoint, false),
+      };
+      const way = !place.spec.push && place.kind;
+      try {
+        await createNotifier(
+          buildTargets(pushSpec(place.spec, push, callbacks), undefined, { attempts: 1, timeoutMs: 5000, redirect: "error" }),
+        ).send([TEST]);
+      } catch (err) {
+        // A target's error names it and a status, never its URL.
+        log.warn("test-alert-failed", { user: entry.id, error: err.message });
+        if (way) markFailing(entry.dir, way, true);
+        return { place, ok: false, gone };
+      }
+      if (way) markFailing(entry.dir, way, false);
+      return { place, ok: true, gone: false };
+    }),
+  );
 }
 
 const TEST = embed({ title: "SeatGoblin test", description: "It works. Your table and food alerts will arrive here.", color: COLORS.slot });
@@ -912,7 +1144,9 @@ const subscriptionFrom = (form) => subscription({ endpoint: form.get("endpoint")
 function claimBrowser(entry, sub) {
   for (const other of readUsers(data)) {
     if (other.id === entry.id || other.error) continue;
-    const dropped = other.user.devices?.some((device) => device.endpoint === sub.endpoint) && dropDevice(other.dir, (device) => device.endpoint === sub.endpoint, "moved");
+    const dropped =
+      other.user.devices?.some((device) => device.endpoint === sub.endpoint) &&
+      dropDevice(other.dir, (device) => device.endpoint === sub.endpoint, "moved");
     if (dropped) log.info("push-device-moved", { user: other.id });
   }
 }
@@ -943,29 +1177,43 @@ function tabsScreen(entry, token, request, tab) {
   const alerts = alertsView(entry.user, request);
   const watches = watchesView(entry, raw, alerts);
   const params = new URL(request.url).searchParams;
-  return screen(200, renderTabs, {
-    tab: tab ?? (watches.some((w) => w.kind === "food") || !watches.length ? "food" : "tables"),
-    watches,
-    area: params.get("area"),
-    counts: counts(raw),
-    alerts,
-    // Asked once on a browser that is none of the friend's devices, while
-    // alerts go elsewhere: never inside another app's browser, nor where a
-    // device that is on has this one's name (an iPhone's Safari, beside its Home Screen icon),
-    // nor while everything is paused or failing or a device stopped, whose own card leads.
-    ask: pushable && alerts.usual.length > 0 && !alerts.failing && !alerts.lost.length && !pausedAll(entry.user, raw) && !alerts.here.id && !alerts.here.asked && !alerts.usual.includes(deviceOf(request).label) && !IN_APP.test(request.headers.get("user-agent") ?? ""),
-    csrf: csrfFor(token),
-    pushable,
-    publicKey: pushKeys.publicKey,
-    status: checkStatus(entry),
-    now: Date.now(),
-    every: runner.interval,
-    notice: notice(request, watches),
-    paused: pausedAll(entry.user, raw),
-    hidden: friendOf(entry.user).hidden.size,
-    // A shop just hidden, to undo.
-    undo: params.get("done") === "hidden" ? (entry.user.hidden ?? []).find((shop) => shop.id === params.get("shop")) ?? null : null,
-  }, { photos: true });
+  return screen(
+    200,
+    renderTabs,
+    {
+      tab: tab ?? (watches.some((w) => w.kind === "food") || !watches.length ? "food" : "tables"),
+      watches,
+      area: params.get("area"),
+      counts: counts(raw),
+      alerts,
+      // Asked once on a browser that is none of the friend's devices, while
+      // alerts go elsewhere: never inside another app's browser, nor where a
+      // device that is on has this one's name (an iPhone's Safari, beside its Home Screen icon),
+      // nor while everything is paused or failing or a device stopped, whose own card leads.
+      ask:
+        pushable &&
+        alerts.usual.length > 0 &&
+        !alerts.failing &&
+        !alerts.lost.length &&
+        !pausedAll(entry.user, raw) &&
+        !alerts.here.id &&
+        !alerts.here.asked &&
+        !alerts.usual.includes(deviceOf(request).label) &&
+        !IN_APP.test(request.headers.get("user-agent") ?? ""),
+      csrf: csrfFor(token),
+      pushable,
+      publicKey: pushKeys.publicKey,
+      status: checkStatus(entry),
+      now: Date.now(),
+      every: runner.interval,
+      notice: notice(request, watches),
+      paused: pausedAll(entry.user, raw),
+      hidden: friendOf(entry.user).hidden.size,
+      // A shop just hidden, to undo.
+      undo: params.get("done") === "hidden" ? ((entry.user.hidden ?? []).find((shop) => shop.id === params.get("shop")) ?? null) : null,
+    },
+    { photos: true },
+  );
 }
 
 const ROUTES = {
@@ -974,7 +1222,10 @@ const ROUTES = {
   "GET /tables": (entry, token, request) => tabsScreen(entry, token, request, "tables"),
   "GET /add": (entry, token, request) => {
     const from = new URL(request.url).searchParams.get("from");
-    return screen(200, renderChoose, { counts: counts(readWatchList(entry.dir)), from: ["tables", "alerts"].includes(from) ? from : "food" });
+    return screen(200, renderChoose, {
+      counts: counts(readWatchList(entry.dir)),
+      from: ["tables", "alerts"].includes(from) ? from : "food",
+    });
   },
   // The link first; once it names a restaurant, its details.
   "GET /add/table": (entry, token, request) => {
@@ -1019,15 +1270,23 @@ const ROUTES = {
       removed: `Removed.${watches ? ` ${watches === 1 ? "A watch that sent its alerts only there now uses" : `${watches} watches that sent their alerts only there now use`} the usual places.` : ""}`,
       sent: ok.length ? `Test sent to ${and(ok.map(inSentence))}. Check that it arrived.` : null,
     };
-    const missed = failed.length ? `It didn't reach ${and(failed.map(inSentence))}. Open ${failed.length === 1 ? "it" : "each"} below to check.` : null;
+    const missed = failed.length
+      ? `It didn't reach ${and(failed.map(inSentence))}. Open ${failed.length === 1 ? "it" : "each"} below to check.`
+      : null;
     return alertsScreen(200, entry, token, {
       request,
       place: params.get("place"),
       via: params.get("via"),
       // A test that reached some places and not others: one notice says both.
-      notice: notices[done] && missed ? { text: notices[done], warn: missed } : notices[done] ?? notice(request),
-      error: done === "unsent" ? { message: "Notifications are on, but the test didn't go through. Send another in a minute." }
-        : missed && !notices[done] ? { message: `The test didn't reach ${and(failed.map(inSentence))}. Open ${failed.length === 1 ? "it" : "each"} below to check.` } : null,
+      notice: notices[done] && missed ? { text: notices[done], warn: missed } : (notices[done] ?? notice(request)),
+      error:
+        done === "unsent"
+          ? { message: "Notifications are on, but the test didn't go through. Send another in a minute." }
+          : missed && !notices[done]
+            ? {
+                message: `The test didn't reach ${and(failed.map(inSentence))}. Open ${failed.length === 1 ? "it" : "each"} below to check.`,
+              }
+            : null,
       failed,
       tested: done === "test" && (params.get("sent") ?? ""),
       trouble: params.has("trouble"),
@@ -1039,7 +1298,8 @@ const ROUTES = {
   // This browser's notifications, turned on: saved, off until a test arrives, a test sent to it at once, and where the page goes next.
   "POST /alerts/device": async (entry, token, request, form) => {
     const sub = subscriptionFrom(form);
-    if (!pushable || !sub) return json(400, { error: "This browser's notifications can't be used here. Try another browser, or another place in Alerts." });
+    if (!pushable || !sub)
+      return json(400, { error: "This browser's notifications can't be used here. Try another browser, or another place in Alerts." });
     let added;
     try {
       added = addDevice(entry.dir, token, sub, deviceOf(request), pushKeys.id, form.get("device"));
@@ -1054,7 +1314,10 @@ const ROUTES = {
     log.info("push-device-added", { user: entry.id, device: added.device.id });
     const next = `${placePath(added.device.id)}&sent=${added.device.id}`;
     lastTest.set(entry.id, Date.now());
-    const [tested] = await testPlaces({ ...entry, user: added.user }, places(added.user, ntfy).filter((place) => place.id === added.device.id));
+    const [tested] = await testPlaces(
+      { ...entry, user: added.user },
+      places(added.user, ntfy).filter((place) => place.id === added.device.id),
+    );
     // Refused outright, it has already left the list, and the browser makes a fresh address.
     if (tested?.gone) return json(410, { error: DEAD });
     if (tested?.ok) turnedOn(entry, token, added.device.id);
@@ -1148,11 +1411,19 @@ const ROUTES = {
     const hidden = Array.isArray(entry.user.hidden) ? entry.user.hidden : [];
     const ids = friendOf(entry.user).hidden;
     // An area's shops with offers now, once each, by the id they are hidden by.
-    const shops = new Map((shop ? runner.sight(entry.id, shop)?.items ?? [] : []).filter((item) => item.vendorId && !ids.has(item.vendorId)).map((item) => [item.vendorId, item.vendor]));
+    const shops = new Map(
+      (shop ? (runner.sight(entry.id, shop)?.items ?? []) : [])
+        .filter((item) => item.vendorId && !ids.has(item.vendorId))
+        .map((item) => [item.vendorId, item.vendor]),
+    );
     return screen(200, renderHidden, {
       csrf: csrfFor(token),
       hidden,
-      area: shop && { id: idOf(shop, index), name: shop.label || shop.name, shops: [...shops].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)) },
+      area: shop && {
+        id: idOf(shop, index),
+        name: shop.label || shop.name,
+        shops: [...shops].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
+      },
       notice: notice(request),
     });
   },
@@ -1186,7 +1457,12 @@ const ROUTES = {
     const place = places(switched.user, ntfy).find((one) => one.id === id);
     const next = on && place && !place.confirmed ? placePath(id) : "/alerts";
     if (switched.changed) log.info("alerts-switched", { user: entry.id, place: place?.kind, on });
-    if (wantsJson(request)) return json(200, { on: Boolean(place?.on), next: next === "/alerts" ? null : next, off: !places(switched.user, ntfy).some((one) => one.on) });
+    if (wantsJson(request))
+      return json(200, {
+        on: Boolean(place?.on),
+        next: next === "/alerts" ? null : next,
+        off: !places(switched.user, ntfy).some((one) => one.on),
+      });
     return respond(303, "", { headers: { Location: next } });
   },
   // A place gone for good, and from every watch that chose it.
@@ -1197,7 +1473,11 @@ const ROUTES = {
   },
   // A friend's own topic, made once and kept while they have it, off until a test arrives on it.
   "POST /alerts/ntfy": (entry, token, request, form) => {
-    const saved = updateUser(entry.dir, token, (user) => (user.ntfy && places({ ntfy: user.ntfy }, ntfy).length ? user : { ...user, ntfy: { url: newNtfyTopic(ntfy), on: false, confirmed: false } }));
+    const saved = updateUser(entry.dir, token, (user) =>
+      user.ntfy && places({ ntfy: user.ntfy }, ntfy).length
+        ? user
+        : { ...user, ntfy: { url: newNtfyTopic(ntfy), on: false, confirmed: false } },
+    );
     if (!saved) return gone();
     log.info("alerts-saved", { user: entry.id, alerts: "ntfy" });
     return done(placePath("ntfy", form), "ntfy");
@@ -1210,7 +1490,9 @@ const ROUTES = {
     } catch (err) {
       return alertsScreen(400, entry, token, { request, form, place: "discord", error: { message: err.message, field: "webhook" } });
     }
-    const saved = updateUser(entry.dir, token, (user) => (user.discord?.url === webhook ? user : { ...user, discord: { url: webhook, on: false, confirmed: false } }));
+    const saved = updateUser(entry.dir, token, (user) =>
+      user.discord?.url === webhook ? user : { ...user, discord: { url: webhook, on: false, confirmed: false } },
+    );
     if (!saved) return gone();
     log.info("alerts-saved", { user: entry.id, alerts: "discord" });
     return done(placePath("discord"), "discord");
@@ -1221,7 +1503,13 @@ const ROUTES = {
     const alerts = alertsView(entry.user, request);
     const all = places(entry.user, ntfy);
     const list = id ? all.filter((place) => place.id === id) : all.filter((place) => place.on);
-    const error = (message) => alertsScreen(400, { ...entry, user: findUser(data, token)?.user ?? entry.user }, token, { request, form, place: id, error: { message } });
+    const error = (message) =>
+      alertsScreen(400, { ...entry, user: findUser(data, token)?.user ?? entry.user }, token, {
+        request,
+        form,
+        place: id,
+        error: { message },
+      });
     if (!list.length) return error(id ? "That isn't on your list any more." : "Switch a place on first.");
     if (Date.now() - (lastTest.get(entry.id) ?? 0) < TEST_COOLDOWN_MS) return error("Wait a few seconds before sending another test.");
     lastTest.set(entry.id, Date.now());
@@ -1238,9 +1526,13 @@ const ROUTES = {
     // A device whose test once arrived: the page's own "stopped" notice says it.
     const device = entry.user.devices?.find((one) => one.id === id);
     if (dropped && (device?.confirmed || device?.confirmedBefore)) return respond(303, "", { headers: { Location: "/alerts" } });
-    return error(dropped
-      ? `${place.label} doesn't accept notifications any more, so it was removed. Turn them on again there.`
-      : place.kind === "discord" ? "The test didn't go through. Check that the Discord webhook still exists." : "The test didn't go through. Try again in a minute.");
+    return error(
+      dropped
+        ? `${place.label} doesn't accept notifications any more, so it was removed. Turn them on again there.`
+        : place.kind === "discord"
+          ? "The test didn't go through. Check that the Discord webhook still exists."
+          : "The test didn't go through. Try again in a minute.",
+    );
   },
   // The friend saw the test arrive: the place it went to is set up and on, if it is still what the test went to.
   "POST /alerts/confirm": (entry, token, request, form) => {
@@ -1248,7 +1540,12 @@ const ROUTES = {
     const result = confirmPlace(entry.dir, token, id, form.get("sent") ?? "");
     if (!result) return gone();
     if (!result.counted) {
-      return alertsScreen(409, { ...entry, user: result.user }, token, { request, form, place: id, error: { message: "This changed since that test. Send a new one." } });
+      return alertsScreen(409, { ...entry, user: result.user }, token, {
+        request,
+        form,
+        place: id,
+        error: { message: "This changed since that test. Send a new one." },
+      });
     }
     log.info("alerts-confirmed", { user: entry.id, place: places(result.user, ntfy).find((one) => one.id === id)?.kind });
     return respond(303, "", { headers: { Location: `/alerts?done=on&on=${encodeURIComponent(id)}` } });
@@ -1297,14 +1594,29 @@ function invite(request, token) {
   // as before, rather than lock those friends out.
   if (["cross-site", "same-site"].includes(request.headers.get("sec-fetch-site"))) {
     const again = params.has("continue");
-    return respond(200, renderContinue(nonce, `/i/${token}?${query ? `${query}&` : ""}continue`, !again), { nonce, referrer: "no-referrer" });
+    return respond(200, renderContinue(nonce, `/i/${token}?${query ? `${query}&` : ""}continue`, !again), {
+      nonce,
+      referrer: "no-referrer",
+    });
   }
   if (signedIn && signedIn.id !== entry.id) {
     // strict-origin: the posted switch keeps a real Origin, and no Referer carries this path.
-    return respond(200, renderSwitch({ nonce, csrf: csrfFor(current), current: signedIn.user.name, next: entry.user.name, invite: token }), { nonce, referrer: "strict-origin" });
+    return respond(
+      200,
+      renderSwitch({ nonce, csrf: csrfFor(current), current: signedIn.user.name, next: entry.user.name, invite: token }),
+      { nonce, referrer: "strict-origin" },
+    );
   }
   if (app && pushable) {
-    return respond(200, renderAppStart({ nonce, manifest: `/i/${token}/manifest.webmanifest`, look: lookOf(request.headers.get("user-agent") ?? "", ipad(request)) }), { nonce, referrer: "no-referrer", headers: { "Set-Cookie": cookie(token) } });
+    return respond(
+      200,
+      renderAppStart({
+        nonce,
+        manifest: `/i/${token}/manifest.webmanifest`,
+        look: lookOf(request.headers.get("user-agent") ?? "", ipad(request)),
+      }),
+      { nonce, referrer: "no-referrer", headers: { "Set-Cookie": cookie(token) } },
+    );
   }
   return respond(200, renderContinue(nonce, next), { nonce, referrer: "no-referrer", headers: { "Set-Cookie": cookie(token) } });
 }
@@ -1326,7 +1638,9 @@ function signedOut(request) {
   if (sessionToken(request)) return gone();
   // A page opened with no sign-in at all, as from an icon added to the Home Screen from it: what to do instead.
   // A form posted from a page whose sign-in is gone says so, as that page would now.
-  return request.method === "GET" || wantsPage(request) ? screen(request.method === "GET" ? 404 : 403, ({ nonce }) => renderSignedOut(nonce)) : notFound(request);
+  return request.method === "GET" || wantsPage(request)
+    ? screen(request.method === "GET" ? 404 : 403, ({ nonce }) => renderSignedOut(nonce))
+    : notFound(request);
 }
 
 async function handle(request) {
@@ -1340,12 +1654,22 @@ async function handle(request) {
   // The service worker is the same for everyone, and is asked for afresh so a
   // new one takes over; it may load the notification's icon and badge.
   if (request.method === "GET" && pathname === "/sw.js" && pushable) {
-    return new Response(SERVICE_WORKER, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": "default-src 'none'; img-src 'self'", "X-Content-Type-Options": "nosniff" } });
+    return new Response(SERVICE_WORKER, {
+      headers: {
+        "Content-Type": "text/javascript; charset=utf-8",
+        "Cache-Control": "no-cache",
+        "Content-Security-Policy": "default-src 'none'; img-src 'self'",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
   }
   if (request.method === "GET" && pathname === "/manifest.webmanifest") return appManifest(request, sessionToken(request));
   // The map's script and style are the same for everyone, and each path changes with its file.
   const asset = request.method === "GET" && ASSETS.find((file) => file.path === pathname);
-  if (asset) return new Response(asset.bytes, { headers: { "Content-Type": asset.type, "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" } });
+  if (asset)
+    return new Response(asset.bytes, {
+      headers: { "Content-Type": asset.type, "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" },
+    });
   const route = ROUTES[`${request.method} ${pathname}`];
   if (!route) return notFound(request);
   let form = null;
@@ -1384,7 +1708,10 @@ function listReadable(dir) {
 // Built once before serving, so answering a failure has nothing left to fail on.
 const FAILED_NONCE = randomBytes(16).toString("base64");
 const FAILED_PAGE = renderFailed(FAILED_NONCE);
-const failed = (request) => (wantsPage(request) ? respond(500, FAILED_PAGE, { nonce: FAILED_NONCE }) : respond(500, "Something went wrong\n", { type: "text/plain; charset=utf-8" }));
+const failed = (request) =>
+  wantsPage(request)
+    ? respond(500, FAILED_PAGE, { nonce: FAILED_NONCE })
+    : respond(500, "Something went wrong\n", { type: "text/plain; charset=utf-8" });
 
 const server = Bun.serve({
   hostname: args.bind,
@@ -1393,10 +1720,11 @@ const server = Bun.serve({
   // Never Bun's own error page, which shows source.
   development: false,
   // The error itself never reaches the friend: it may name a file.
-  fetch: (request) => handle(request).catch((err) => {
-    log.error("request-failed", { error: String(err) });
-    return failed(request);
-  }),
+  fetch: (request) =>
+    handle(request).catch((err) => {
+      log.error("request-failed", { error: String(err) });
+      return failed(request);
+    }),
 });
 
 console.log(`http://${server.hostname.includes(":") ? `[${server.hostname}]` : server.hostname}:${server.port}/`);
@@ -1409,7 +1737,10 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
   });
 }
 // The loop only ends by failing; the process must not stay up serving pages nobody's alerts follow.
-runner.run().then(
-  () => log.error("runner-stopped", {}),
-  (err) => log.error("runner-stopped", { error: String(err) }),
-).finally(() => process.exit(1));
+runner
+  .run()
+  .then(
+    () => log.error("runner-stopped", {}),
+    (err) => log.error("runner-stopped", { error: String(err) }),
+  )
+  .finally(() => process.exit(1));

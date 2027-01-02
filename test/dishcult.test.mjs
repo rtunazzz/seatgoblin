@@ -20,7 +20,10 @@ test("parseShop takes a microsite name or a restaurant URL and keeps its case-in
 test("links carry the date, time, and party, and the promotion when one is booked", () => {
   const shop = { shop: "stangl", partySize: 2 };
   assert.equal(shopUrl(shop), "https://dishcult.com/restaurant/stangl");
-  assert.equal(slotUrl(shop, "2026-12-12", "18:30"), "https://dishcult.com/restaurant/stangl?covers=2&bookingDate=2026-12-12&bookingTime=18%3A30");
+  assert.equal(
+    slotUrl(shop, "2026-12-12", "18:30"),
+    "https://dishcult.com/restaurant/stangl?covers=2&bookingDate=2026-12-12&bookingTime=18%3A30",
+  );
   assert.equal(
     slotUrl(shop, "2026-12-12", "18:30", 295008),
     "https://dishcult.com/restaurant/stangl?covers=2&bookingDate=2026-12-12&bookingTime=18%3A30&promotionId=295008",
@@ -38,11 +41,35 @@ const SETUP = {
 // Shapes captured from La Degustation (standard seats) and a venue selling promotions.
 const BODY = {
   TimeSlots: [
-    { TimeSlot: "2026-12-12T11:30:00", IsLeaveTimeRequired: false, LeaveTime: "14:00:00", HasStandardAvailability: true, AvailablePromotions: [], StandardAvailabilityFeeAmount: 0 },
-    { TimeSlot: "2026-12-12T21:00:00", IsLeaveTimeRequired: true, LeaveTime: "23:30:00", HasStandardAvailability: true, AvailablePromotions: [], StandardAvailabilityFeeAmount: 250.5 },
-    { TimeSlot: "2026-12-12T21:15:00", IsLeaveTimeRequired: false, LeaveTime: "21:15:00", HasStandardAvailability: false, AvailablePromotions: [], StandardAvailabilityFeeAmount: 0 },
     {
-      TimeSlot: "2026-12-12T21:30:00", IsLeaveTimeRequired: false, LeaveTime: "23:30:00", HasStandardAvailability: false,
+      TimeSlot: "2026-12-12T11:30:00",
+      IsLeaveTimeRequired: false,
+      LeaveTime: "14:00:00",
+      HasStandardAvailability: true,
+      AvailablePromotions: [],
+      StandardAvailabilityFeeAmount: 0,
+    },
+    {
+      TimeSlot: "2026-12-12T21:00:00",
+      IsLeaveTimeRequired: true,
+      LeaveTime: "23:30:00",
+      HasStandardAvailability: true,
+      AvailablePromotions: [],
+      StandardAvailabilityFeeAmount: 250.5,
+    },
+    {
+      TimeSlot: "2026-12-12T21:15:00",
+      IsLeaveTimeRequired: false,
+      LeaveTime: "21:15:00",
+      HasStandardAvailability: false,
+      AvailablePromotions: [],
+      StandardAvailabilityFeeAmount: 0,
+    },
+    {
+      TimeSlot: "2026-12-12T21:30:00",
+      IsLeaveTimeRequired: false,
+      LeaveTime: "23:30:00",
+      HasStandardAvailability: false,
       AvailablePromotions: [
         { Id: 295008, FeeAmount: 220, LeaveTime: "23:30:00", BasePrice: 110 },
         { Id: 297985, FeeAmount: 0, LeaveTime: "23:30:00", BasePrice: 35 },
@@ -90,7 +117,9 @@ test("a promotion-only time links its first promotion and names its price and fe
 
 test("a slot outside a single service window has no service; a venue without prices says only the name", () => {
   const body = {
-    TimeSlots: [{ TimeSlot: "2026-12-12T16:00:00", HasStandardAvailability: false, AvailablePromotions: [{ Id: 7, FeeAmount: 0, BasePrice: 0 }] }],
+    TimeSlots: [
+      { TimeSlot: "2026-12-12T16:00:00", HasStandardAvailability: false, AvailablePromotions: [{ Id: 7, FeeAmount: 0, BasePrice: 0 }] },
+    ],
     Promotions: [],
   };
   const [slot] = normal(body, { currency: "" });
@@ -115,7 +144,10 @@ test("an empty day stays empty, a slot past midnight belongs to the next date, a
 test("a slot whose availability flags cannot be read throws rather than reading as no seat", () => {
   const at = "2026-12-12T19:00:00";
   assert.throws(() => normal({ TimeSlots: [{ TimeSlot: at, AvailablePromotions: [] }] }), /unexpected Dish Cult slot availability/);
-  assert.throws(() => normal({ TimeSlots: [{ TimeSlot: at, HasStandardAvailability: "true", AvailablePromotions: [] }] }), /unexpected Dish Cult slot availability/);
+  assert.throws(
+    () => normal({ TimeSlots: [{ TimeSlot: at, HasStandardAvailability: "true", AvailablePromotions: [] }] }),
+    /unexpected Dish Cult slot availability/,
+  );
   assert.throws(() => normal({ TimeSlots: [{ TimeSlot: at, HasStandardAvailability: false }] }), /unexpected Dish Cult slot availability/);
 });
 

@@ -8,7 +8,10 @@ test("parseShop takes a restaurant slug or its page URL", () => {
   assert.deepEqual(parseShop({ shop: "https://restaurant-week.cz/brasserie-kovariks?date=2027-03-12&slot=1140" }), {
     shop: "brasserie-kovariks",
   });
-  assert.throws(() => parseShop({ shop: "https://restaurant-week.cz/restaurants/festival/restaurant-week?ferId=669" }), /not a RestaurantWeek/);
+  assert.throws(
+    () => parseShop({ shop: "https://restaurant-week.cz/restaurants/festival/restaurant-week?ferId=669" }),
+    /not a RestaurantWeek/,
+  );
   assert.throws(() => parseShop({ shop: "not a slug" }), /not a RestaurantWeek/);
   assert.throws(() => parseShop({}), /shop is required/);
 });
@@ -25,9 +28,42 @@ test("links carry the edition's date, slot, and party", () => {
 // The slot grid shape captured from an archived edition; `sizes` is filled in as
 // the schema defines it, since every archived answer had it empty.
 const ROWS = [
-  { date: "2027-03-12", slot: 720, interval: 90, duration: 90, price: 790.0, primeTimeFee: 0.0, discount: 0, voucherRequired: false, runningOut: false, sizes: [2, 3, 4] },
-  { date: "2027-03-12", slot: 1140, interval: 90, duration: 90, price: 790.0, primeTimeFee: 60.0, discount: 0, voucherRequired: true, runningOut: true, sizes: [4] },
-  { date: "2027-03-12", slot: 1245, interval: 90, duration: 90, price: 790.0, primeTimeFee: 0.0, discount: 0, voucherRequired: false, runningOut: false, sizes: [] },
+  {
+    date: "2027-03-12",
+    slot: 720,
+    interval: 90,
+    duration: 90,
+    price: 790.0,
+    primeTimeFee: 0.0,
+    discount: 0,
+    voucherRequired: false,
+    runningOut: false,
+    sizes: [2, 3, 4],
+  },
+  {
+    date: "2027-03-12",
+    slot: 1140,
+    interval: 90,
+    duration: 90,
+    price: 790.0,
+    primeTimeFee: 60.0,
+    discount: 0,
+    voucherRequired: true,
+    runningOut: true,
+    sizes: [4],
+  },
+  {
+    date: "2027-03-12",
+    slot: 1245,
+    interval: 90,
+    duration: 90,
+    price: 790.0,
+    primeTimeFee: 0.0,
+    discount: 0,
+    voucherRequired: false,
+    runningOut: false,
+    sizes: [],
+  },
 ];
 
 const normal = (rows, partySize) =>
@@ -107,9 +143,8 @@ const UNPUBLISHED = { status: "ok", slots: [], coverage: "partial", coverageDeta
 const serving = (answers) => (call) => json({ data: answers[operation(call)] ?? catalogPage([]) });
 
 test("a malformed edition fails instead of guessing an edition", async () => {
-  await against(
-    serving({ edition: { currentFestivalEdition: { id: 17 } } }),
-    () => assert.rejects(availability(shop("broken-edition"), target), /unexpected RestaurantWeek edition payload/),
+  await against(serving({ edition: { currentFestivalEdition: { id: 17 } } }), () =>
+    assert.rejects(availability(shop("broken-edition"), target), /unexpected RestaurantWeek edition payload/),
   );
 });
 
@@ -158,21 +193,18 @@ test("a truncated catalog without an advancing cursor fails instead of reading a
     const page = catalogPage([], true);
     if (endCursor === undefined) delete page.festivalEditionRestaurants.pageInfo.endCursor;
     else page.festivalEditionRestaurants.pageInfo.endCursor = endCursor;
-    await against(
-      serving({ edition: EDITION, catalog: page }),
-      () => assert.rejects(availability(shop(`truncated-${i}`), target), /unexpected RestaurantWeek catalog pagination/),
+    await against(serving({ edition: EDITION, catalog: page }), () =>
+      assert.rejects(availability(shop(`truncated-${i}`), target), /unexpected RestaurantWeek catalog pagination/),
     );
   }
   // Every page promises another under the same cursor.
-  await against(
-    serving({ edition: EDITION, catalog: catalogPage([], true) }),
-    () => assert.rejects(availability(shop("non-advancing"), target), /unexpected RestaurantWeek catalog pagination/),
+  await against(serving({ edition: EDITION, catalog: catalogPage([], true) }), () =>
+    assert.rejects(availability(shop("non-advancing"), target), /unexpected RestaurantWeek catalog pagination/),
   );
   const unpaged = catalogPage([]);
   delete unpaged.festivalEditionRestaurants.pageInfo.hasNextPage;
-  await against(
-    serving({ edition: EDITION, catalog: unpaged }),
-    () => assert.rejects(availability(shop("unpaged"), target), /unexpected RestaurantWeek catalog payload/),
+  await against(serving({ edition: EDITION, catalog: unpaged }), () =>
+    assert.rejects(availability(shop("unpaged"), target), /unexpected RestaurantWeek catalog payload/),
   );
 });
 
@@ -202,16 +234,25 @@ test("a resolved restaurant costs one slots request per date while its row is ke
 
 test("party jobs of one cycle share one grid, even one after another, but the next cycle fetches fresh inventory", async () => {
   const { result, calls } = await against(
-    (call) => (operation(call) === "slots" ? json({ data: { slots: grid(call.variables.date) } }) : serving({ edition: EDITION, catalog: catalogPage([row("shared")]) })(call)),
+    (call) =>
+      operation(call) === "slots"
+        ? json({ data: { slots: grid(call.variables.date) } })
+        : serving({ edition: EDITION, catalog: catalogPage([row("shared")]) })(call),
     async () => {
       const context = createContext();
-      const together = [await availability(shop("shared", 2), target, { context }), await availability(shop("shared", 4), target, { context })];
+      const together = [
+        await availability(shop("shared", 2), target, { context }),
+        await availability(shop("shared", 4), target, { context }),
+      ];
       await availability(shop("shared", 2), { date: "2027-03-13" }, { context });
       const next = await availability(shop("shared", 3), target, { context: createContext() });
       return { together, next };
     },
   );
-  assert.deepEqual(result.together.map((entry) => entry.slots.length), [1, 1]);
+  assert.deepEqual(
+    result.together.map((entry) => entry.slots.length),
+    [1, 1],
+  );
   assert.equal(result.next.slots.length, 1);
   assert.equal(result.together[0].slots[0].url.includes("peopleCount=2"), true);
   assert.equal(result.together[1].slots[0].url.includes("peopleCount=4"), true);
@@ -223,10 +264,7 @@ test("a restaurant with no row in the current edition is unpublished: no slots, 
     await availability(shop("newcomer"), target),
     await availability(shop("newcomer"), { date: "2027-03-13" }),
   ]);
-  assert.deepEqual(result, [
-    UNPUBLISHED,
-    UNPUBLISHED,
-  ]);
+  assert.deepEqual(result, [UNPUBLISHED, UNPUBLISHED]);
   // Nothing is kept for a restaurant until the catalog has a row for it.
   assert.deepEqual(ops(calls), ["edition", "catalog", "edition", "catalog"]);
 });
@@ -237,10 +275,7 @@ test("one cycle reads the catalog once for an unpublished restaurant, whatever i
     await availability(shop("absent"), target, { context }),
     await availability(shop("absent", 4), { date: "2027-03-13" }, { context }),
   ]);
-  assert.deepEqual(result, [
-    UNPUBLISHED,
-    UNPUBLISHED,
-  ]);
+  assert.deepEqual(result, [UNPUBLISHED, UNPUBLISHED]);
   assert.deepEqual(ops(calls), ["edition", "catalog"]);
 });
 
@@ -248,33 +283,39 @@ test("a failed catalog lookup is shared by the rest of its cycle; the next cycle
   const context = createContext();
   const respond = () => new Response("", { status: 503 });
   const { calls } = await against(respond, async () => {
-    for (const [partySize, date] of [[2, target.date], [4, target.date], [2, "2027-03-13"]]) {
+    for (const [partySize, date] of [
+      [2, target.date],
+      [4, target.date],
+      [2, "2027-03-13"],
+    ]) {
       await assert.rejects(availability(shop("failing", partySize), { date }, { context }), /HTTP 503/);
     }
   });
   assert.deepEqual(ops(calls), ["edition"]);
   const next = await against(respond, () =>
-    assert.rejects(availability(shop("failing"), target, { context: createContext() }), /HTTP 503/));
+    assert.rejects(availability(shop("failing"), target, { context: createContext() }), /HTTP 503/),
+  );
   assert.deepEqual(ops(next.calls), ["edition"]);
 });
 
 test("a day with no grid is empty; a party size nobody listed is empty too", async () => {
-  const empty = await against(
-    serving({ edition: EDITION, catalog: catalogPage([row("empty")]), slots: { slots: [] } }),
-    () => availability(shop("empty"), target),
+  const empty = await against(serving({ edition: EDITION, catalog: catalogPage([row("empty")]), slots: { slots: [] } }), () =>
+    availability(shop("empty"), target),
   );
   assert.deepEqual(empty.result, { status: "ok", slots: [] });
 
-  const party = await against(
-    serving({ edition: EDITION, catalog: catalogPage([row("party")]), slots: { slots: grid() } }),
-    () => availability(shop("party", 8), target),
+  const party = await against(serving({ edition: EDITION, catalog: catalogPage([row("party")]), slots: { slots: grid() } }), () =>
+    availability(shop("party", 8), target),
   );
   assert.deepEqual(party.result, { status: "ok", slots: [] });
 });
 
 test("GraphQL errors fail the date even on HTTP 200", async () => {
   const cases = [
-    [() => json({ errors: [{ message: "Not authorized to access Slot.used" }], data: null }), /RestaurantWeek: Not authorized to access Slot\.used/],
+    [
+      () => json({ errors: [{ message: "Not authorized to access Slot.used" }], data: null }),
+      /RestaurantWeek: Not authorized to access Slot\.used/,
+    ],
     [() => new Response("", { status: 500 }), /RestaurantWeek HTTP 500/],
     [() => new Response("<html>Gateway error</html>"), /unexpected RestaurantWeek response/],
   ];
@@ -286,7 +327,11 @@ test("GraphQL errors fail the date even on HTTP 200", async () => {
 test("a catalog or slots answer without its expected shape fails the date", async () => {
   const shapes = [
     ["catalog", { festivalEditionRestaurants: { nodes: null } }, /unexpected RestaurantWeek catalog payload/],
-    ["catalog", { festivalEditionRestaurants: { nodes: [{ id: 669, restaurant: { slug: "shape-1" } }] } }, /unexpected RestaurantWeek catalog payload/],
+    [
+      "catalog",
+      { festivalEditionRestaurants: { nodes: [{ id: 669, restaurant: { slug: "shape-1" } }] } },
+      /unexpected RestaurantWeek catalog payload/,
+    ],
     ["slots", { slots: null }, /unexpected RestaurantWeek slots payload/],
   ];
   for (const [i, [op, data, error]] of shapes.entries()) {

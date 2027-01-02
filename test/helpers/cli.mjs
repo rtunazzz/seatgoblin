@@ -39,7 +39,9 @@ const FORWARDED = ["SEATGOBLIN_TEST_NOW"];
 // CLI and without arguments.
 function startCli(args, { provider = "", cwd = root, log = null, env = {}, script = cli } = {}) {
   const logVariable = transports[provider]?.[1];
-  const forwarded = Object.fromEntries(FORWARDED.filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
+  const forwarded = Object.fromEntries(
+    FORWARDED.filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]),
+  );
   return spawn(process.execPath, ["--no-env-file", "--import", preloadFor(provider), script, ...(script === cli ? args : [])], {
     cwd,
     env: { PATH: process.env.PATH, ...forwarded, ...(log ? { [logVariable]: log } : {}), ...env },
@@ -61,7 +63,11 @@ export async function guardCliSuite() {
     await guardSuite([
       [`no transport, from the checkout`, start("", root), { cwd: root }],
       [`no transport, from a working directory`, start("", scratch), { cwd: scratch }],
-      ...Object.keys(transports).map((provider) => [`the ${provider} transport`, start(provider, root), { ...status(provider), cwd: root }]),
+      ...Object.keys(transports).map((provider) => [
+        `the ${provider} transport`,
+        start(provider, root),
+        { ...status(provider), cwd: root },
+      ]),
       // The session-and-state tests of the Tabelog and Hot Pepper suites run
       // their commands in a directory holding a session, a state and a config.
       ...["tabelog", "hotpepper"].map((provider) => [

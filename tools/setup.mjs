@@ -103,7 +103,11 @@ async function draft(args) {
 
   const shop = validate(raw);
   // A provider's parseShop keeps only the fields it reads, so one it dropped is an option it does not take.
-  for (const [option, key] of [["course", "course"], ["times", "times"], ["access-key", "accessKey"]]) {
+  for (const [option, key] of [
+    ["course", "course"],
+    ["times", "times"],
+    ["access-key", "accessKey"],
+  ]) {
     if (args[option] !== undefined && shop[key] === undefined) throw invalid(`--${option} is not a ${provider} setup option`);
   }
 

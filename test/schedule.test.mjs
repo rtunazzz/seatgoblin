@@ -52,7 +52,10 @@ test("a Tabelog shop holds the default 60 s burst at the 120 s floor", (t) => {
 test("jitter cannot pull a Tabelog poll under the floor", (t) => {
   const cfg = config(t, [tabelog], { jitter: 1 });
   for (const now of [inBurst, midDay]) {
-    assert.ok(delays(cfg, now).every((delay) => delay >= 120_000), String(now));
+    assert.ok(
+      delays(cfg, now).every((delay) => delay >= 120_000),
+      String(now),
+    );
   }
   assert.ok(delays(cfg, midDay).some((delay) => delay > 120_000));
 });

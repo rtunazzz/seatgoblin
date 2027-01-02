@@ -31,13 +31,16 @@ Targets are read from the env: the Discord webhook from the variable named by
 notify.discordWebhookEnv (default DISCORD_WEBHOOK_URL), TELEGRAM_BOT_TOKEN with
 TELEGRAM_CHAT_ID, and NTFY_URL. Try a config with: --once --dry-run`;
 
-const args = cliArgs({
-  config: { type: "string", default: "config.json" },
-  log: { type: "string", default: "watcher.log" },
-  once: { type: "boolean", default: false },
-  "dry-run": { type: "boolean", default: false },
-  "no-test": { type: "boolean", default: false },
-}, USAGE);
+const args = cliArgs(
+  {
+    config: { type: "string", default: "config.json" },
+    log: { type: "string", default: "watcher.log" },
+    once: { type: "boolean", default: false },
+    "dry-run": { type: "boolean", default: false },
+    "no-test": { type: "boolean", default: false },
+  },
+  USAGE,
+);
 const { once, "dry-run": dryRun, "no-test": skipStartupTest } = args;
 const configPath = args.config;
 const cfg = loadConfigOrExit(configPath);
@@ -177,7 +180,9 @@ async function main() {
 
 async function fatal(err, event) {
   log.error(event, { error: String(err), stack: err?.stack });
-  await watcher.sendLifecycle(watcher.lifecycle("Watcher crashed", `${errorText(err)}\nDetails are in \`${path.join(cfg.dir, args.log)}\`.`, COLORS.error));
+  await watcher.sendLifecycle(
+    watcher.lifecycle("Watcher crashed", `${errorText(err)}\nDetails are in \`${path.join(cfg.dir, args.log)}\`.`, COLORS.error),
+  );
   await exitAfterSends(1);
 }
 

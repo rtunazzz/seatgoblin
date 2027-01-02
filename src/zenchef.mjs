@@ -104,7 +104,11 @@ export function availabilitySlots(state, { date, partySize, timezone: zone, url 
       }
       // A late slot past midnight is the next calendar date's; this target cannot claim it.
       if (slot.closed === true || slot.interval_in_minutes >= 1440) continue;
-      const mode = slot.possible_guests.includes(partySize) ? "instant" : slot.waitlist_possible_guests.includes(partySize) ? "waitlist" : null;
+      const mode = slot.possible_guests.includes(partySize)
+        ? "instant"
+        : slot.waitlist_possible_guests.includes(partySize)
+          ? "waitlist"
+          : null;
       if (!mode) continue;
       slots.push({
         ...slotTime(date, `${clock[1]}:${clock[2]}`, zone),

@@ -84,35 +84,39 @@ test("v2 request construction and fixture normalization preserve the slot contra
   assert.equal(result.status, "ok");
   assert.equal(result.coverage, "partial");
   assert.match(result.coverageDetail, /not exhaustive/);
-  assert.deepEqual(result.slots, ["2026-12-19T22:30:00.000Z", "2026-12-20T00:30:00.000Z", "2026-12-20T01:30:00.000Z"].map(
-    (stamp) => ({
+  assert.deepEqual(
+    result.slots,
+    ["2026-12-19T22:30:00.000Z", "2026-12-20T00:30:00.000Z", "2026-12-20T01:30:00.000Z"].map((stamp) => ({
       epoch: Date.parse(stamp) / 1000,
       seconds: localParts(Date.parse(stamp), "Asia/Tokyo").seconds,
       meal: null,
       bookingSupported: false,
       epochKey: true,
       url: "https://www.tablecheck.com/en/fixture-hub/reserve/landing",
-    }),
-  ));
+    })),
+  );
   assert.equal(hubShopUrl("fixture-hub", "en"), result.slots[0].url);
 });
 
 test("a reduced real capture notifies alternate-only quarter-hour slots", async (t) => {
-  t.mock.method(globalThis, "fetch", async (url) => json(
-    String(url).includes("/v2/shops/")
-      ? fixture("tablecheck-v2-capture-shop.json")
-      : fixture("tablecheck-v2-capture-alternates.json"),
-  ));
+  t.mock.method(globalThis, "fetch", async (url) =>
+    json(
+      String(url).includes("/v2/shops/") ? fixture("tablecheck-v2-capture-shop.json") : fixture("tablecheck-v2-capture-alternates.json"),
+    ),
+  );
   const result = await fetchHubAvailability(makeShop("shinatora-tokyo"), {
     date: "2026-12-12",
     after: "15:15",
     before: "15:50",
   });
-  assert.deepEqual(result.slots.map((slot) => [slot.epoch, slot.seconds]), [
-    [Date.parse("2026-12-12T06:15:00.000Z") / 1000, 54_900],
-    [Date.parse("2026-12-12T06:30:00.000Z") / 1000, 55_800],
-    [Date.parse("2026-12-12T06:45:00.000Z") / 1000, 56_700],
-  ]);
+  assert.deepEqual(
+    result.slots.map((slot) => [slot.epoch, slot.seconds]),
+    [
+      [Date.parse("2026-12-12T06:15:00.000Z") / 1000, 54_900],
+      [Date.parse("2026-12-12T06:30:00.000Z") / 1000, 55_800],
+      [Date.parse("2026-12-12T06:45:00.000Z") / 1000, 56_700],
+    ],
+  );
   assert.equal(result.coverage, "partial");
   assert.ok(result.slots.every((slot) => slot.bookingSupported === false));
 });
@@ -130,7 +134,10 @@ test("a reduced 15:15-anchor capture keeps its normal quarter-hour positive", as
     before: "16:00",
   });
   assert.equal(calls[0].start_at, "2026-12-12T08:15:00.000Z");
-  assert.deepEqual(result.slots.map((slot) => [slot.epoch, slot.seconds]), [[Date.parse("2026-12-12T06:15:00.000Z") / 1000, 54_900]]);
+  assert.deepEqual(
+    result.slots.map((slot) => [slot.epoch, slot.seconds]),
+    [[Date.parse("2026-12-12T06:15:00.000Z") / 1000, 54_900]],
+  );
   assert.equal(result.coverage, "partial");
 });
 
@@ -146,7 +153,10 @@ test("normal off-grid positives are kept and a short off-grid window still makes
   const result = await fetchHubAvailability(makeShop("short-off-grid"), { date: DATE, after: "18:10", before: "18:20" });
   assert.equal(calls.hub.length, 1);
   assert.equal(calls.hub[0].body.start_at, "2026-12-20T11:10:00.000Z");
-  assert.deepEqual(result.slots.map((slot) => slot.seconds), [65_700]);
+  assert.deepEqual(
+    result.slots.map((slot) => slot.seconds),
+    [65_700],
+  );
   assert.equal(result.coverage, "partial");
 });
 
@@ -162,14 +172,19 @@ test("an off-grid slot before midnight is not dropped and crosses the request an
   const result = await fetchHubAvailability(makeShop("midnight-off-grid"), { date: DATE, after: "23:50", before: "24:00" });
   assert.equal(calls.hub.length, 1);
   assert.equal(calls.hub[0].body.start_at, "2026-12-20T16:50:00.000Z");
-  assert.deepEqual(result.slots.map((slot) => [slot.epoch, slot.seconds]), [[Date.parse("2026-12-20T14:55:00.000Z") / 1000, 86_100]]);
+  assert.deepEqual(
+    result.slots.map((slot) => [slot.epoch, slot.seconds]),
+    [[Date.parse("2026-12-20T14:55:00.000Z") / 1000, 86_100]],
+  );
 });
 
 test("duplicate available normal/alternate evidence is one positive, while contradictions fail", async (t) => {
   const calls = mockHub(t, "duplicate-positive", {
     respond: () => ({
       availability_calendar: {
-        type: "success", time_zone: "Asia/Tokyo", closed_dates: [],
+        type: "success",
+        time_zone: "Asia/Tokyo",
+        closed_dates: [],
         data: { [DATE]: { "2026-12-20T09:00:00.000Z": { is_available: true } } },
         alternate_timeslots: { [DATE]: ["2026-12-20T09:00:00.000Z", "2026-12-20T09:00:00.000Z"] },
       },
@@ -179,14 +194,25 @@ test("duplicate available normal/alternate evidence is one positive, while contr
   assert.equal(calls.hub.length, 1);
   assert.equal(result.slots.length, 1);
 
-  t.mock.method(globalThis, "fetch", async (url) => json(String(url).includes("/v2/shops/") ? metadata("duplicate-conflict") : {
-    availability_calendar: {
-      type: "success", time_zone: "Asia/Tokyo", closed_dates: [],
-      data: { [DATE]: { "2026-12-20T09:00:00.000Z": { is_available: false } } },
-      alternate_timeslots: { [DATE]: ["2026-12-20T09:00:00.000Z"] },
-    },
-  }));
-  await assert.rejects(fetchHubAvailability(makeShop("duplicate-conflict"), { date: DATE, after: "18:00", before: "19:00" }), /contradictory/);
+  t.mock.method(globalThis, "fetch", async (url) =>
+    json(
+      String(url).includes("/v2/shops/")
+        ? metadata("duplicate-conflict")
+        : {
+            availability_calendar: {
+              type: "success",
+              time_zone: "Asia/Tokyo",
+              closed_dates: [],
+              data: { [DATE]: { "2026-12-20T09:00:00.000Z": { is_available: false } } },
+              alternate_timeslots: { [DATE]: ["2026-12-20T09:00:00.000Z"] },
+            },
+          },
+    ),
+  );
+  await assert.rejects(
+    fetchHubAvailability(makeShop("duplicate-conflict"), { date: DATE, after: "18:00", before: "19:00" }),
+    /contradictory/,
+  );
 });
 
 test("normal-unavailable and alternate-positive responses contradict in either order", async (t) => {
@@ -196,22 +222,26 @@ test("normal-unavailable and alternate-positive responses contradict in either o
     const responses = [
       {
         availability_calendar: {
-          type: "success", time_zone: "Asia/Tokyo", closed_dates: [],
-          data: { [DATE]: {} }, alternate_timeslots: { [DATE]: [stamp] },
+          type: "success",
+          time_zone: "Asia/Tokyo",
+          closed_dates: [],
+          data: { [DATE]: {} },
+          alternate_timeslots: { [DATE]: [stamp] },
         },
       },
       {
         availability_calendar: {
-          type: "success", time_zone: "Asia/Tokyo", closed_dates: [],
-          data: { [DATE]: { [stamp]: { is_available: false } } }, alternate_timeslots: {},
+          type: "success",
+          time_zone: "Asia/Tokyo",
+          closed_dates: [],
+          data: { [DATE]: { [stamp]: { is_available: false } } },
+          alternate_timeslots: {},
         },
       },
     ];
     if (order === "normal-first") responses.reverse();
     let hubs = 0;
-    t.mock.method(globalThis, "fetch", async (url) => json(
-      String(url).includes("/v2/shops/") ? metadata(slug) : responses[hubs++],
-    ));
+    t.mock.method(globalThis, "fetch", async (url) => json(String(url).includes("/v2/shops/") ? metadata(slug) : responses[hubs++]));
     await assert.rejects(
       fetchHubAvailability(makeShop(slug), { date: DATE, after: "18:00", before: "23:00" }),
       /contradictory v2 hub normal\/alternate/,
@@ -229,9 +259,15 @@ test("invalid local dates, timestamps, and closed-date positives are rejected", 
     ["closed-positive", { closed_dates: [DATE], alternate_timeslots: { [DATE]: ["2026-12-20T09:15:00.000Z"] } }, /closed date/],
   ];
   for (const [slug, override, error] of cases) {
-    t.mock.method(globalThis, "fetch", async (url) => json(String(url).includes("/v2/shops/") ? metadata(slug) : {
-      availability_calendar: { type: "success", time_zone: "Asia/Tokyo", data: {}, closed_dates: [], ...override },
-    }));
+    t.mock.method(globalThis, "fetch", async (url) =>
+      json(
+        String(url).includes("/v2/shops/")
+          ? metadata(slug)
+          : {
+              availability_calendar: { type: "success", time_zone: "Asia/Tokyo", data: {}, closed_dates: [], ...override },
+            },
+      ),
+    );
     await assert.rejects(fetchHubAvailability(makeShop(slug), { date: DATE, after: "18:00", before: "19:00" }), error);
     t.mock.restoreAll();
   }
@@ -251,7 +287,13 @@ test("legacy success never inspects or switches to the hub", async (t) => {
 
 test("legacy network errors, 5xx, and 429 never trigger v2 detection", async (t) => {
   for (const [slug, response, error] of [
-    ["legacy-error", () => { throw new Error("socket failed"); }, /socket failed/],
+    [
+      "legacy-error",
+      () => {
+        throw new Error("socket failed");
+      },
+      /socket failed/,
+    ],
     ["legacy-500", () => json({}, 500), /HTTP 500/],
     ["legacy-429", () => json({}, 429, { "retry-after": "7" }), /rate limited \(429\)/],
   ]) {
@@ -290,7 +332,10 @@ test("provider falls back only after disabled legacy and positive v2 metadata", 
   assert.equal(calls.hub.length, 1);
   assert.equal(result.source, "v2");
   assert.equal(result.coverage, "partial");
-  assert.deepEqual(result.slots.map((slot) => slot.seconds), [64_800, 66_600]);
+  assert.deepEqual(
+    result.slots.map((slot) => slot.seconds),
+    [64_800, 66_600],
+  );
   assert.equal(result.slots[0].bookingSupported, false);
 });
 
@@ -343,9 +388,15 @@ test("unavailable and empty hub responses return no positives but remain explici
   assert.equal(closed.coverage, "partial");
   assert.equal(unavailable.hub.length, 1);
 
-  t.mock.method(globalThis, "fetch", async (url) => json(String(url).includes("/v2/shops/") ? metadata("empty-coverage") : {
-    availability_calendar: { type: "success", time_zone: "Asia/Tokyo", closed_dates: [], data: { [DATE]: {} } },
-  }));
+  t.mock.method(globalThis, "fetch", async (url) =>
+    json(
+      String(url).includes("/v2/shops/")
+        ? metadata("empty-coverage")
+        : {
+            availability_calendar: { type: "success", time_zone: "Asia/Tokyo", closed_dates: [], data: { [DATE]: {} } },
+          },
+    ),
+  );
   const empty = await fetchHubAvailability(makeShop("empty-coverage"), { date: DATE, after: "18:00", before: "19:00" });
   assert.deepEqual(empty.slots, []);
   assert.equal(empty.coverage, "partial");
@@ -353,18 +404,30 @@ test("unavailable and empty hub responses return no positives but remain explici
 
 test("null, malformed, and unsuccessful hub data never mean empty", async (t) => {
   const cases = [
-    ["null-slot", (body) => {
-      const calendar = calendarAt(body.start_at, "Asia/Tokyo", false);
-      calendar.availability_calendar.data[DATE]["2026-12-20T09:00:00.000Z"] = null;
-      return calendar;
-    }, /malformed v2 hub slot/],
-    ["malformed-day", () => ({ availability_calendar: { type: "success", time_zone: "Asia/Tokyo", closed_dates: [], data: { [DATE]: null } } }), /malformed v2 hub slots/],
-    ["unknown-type", () => ({ availability_calendar: { type: "error", time_zone: "Asia/Tokyo", closed_dates: [], data: {} } }), /type "error"/],
+    [
+      "null-slot",
+      (body) => {
+        const calendar = calendarAt(body.start_at, "Asia/Tokyo", false);
+        calendar.availability_calendar.data[DATE]["2026-12-20T09:00:00.000Z"] = null;
+        return calendar;
+      },
+      /malformed v2 hub slot/,
+    ],
+    [
+      "malformed-day",
+      () => ({ availability_calendar: { type: "success", time_zone: "Asia/Tokyo", closed_dates: [], data: { [DATE]: null } } }),
+      /malformed v2 hub slots/,
+    ],
+    [
+      "unknown-type",
+      () => ({ availability_calendar: { type: "error", time_zone: "Asia/Tokyo", closed_dates: [], data: {} } }),
+      /type "error"/,
+    ],
   ];
   for (const [slug, respond, error] of cases) {
-    t.mock.method(globalThis, "fetch", async (url, options = {}) => json(
-      String(url).includes("/v2/shops/") ? metadata(slug) : respond(JSON.parse(options.body)),
-    ));
+    t.mock.method(globalThis, "fetch", async (url, options = {}) =>
+      json(String(url).includes("/v2/shops/") ? metadata(slug) : respond(JSON.parse(options.body))),
+    );
     await assert.rejects(fetchHubAvailability(makeShop(slug), { date: DATE, after: "18:00", before: "19:00" }), error);
     t.mock.restoreAll();
   }
@@ -409,8 +472,9 @@ test("five dates by three parties reuse 18 responses with one hub request in fli
     return json(calendarAt(JSON.parse(options.body).start_at, "Asia/Tokyo", false, [...dates, "2026-12-25"]));
   });
   const shop = makeShop("reuse-grid");
-  const jobs = dates.flatMap((date) => [2, 3, 4].map((partySize) =>
-    PROVIDERS.tablecheck.availability({ ...shop, partySize }, { date }, { context })));
+  const jobs = dates.flatMap((date) =>
+    [2, 3, 4].map((partySize) => PROVIDERS.tablecheck.availability({ ...shop, partySize }, { date }, { context })),
+  );
   const results = await Promise.all(jobs);
   assert.equal(hubs, 18);
   assert.equal(maxActive, 1);
@@ -429,8 +493,9 @@ test("a hub 429 stops queued POSTs for the cycle and preserves Retry-After", asy
     return json({ error: "limited" }, 429, { "retry-after": "120" });
   });
   const shop = makeShop("hub-rate-limit");
-  const results = await Promise.allSettled([DATE, "2026-12-21", "2026-12-22"].map((date) =>
-    fetchHubAvailability(shop, { date, after: "18:00", before: "22:30" }, { context })));
+  const results = await Promise.allSettled(
+    [DATE, "2026-12-21", "2026-12-22"].map((date) => fetchHubAvailability(shop, { date, after: "18:00", before: "22:30" }, { context })),
+  );
   assert.equal(hubs, 1);
   for (const result of results) {
     assert.equal(result.status, "rejected");
@@ -442,7 +507,10 @@ test("a hub 429 stops queued POSTs for the cycle and preserves Retry-After", asy
 test("minimum anchors deduplicate overlap without claiming complete coverage", async (t) => {
   const calls = mockHub(t, "window-coverage", { available: true });
   const result = await fetchHubAvailability(makeShop("window-coverage"), { date: DATE, after: "18:00", before: "22:30" });
-  assert.deepEqual(calls.hub.map((call) => call.body.start_at), ["2026-12-20T11:00:00.000Z"]);
+  assert.deepEqual(
+    calls.hub.map((call) => call.body.start_at),
+    ["2026-12-20T11:00:00.000Z"],
+  );
   assert.equal(result.slots.length, 9);
   assert.equal(new Set(result.slots.map((slot) => slot.epoch)).size, 9);
   assert.equal(result.coverage, "partial");
@@ -465,7 +533,10 @@ test("missing normal coverage is visible while positive slots still return", asy
     return json(calendar);
   });
   const result = await fetchHubAvailability(makeShop("partial-coverage"), { date: DATE, after: "18:00", before: "21:00" });
-  assert.deepEqual(result.slots.map((slot) => slot.seconds), [64_800]);
+  assert.deepEqual(
+    result.slots.map((slot) => slot.seconds),
+    [64_800],
+  );
   assert.equal(result.coverage, "partial");
   assert.match(result.coverageDetail, /had no response/);
 });
@@ -495,7 +566,10 @@ test("a window crossing the spring gap requests and returns actual post-gap avai
   const result = await fetchHubAvailability(shop, { date: "2026-03-08", after: "02:10", before: "03:10" });
   assert.equal(calls.hub.length, 1);
   assert.equal(calls.hub[0].body.start_at, "2026-03-08T09:00:00.000Z");
-  assert.deepEqual(result.slots.map((slot) => [slot.epoch, slot.seconds]), [[Date.parse("2026-03-08T07:05:00.000Z") / 1000, 11_100]]);
+  assert.deepEqual(
+    result.slots.map((slot) => [slot.epoch, slot.seconds]),
+    [[Date.parse("2026-03-08T07:05:00.000Z") / 1000, 11_100]],
+  );
   assert.match(result.coverageDetail, /2 requested wall time\(s\) do not exist/);
 });
 
@@ -512,7 +586,10 @@ test("a short mostly-nonexistent window reaches the valid post-gap minutes", asy
   const result = await fetchHubAvailability(shop, { date: "2026-03-08", after: "02:50", before: "03:10" });
   assert.equal(calls.hub.length, 1);
   assert.equal(calls.hub[0].body.start_at, "2026-03-08T09:00:00.000Z");
-  assert.deepEqual(result.slots.map((slot) => slot.seconds), [11_100]);
+  assert.deepEqual(
+    result.slots.map((slot) => slot.seconds),
+    [11_100],
+  );
 });
 
 test("a wholly nonexistent short window does not invent a request anchor", async (t) => {
@@ -529,13 +606,19 @@ test("a fall fold retains both instants for repeated local times", async (t) => 
   const shop = makeShop("fall-fold", { timezone: "America/New_York" });
   const result = await fetchHubAvailability(shop, { date: "2026-11-01", after: "01:00", before: "02:00" });
   assert.equal(calls.hub.length, 1);
-  assert.deepEqual(result.slots.map((slot) => slot.epoch), [
-    Date.parse("2026-11-01T05:00:00.000Z") / 1000,
-    Date.parse("2026-11-01T05:30:00.000Z") / 1000,
-    Date.parse("2026-11-01T06:00:00.000Z") / 1000,
-    Date.parse("2026-11-01T06:30:00.000Z") / 1000,
-  ]);
-  assert.deepEqual(result.slots.map((slot) => slot.seconds), [3_600, 5_400, 3_600, 5_400]);
+  assert.deepEqual(
+    result.slots.map((slot) => slot.epoch),
+    [
+      Date.parse("2026-11-01T05:00:00.000Z") / 1000,
+      Date.parse("2026-11-01T05:30:00.000Z") / 1000,
+      Date.parse("2026-11-01T06:00:00.000Z") / 1000,
+      Date.parse("2026-11-01T06:30:00.000Z") / 1000,
+    ],
+  );
+  assert.deepEqual(
+    result.slots.map((slot) => slot.seconds),
+    [3_600, 5_400, 3_600, 5_400],
+  );
 });
 
 test("hub timestamps map to the target's local date and time", async (t) => {
@@ -543,7 +626,10 @@ test("hub timestamps map to the target's local date and time", async (t) => {
   const shop = makeShop("new-york-hub", { timezone: "America/New_York" });
   const result = await fetchHubAvailability(shop, { date: DATE, after: "18:00", before: "18:30" });
   assert.equal(calls.hub[0].body.start_at, "2026-12-21T01:00:00.000Z");
-  assert.deepEqual(result.slots.map((slot) => [slot.epoch, slot.seconds]), [[Date.parse("2026-12-20T23:00:00.000Z") / 1000, 64_800]]);
+  assert.deepEqual(
+    result.slots.map((slot) => [slot.epoch, slot.seconds]),
+    [[Date.parse("2026-12-20T23:00:00.000Z") / 1000, 64_800]],
+  );
 });
 
 test("a timezone mismatch and both mode are diagnostics without hub requests", async (t) => {

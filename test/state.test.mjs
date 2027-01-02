@@ -9,7 +9,6 @@ import { earliestShopDate } from "../src/jobs.mjs";
 import { openState } from "../src/state.mjs";
 import { EMPTY_STATE as EMPTY, openTestAlerts, openTestState } from "./helpers/state.mjs";
 
-
 function stateFile(seen, values = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-state-"));
   const file = path.join(dir, "state.json");
@@ -81,26 +80,50 @@ test("an old state's earliest unknown payment becomes the checkout claim and att
   const lines = [];
   const log = { warn: (event, data) => lines.push({ event, ...data }) };
   const unknown = {
-    provider: "tablecheck", shop: "paid", date: "2099-12-20", seconds: 68400, mode: null, epoch: 4102513200,
-    party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-02T00:00:00.000Z",
+    provider: "tablecheck",
+    shop: "paid",
+    date: "2099-12-20",
+    seconds: 68400,
+    mode: null,
+    epoch: 4102513200,
+    party: 2,
+    timezone: "Asia/Tokyo",
+    createdAt: "2026-12-02T00:00:00.000Z",
   };
   const attempted = ["tablecheck:shop|2099-12-20|39600|1", "tablecheck:shop|2099-12-20|39600|2"];
-  fs.writeFileSync(file, JSON.stringify({
-    ...EMPTY,
-    attempted,
-    unknown: [
-      unknown,
-      { ...unknown, shop: "first", createdAt: "2026-12-01T00:00:00.000Z" },
-      { ...unknown, date: "2020-01-01" }, // its date has passed, as the old prune dropped it
-    ],
-  }));
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      ...EMPTY,
+      attempted,
+      unknown: [
+        unknown,
+        { ...unknown, shop: "first", createdAt: "2026-12-01T00:00:00.000Z" },
+        { ...unknown, date: "2020-01-01" }, // its date has passed, as the old prune dropped it
+      ],
+    }),
+  );
 
   const state = openState(file, openCheckoutClaim(file), log);
-  assert.deepEqual(lines.map((line) => [line.event, line.shop]), [["state-migrated", "first"], ["state-migration-unclaimed", "paid"]]);
+  assert.deepEqual(
+    lines.map((line) => [line.event, line.shop]),
+    [
+      ["state-migrated", "first"],
+      ["state-migration-unclaimed", "paid"],
+    ],
+  );
   const claim = openCheckoutClaim(file);
   assert.deepEqual(claim.read(), {
-    provider: "tablecheck", shop: "first", date: "2099-12-20", time: "19:00", epoch: 4102513200, timezone: "Asia/Tokyo",
-    pay: true, pid: null, startedAt: "2026-12-01T00:00:00.000Z", status: "unknown",
+    provider: "tablecheck",
+    shop: "first",
+    date: "2099-12-20",
+    time: "19:00",
+    epoch: 4102513200,
+    timezone: "Asia/Tokyo",
+    pay: true,
+    pid: null,
+    startedAt: "2026-12-01T00:00:00.000Z",
+    status: "unknown",
   });
   assert.equal(claim.take({}), false, "checkout stays paused");
   assert.deepEqual([...state.seen].sort(), attempted, "an attempted seating never books again");
@@ -118,17 +141,34 @@ test("an old state's unknown pending alert beside a claim on its seating stays a
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-state-"));
   const file = path.join(dir, "state.json");
   const record = {
-    keys: ["tablecheck:fake-shop|2099-12-20|68400|2"], provider: "tablecheck", shop: "fake-shop", name: "Fake Shop",
-    date: "2099-12-20", seconds: 68400, mode: null, epoch: 4102513200, parties: [2], timezone: "Asia/Tokyo",
-    url: "https://www.tablecheck.com/en/shops/fake-shop/reserve", unknown: true,
+    keys: ["tablecheck:fake-shop|2099-12-20|68400|2"],
+    provider: "tablecheck",
+    shop: "fake-shop",
+    name: "Fake Shop",
+    date: "2099-12-20",
+    seconds: 68400,
+    mode: null,
+    epoch: 4102513200,
+    parties: [2],
+    timezone: "Asia/Tokyo",
+    url: "https://www.tablecheck.com/en/shops/fake-shop/reserve",
+    unknown: true,
   };
   fs.writeFileSync(file, JSON.stringify({ ...EMPTY, pending: [record] }));
   const claim = openCheckoutClaim(file);
-  assert.equal(claim.take({ provider: "tablecheck", shop: "fake-shop", date: "2099-12-20", time: "19:00", pay: true, pid: null, status: "unknown" }), true);
+  assert.equal(
+    claim.take({ provider: "tablecheck", shop: "fake-shop", date: "2099-12-20", time: "19:00", pay: true, pid: null, status: "unknown" }),
+    true,
+  );
   const before = fs.readFileSync(claim.file, "utf8");
   openState(file, openCheckoutClaim(file), { warn() {} });
   assert.equal(fs.readFileSync(claim.file, "utf8"), before, "the claim is left as it was");
-  assert.deepEqual(openTestAlerts(file).pending().slots.map((slot) => [slot.key, slot.unknown]), [[record.keys[0], true]]);
+  assert.deepEqual(
+    openTestAlerts(file)
+      .pending()
+      .slots.map((slot) => [slot.key, slot.unknown]),
+    [[record.keys[0], true]],
+  );
   assert.equal("pending" in JSON.parse(fs.readFileSync(file, "utf8")), false);
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -137,9 +177,18 @@ test("an old state's pending array becomes one alert file per seating, and the s
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-state-"));
   const file = path.join(dir, "state.json");
   const record = {
-    keys: ["tablecheck:fake-shop|2099-12-20|68400|2"], provider: "tablecheck", shop: "fake-shop", name: "Fake Shop",
-    date: "2099-12-20", seconds: 68400, mode: null, epoch: 4102513200, parties: [2], timezone: "Asia/Tokyo",
-    url: "https://www.tablecheck.com/en/shops/fake-shop/reserve", unknown: true,
+    keys: ["tablecheck:fake-shop|2099-12-20|68400|2"],
+    provider: "tablecheck",
+    shop: "fake-shop",
+    name: "Fake Shop",
+    date: "2099-12-20",
+    seconds: 68400,
+    mode: null,
+    epoch: 4102513200,
+    parties: [2],
+    timezone: "Asia/Tokyo",
+    url: "https://www.tablecheck.com/en/shops/fake-shop/reserve",
+    unknown: true,
   };
   const party1 = { ...record, keys: ["tablecheck:fake-shop|2099-12-20|68400|1"], parties: [1], unknown: false };
   const later = { ...record, keys: ["tablecheck:fake-shop|2099-12-20|72000|2"], seconds: 72000 };
@@ -147,12 +196,20 @@ test("an old state's pending array becomes one alert file per seating, and the s
   openState(file, openCheckoutClaim(file), { warn() {} });
   assert.equal("pending" in JSON.parse(fs.readFileSync(file, "utf8")), false);
   const { unknown, ...stripped } = record;
-  assert.deepEqual(alertsOf(dir).sort((a, b) => a.seconds - b.seconds), [
-    { ...stripped, keys: [...record.keys, ...party1.keys], parties: [1, 2] },
-    { ...stripped, keys: later.keys, seconds: 72000 },
-  ]);
+  assert.deepEqual(
+    alertsOf(dir).sort((a, b) => a.seconds - b.seconds),
+    [
+      { ...stripped, keys: [...record.keys, ...party1.keys], parties: [1, 2] },
+      { ...stripped, keys: later.keys, seconds: 72000 },
+    ],
+  );
   // No claim names either seating, so neither is an unknown payment any more.
-  assert.deepEqual(openTestAlerts(file).pending().slots.map((slot) => slot.unknown), [false, false]);
+  assert.deepEqual(
+    openTestAlerts(file)
+      .pending()
+      .slots.map((slot) => slot.unknown),
+    [false, false],
+  );
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -171,8 +228,15 @@ test("a malformed old pending entry stops startup and converts nothing", () => {
 
 test("a malformed old checkout entry still stops startup", () => {
   const unknown = {
-    provider: "resy", shop: "paid", date: "2099-12-20", seconds: 68400, mode: null, epoch: 4102513200,
-    party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-01T00:00:00.000Z",
+    provider: "resy",
+    shop: "paid",
+    date: "2099-12-20",
+    seconds: 68400,
+    mode: null,
+    epoch: 4102513200,
+    party: 2,
+    timezone: "Asia/Tokyo",
+    createdAt: "2026-12-01T00:00:00.000Z",
   };
   for (const carried of [
     { attempted: {} },
@@ -336,7 +400,12 @@ test("a large state costs each job only its own scope", () => {
   const { file, dir } = stateFile([]);
   const state = openTestState(file);
   const date = (i) => `2027-${String(1 + (i % 12)).padStart(2, "0")}-${String(1 + (i % 28)).padStart(2, "0")}`;
-  const jobs = Array.from({ length: 3000 }, (_, i) => ({ provider: "tablecheck", shop: `shop-${Math.floor(i / 336)}`, date: date(i), party: 1 + (i % 12) }));
+  const jobs = Array.from({ length: 3000 }, (_, i) => ({
+    provider: "tablecheck",
+    shop: `shop-${Math.floor(i / 336)}`,
+    date: date(i),
+    party: 1 + (i % 12),
+  }));
   for (const job of jobs) {
     for (let n = 0; n < 20; n++) state.observePositive(`tablecheck:${job.shop}|${job.date}|${36000 + n * 900}|${job.party}`);
   }
@@ -356,7 +425,12 @@ test("absences are scoped to their provider, shop, date, party, and covered keys
   const { file, dir } = stateFile([]);
   const state = openTestState(file);
   for (const key of [first, second, late, elsewhere, otherShop, otherDate]) state.observePositive(key);
-  state.observeAbsences({ provider: "tablecheck", shop: "shop", date: "2026-12-20", party: 2 }, new Set(), (parsed) => parsed.seconds < 72000, 2000);
+  state.observeAbsences(
+    { provider: "tablecheck", shop: "shop", date: "2026-12-20", party: 2 },
+    new Set(),
+    (parsed) => parsed.seconds < 72000,
+    2000,
+  );
   state.save();
   const status = Object.fromEntries(JSON.parse(fs.readFileSync(file, "utf8")).observations.map((record) => [record.key, record.status]));
   assert.deepEqual(status, {
@@ -433,7 +507,10 @@ test("prune expires announced keys and observations", () => {
 
   const raw = JSON.parse(fs.readFileSync(file, "utf8"));
   assert.deepEqual(raw.seen, [future]);
-  assert.deepEqual(raw.observations.map((record) => record.key), [future]);
+  assert.deepEqual(
+    raw.observations.map((record) => record.key),
+    [future],
+  );
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -441,7 +518,10 @@ test("Tokyo global time cannot prune New York's current-day keys", () => {
   const current = "resy:new-york|2026-12-10|68400|2|instant";
   const { file, dir } = stateFile([current]);
   const state = openTestState(file);
-  const shops = [{ provider: "tablecheck", timezone: "Asia/Tokyo", targets: [] }, { provider: "resy", timezone: "America/New_York", targets: [] }];
+  const shops = [
+    { provider: "tablecheck", timezone: "Asia/Tokyo", targets: [] },
+    { provider: "resy", timezone: "America/New_York", targets: [] },
+  ];
 
   const beforeNewYorkMidnight = Date.parse("2026-12-11T04:59:00Z");
   assert.equal(earliestShopDate(shops, beforeNewYorkMidnight), "2026-12-10");
@@ -462,8 +542,13 @@ const alertsOf = (dir) => {
 };
 
 const pendingSlot = (key) => ({
-  keys: [key], shop: { provider: "tablecheck", shop: "fake-shop", name: "Fake Shop", timezone: "Asia/Tokyo" },
-  date: key.split("|")[1], seconds: Number(key.split("|")[2]), mode: null, epoch: 1793530800, parties: [2],
+  keys: [key],
+  shop: { provider: "tablecheck", shop: "fake-shop", name: "Fake Shop", timezone: "Asia/Tokyo" },
+  date: key.split("|")[1],
+  seconds: Number(key.split("|")[2]),
+  mode: null,
+  epoch: 1793530800,
+  parties: [2],
 });
 
 test("pending checkout alerts persist only safe public display fields, read unknown from the claim, and clear on delivery", () => {
@@ -507,7 +592,14 @@ test("pending checkout alerts persist only safe public display fields, read unkn
   const expected = {
     key: slot.key,
     keys: slot.keys,
-    shop: { provider: "tablecheck", shop: "fake-shop", name: "Fake Shop", timezone: "Asia/Tokyo", targets: [], booking: { enabled: false, pay: false } },
+    shop: {
+      provider: "tablecheck",
+      shop: "fake-shop",
+      name: "Fake Shop",
+      timezone: "Asia/Tokyo",
+      targets: [],
+      booking: { enabled: false, pay: false },
+    },
     bookingBlocked: true,
     date: slot.date,
     seconds: slot.seconds,
@@ -545,10 +637,24 @@ test("another writer's save never erases a pending alert, and pruned keys and al
   a.add(ka);
   a.save();
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).seen, [ka, kb]);
-  assert.deepEqual(alertsOf(dir).map((record) => record.keys), [[kb]], "the alert survives the other save");
-  assert.deepEqual(openTestAlerts(file).pending().slots.map((slot) => slot.key), [kb], "and any watcher can deliver it");
+  assert.deepEqual(
+    alertsOf(dir).map((record) => record.keys),
+    [[kb]],
+    "the alert survives the other save",
+  );
+  assert.deepEqual(
+    openTestAlerts(file)
+      .pending()
+      .slots.map((slot) => slot.key),
+    [kb],
+    "and any watcher can deliver it",
+  );
   b.save();
-  assert.deepEqual(alertsOf(dir).map((record) => record.keys), [[kb]], "and its own");
+  assert.deepEqual(
+    alertsOf(dir).map((record) => record.keys),
+    [[kb]],
+    "and its own",
+  );
 
   // A pruned key stays pruned after a merge, and a pruned alert after a restart.
   a.prune("2100-01-01");
@@ -566,10 +672,19 @@ test("a pending alert of another process's running checkout is neither delivered
   const claim = openCheckoutClaim(file);
   // A live process other than this one: the test runner's parent.
   fs.mkdirSync(path.dirname(claim.file), { recursive: true });
-  fs.writeFileSync(claim.file, JSON.stringify({
-    pid: process.ppid, startedAt: new Date().toISOString(), status: "started",
-    provider: "tablecheck", shop: "fake-shop", date: "2099-12-20", time: "19:00", pay: true,
-  }));
+  fs.writeFileSync(
+    claim.file,
+    JSON.stringify({
+      pid: process.ppid,
+      startedAt: new Date().toISOString(),
+      status: "started",
+      provider: "tablecheck",
+      shop: "fake-shop",
+      date: "2099-12-20",
+      time: "19:00",
+      pay: true,
+    }),
+  );
   const alerts = openAlerts(file, claim);
   alerts.pending().defer(pendingSlot(key));
   assert.deepEqual(alerts.pending().slots, []);
@@ -611,8 +726,16 @@ test("a read-only listing skips a dangling alert link and keeps the readable ale
   const key = "tablecheck:fake-shop|2099-12-20|68400|2";
   openTestAlerts(file).pending().defer(pendingSlot(key));
   fs.symlinkSync(path.join(dir, "missing.json"), path.join(dir, "claims", "alerts", "x.json"));
-  assert.deepEqual(readAlerts(file).map((record) => record.keys), [[key]]);
-  assert.deepEqual(openTestAlerts(file).pending().slots.map((slot) => slot.key), [key]);
+  assert.deepEqual(
+    readAlerts(file).map((record) => record.keys),
+    [[key]],
+  );
+  assert.deepEqual(
+    openTestAlerts(file)
+      .pending()
+      .slots.map((slot) => slot.key),
+    [key],
+  );
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -673,7 +796,16 @@ test("a delivery leases only alerts of its one read, and only for their own seat
   const claim = openCheckoutClaim(file);
   // Another live process's checkout of the seating is running.
   fs.mkdirSync(path.dirname(claim.file), { recursive: true });
-  const running = { pid: process.ppid, startedAt: new Date().toISOString(), status: "started", provider: "tablecheck", shop: "fake-shop", date: "2099-12-20", time: "19:00", pay: true };
+  const running = {
+    pid: process.ppid,
+    startedAt: new Date().toISOString(),
+    status: "started",
+    provider: "tablecheck",
+    shop: "fake-shop",
+    date: "2099-12-20",
+    time: "19:00",
+    pay: true,
+  };
   fs.writeFileSync(claim.file, JSON.stringify(running));
   const alerts = openAlerts(file, claim);
   alerts.pending().defer(pendingSlot(key));

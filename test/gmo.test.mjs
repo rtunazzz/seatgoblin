@@ -23,10 +23,7 @@ test("the token request carries the AES-encrypted card string under a seal of it
 
   const key = crypto.pbkdf2Sync("SecretPassphrase", salt, 100, 16, "sha1");
   const decipher = crypto.createDecipheriv("aes-128-cbc", key, iv);
-  const plaintext = Buffer.concat([
-    decipher.update(Buffer.from(request.encrypted, "base64")),
-    decipher.final(),
-  ]).toString();
+  const plaintext = Buffer.concat([decipher.update(Buffer.from(request.encrypted, "base64")), decipher.final()]).toString();
   assert.equal(plaintext, "4111111111111111|203012|123|MOCK CARD|");
 });
 

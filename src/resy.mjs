@@ -120,7 +120,7 @@ function projectVenue(venue, { detail = false } = {}) {
   const id = resyId(venue);
   const slug = presentText(venue.url_slug);
   const city = presentText(venue.location?.url_slug);
-  const cuisine = detail ? venue.type : venue.cuisines ?? venue.cuisine;
+  const cuisine = detail ? venue.type : (venue.cuisines ?? venue.cuisine);
   const priceRange = detail ? venue.price_range_id : venue.price_range;
   return {
     id,
@@ -207,9 +207,8 @@ function fee(value) {
   for (const key of ["amount", "currency", "display"]) {
     const item = value[key];
     if (item == null) continue;
-    const valid = key === "amount"
-      ? typeof item === "string" || (typeof item === "number" && Number.isFinite(item))
-      : typeof item === "string";
+    const valid =
+      key === "amount" ? typeof item === "string" || (typeof item === "number" && Number.isFinite(item)) : typeof item === "string";
     if (!valid) throw providerSchema();
     projected[key] = item;
   }
@@ -269,9 +268,7 @@ export function availabilitySlots(venues, { partySize, timezone, url }) {
         mode: "instant",
         price,
         cancellationFee,
-        note: [course, displayedFee != null ? `fee ${displayedFee}` : null]
-          .filter(Boolean)
-          .join(" · ") || null,
+        note: [course, displayedFee != null ? `fee ${displayedFee}` : null].filter(Boolean).join(" · ") || null,
         url: shopUrl({ ...url, ...(venueSlug && { slug: venueSlug }), ...(city && { city }) }),
         configToken,
         configId,
@@ -295,7 +292,9 @@ export function createContext() {
 
 async function findVenues(shop, target, context) {
   const id = await venueId(shop);
-  const body = await (context ? context.find(`${id}\0${target.date}\0${shop.partySize}`, shop, id, target.date) : find(shop, id, target.date));
+  const body = await (context
+    ? context.find(`${id}\0${target.date}\0${shop.partySize}`, shop, id, target.date)
+    : find(shop, id, target.date));
   if (!Array.isArray(body?.results?.venues)) throw providerSchema();
   for (const entry of body.results.venues) {
     if (!record(entry) || !record(entry.venue)) throw availabilityIncomplete();
@@ -441,7 +440,9 @@ export async function confirm(shop, prepared, { session }) {
   if (payment?.config?.type !== "free" && payment?.config?.type !== undefined) {
     const id = process.env.RESY_PAYMENT_METHOD_ID;
     if (!id) {
-      throw Object.assign(new Error("Resy wants a payment method; set RESY_PAYMENT_METHOD_ID to your saved card id"), { code: "PRE_CONFIRM" });
+      throw Object.assign(new Error("Resy wants a payment method; set RESY_PAYMENT_METHOD_ID to your saved card id"), {
+        code: "PRE_CONFIRM",
+      });
     }
     form.struct_payment_method = JSON.stringify({ id: Number(id) });
   }

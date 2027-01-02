@@ -111,7 +111,10 @@ test("a merged alert names the parties that came back when the others are new", 
 
 test("reopened slots group apart from new ones and say so in a list title", () => {
   const groups = groupSlots([slot(), slot({ reopenedKeys: ["a"] }), slot({ seconds: 72_900, reopenedKeys: ["b"] })]);
-  assert.deepEqual(groups.map((g) => g.length), [1, 2]);
+  assert.deepEqual(
+    groups.map((g) => g.length),
+    [1, 2],
+  );
   assert.equal(slotEmbed(groups[1], null).title, "Ginza X — 2 tables available again on Sun, Dec 20");
 });
 
@@ -122,11 +125,14 @@ test("service, window and details are fields only when present", () => {
     meal: "dinner",
     note: "Omakase · counter",
   });
-  assert.deepEqual(e.fields.map((f) => [f.name, f.value]), [
-    ["Service", "dinner"],
-    ["Window", "18:00–21:00"],
-    ["Details", "Omakase · counter"],
-  ]);
+  assert.deepEqual(
+    e.fields.map((f) => [f.name, f.value]),
+    [
+      ["Service", "dinner"],
+      ["Window", "18:00–21:00"],
+      ["Details", "Omakase · counter"],
+    ],
+  );
 });
 
 test("slots group per shop and mode, with every warning on its own", () => {
@@ -139,25 +145,34 @@ test("slots group per shop and mode, with every warning on its own", () => {
     slot({ attempted: true }),
     slot({ unknown: true }),
   ]);
-  assert.deepEqual(groups.map((g) => g.length), [2, 1, 1, 1, 1]);
+  assert.deepEqual(
+    groups.map((g) => g.length),
+    [2, 1, 1, 1, 1],
+  );
   assert.equal(groups[0][1].seconds, 72_900);
 });
 
 test("a group lists times per date and collapses shared details into one line", () => {
-  const e = slotEmbed([
-    slot({ meal: "dinner" }),
-    slot({ meal: "dinner", seconds: 72_900, epoch: 1797765300 }),
-    slot({ date: "2026-12-21", epoch: 1797849000, meal: "dinner", parties: [1, 2] }),
-  ], null);
+  const e = slotEmbed(
+    [
+      slot({ meal: "dinner" }),
+      slot({ meal: "dinner", seconds: 72_900, epoch: 1797765300 }),
+      slot({ date: "2026-12-21", epoch: 1797849000, meal: "dinner", parties: [1, 2] }),
+    ],
+    null,
+  );
   assert.equal(e.title, "Ginza X — 3 tables from Sun, Dec 20");
   assert.equal(e.url, slot().url);
   assert.equal(e.color, COLORS.slot);
-  assert.equal(e.description, [
-    "**Sun, Dec 20** · <t:1797762600:R>",
-    "19:30 · 20:15 — party of 2 · dinner",
-    "**Mon, Dec 21** · <t:1797849000:R>",
-    "19:30 — party of 1 or 2 · dinner",
-  ].join("\n"));
+  assert.equal(
+    e.description,
+    [
+      "**Sun, Dec 20** · <t:1797762600:R>",
+      "19:30 · 20:15 — party of 2 · dinner",
+      "**Mon, Dec 21** · <t:1797849000:R>",
+      "19:30 — party of 1 or 2 · dinner",
+    ].join("\n"),
+  );
 });
 
 test("a group links each time that has its own page, and the shop page from the title", () => {
@@ -180,7 +195,8 @@ test("a long group stops well inside Discord's limits and counts what it left ou
 test("a date row too long for the list shows the times that fit and counts the rest", () => {
   const rw = shop({ provider: "restaurantweek", url: "https://restaurantweek.example/r" });
   const many = Array.from({ length: 44 }, (_, i) =>
-    slot({ shop: rw, seconds: 64_800 + i * 900, url: `https://restaurantweek.example/book/${"x".repeat(60)}/${i}` }));
+    slot({ shop: rw, seconds: 64_800 + i * 900, url: `https://restaurantweek.example/book/${"x".repeat(60)}/${i}` }),
+  );
   const e = slotEmbed(many, null);
   const list = e.description;
   const shown = (list.match(/\]\(https:/g) || []).length;
@@ -192,12 +208,18 @@ test("a date row too long for the list shows the times that fit and counts the r
 
 test("slot buttons are one per group, named by shop when the batch has several", () => {
   const one = slotButtons(groupSlots([slot()]));
-  assert.deepEqual(one.map((b) => b.label), ["Book Dec 20 19:30"]);
+  assert.deepEqual(
+    one.map((b) => b.label),
+    ["Book Dec 20 19:30"],
+  );
   assert.equal(one[0].url, slot().url);
 
   const other = shop({ shop: "other", name: "Other" });
   const mixed = slotButtons(groupSlots([slot(), slot({ seconds: 72_900 }), slot({ shop: other })]));
-  assert.deepEqual(mixed.map((b) => b.label), ["Book at Ginza X", "Other · Dec 20 19:30"]);
+  assert.deepEqual(
+    mixed.map((b) => b.label),
+    ["Book at Ginza X", "Other · Dec 20 19:30"],
+  );
 });
 
 test("a link button refuses a URL Discord would reject and trims a long label", () => {
@@ -211,7 +233,15 @@ test("a booking embed is bright green, names the restaurant and seating, and for
   const e = bookingEmbed({
     shop: shop({ provider: "pocketconcierge", shop: "245550", name: "Yakitori Matsumoto" }),
     slot: slot(),
-    summary: { date: "2026-12-20", time: "19:30", party: 2, course: "Premium", price: 12000, card: "visa ****1111", cancelPolicy: "50% from 3 days before" },
+    summary: {
+      date: "2026-12-20",
+      time: "19:30",
+      party: 2,
+      course: "Premium",
+      price: 12000,
+      card: "visa ****1111",
+      cancelPolicy: "50% from 3 days before",
+    },
     result: { url: "https://www.pocket-concierge.jp/restaurants/245550", reservation: { id: 98765 } },
     image: "https://img/2.jpg",
   });
@@ -219,7 +249,10 @@ test("a booking embed is bright green, names the restaurant and seating, and for
   assert.equal(e.title, "Booked — Yakitori Matsumoto");
   assert.equal(e.description, "**Sun, Dec 20 · 19:30** · party of 2 · <t:1797762600:R>\n**Reservation confirmed.**");
   assert.equal(e.footer.text, "Pocket Concierge · Asia/Tokyo time");
-  assert.deepEqual(e.fields.map((f) => f.name), ["Reservation", "Price", "Card", "Course", "Cancellation"]);
+  assert.deepEqual(
+    e.fields.map((f) => f.name),
+    ["Reservation", "Price", "Card", "Course", "Cancellation"],
+  );
   const byName = Object.fromEntries(e.fields.map((f) => [f.name, f.value]));
   assert.equal(byName.Price, "¥12,000");
   assert.equal(byName.Reservation, "98765");
@@ -228,7 +261,12 @@ test("a booking embed is bright green, names the restaurant and seating, and for
 });
 
 test("a booking falls back to the provider's reservation list", () => {
-  const e = bookingEmbed({ shop: shop({ provider: "resy", shop: "87134", name: "Chop House" }), slot: slot({ time: "19:30" }), summary: {}, result: {} });
+  const e = bookingEmbed({
+    shop: shop({ provider: "resy", shop: "87134", name: "Chop House" }),
+    slot: slot({ time: "19:30" }),
+    summary: {},
+    result: {},
+  });
   assert.equal(e.title, "Booked — Chop House");
   assert.equal(e.url, "https://resy.com/account/reservations");
   assert.match(e.description, /<t:1797762600:R>/);
@@ -236,7 +274,12 @@ test("a booking falls back to the provider's reservation list", () => {
 });
 
 test("a booking links the public shop page, never the checkout's own URL", () => {
-  const e = bookingEmbed({ shop: shop(), slot: slot(), summary: {}, result: { url: "https://www.tablecheck.com/en/shops/ginza-x/reserve/complete?token=secret" } });
+  const e = bookingEmbed({
+    shop: shop(),
+    slot: slot(),
+    summary: {},
+    result: { url: "https://www.tablecheck.com/en/shops/ginza-x/reserve/complete?token=secret" },
+  });
   assert.equal(e.url, "https://www.tablecheck.com/en/shops/ginza-x/reserve");
   assert.equal(bookingButton(e.url).label, "View reservation");
   assert.equal(bookingButton(null), null);
@@ -249,7 +292,16 @@ test("clip never leaves half an emoji at the cut", () => {
 });
 
 test("a checkout notice leads with the event and the shop, then the seating", () => {
-  const e = noticeEmbed({ shop: shop(), date: "2026-12-20", time: "19:30", party: 2, epoch: 1797762600, title: "Payment failed", description: "declined", color: COLORS.error });
+  const e = noticeEmbed({
+    shop: shop(),
+    date: "2026-12-20",
+    time: "19:30",
+    party: 2,
+    epoch: 1797762600,
+    title: "Payment failed",
+    description: "declined",
+    color: COLORS.error,
+  });
   assert.equal(e.title, "Payment failed — Ginza X");
   assert.equal(e.description, "**Sun, Dec 20 · 19:30** · party of 2 · <t:1797762600:R>\ndeclined");
   assert.equal(e.url, "https://www.tablecheck.com/en/shops/ginza-x/reserve");
@@ -300,7 +352,11 @@ test("offer alerts lead with stock, show the discount and when pickup starts, wi
 });
 
 test("an embed is clipped to Discord's limits", () => {
-  const e = embed({ title: "t".repeat(300), description: "d".repeat(5000), fields: Array.from({ length: 30 }, () => ({ name: "n", value: "v".repeat(2000) })) });
+  const e = embed({
+    title: "t".repeat(300),
+    description: "d".repeat(5000),
+    fields: Array.from({ length: 30 }, () => ({ name: "n", value: "v".repeat(2000) })),
+  });
   assert.equal(e.title.length, 256);
   assert.equal(e.description.length, 4096);
   assert.equal(e.fields.length, 25);
@@ -308,8 +364,10 @@ test("an embed is clipped to Discord's limits", () => {
 });
 
 test("money reads the same everywhere: crowns as Kč, other currencies by their sign, an unknown one bare", () => {
-  assert.deepEqual([money(89, "CZK"), money("89.5", "CZK"), money(12000, "JPY"), money(250, "EUR"), money(5, ""), money("free", "CZK")],
-    ["89 Kč", "89.5 Kč", "¥12,000", "€250", "5", "free"]);
+  assert.deepEqual(
+    [money(89, "CZK"), money("89.5", "CZK"), money(12000, "JPY"), money(250, "EUR"), money(5, ""), money("free", "CZK")],
+    ["89 Kč", "89.5 Kč", "¥12,000", "€250", "5", "free"],
+  );
 });
 
 test("an offer whose name starts with its shop says the shop once", () => {

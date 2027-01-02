@@ -58,7 +58,10 @@ const partlyReopened = (slot) => slot.reopenedKeys.length > 0 && !reopened(slot)
 export function groupSlots(slots) {
   const groups = new Map();
   for (const slot of slots) {
-    const key = warning(slot) || partlyReopened(slot) ? slot : `${slot.shop.provider}:${slot.shop.shop}:${slot.mode === "waitlist"}:${reopened(slot)}`;
+    const key =
+      warning(slot) || partlyReopened(slot)
+        ? slot
+        : `${slot.shop.provider}:${slot.shop.shop}:${slot.mode === "waitlist"}:${reopened(slot)}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(slot);
   }
@@ -68,9 +71,9 @@ export function groupSlots(slots) {
 function status(slot) {
   const [label, detail] = slot.unknown
     ? [
-      "Payment outcome unknown",
-      "This paid checkout may have created a reservation or payment. Automatic booking is paused; use the booking link to check.",
-    ]
+        "Payment outcome unknown",
+        "This paid checkout may have created a reservation or payment. Automatic booking is paused; use the booking link to check.",
+      ]
     : slot.attempted
       ? ["Checkout not confirmed", "Checkout was not confirmed; availability is unknown. Use the booking link to check."]
       : [slot.mode === "waitlist" ? "Waitlist seat" : "New table", PROVIDERS[slot.shop.provider].alertHint];
@@ -90,7 +93,8 @@ function slotColor(slot) {
 }
 
 /** What a list line says about its slots beyond the time. */
-const extras = (slot) => [`party of ${partyText(slot, slot.shop)}`, slot.meal, slot.note && trim(slot.note, 120)].filter(Boolean).join(" · ");
+const extras = (slot) =>
+  [`party of ${partyText(slot, slot.shop)}`, slot.meal, slot.note && trim(slot.note, 120)].filter(Boolean).join(" · ");
 
 // A list stays well inside one message's 6000 characters, with room for the
 // other alerts batched beside it.
@@ -152,7 +156,10 @@ export function slotEmbed(slots, image) {
     if (window) fields.push({ name: "Window", value: window, inline: true });
     if (first.note) fields.push({ name: "Details", value: trim(first.note, 500) });
     return embed({
-      title: trim(`${shopName(shop)} — ${when(first.date, time, shop.timezone)} · party of ${partyText(first, shop)}${waitlist ? " · waitlist" : ""}`, 256),
+      title: trim(
+        `${shopName(shop)} — ${when(first.date, time, shop.timezone)} · party of ${partyText(first, shop)}${waitlist ? " · waitlist" : ""}`,
+        256,
+      ),
       url: groupUrl(slots),
       description: [`${headline} · ${relative(first.epoch)}`, detail].filter(Boolean).join("\n"),
       color: slotColor(first),
@@ -166,7 +173,10 @@ export function slotEmbed(slots, image) {
   const dates = new Set(slots.map((slot) => slot.date));
   const what = `${waitlist ? "waitlist seats" : "tables"}${reopened(first) ? " available again" : ""}`;
   return embed({
-    title: trim(`${shopName(shop)} — ${slots.length} ${what} ${dates.size === 1 ? "on" : "from"} ${humanDate(first.date, shop.timezone)}`, 256),
+    title: trim(
+      `${shopName(shop)} — ${slots.length} ${what} ${dates.size === 1 ? "on" : "from"} ${humanDate(first.date, shop.timezone)}`,
+      256,
+    ),
     url,
     description: [detail, slotList(slots, url)].filter(Boolean).join("\n\n"),
     color: slotColor(first),
@@ -204,7 +214,9 @@ function priceText(offer) {
 /** When an offer's pickup window closes, in unix seconds, or null when its date or time can't be read. */
 export function offerEnds(offer) {
   const end = /(\d{2}:\d{2})\s*$/.exec(offer.pickupWindow ?? "")?.[1];
-  return isCalendarDate(offer.pickupDate) && validClock(end) ? Math.floor(epochAt(offer.pickupDate, end, offer.shop.timezone) / 1000) : null;
+  return isCalendarDate(offer.pickupDate) && validClock(end)
+    ? Math.floor(epochAt(offer.pickupDate, end, offer.shop.timezone) / 1000)
+    : null;
 }
 
 function pickupText(offer) {
@@ -227,9 +239,8 @@ export function offerEmbed(offer) {
   return embed({
     title: trim(offerTitle(offer, ": "), 256),
     url: offer.url,
-    description: offer.change === "restock"
-      ? `**Restocked** · ${offer.previous} → ${offer.stock} left`
-      : `**New offer** · ${offer.stock} left`,
+    description:
+      offer.change === "restock" ? `**Restocked** · ${offer.previous} → ${offer.stock} left` : `**New offer** · ${offer.stock} left`,
     color: COLORS.slot,
     image: offer.image,
     fields: [
@@ -256,7 +267,9 @@ export function noticeEmbed({ shop, date, time, party, epoch, title, description
     date && time ? `**${when(date, time, shop.timezone)}**` : date,
     party ? `party of ${party}` : null,
     epoch ? relative(epoch) : null,
-  ].filter(Boolean).join(" · ");
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return embed({
     title: trim(`${title} — ${shopName(shop)}`, 256),
     url: url === undefined ? PROVIDERS[shop.provider].shopUrl(shop) : url,
@@ -274,7 +287,8 @@ export function bookingEmbed({ shop, slot, summary = {}, result = {}, image }) {
   const fields = [];
   const id = reservationId(result);
   if (id) fields.push({ name: "Reservation", value: String(id), inline: true });
-  if (summary.price != null && summary.price !== "") fields.push({ name: "Price", value: money(summary.price, PROVIDERS[shop.provider].currency), inline: true });
+  if (summary.price != null && summary.price !== "")
+    fields.push({ name: "Price", value: money(summary.price, PROVIDERS[shop.provider].currency), inline: true });
   if (summary.card && summary.card !== "none on file") fields.push({ name: "Card", value: summary.card, inline: true });
   if (summary.course) fields.push({ name: "Course", value: trim(summary.course, 250) });
   if (summary.cancelPolicy) fields.push({ name: "Cancellation", value: trim(summary.cancelPolicy, 500) });

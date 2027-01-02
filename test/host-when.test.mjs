@@ -1,11 +1,35 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { daysText, fits, openAt, pauseFor, pauseText, pausedAt, summaryAlert, validPause, validWindow, verdict, waiting, windowText } from "../src/host-when.mjs";
+import {
+  daysText,
+  fits,
+  openAt,
+  pauseFor,
+  pauseText,
+  pausedAt,
+  summaryAlert,
+  validPause,
+  validWindow,
+  verdict,
+  waiting,
+  windowText,
+} from "../src/host-when.mjs";
 
 const PRAGUE = "Europe/Prague";
 const WORK = { weekdays: ["mon", "tue", "wed", "thu", "fri"], after: "09:00", before: "17:00" };
 const area = { provider: "nesnezeno", shop: "50.09,14.45", name: "Karlín", timezone: PRAGUE };
-const offer = (pickupDate, pickupWindow, extra = {}) => ({ kind: "offer", vendor: "Pekárna", vendorId: "101", name: "Bag", price: 49, pickupDate, pickupWindow, stock: 2, shop: area, ...extra });
+const offer = (pickupDate, pickupWindow, extra = {}) => ({
+  kind: "offer",
+  vendor: "Pekárna",
+  vendorId: "101",
+  name: "Bag",
+  price: 49,
+  pickupDate,
+  pickupWindow,
+  stock: 2,
+  shop: area,
+  ...extra,
+});
 const nobody = { hidden: new Set(), paused: undefined };
 
 test("alert times read as plain words", () => {
@@ -21,8 +45,18 @@ test("alert times read as plain words", () => {
 test("stored alert times are days and a start before an end on one day; a window past midnight is refused", () => {
   assert.ok(validWindow(WORK));
   assert.ok(validWindow({ after: "00:00", before: "23:59" }));
-  for (const bad of [{ after: "22:00", before: "02:00" }, { after: "09:00", before: "09:00" }, { after: "9:00", before: "17:00" }, { ...WORK, weekdays: [] },
-    { ...WORK, weekdays: ["fri", "mon"] }, { ...WORK, weekdays: ["mon", "mon"] }, { ...WORK, extra: 1 }, { after: "09:00" }, null, []]) {
+  for (const bad of [
+    { after: "22:00", before: "02:00" },
+    { after: "09:00", before: "09:00" },
+    { after: "9:00", before: "17:00" },
+    { ...WORK, weekdays: [] },
+    { ...WORK, weekdays: ["fri", "mon"] },
+    { ...WORK, weekdays: ["mon", "mon"] },
+    { ...WORK, extra: 1 },
+    { after: "09:00" },
+    null,
+    [],
+  ]) {
     assert.equal(validWindow(bad), false, JSON.stringify(bad));
   }
   assert.ok(validPause(true));
@@ -75,7 +109,11 @@ test("pauses hold until they end, or until resumed", () => {
   assert.equal(pauseFor("week", now, PRAGUE), "2026-12-23T12:00:00.000Z");
   assert.equal(pauseFor("always", now, PRAGUE), true);
   assert.equal(pauseFor("tomorrow", now, PRAGUE), "2026-12-17T05:00:00.000Z", "6:00 tomorrow in Prague");
-  assert.equal(pauseFor("tomorrow", Date.parse("2026-12-16T01:30:00Z"), PRAGUE), "2026-12-16T05:00:00.000Z", "at 2:30 the night isn't over: 6:00 that morning");
+  assert.equal(
+    pauseFor("tomorrow", Date.parse("2026-12-16T01:30:00Z"), PRAGUE),
+    "2026-12-16T05:00:00.000Z",
+    "at 2:30 the night isn't over: 6:00 that morning",
+  );
   assert.equal(pauseFor("tomorrow", Date.parse("2026-12-16T03:00:00Z"), PRAGUE), "2026-12-17T05:00:00.000Z", "from 4:00, the next morning");
   assert.equal(pauseText("2026-12-16T05:00:00.000Z", Date.parse("2026-12-16T01:30:00Z"), PRAGUE), "until today, 6:00");
   assert.equal(pauseFor("nonsense", now, PRAGUE), null);
@@ -89,14 +127,31 @@ test("one verdict per alert: a hidden shop or an offer outside the times is drop
   assert.equal(verdict([fitting], watch, nobody, monday("06:00")), "hold", "7:00: found before the times open");
   assert.equal(verdict([offer("2026-12-21", "18:00 - 20:00")], watch, nobody, monday("10:00")), "drop", "can't be picked up within them");
   assert.equal(verdict([offer("2026-12-21", "18:00 - 20:00")], watch, nobody, monday("06:00")), "drop", "not held either");
-  assert.equal(verdict([fitting], watch, { hidden: new Set(["101"]), paused: undefined }, monday("10:00")), "drop", "a hidden shop, by its id");
-  assert.equal(verdict([offer("2026-12-21", "15:00 - 18:00", { vendorId: null })], watch, { hidden: new Set(["101"]) }, monday("10:00")), "send", "no id is never hidden");
-  assert.equal(verdict([fitting], { ...watch, paused: "2026-12-21T12:00:00.000Z" }, nobody, monday("10:00")), "hold", "the watch is paused");
+  assert.equal(
+    verdict([fitting], watch, { hidden: new Set(["101"]), paused: undefined }, monday("10:00")),
+    "drop",
+    "a hidden shop, by its id",
+  );
+  assert.equal(
+    verdict([offer("2026-12-21", "15:00 - 18:00", { vendorId: null })], watch, { hidden: new Set(["101"]) }, monday("10:00")),
+    "send",
+    "no id is never hidden",
+  );
+  assert.equal(
+    verdict([fitting], { ...watch, paused: "2026-12-21T12:00:00.000Z" }, nobody, monday("10:00")),
+    "hold",
+    "the watch is paused",
+  );
   assert.equal(verdict([fitting], { ...watch, paused: "2026-12-21T09:00:00.000Z" }, nobody, monday("10:00")), "send", "its pause ended");
   assert.equal(verdict([fitting], watch, { hidden: new Set(), paused: true }, monday("10:00")), "hold", "everything is paused");
   // A restaurant has no alert times: only a pause holds its tables.
   const restaurant = { timezone: "Asia/Tokyo" };
-  const slot = { kind: "slot", date: "2026-12-24", seconds: 68400, shop: { provider: "tablecheck", shop: "little-grill", timezone: "Asia/Tokyo" } };
+  const slot = {
+    kind: "slot",
+    date: "2026-12-24",
+    seconds: 68400,
+    shop: { provider: "tablecheck", shop: "little-grill", timezone: "Asia/Tokyo" },
+  };
   assert.equal(verdict([slot], restaurant, nobody, monday("06:00")), "send");
   assert.equal(verdict([slot], { ...restaurant, paused: true }, nobody, monday("06:00")), "hold");
   assert.equal(waiting(watch, nobody, monday("06:00")), true);
@@ -107,25 +162,40 @@ test("a summary stands for what was held: one alert, its lines, and a link to th
   const items = [offer("2026-12-21", "15:00 - 18:00"), offer("2026-12-21", "10:00 - 12:00", { vendor: "Kavárna", price: 89.5 })];
   const one = summaryAlert([{ names: ["Work"], items }], "https://alerts.example.com");
   assert.equal(one.embed.title, "2 offers near Work");
-  assert.match(one.embed.description, /^\*\*Pekárna\*\* · 49 Kč · Mon, Dec 21 15:00–18:00\n\*\*Kavárna\*\* · 89\.5 Kč · Mon, Dec 21 10:00–12:00$/);
+  assert.match(
+    one.embed.description,
+    /^\*\*Pekárna\*\* · 49 Kč · Mon, Dec 21 15:00–18:00\n\*\*Kavárna\*\* · 89\.5 Kč · Mon, Dec 21 10:00–12:00$/,
+  );
   assert.equal(one.embed.url, "https://alerts.example.com/food");
   assert.equal(one.embed.footer.text, "Work · Nesnězeno · Europe/Prague time");
   assert.deepEqual([one.button.label, one.button.url], ["See them", "https://alerts.example.com/food"]);
   assert.equal(one.expires, Date.parse("2026-12-21T17:00:00Z") / 1000, "until the last pickup ends");
 
   const many = Array.from({ length: 11 }, (_, i) => offer("2026-12-21", "15:00 - 18:00", { vendor: `Shop ${i}` }));
-  const two = summaryAlert([{ names: ["Work"], items: many.slice(0, 6) }, { names: ["Home"], items: many.slice(6) }]);
+  const two = summaryAlert([
+    { names: ["Work"], items: many.slice(0, 6) },
+    { names: ["Home"], items: many.slice(6) },
+  ]);
   assert.equal(two.embed.title, "11 offers in 2 areas");
   assert.match(two.embed.description, /^Work: \*\*Shop 0\*\*/);
   assert.match(two.embed.description, /\nAnd 3 more\.$/);
   assert.equal(two.embed.url, "https://shop.nesnezeno.eco", "without the page's address, the site");
   // Names go in as words, never as markup: no link, bold or heading of their own.
-  const odd = summaryAlert([{ names: ["# Work"], items: [offer("2026-12-21", "15:00 - 18:00", { vendor: "**Pek_árna** [x](https://evil.example)" })] }, { names: ["Home <t:1:R>"], items: [offer("2026-12-21", "15:00 - 18:00")] }]);
-  assert.equal(odd.embed.description, "Work: **Pekárna x(https://evil.example)** · 49 Kč · Mon, Dec 21 15:00–18:00\nHome t:1:R: **Pekárna** · 49 Kč · Mon, Dec 21 15:00–18:00");
+  const odd = summaryAlert([
+    { names: ["# Work"], items: [offer("2026-12-21", "15:00 - 18:00", { vendor: "**Pek_árna** [x](https://evil.example)" })] },
+    { names: ["Home <t:1:R>"], items: [offer("2026-12-21", "15:00 - 18:00")] },
+  ]);
+  assert.equal(
+    odd.embed.description,
+    "Work: **Pekárna x(https://evil.example)** · 49 Kč · Mon, Dec 21 15:00–18:00\nHome t:1:R: **Pekárna** · 49 Kč · Mon, Dec 21 15:00–18:00",
+  );
 
   const shop = { provider: "tablecheck", shop: "little-grill", name: "Little Grill", timezone: "Asia/Tokyo" };
   const slot = (date, seconds) => ({ kind: "slot", date, seconds, epoch: Date.parse(`${date}T10:00:00Z`) / 1000 + seconds, shop });
-  const tables = summaryAlert([{ names: ["Little Grill"], items: [slot("2026-12-24", 64800), slot("2026-12-24", 70200), slot("2026-12-25", 64800)] }], "https://alerts.example.com");
+  const tables = summaryAlert(
+    [{ names: ["Little Grill"], items: [slot("2026-12-24", 64800), slot("2026-12-24", 70200), slot("2026-12-25", 64800)] }],
+    "https://alerts.example.com",
+  );
   assert.equal(tables.embed.title, "3 tables at Little Grill");
   assert.equal(tables.embed.description, "Thu, Dec 24 · 18:00, 19:30\nFri, Dec 25 · 18:00");
   assert.equal(tables.embed.url, "https://alerts.example.com/tables");

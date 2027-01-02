@@ -62,7 +62,8 @@ const searches = {
   "malformed-item": () => response(pageOf(1, [null], { totalCount: 1, totalPages: 1 })),
   "malformed-numeric-id": () => broken({ id: 245375 }),
   "malformed-name-object": () => broken({ name: { ja: "private venue name canary" } }),
-  "malformed-locality-object": () => broken({ address: { prefecture: { id: "23", name: "愛知県" }, town: { name: { ja: "private town canary" } } } }),
+  "malformed-locality-object": () =>
+    broken({ address: { prefecture: { id: "23", name: "愛知県" }, town: { name: { ja: "private town canary" } } } }),
   "malformed-cuisine-null": () => broken({ cuisines: [null] }),
   "malformed-cuisine-nameless": () => broken({ cuisines: [{ id: "2" }] }),
   "malformed-area-idless": () => broken({ area: { name: "中部・東海・軽井沢エリア" } }),
@@ -130,18 +131,30 @@ const details = {
   100010: () => response({ data: { venue: { ...HANAKURUMA, address: { prefecture: null, town: "名駅" } } } }),
   100011: () =>
     response({
-      data: { venue: { ...HANAKURUMA, courses: [{ id: "165751", name: "握りコース", fixedPrice: 1000, costPerGuest: "private course price canary" }] } },
+      data: {
+        venue: {
+          ...HANAKURUMA,
+          courses: [{ id: "165751", name: "握りコース", fixedPrice: 1000, costPerGuest: "private course price canary" }],
+        },
+      },
     }),
   100012: () => response({ data: { venue: { ...HANAKURUMA, courses: [{ id: "165751", name: { ja: "private course name canary" } }] } } }),
-  100013: () => response({ data: { venue: { ...HANAKURUMA, courses: [{ id: "165751", name: "握りコース", serviceType: { code: "DINNER" } }] } } }),
+  100013: () =>
+    response({ data: { venue: { ...HANAKURUMA, courses: [{ id: "165751", name: "握りコース", serviceType: { code: "DINNER" } }] } } }),
   100014: () => response({ data: { venue: { ...HANAKURUMA, courses: [{ id: "165751", name: "握りコース", fixedPrice: "22000" }] } } }),
   // A course whose optional fields are all null.
   100015: () =>
-    response({ data: { venue: { ...HANAKURUMA, courses: [{ id: "165751", name: null, serviceType: null, fixedPrice: null, costPerGuest: null }] } } }),
+    response({
+      data: { venue: { ...HANAKURUMA, courses: [{ id: "165751", name: null, serviceType: null, fixedPrice: null, costPerGuest: null }] } },
+    }),
   // A projected text field that is present with another type.
   100016: () => response({ data: { venue: { ...HANAKURUMA, name: { ja: "private venue name canary" } } } }),
   100017: () =>
-    response({ data: { venue: { ...HANAKURUMA, address: { prefecture: { id: "23", name: "愛知県" }, town: { name: { ja: "private town canary" } } } } } }),
+    response({
+      data: {
+        venue: { ...HANAKURUMA, address: { prefecture: { id: "23", name: "愛知県" }, town: { name: { ja: "private town canary" } } } },
+      },
+    }),
   100018: () => response({ data: { venue: { ...HANAKURUMA, blurb: ["private blurb canary"] } } }),
   100019: () => response({ data: { venue: { ...HANAKURUMA, localizedAddress: { ja: "private address canary" } } } }),
   100020: () => response({ data: { venue: { ...HANAKURUMA, phoneNumber: 524335855 } } }),
@@ -188,7 +201,14 @@ const availability = {
     session(10, "2027-01-14T18:00:00+09:00", "2027-01-14T20:00:00+09:00", 1, 4, OMakase),
   ],
   // A valid fixed price beside a cost per guest that is not a number.
-  "2027-01-16": [session(9, "2027-01-16T17:00:00+09:00", "", 1, 4, { id: "165797", name: "おまかせコース", fixedPrice: 1000, costPerGuest: "private course price canary" })],
+  "2027-01-16": [
+    session(9, "2027-01-16T17:00:00+09:00", "", 1, 4, {
+      id: "165797",
+      name: "おまかせコース",
+      fixedPrice: 1000,
+      costPerGuest: "private course price canary",
+    }),
+  ],
   // Offsets outside the ISO 8601 range.
   "2027-01-17": [session(9, "2027-01-17T17:00:00+09:60", "", 1, 4, OMakase)],
   "2027-01-19": [session(9, "2027-01-19T17:00:00+24:00", "", 1, 4, OMakase)],
@@ -201,10 +221,7 @@ const availability = {
     session(12, "2027-01-18T23:59:59.9999999999999999+09:00", "", 1, 4, OMakase),
   ],
   // The widest offsets ISO 8601 allows.
-  "2027-01-20": [
-    session(9, "2027-01-20T08:00:00+14:00", "", 1, 4, OMakase),
-    session(10, "2027-01-19T15:00:00-00:00", "", 1, 4, OMakase),
-  ],
+  "2027-01-20": [session(9, "2027-01-20T08:00:00+14:00", "", 1, 4, OMakase), session(10, "2027-01-19T15:00:00-00:00", "", 1, 4, OMakase)],
   // seatingType: a string on a reservable seat, and null or absent.
   "2027-01-26": [
     session(9, "2027-01-26T17:00:00+09:00", "", 1, 4, OMakase, { seatingType: null }),
@@ -219,7 +236,13 @@ const availability = {
   "2026-12-22": [{}],
   "2026-12-23": [session(9, "not a time", "", 1, 4, OMakase)],
   "2026-12-24": "private non-array availability",
-  "2026-12-25": [session(9, "2026-12-25T17:00:00+09:00", "2026-12-25T19:00:00+09:00", 1, 4, { id: "165797", name: "おまかせコース", serviceType: "DINNER" })],
+  "2026-12-25": [
+    session(9, "2026-12-25T17:00:00+09:00", "2026-12-25T19:00:00+09:00", 1, 4, {
+      id: "165797",
+      name: "おまかせコース",
+      serviceType: "DINNER",
+    }),
+  ],
   "2026-12-26": [session(9, "2026-12-26", "", 1, 4, OMakase)],
   "2026-12-27": [session(9, "2026-12-27T17:00:00", "", 1, 4, OMakase)],
   // 2026-12-28T01:00 and 12:30:45 in Tokyo, written with another offset and with seconds.
@@ -257,13 +280,22 @@ const availability = {
   "2026-12-29": [session(9, "2026-12-29T02:00:00+05:30", "2026-12-29T04:00:00+05:30", 1, 4, OMakase)],
   // Malformed courses. The last sits in a session the party filter would drop.
   "2026-11-01": [session(9, "2026-11-01T17:00:00+09:00", "", 1, 4, { id: { nested: "private course id canary" }, name: "おまかせコース" })],
-  "2027-01-03": [session(9, "2027-01-03T17:00:00+09:00", "2027-01-03T19:00:00+09:00", 1, 4, { id: { nested: "private course id canary" }, name: "おまかせコース" })],
+  "2027-01-03": [
+    session(9, "2027-01-03T17:00:00+09:00", "2027-01-03T19:00:00+09:00", 1, 4, {
+      id: { nested: "private course id canary" },
+      name: "おまかせコース",
+    }),
+  ],
   "2026-11-02": [session(9, "2026-11-02T17:00:00+09:00", "", 1, 4, { name: "おまかせコース" })],
   "2026-11-03": [session(9, "2026-11-03T17:00:00+09:00", "", 1, 4, { id: 165797, name: "おまかせコース" })],
   "2026-11-04": [session(9, "2026-11-04T17:00:00+09:00", "", 1, 4, { id: "165797", name: { ja: "private course name canary" } })],
   "2026-11-05": [session(9, "2026-11-05T17:00:00+09:00", "", 1, 4, { id: "165797", name: "おまかせコース", fixedPrice: "34100" })],
-  "2026-11-06": [session(9, "2026-11-06T17:00:00+09:00", "", 1, 4, { id: "165797", name: "おまかせコース", fixedPrice: true, costPerGuest: 34100 })],
-  "2026-11-07": [session(9, "2026-11-07T17:00:00+09:00", "", 1, 4, { id: "165797", name: "おまかせコース", fixedPrice: null, costPerGuest: "34100" })],
+  "2026-11-06": [
+    session(9, "2026-11-06T17:00:00+09:00", "", 1, 4, { id: "165797", name: "おまかせコース", fixedPrice: true, costPerGuest: 34100 }),
+  ],
+  "2026-11-07": [
+    session(9, "2026-11-07T17:00:00+09:00", "", 1, 4, { id: "165797", name: "おまかせコース", fixedPrice: null, costPerGuest: "34100" }),
+  ],
   "2026-11-08": [session(9, "2026-11-08T17:00:00+09:00", "", 1, 4, { id: "165797", name: "おまかせコース", serviceType: 2 })],
   "2026-11-09": [session(9, "2026-11-09T17:00:00+09:00", "", 1, 4, "private course canary")],
   "2026-11-10": [session(9, "2026-11-10T17:00:00+09:00", "", 1, 4, [])],

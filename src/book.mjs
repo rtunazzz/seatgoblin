@@ -36,19 +36,22 @@ is enabled; run it by hand to rehearse a checkout.
 Exit codes: 0 booked or hold made, 2 not confirmed, 3 sign-in needed,
 4 failed without payment, 1 anything else (the outcome may be unknown).`;
 
-const args = cliArgs({
-  config: { type: "string", default: "config.json" },
-  shop: { type: "string" },
-  provider: { type: "string" },
-  date: { type: "string" },
-  epoch: { type: "string" },
-  party: { type: "string" },
-  mode: { type: "string" },
-  course: { type: "string" },
-  pay: { type: "boolean", default: false },
-  mock: { type: "boolean", default: false },
-  "no-notify": { type: "boolean", default: false },
-}, USAGE);
+const args = cliArgs(
+  {
+    config: { type: "string", default: "config.json" },
+    shop: { type: "string" },
+    provider: { type: "string" },
+    date: { type: "string" },
+    epoch: { type: "string" },
+    party: { type: "string" },
+    mode: { type: "string" },
+    course: { type: "string" },
+    pay: { type: "boolean", default: false },
+    mock: { type: "boolean", default: false },
+    "no-notify": { type: "boolean", default: false },
+  },
+  USAGE,
+);
 
 const cfg = loadConfigOrExit(args.config);
 const log = createLogger(path.join(cfg.dir, "booking.log"));
@@ -327,7 +330,11 @@ async function runProvider() {
   } catch (err) {
     log.error("prepare-failed", { error: String(err), code: err.code || null });
     if (err.auth) {
-      await notify("Sign-in expired", `${api.label} rejected the saved session, so nothing was booked. Sign in again:\n${loginCommand()}`, COLORS.action);
+      await notify(
+        "Sign-in expired",
+        `${api.label} rejected the saved session, so nothing was booked. Sign in again:\n${loginCommand()}`,
+        COLORS.action,
+      );
       await done(3);
     }
     if (err.code === "WAITLIST") {
@@ -361,7 +368,10 @@ async function runProvider() {
     result = await booking.confirm(shop, prepared, { session, dir: cfg.dir, mock });
   } catch (err) {
     log.error("confirm-failed", { error: String(err) });
-    const outcome = err.code === "PRE_CONFIRM" ? "Nothing was sent to the provider." : `Check your ${api.label} reservations before retrying: it may have gone through.`;
+    const outcome =
+      err.code === "PRE_CONFIRM"
+        ? "Nothing was sent to the provider."
+        : `Check your ${api.label} reservations before retrying: it may have gone through.`;
     await notify("Booking failed", `${errorText(err)}\n${outcome}`, COLORS.error);
     // Only local validation before dispatch is definite. In particular, an
     // auth rejection from reservationCreate or /3/book has an unknown outcome.
@@ -375,7 +385,11 @@ async function runProvider() {
   }
 
   log.info("booking-incomplete", { status: result.status, reason: result.reason || null });
-  await notify("Booking not confirmed", `${result.reason || "The provider did not confirm the booking."}\nCheck your ${api.label} reservations.`, COLORS.warn);
+  await notify(
+    "Booking not confirmed",
+    `${result.reason || "The provider did not confirm the booking."}\nCheck your ${api.label} reservations.`,
+    COLORS.warn,
+  );
   await done(2);
 }
 
@@ -388,7 +402,9 @@ function takeClaim() {
   if (process.env.SEATGOBLIN_CHECKOUT_CLAIM === claim.file && claim.read()?.pid === process.ppid) return;
   if (!claim.take({ provider: shop.provider, shop: shop.shop, date, time: slot.time, epoch, timezone: shop.timezone, pay })) {
     const held = claim.read();
-    console.error(`Error: another checkout on this config holds ${claim.file}${held.status ? ` (${held.status})` : ""}, so nothing was booked. Once no checkout is running and you have checked your bookings, delete that file.`);
+    console.error(
+      `Error: another checkout on this config holds ${claim.file}${held.status ? ` (${held.status})` : ""}, so nothing was booked. Once no checkout is running and you have checked your bookings, delete that file.`,
+    );
     process.exit(4);
   }
   process.on("exit", (code) => claim.settle(code, pay));

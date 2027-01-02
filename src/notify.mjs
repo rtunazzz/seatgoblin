@@ -71,16 +71,16 @@ export function embed({ title, url, description, color = COLORS.error, fields = 
     ...(description ? { description: clip(description, 4096) } : {}),
     color,
     ...(image ? { thumbnail: { url: image } } : {}),
-    ...(fields.length
-      ? { fields: fields.slice(0, 25).map((f) => ({ ...f, name: clip(f.name, 256), value: clip(f.value, 1024) })) }
-      : {}),
+    ...(fields.length ? { fields: fields.slice(0, 25).map((f) => ({ ...f, name: clip(f.name, 256), value: clip(f.value, 1024) })) } : {}),
     timestamp: new Date().toISOString(),
     footer: { text: clip(footer || "SeatGoblin", 2048), icon_url: ICON_URL },
   };
 }
 
 const embedChars = (e) =>
-  (e.title?.length ?? 0) + (e.description?.length ?? 0) + e.footer.text.length +
+  (e.title?.length ?? 0) +
+  (e.description?.length ?? 0) +
+  e.footer.text.length +
   (e.fields ?? []).reduce((n, f) => n + f.name.length + f.value.length, 0);
 
 /**
@@ -88,41 +88,53 @@ const embedChars = (e) =>
  * button for `embeds[i]` (or null); each message carries the buttons of its own
  * embeds, five to a row.
  */
-const discord = (webhook, options) => async (embeds, { buttons = [], accepted }) => {
-  for (let i = 0; i < embeds.length; ) {
-    let end = i + 1;
-    let chars = embedChars(embeds[i]);
-    while (end < embeds.length && end - i < MAX_EMBEDS && chars + embedChars(embeds[end]) <= MAX_CHARS) {
-      chars += embedChars(embeds[end++]);
+const discord =
+  (webhook, options) =>
+  async (embeds, { buttons = [], accepted }) => {
+    for (let i = 0; i < embeds.length;) {
+      let end = i + 1;
+      let chars = embedChars(embeds[i]);
+      while (end < embeds.length && end - i < MAX_EMBEDS && chars + embedChars(embeds[end]) <= MAX_CHARS) {
+        chars += embedChars(embeds[end++]);
+      }
+      const links = buttons.slice(i, end).filter(Boolean);
+      const components = [];
+      for (let r = 0; r < links.length; r += 5) components.push({ type: 1, components: links.slice(r, r + 5) });
+      let url = webhook;
+      // A webhook that no application owns drops link buttons unless asked to keep them.
+      if (components.length) {
+        if (!URL.canParse(webhook)) throw new Error("discord post failed: invalid webhook URL");
+        const parsed = new URL(webhook);
+        parsed.searchParams.set("with_components", "true");
+        url = parsed.href;
+      }
+      await post(
+        "discord",
+        url,
+        json({
+          username: "SeatGoblin",
+          allowed_mentions: { parse: [] },
+          embeds: embeds.slice(i, end),
+          ...(components.length ? { components } : {}),
+        }),
+        options,
+      );
+      for (let j = i; j < end; j++) accepted?.(j);
+      i = end;
     }
-    const links = buttons.slice(i, end).filter(Boolean);
-    const components = [];
-    for (let r = 0; r < links.length; r += 5) components.push({ type: 1, components: links.slice(r, r + 5) });
-    let url = webhook;
-    // A webhook that no application owns drops link buttons unless asked to keep them.
-    if (components.length) {
-      if (!URL.canParse(webhook)) throw new Error("discord post failed: invalid webhook URL");
-      const parsed = new URL(webhook);
-      parsed.searchParams.set("with_components", "true");
-      url = parsed.href;
-    }
-    await post("discord", url, json({
-      username: "SeatGoblin",
-      allowed_mentions: { parse: [] },
-      embeds: embeds.slice(i, end),
-      ...(components.length ? { components } : {}),
-    }), options);
-    for (let j = i; j < end; j++) accepted?.(j);
-    i = end;
-  }
-};
+  };
 
 // Links were checked where they were built; a sink only refuses a non-web one.
 const link = (url) => (/^https?:\/\//.test(url ?? "") && url.length <= 2048 ? url : null);
 
 const MARKUP = /<t:(\d+):R>|\[([^\]\n]*)]\(([^)\s]*)\)|\*\*(.+?)\*\*|`([^`\n]+)`/g;
 
-const UNITS = [["day", 86400], ["hour", 3600], ["minute", 60], ["second", 1]];
+const UNITS = [
+  ["day", 86400],
+  ["hour", 3600],
+  ["minute", 60],
+  ["second", 1],
+];
 
 /** "in 3 days", as Discord shows <t:EPOCH:R>, at send time. */
 export function relativeTime(epoch, now = Date.now()) {
@@ -166,7 +178,7 @@ export function fit(message, max, size) {
   let out = message;
   while (out.fields?.length && size(out) > max) out = { ...out, fields: out.fields.slice(0, -1) };
   // Rendering can grow (escaping) or shrink (markup), so cut in proportion and measure again.
-  for (let now; out.description && (now = size(out)) > max; ) {
+  for (let now; out.description && (now = size(out)) > max;) {
     const keep = Math.min(out.description.length - 1, Math.floor((out.description.length * max) / now));
     out = { ...out, description: cut(out.description, keep) };
   }
@@ -181,22 +193,30 @@ function telegramText(e) {
     e.description && render(e.description, true),
     ...(e.fields ?? []).map((f) => `<b>${render(f.name, true)}</b>\n${render(f.value, true)}`),
     e.footer?.text && render(e.footer.text, true),
-  ].filter(Boolean).join("\n\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
-const telegram = (token, chatId) => async (embeds, { buttons = [], accepted }) => {
-  for (const [i, e] of embeds.entries()) {
-    const url = link(buttons[i]?.url);
-    await post("telegram", `https://api.telegram.org/bot${token}/sendMessage`, json({
-      chat_id: chatId,
-      text: telegramText(fit(e, 4096, (m) => telegramText(m).length)),
-      parse_mode: "HTML",
-      link_preview_options: { is_disabled: true },
-      ...(url ? { reply_markup: { inline_keyboard: [[{ text: buttons[i].label, url }]] } } : {}),
-    }));
-    accepted?.(i);
-  }
-};
+const telegram =
+  (token, chatId) =>
+  async (embeds, { buttons = [], accepted }) => {
+    for (const [i, e] of embeds.entries()) {
+      const url = link(buttons[i]?.url);
+      await post(
+        "telegram",
+        `https://api.telegram.org/bot${token}/sendMessage`,
+        json({
+          chat_id: chatId,
+          text: telegramText(fit(e, 4096, (m) => telegramText(m).length)),
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+          ...(url ? { reply_markup: { inline_keyboard: [[{ text: buttons[i].label, url }]] } } : {}),
+        }),
+      );
+      accepted?.(i);
+    }
+  };
 
 // ntfy priority (1–5) and tag by what the colour means.
 const NTFY = {
@@ -208,30 +228,40 @@ const NTFY = {
   [COLORS.info]: [2, "information_source"],
 };
 
-const ntfyText = (e) => [
-  e.description && render(e.description, false),
-  ...(e.fields ?? []).map((f) => `${render(f.name, false)}: ${render(f.value, false)}`),
-  e.footer?.text && render(e.footer.text, false),
-].filter(Boolean).join("\n\n");
+const ntfyText = (e) =>
+  [
+    e.description && render(e.description, false),
+    ...(e.fields ?? []).map((f) => `${render(f.name, false)}: ${render(f.value, false)}`),
+    e.footer?.text && render(e.footer.text, false),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
 // A JSON publish goes to the server root with the topic in the body.
-const ntfy = (root, topic, options) => async (embeds, { buttons = [], accepted }) => {
-  for (const [i, e] of embeds.entries()) {
-    const [priority, tag] = NTFY[e.color] ?? NTFY[COLORS.error];
-    const click = link(e.url);
-    const action = link(buttons[i]?.url);
-    await post("ntfy", root, json({
-      topic,
-      title: e.title,
-      message: ntfyText(fit(e, 4096, (m) => Buffer.byteLength(ntfyText(m)))),
-      priority,
-      tags: [tag],
-      ...(click ? { click } : {}),
-      ...(action ? { actions: [{ action: "view", label: buttons[i].label, url: action }] } : {}),
-    }), options);
-    accepted?.(i);
-  }
-};
+const ntfy =
+  (root, topic, options) =>
+  async (embeds, { buttons = [], accepted }) => {
+    for (const [i, e] of embeds.entries()) {
+      const [priority, tag] = NTFY[e.color] ?? NTFY[COLORS.error];
+      const click = link(e.url);
+      const action = link(buttons[i]?.url);
+      await post(
+        "ntfy",
+        root,
+        json({
+          topic,
+          title: e.title,
+          message: ntfyText(fit(e, 4096, (m) => Buffer.byteLength(ntfyText(m)))),
+          priority,
+          tags: [tag],
+          ...(click ? { click } : {}),
+          ...(action ? { actions: [{ action: "view", label: buttons[i].label, url: action }] } : {}),
+        }),
+        options,
+      );
+      accepted?.(i);
+    }
+  };
 
 /**
  * A page notification as the service worker shows it: the title, the text as
@@ -259,21 +289,23 @@ const URGENT = new Set([COLORS.slot, COLORS.action, COLORS.booked]);
  * the allowlist); `gone()` hears that the service no longer knows it,
  * `failed()` that it refused otherwise, and `delivered()` that it took one.
  */
-const push = ({ request, gone, failed, delivered }, options) => async (embeds, { buttons = [], expires = [], accepted }) => {
-  for (const [i, e] of embeds.entries()) {
-    const built = request(e, buttons[i], URGENT.has(e.color) ? "high" : "normal", expires[i]);
-    if (!built) throw new Error("push post failed: not a push service");
-    try {
-      await post("push", built.url, built.init, options);
-    } catch (err) {
-      if (err.status === 404 || err.status === 410) gone?.();
-      else failed?.();
-      throw err;
+const push =
+  ({ request, gone, failed, delivered }, options) =>
+  async (embeds, { buttons = [], expires = [], accepted }) => {
+    for (const [i, e] of embeds.entries()) {
+      const built = request(e, buttons[i], URGENT.has(e.color) ? "high" : "normal", expires[i]);
+      if (!built) throw new Error("push post failed: not a push service");
+      try {
+        await post("push", built.url, built.init, options);
+      } catch (err) {
+        if (err.status === 404 || err.status === 410) gone?.();
+        else failed?.();
+        throw err;
+      }
+      delivered?.();
+      accepted?.(i);
     }
-    delivered?.();
-    accepted?.(i);
-  }
-};
+  };
 
 /**
  * Targets as `[{ name, send }]` from a plain spec:
@@ -334,11 +366,14 @@ export function createNotifier(targets) {
       const sends = targets.map(async (target) => {
         const left = embeds.flatMap((_, i) => (took?.[i]?.has(target.name) ? [] : [i]));
         if (!left.length) return;
-        await target.send(left.map((i) => embeds[i]), {
-          buttons: left.map((i) => buttons[i]),
-          expires: left.map((i) => expires[i]),
-          accepted: (j) => took?.[left[j]]?.add(target.name),
-        });
+        await target.send(
+          left.map((i) => embeds[i]),
+          {
+            buttons: left.map((i) => buttons[i]),
+            expires: left.map((i) => expires[i]),
+            accepted: (j) => took?.[left[j]]?.add(target.name),
+          },
+        );
       });
       const done = Promise.allSettled(sends).then((results) => {
         running.delete(done);

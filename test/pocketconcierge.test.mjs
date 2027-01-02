@@ -7,8 +7,7 @@ import { localParts } from "../src/time.mjs";
 // The parser is told the date that was requested, and reads each session in
 // Asia/Tokyo: a session is kept only when both are the same date.
 const DAY = "2026-12-20";
-const slots = (sessions, { date = DAY, ...options } = {}) =>
-  availabilitySlots(sessions, { date, partySize: 2, url: "u", ...options });
+const slots = (sessions, { date = DAY, ...options } = {}) => availabilitySlots(sessions, { date, partySize: 2, url: "u", ...options });
 
 test("parseShop accepts restaurant URLs and bare ids", () => {
   for (const input of [
@@ -19,10 +18,7 @@ test("parseShop accepts restaurant URLs and bare ids", () => {
   ]) {
     assert.equal(parseShop({ shop: input }).shop, "245672", input);
   }
-  assert.equal(
-    parseShop({ shop: "245672" }).url,
-    "https://www.pocket-concierge.jp/restaurants/245672",
-  );
+  assert.equal(parseShop({ shop: "245672" }).url, "https://www.pocket-concierge.jp/restaurants/245672");
   assert.throws(() => parseShop({ shop: "https://www.pocket-concierge.jp/restaurants/" }), /not a Pocket Concierge/);
   assert.throws(() => parseShop({}), /shop is required/);
 });
@@ -50,10 +46,7 @@ test("availabilitySlots keeps instant and waitlist sessions apart", () => {
   ];
 
   const [instant, waitlist] = slots(sessions);
-  assert.deepEqual(
-    [instant.mode, instant.seconds, waitlist.mode, waitlist.seconds],
-    ["instant", 17 * 3600, "waitlist", 19 * 3600],
-  );
+  assert.deepEqual([instant.mode, instant.seconds, waitlist.mode, waitlist.seconds], ["instant", 17 * 3600, "waitlist", 19 * 3600]);
   assert.equal(instant.epoch, Date.parse("2026-12-20T17:00:00+09:00") / 1000);
   assert.equal(instant.note, "おまかせ · COUNTER");
 });
@@ -95,11 +88,7 @@ test("availabilitySlots reads the wall clock in Tokyo time whatever the offset",
 
 // A session the parser refuses is an invalid response, never an empty slot list.
 const refuses = (session, date = DAY) =>
-  assert.throws(
-    () => slots([session], { date }),
-    { code: "PROVIDER_RESPONSE_INVALID" },
-    JSON.stringify(session),
-  );
+  assert.throws(() => slots([session], { date }), { code: "PROVIDER_RESPONSE_INVALID" }, JSON.stringify(session));
 const seat = (patch) => ({
   __typename: "ReservableAvailability",
   startTime: "2026-12-20T17:00:00+09:00",
@@ -225,12 +214,10 @@ test("availabilitySlots refuses a partial or unknown session before any filter",
     ],
     { partySize: 6 },
   );
-  assert.deepEqual([instant.mode, instant.epoch, waitlist.mode, waitlist.seconds], [
-    "instant",
-    Date.parse("2026-12-20T17:00:00+09:00") / 1000,
-    "waitlist",
-    18 * 3600,
-  ]);
+  assert.deepEqual(
+    [instant.mode, instant.epoch, waitlist.mode, waitlist.seconds],
+    ["instant", Date.parse("2026-12-20T17:00:00+09:00") / 1000, "waitlist", 18 * 3600],
+  );
   assert.deepEqual(slots([]), []);
 });
 
@@ -247,10 +234,9 @@ test("availabilitySlots refuses a session that starts on another local date than
   // A session on the requested date does not rescue the response, and the
   // party filter does not hide the other one.
   const valid = seat({ startTime: "2026-12-30T18:00:00+09:00" });
-  assert.throws(
-    () => slots([valid, { ...early, minPartySize: 5, maxPartySize: 8 }], { date: "2026-12-30" }),
-    { code: "PROVIDER_RESPONSE_INVALID" },
-  );
+  assert.throws(() => slots([valid, { ...early, minPartySize: 5, maxPartySize: 8 }], { date: "2026-12-30" }), {
+    code: "PROVIDER_RESPONSE_INVALID",
+  });
   // 16:00Z on the 29th is 01:00 on the 30th in Tokyo: the requested date is
   // the one read in Tokyo, not the one written.
   const [crossing, instant, waitlist] = slots(

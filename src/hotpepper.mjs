@@ -3,16 +3,7 @@
 import { addDays, epochAt, fmtClock, inWindow, localParts, parseClock } from "./time.mjs";
 import { expandTargets, shopTargets } from "./targets.mjs";
 
-export {
-  availability,
-  createContext,
-  parseCalendar,
-  parseSeats,
-  parseShop,
-  parseTimes,
-  shopUrl,
-  timezone,
-} from "./hotpepper-client.mjs";
+export { availability, createContext, parseCalendar, parseSeats, parseShop, parseTimes, shopUrl, timezone } from "./hotpepper-client.mjs";
 export { operations } from "./hotpepper-catalogue.mjs";
 
 export const label = "Hot Pepper";
@@ -33,7 +24,9 @@ export function targets(shop, now) {
   const lastLate = 29 * 3600 + 59 * 60;
   const latest = shop.times.length
     ? Math.max(0, ...shop.times.map(parseClock).filter((seconds) => seconds >= 24 * 3600 && inWindow(previous, seconds)))
-    : inWindow(previous, lastLate) ? lastLate : 0;
+    : inWindow(previous, lastLate)
+      ? lastLate
+      : 0;
   if (!latest || epochAt(yesterday, fmtClock(latest), shop.timezone) <= now) return current;
   return [previous, ...current].sort((a, b) => a.date.localeCompare(b.date));
 }

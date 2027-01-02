@@ -16,12 +16,15 @@ const NOW = { january: Date.parse("2027-01-10T00:00:00.000Z"), december: Date.pa
 // because a child is given one --import.
 const PRELOAD = withOffline(path.join(root, "test/helpers/clock.mjs"), path.join(root, "test/helpers/pocketconcierge-fetch.mjs"));
 
-
 // How the watcher is started: from the checkout, on a clean env. With `script`,
 // that runs in place of the watcher and without a config, as the proof needs.
 function startWatcher(script, configFile, env) {
   const args = ["--import", PRELOAD, script, ...(configFile ? ["--config", configFile, "--once", "--dry-run"] : [])];
-  return spawn(process.execPath, args, { cwd: root, env: { PATH: process.env.PATH, DISCORD_WEBHOOK_URL: "", ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  return spawn(process.execPath, args, {
+    cwd: root,
+    env: { PATH: process.env.PATH, DISCORD_WEBHOOK_URL: "", ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
 }
 
 // The real watcher for one Pocket Concierge venue and date: a single dry run
@@ -37,7 +40,10 @@ async function watch(date, { partySize = 2, now = NOW.january } = {}) {
   );
   try {
     const child = await new Promise((resolve, reject) => {
-      const started = startWatcher(path.join(root, "src/watch.mjs"), configFile, { SEATGOBLIN_TEST_NOW: String(now), SEATGOBLIN_TEST_POCKETCONCIERGE_LOG: logFile });
+      const started = startWatcher(path.join(root, "src/watch.mjs"), configFile, {
+        SEATGOBLIN_TEST_NOW: String(now),
+        SEATGOBLIN_TEST_POCKETCONCIERGE_LOG: logFile,
+      });
       let stdout = "";
       let stderr = "";
       started.stdout.on("data", (chunk) => (stdout += chunk));
@@ -60,7 +66,11 @@ const events = (result, name) => result.lines.filter((line) => line.event === na
 // fetch leg is the probe answered with that status, which without the
 // transport fails in the resolver; the socket leg is OFFLINE's own refusal.
 await guardSuite([
-  ["the watcher's --import", (file, env) => readChild(startWatcher(file, null, env)), { fetched: /^answered with status 404, not by the hub$/, cwd: root }],
+  [
+    "the watcher's --import",
+    (file, env) => readChild(startWatcher(file, null, env)),
+    { fetched: /^answered with status 404, not by the hub$/, cwd: root },
+  ],
 ]);
 
 test("the watcher reads a long fraction inside its own second and day", async () => {
@@ -72,7 +82,10 @@ test("the watcher reads a long fraction inside its own second and day", async ()
   assert.equal(events(result, "check")[0].failed, 0);
   const slots = events(result, "slot");
   assert.deepEqual([...new Set(slots.map((slot) => slot.time))], ["12:30", "23:59"]);
-  assert.ok(slots.every((slot) => slot.date === "2027-01-18"), JSON.stringify(slots));
+  assert.ok(
+    slots.every((slot) => slot.date === "2027-01-18"),
+    JSON.stringify(slots),
+  );
   assert.equal(events(result, "fatal").length, 0);
   // One public availability request, the same one the CLI makes.
   assert.deepEqual(
@@ -136,7 +149,10 @@ test("the watcher fails the poll on a session that starts on another local date 
     // No slot is reported under the requested date.
     assert.deepEqual(events(result, "slot"), [], what);
     // The message of PROVIDER_RESPONSE_INVALID, the error the shared parser throws.
-    assert.match(events(result, "fatal")[0].error, /^Error: all availability requests failed: OperationError: provider returned an invalid response$/);
+    assert.match(
+      events(result, "fatal")[0].error,
+      /^Error: all availability requests failed: OperationError: provider returned an invalid response$/,
+    );
     assert.deepEqual(
       result.calls.map((call) => [call.operation, call.mutation, call.variables.date]),
       [["Slots", false, date]],

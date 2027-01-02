@@ -26,7 +26,7 @@ const RATE_LIMITED_MS = 600_000;
  */
 export function parseShopId(value) {
   const text = String(value).trim();
-  return SHOP_ID.test(text) ? text : SHOP_URL.exec(text)?.[1] ?? null;
+  return SHOP_ID.test(text) ? text : (SHOP_URL.exec(text)?.[1] ?? null);
 }
 
 export function parseShop(raw) {
@@ -92,7 +92,8 @@ export const pageTimes = memoAsync(async (id) => {
     signal: AbortSignal.timeout(20000),
   });
   if (res.status === 429) throw rateLimitError("Hot Pepper", res, RATE_LIMITED_MS);
-  if (!res.ok) throw Object.assign(new Error(`could not read arrival times (HTTP ${res.status}); set times explicitly`), { status: res.status });
+  if (!res.ok)
+    throw Object.assign(new Error(`could not read arrival times (HTTP ${res.status}); set times explicitly`), { status: res.status });
   const times = parseTimes(await res.text());
   if (!times.length) throw new Error("no arrival times on the shop page; set times explicitly");
   return times;
@@ -185,12 +186,14 @@ function monthDays(shop, month, calendars) {
  * must never read as "no seats".
  */
 export function parseSeats(html, shop) {
-  const cards = [...html.matchAll(/<li>[\s\S]*?<\/li>/g)].map((m) => m[0]).flatMap((card) => {
-    const href = /href="([^"]*\/yoyaku\/reserve\/[^"]+)"/.exec(card)?.[1];
-    const seat = /class="seatTypeName">\s*([^<]+?)\s*</.exec(card)?.[1];
-    // Decoded first, so the link-safety check sees the URL a browser would follow.
-    return href && seat ? [{ seat: decodeEntities(seat), url: reservePage(new URL(decodeEntities(href), BASE), shop) }] : [];
-  });
+  const cards = [...html.matchAll(/<li>[\s\S]*?<\/li>/g)]
+    .map((m) => m[0])
+    .flatMap((card) => {
+      const href = /href="([^"]*\/yoyaku\/reserve\/[^"]+)"/.exec(card)?.[1];
+      const seat = /class="seatTypeName">\s*([^<]+?)\s*</.exec(card)?.[1];
+      // Decoded first, so the link-safety check sees the URL a browser would follow.
+      return href && seat ? [{ seat: decodeEntities(seat), url: reservePage(new URL(decodeEntities(href), BASE), shop) }] : [];
+    });
 
   if (cards.length) return cards;
   if (html.includes("seatListNotFoundTitle")) return [];
@@ -204,8 +207,17 @@ export function parseSeats(html, shop) {
  */
 function reservePage(url, shop) {
   if (url.origin !== BASE || url.username || url.password || url.search || url.hash) return null;
-  const match = /^\/str(J\d{9})\/yoyaku\/reserve\/(\d{4})(\d{2})(\d{2})_((?:[01]\d|2\d)[0-5]\d)_rpn(?:[1-9]|1\d|20)_cno[A-Za-z0-9_-]{1,64}_rsi[1-9]\d*\/$/.exec(url.pathname);
-  if (!match || match[1] !== shop || !isCalendarDate(`${match[2]}-${match[3]}-${match[4]}`) || !arrivalClock(`${match[5].slice(0, 2)}:${match[5].slice(2)}`)) return null;
+  const match =
+    /^\/str(J\d{9})\/yoyaku\/reserve\/(\d{4})(\d{2})(\d{2})_((?:[01]\d|2\d)[0-5]\d)_rpn(?:[1-9]|1\d|20)_cno[A-Za-z0-9_-]{1,64}_rsi[1-9]\d*\/$/.exec(
+      url.pathname,
+    );
+  if (
+    !match ||
+    match[1] !== shop ||
+    !isCalendarDate(`${match[2]}-${match[3]}-${match[4]}`) ||
+    !arrivalClock(`${match[5].slice(0, 2)}:${match[5].slice(2)}`)
+  )
+    return null;
   return url.href;
 }
 
@@ -222,15 +234,25 @@ export async function availability(shop, target, { context = createContext(), no
 
   // An arrival already passed cannot be booked, so it is never asked about; a
   // date kept past midnight for its late arrivals costs no stock request once they pass.
-  const times = (await shopTimes(shop)).filter((time) =>
-    inWindow(target, parseClock(time)) && slotTime(target.date, time, shop.timezone).epoch * 1000 > now);
+  const times = (await shopTimes(shop)).filter(
+    (time) => inWindow(target, parseClock(time)) && slotTime(target.date, time, shop.timezone).epoch * 1000 > now,
+  );
   if (!times.length) return { status: "ok", coverage: "filtered", slots: [] };
 
   const slots = [];
   for (const time of times) {
-
-    const params = { SP: shop.shop, RDT: target.date.replaceAll("-", ""), CN: shop.course, CB: "", RTM: time.replace(":", ""), RPN: String(shop.partySize) };
-    const seats = parseSeats(await context.stock(new URLSearchParams(params).toString(), params, `${BASE}/str${shop.shop}/course_cno${shop.course}/`), shop.shop);
+    const params = {
+      SP: shop.shop,
+      RDT: target.date.replaceAll("-", ""),
+      CN: shop.course,
+      CB: "",
+      RTM: time.replace(":", ""),
+      RPN: String(shop.partySize),
+    };
+    const seats = parseSeats(
+      await context.stock(new URLSearchParams(params).toString(), params, `${BASE}/str${shop.shop}/course_cno${shop.course}/`),
+      shop.shop,
+    );
     if (!seats.length) continue;
 
     slots.push({

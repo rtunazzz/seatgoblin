@@ -39,7 +39,20 @@ export const LINK_PROVIDERS = Object.keys(PROVIDERS).filter((name) => PROVIDERS[
 
 // The keys the hosted page writes; anything else in a hosted config refuses it.
 const TOP_KEYS = ["shops"];
-const SHOP_KEYS = ["provider", "shop", "name", "partySize", "targets", "timezone", "radius", "filter", "alerts", "label", "window", "paused"];
+const SHOP_KEYS = [
+  "provider",
+  "shop",
+  "name",
+  "partySize",
+  "targets",
+  "timezone",
+  "radius",
+  "filter",
+  "alerts",
+  "label",
+  "window",
+  "paused",
+];
 const FILTER_KEYS = ["maxPrice"];
 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -54,7 +67,11 @@ const hashToken = (token) => createHash("sha256").update(token).digest("hex");
  * One version of a watch: a hash of everything it watches, so any change
  * makes another but where and when it alerts, its pause and an area's name.
  */
-export const watchKey = (shop) => createHash("sha256").update(JSON.stringify({ ...shop, alerts: undefined, label: undefined, window: undefined, paused: undefined })).digest("base64url").slice(0, 16);
+export const watchKey = (shop) =>
+  createHash("sha256")
+    .update(JSON.stringify({ ...shop, alerts: undefined, label: undefined, window: undefined, paused: undefined }))
+    .digest("base64url")
+    .slice(0, 16);
 
 /** A token's anti-forgery value: only its holder can compute it. */
 export const csrfFor = (token) => createHash("sha256").update(`csrf\0${token}`).digest("base64url");
@@ -75,14 +92,16 @@ export function readUsers(data) {
     if (err.code === "ENOENT") return [];
     throw err;
   }
-  return names.filter((entry) => entry.isDirectory()).map(({ name: id }) => {
-    const dir = path.join(usersDir(data), id);
-    try {
-      return { id, dir, user: readUser(dir) };
-    } catch (err) {
-      return { id, dir, error: err.code ?? err.message };
-    }
-  });
+  return names
+    .filter((entry) => entry.isDirectory())
+    .map(({ name: id }) => {
+      const dir = path.join(usersDir(data), id);
+      try {
+        return { id, dir, user: readUser(dir) };
+      } catch (err) {
+        return { id, dir, error: err.code ?? err.message };
+      }
+    });
 }
 
 /** A user.json, as it is stored now; a file that is not a JSON object throws. */
@@ -164,7 +183,9 @@ function named(data, name) {
   const entry = users.find((e) => e.user?.name === name);
   const broken = users.filter((e) => e.error);
   if (entry || !broken.length) return entry ?? null;
-  throw new Error(`no friend named "${name}" can be read, and ${broken.map((e) => `${userFile(e.dir)} (${e.error})`).join(", ")} can't be: it may be theirs. Fix it, or delete its directory to remove that friend.`);
+  throw new Error(
+    `no friend named "${name}" can be read, and ${broken.map((e) => `${userFile(e.dir)} (${e.error})`).join(", ")} can't be: it may be theirs. Fix it, or delete its directory to remove that friend.`,
+  );
 }
 
 /** Remove `name` and everything it watches; false when there is no such user. */
@@ -178,7 +199,12 @@ export function revokeUser(data, name) {
 /** The ntfy server base: https, or http on loopback only (a local test server). */
 export function ntfyBase(value) {
   const url = URL.canParse(value) ? new URL(value) : null;
-  const ok = url && !url.username && !url.password && !url.search && !url.hash &&
+  const ok =
+    url &&
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    !url.hash &&
     (url.protocol === "https:" || (url.protocol === "http:" && loopbackHost(url.host)));
   if (!ok) throw new Error("--ntfy must be an https URL (http only on loopback)");
   return url.href.replace(/\/+$/, "");
@@ -203,9 +229,20 @@ const WEBHOOK_PATH = /^\/api\/webhooks\/\d{1,25}\/[A-Za-z0-9_-]{1,100}$/;
 /** A pasted Discord webhook, or a plain-words error. This is the only URL a friend may give. */
 export function discordWebhook(value) {
   const url = URL.canParse(String(value).trim()) ? new URL(String(value).trim()) : null;
-  if (!url || url.protocol !== "https:" || !["discord.com", "discordapp.com"].includes(url.hostname) || url.port ||
-    url.username || url.password || url.search || url.hash || !WEBHOOK_PATH.test(url.pathname)) {
-    throw new Error("That isn't a Discord webhook link. In Discord, open the channel's settings, then Integrations, Webhooks, and Copy Webhook URL.");
+  if (
+    !url ||
+    url.protocol !== "https:" ||
+    !["discord.com", "discordapp.com"].includes(url.hostname) ||
+    url.port ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    !WEBHOOK_PATH.test(url.pathname)
+  ) {
+    throw new Error(
+      "That isn't a Discord webhook link. In Discord, open the channel's settings, then Integrations, Webhooks, and Copy Webhook URL.",
+    );
   }
   return url.href;
 }
@@ -217,7 +254,10 @@ function allowedNtfy(value, base) {
 }
 
 // A target as a test names it: a hash, so a form carries no webhook or topic.
-const targetId = (spec) => createHash("sha256").update(`target\0${JSON.stringify(spec)}`).digest("base64url");
+const targetId = (spec) =>
+  createHash("sha256")
+    .update(`target\0${JSON.stringify(spec)}`)
+    .digest("base64url");
 
 /** A place's id as a watch names it: "ntfy", "discord" or a device's id. */
 const PLACE_ID = /^(?:ntfy|discord|[0-9a-f]{16})$/;
@@ -231,7 +271,11 @@ const PLACE_ID = /^(?:ntfy|discord|[0-9a-f]{16})$/;
  */
 function current(user) {
   const { page, confirmed, ntfy, discord, devices, ...rest } = user;
-  const old = typeof ntfy === "string" || typeof discord === "string" || page !== undefined || typeof confirmed === "string" ||
+  const old =
+    typeof ntfy === "string" ||
+    typeof discord === "string" ||
+    page !== undefined ||
+    typeof confirmed === "string" ||
     (Array.isArray(devices) && devices.some((device) => typeof device.on !== "boolean"));
   if (!old) return user;
   const stored = discord ? { discord } : ntfy ? { ntfy } : null;
@@ -259,9 +303,30 @@ function current(user) {
 export function places(user, base) {
   const devices = (Array.isArray(user.devices) ? user.devices : []).flatMap((device) => {
     const sub = subscription(device);
-    return sub ? [{ id: device.id, kind: device.kind ?? "other", label: device.label, added: device.added, on: device.on, confirmed: Boolean(device.confirmed), failing: Boolean(device.failing), spec: { push: [{ id: device.id, ...sub }] } }] : [];
+    return sub
+      ? [
+          {
+            id: device.id,
+            kind: device.kind ?? "other",
+            label: device.label,
+            added: device.added,
+            on: device.on,
+            confirmed: Boolean(device.confirmed),
+            failing: Boolean(device.failing),
+            spec: { push: [{ id: device.id, ...sub }] },
+          },
+        ]
+      : [];
   });
-  const way = (kind, label, spec) => ({ id: kind, kind, label, on: user[kind].on, confirmed: user[kind].confirmed, failing: Boolean(user[kind].failing), spec });
+  const way = (kind, label, spec) => ({
+    id: kind,
+    kind,
+    label,
+    on: user[kind].on,
+    confirmed: user[kind].confirmed,
+    failing: Boolean(user[kind].failing),
+    spec,
+  });
   let discord = null;
   try {
     if (user.discord) discord = way("discord", "Discord", { discord: discordWebhook(user.discord.url) });
@@ -367,7 +432,8 @@ export function removePlace(dir, token, id) {
     return { ...user, devices: user.devices.filter((d) => d !== device) };
   });
   if (!user || !removed) return null;
-  if (shops.some((shop, i) => JSON.stringify(shop) !== JSON.stringify(raw.shops[i]))) writeFileAtomic(path.join(dir, "config.json"), JSON.stringify({ ...raw, shops }, null, 2) + "\n");
+  if (shops.some((shop, i) => JSON.stringify(shop) !== JSON.stringify(raw.shops[i])))
+    writeFileAtomic(path.join(dir, "config.json"), JSON.stringify({ ...raw, shops }, null, 2) + "\n");
   return { removed, watches };
 }
 
@@ -375,15 +441,30 @@ export function removePlace(dir, token, id) {
 // say which stopped and the device itself can come back: at most this many.
 const MAX_LOST = MAX_DEVICES;
 // `confirmed` there is whether a test ever arrived on it, also before it was dropped and came back.
-const lostEntry = ({ id, label, kind, confirmed, confirmedBefore }) => ({ id, label, kind, confirmed: Boolean(confirmed || confirmedBefore) });
+const lostEntry = ({ id, label, kind, confirmed, confirmedBefore }) => ({
+  id,
+  label,
+  kind,
+  confirmed: Boolean(confirmed || confirmedBefore),
+});
 // A dropped device that comes back, to be tested again.
-const restored = (back, sub, key) => ({ id: back.id, label: back.label, kind: back.kind, on: false, ...(back.confirmed && { confirmedBefore: true }), ...sub, key, added: new Date().toISOString() });
+const restored = (back, sub, key) => ({
+  id: back.id,
+  label: back.label,
+  kind: back.kind,
+  on: false,
+  ...(back.confirmed && { confirmedBefore: true }),
+  ...sub,
+  key,
+  added: new Date().toISOString(),
+});
 
 // The addresses a push service said are gone, as hashes: a browser that still
 // holds one must make a fresh one, as alerts sent there are lost. The newest this many.
 const MAX_DEAD = 20;
 const addressId = (endpoint) => createHash("sha256").update(`address\0${endpoint}`).digest("base64url").slice(0, 22);
-const refuseDead = (user, sub) => user.dead?.includes(addressId(sub.endpoint)) && refuse("dead", "that address no longer takes notifications");
+const refuseDead = (user, sub) =>
+  user.dead?.includes(addressId(sub.endpoint)) && refuse("dead", "that address no longer takes notifications");
 
 /**
  * Save a browser's subscription `sub` for the friend `token` signs in as, as
@@ -408,10 +489,16 @@ export function addDevice(dir, token, sub, { label, kind }, key, was) {
     let name = label;
     for (let n = 2; taken.has(name); n++) name = `${label} ${n}`;
     const { failing, ...kept } = same ?? {};
-    device = same ? { ...kept, ...sub, key }
-      : back ? restored(back, sub, key)
-      : { id: randomBytes(8).toString("hex"), label: name, kind, on: false, ...sub, key, added: new Date().toISOString() };
-    return { ...user, devices: same ? devices.map((d) => (d === same ? device : d)) : [...devices, device], ...(left.length && { lost: left }) };
+    device = same
+      ? { ...kept, ...sub, key }
+      : back
+        ? restored(back, sub, key)
+        : { id: randomBytes(8).toString("hex"), label: name, kind, on: false, ...sub, key, added: new Date().toISOString() };
+    return {
+      ...user,
+      devices: same ? devices.map((d) => (d === same ? device : d)) : [...devices, device],
+      ...(left.length && { lost: left }),
+    };
   });
   return user && { user, device };
 }
@@ -444,7 +531,9 @@ export function renewDevice(dir, token, id, sub, key) {
 
 /** Stop reporting the dropped devices on the friend's pages; each can still renew itself. */
 export function dismissLost(dir, token) {
-  return updateUser(dir, token, (user) => (user.lost ? { ...user, lost: user.lost.map((entry) => ({ ...entry, dismissed: true })) } : user));
+  return updateUser(dir, token, (user) =>
+    user.lost ? { ...user, lost: user.lost.map((entry) => ({ ...entry, dismissed: true })) } : user,
+  );
 }
 
 /**
@@ -466,9 +555,15 @@ export function dropDevice(dir, match, why) {
   const dropped = devices.filter(match);
   if (!dropped.length) return null;
   const ids = new Set(dropped.map((device) => device.id));
-  const lost = why === "moved" ? user.lost : [...(user.lost ?? []).filter((entry) => !ids.has(entry.id)), ...dropped.map(lostEntry)].slice(-MAX_LOST);
+  const lost =
+    why === "moved" ? user.lost : [...(user.lost ?? []).filter((entry) => !ids.has(entry.id)), ...dropped.map(lostEntry)].slice(-MAX_LOST);
   const dead = why === "gone" ? [...(user.dead ?? []), ...dropped.map((device) => addressId(device.endpoint))].slice(-MAX_DEAD) : user.dead;
-  saveUser(dir, { ...user, devices: devices.filter((device) => !match(device)), ...(lost?.length && { lost }), ...(dead?.length && { dead }) });
+  saveUser(dir, {
+    ...user,
+    devices: devices.filter((device) => !match(device)),
+    ...(lost?.length && { lost }),
+    ...(dead?.length && { dead }),
+  });
   return dropped;
 }
 
@@ -493,7 +588,8 @@ export function markFailing(dir, which, failing) {
 }
 
 /** Whether `label` is a watch's name as a friend may give it: one line of display text. */
-export const validLabel = (label) => typeof label === "string" && label.length > 0 && label.length <= LABEL_MAX && label === label.trim() && !/\p{C}|\s{2}/u.test(label);
+export const validLabel = (label) =>
+  typeof label === "string" && label.length > 0 && label.length <= LABEL_MAX && label === label.trim() && !/\p{C}|\s{2}/u.test(label);
 
 // The most shops one friend hides.
 export const MAX_HIDDEN = 100;
@@ -506,7 +602,11 @@ const VENDOR = /^[A-Za-z0-9_-]{1,64}$/;
  */
 export function hideShop(dir, token, id, name) {
   if (!VENDOR.test(id)) refuse("shape", "a shop is named by its id");
-  const shown = String(name ?? "").replace(/[\p{C}\s]+/gu, " ").trim().slice(0, 120) || id;
+  const shown =
+    String(name ?? "")
+      .replace(/[\p{C}\s]+/gu, " ")
+      .trim()
+      .slice(0, 120) || id;
   return updateUser(dir, token, (user) => {
     const hidden = Array.isArray(user.hidden) ? user.hidden : [];
     if (hidden.some((shop) => shop.id === id)) return user;
@@ -545,21 +645,30 @@ export function validateHosted(raw, dir, now = Date.now()) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) refuse("shape", "the watch list must be an object");
   const shops = Array.isArray(raw.shops) ? raw.shops : [];
   // Booking is refused by name before anything else: a hosted watch list never books.
-  if ("booking" in raw || shops.some((shop) => shop && typeof shop === "object" && "booking" in shop)) refuse("booking", "booking is not available in hosted mode");
+  if ("booking" in raw || shops.some((shop) => shop && typeof shop === "object" && "booking" in shop))
+    refuse("booking", "booking is not available in hosted mode");
   for (const key of Object.keys(raw)) if (!TOP_KEYS.includes(key)) refuse("shape", `unknown key "${key}"`);
   for (const shop of shops) {
     if (!shop || typeof shop !== "object" || Array.isArray(shop)) refuse("shape", "each entry must be an object");
     for (const key of Object.keys(shop)) if (!SHOP_KEYS.includes(key)) refuse("shape", `unknown key "${key}"`);
     const api = PROVIDERS[shop.provider ?? detectProvider(String(shop.shop))];
     if (api && !api.dateless && !api.features.link) refuse("site", `${api.label} is not available in hosted mode`);
-    if (shop.alerts !== undefined && (!Array.isArray(shop.alerts) || !shop.alerts.length || shop.alerts.length > MAX_DEVICES + 2 ||
-      shop.alerts.some((id) => !PLACE_ID.test(id)) || new Set(shop.alerts).size < shop.alerts.length)) refuse("shape", "alerts must name places");
+    if (
+      shop.alerts !== undefined &&
+      (!Array.isArray(shop.alerts) ||
+        !shop.alerts.length ||
+        shop.alerts.length > MAX_DEVICES + 2 ||
+        shop.alerts.some((id) => !PLACE_ID.test(id)) ||
+        new Set(shop.alerts).size < shop.alerts.length)
+    )
+      refuse("shape", "alerts must name places");
     if (shop.filter !== undefined) {
       if (!shop.filter || typeof shop.filter !== "object") refuse("shape", "filter must be an object");
       for (const key of Object.keys(shop.filter)) if (!FILTER_KEYS.includes(key)) refuse("shape", `unknown filter "${key}"`);
     }
     // A name and alert times are an area's; a pause is any watch's.
-    if ((shop.label !== undefined || shop.window !== undefined) && !api?.dateless) refuse("shape", "only a food area has a name and alert times");
+    if ((shop.label !== undefined || shop.window !== undefined) && !api?.dateless)
+      refuse("shape", "only a food area has a name and alert times");
     if (shop.label !== undefined && !validLabel(shop.label)) refuse("shape", "a name is one line of at most 40 characters");
     if (shop.window !== undefined && !validWindow(shop.window)) refuse("shape", "alert times must be days and a start before an end");
     if (shop.paused !== undefined && !validPause(shop.paused)) refuse("shape", "a pause is true or when it ends");

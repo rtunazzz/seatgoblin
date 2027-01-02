@@ -25,8 +25,16 @@ const CONFIG = {
   shops: [{ ...SHOP, name: "Demo <&>", targets: [{ date: DATE, after: "18:00", before: "20:00" }], booking: { enabled: true, pay: true } }],
 };
 const ALERT = {
-  keys: [KEY], provider: "tablecheck", shop: "demo", name: "Demo", date: DATE,
-  seconds: SECONDS, mode: null, epoch: 4100000000, parties: [2], timezone: "Asia/Tokyo",
+  keys: [KEY],
+  provider: "tablecheck",
+  shop: "demo",
+  name: "Demo",
+  date: DATE,
+  seconds: SECONDS,
+  mode: null,
+  epoch: 4100000000,
+  parties: [2],
+  timezone: "Asia/Tokyo",
   url: "https://example.com/demo",
 };
 const CLAIM = { provider: "tablecheck", shop: "demo", date: DATE, time: "19:00", pay: true, status: "unknown", pid: 4242 };
@@ -54,7 +62,11 @@ test("the status is the last lifecycle event in the log", () => {
   assert.equal(status(event("sleep", { until: UNTIL }), event("stop", { reason: "SIGTERM" })), "Stopped (SIGTERM)");
   assert.equal(status(event("check"), event("fatal")), "Crashed");
   assert.equal(status(event("stop", { reason: "booked" })), "Stopped (booked)");
-  assert.equal(status(event("stop", { reason: "once" }), event("notified"), event("booked")), "Stopped (once)", "other events are not lifecycle");
+  assert.equal(
+    status(event("stop", { reason: "once" }), event("notified"), event("booked")),
+    "Stopped (once)",
+    "other events are not lifecycle",
+  );
 });
 
 test("a sleep more than five minutes past its until reads as overdue", () => {
@@ -68,11 +80,13 @@ test("checkout mode comes from the last start or sleep event, never the config",
   assert.equal(none.checkout, null);
   assert.match(renderDashboard(none), /No start or sleep event/);
 
-  const model = project({ events: [
-    event("start", { dryRun: false, checkout: { [ID]: "pay" } }),
-    event("sleep", { until: UNTIL, dryRun: true, checkout: { [ID]: "off" } }),
-    event("check"),
-  ] });
+  const model = project({
+    events: [
+      event("start", { dryRun: false, checkout: { [ID]: "pay" } }),
+      event("sleep", { until: UNTIL, dryRun: true, checkout: { [ID]: "off" } }),
+      event("check"),
+    ],
+  });
   assert.deepEqual(model.checkout, [{ shop: "Demo <&>", mode: "off" }], "the config's pay flag is ignored");
   const html = renderDashboard(model);
   assert.match(html, /Demo &lt;&amp;&gt;: off/);
@@ -81,18 +95,25 @@ test("checkout mode comes from the last start or sleep event, never the config",
 
 test("slots are listed as the watcher recorded them, without re-filtering", () => {
   const outside = slotKey(SHOP, "2000-01-01", 3 * 3600, "waitlist", 9);
-  const model = project({ state: { value: {
-    ...STATE,
-    observations: [
-      ...STATE.observations,
-      { key: outside, status: "available", absentSince: null, reopenPending: false },
-      { key: slotKey(SHOP, DATE, 20 * 3600, null, 2), status: "gone", absentSince: 1, reopenPending: false },
+  const model = project({
+    state: {
+      value: {
+        ...STATE,
+        observations: [
+          ...STATE.observations,
+          { key: outside, status: "available", absentSince: null, reopenPending: false },
+          { key: slotKey(SHOP, DATE, 20 * 3600, null, 2), status: "gone", absentSince: 1, reopenPending: false },
+        ],
+      },
+    },
+  });
+  assert.deepEqual(
+    model.slots.map((slot) => [slot.date, slot.time, slot.party, slot.mode, slot.seen]),
+    [
+      [DATE, "19:00", 2, null, true],
+      ["2000-01-01", "03:00", 9, "waitlist", false],
     ],
-  } } });
-  assert.deepEqual(model.slots.map((slot) => [slot.date, slot.time, slot.party, slot.mode, slot.seen]), [
-    [DATE, "19:00", 2, null, true],
-    ["2000-01-01", "03:00", 9, "waitlist", false],
-  ]);
+  );
   assert.match(renderDashboard(model), /<th>Seen<\/th>/);
   assert.match(renderDashboard(project({ state: { error: "bad" } })), /state\.json is unreadable\./);
 });
@@ -131,11 +152,15 @@ test("files on disk: an absent claim is none, a dangling claim link is unreadabl
 });
 
 function launchDashboard(dir, args = []) {
-  const child = spawn(process.execPath, ["--no-env-file", path.join(root, "tools/cli.mjs"), "dashboard", "--config", path.join(dir, "config.json"), "--port", "0", ...args], {
-    cwd: root,
-    env: { PATH: process.env.PATH, HOME: dir },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const child = spawn(
+    process.execPath,
+    ["--no-env-file", path.join(root, "tools/cli.mjs"), "dashboard", "--config", path.join(dir, "config.json"), "--port", "0", ...args],
+    {
+      cwd: root,
+      env: { PATH: process.env.PATH, HOME: dir },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
   let stdout = "";
   let stderr = "";
   child.stdout.on("data", (chunk) => (stdout += chunk));
@@ -156,20 +181,27 @@ async function boundURL(handle) {
 function request(origin, { method = "GET", host, route = "/" } = {}) {
   const url = new URL(origin);
   return new Promise((resolve, reject) => {
-    const req = http.request({ hostname: url.hostname, port: url.port, path: route, method, headers: { Host: host || url.host } }, (res) => {
-      const chunks = [];
-      res.on("data", (chunk) => chunks.push(chunk));
-      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
-    });
+    const req = http.request(
+      { hostname: url.hostname, port: url.port, path: route, method, headers: { Host: host || url.host } },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
+      },
+    );
     req.on("error", reject);
     req.end();
   });
 }
 
-const snapshot = (dir) => fs.readdirSync(dir, { recursive: true }).sort().map((file) => {
-  const stat = fs.lstatSync(path.join(dir, file));
-  return [file, stat.mtimeMs, stat.isFile() ? fs.readFileSync(path.join(dir, file), "utf8") : null];
-});
+const snapshot = (dir) =>
+  fs
+    .readdirSync(dir, { recursive: true })
+    .sort()
+    .map((file) => {
+      const stat = fs.lstatSync(path.join(dir, file));
+      return [file, stat.mtimeMs, stat.isFile() ? fs.readFileSync(path.join(dir, file), "utf8") : null];
+    });
 
 test("the dashboard CLI reads --log, serves loopback GET only and changes nothing", { timeout: 30_000 }, async (t) => {
   const dir = scratchDir(t);
@@ -178,12 +210,24 @@ test("the dashboard CLI reads --log, serves loopback GET only and changes nothin
   fs.writeFileSync(path.join(dir, "claims/alerts/demo.json"), JSON.stringify(ALERT));
   fs.writeFileSync(path.join(dir, "claims/checkout.json"), JSON.stringify(CLAIM));
   fs.writeFileSync(path.join(dir, "watcher.log"), JSON.stringify(event("stop", { reason: "SIGTERM" })) + "\n");
-  fs.writeFileSync(path.join(dir, "other.log"), [
-    JSON.stringify(event("start", { dryRun: false, checkout: { [ID]: "hold" } })),
-    JSON.stringify(event("notified", { kind: "slot", provider: "tablecheck", shop: "demo", date: DATE, time: "19:00", url: "https://hook.example/canary" })),
-    "{cut line",
-    JSON.stringify(event("sleep", { until: UNTIL, dryRun: false, checkout: { [ID]: "hold" } })),
-  ].join("\n") + "\n");
+  fs.writeFileSync(
+    path.join(dir, "other.log"),
+    [
+      JSON.stringify(event("start", { dryRun: false, checkout: { [ID]: "hold" } })),
+      JSON.stringify(
+        event("notified", {
+          kind: "slot",
+          provider: "tablecheck",
+          shop: "demo",
+          date: DATE,
+          time: "19:00",
+          url: "https://hook.example/canary",
+        }),
+      ),
+      "{cut line",
+      JSON.stringify(event("sleep", { until: UNTIL, dryRun: false, checkout: { [ID]: "hold" } })),
+    ].join("\n") + "\n",
+  );
 
   const handle = launchDashboard(dir, ["--log", "other.log"]);
   t.after(() => handle.child.kill("SIGKILL"));
@@ -211,15 +255,19 @@ test("the dashboard CLI reads --log, serves loopback GET only and changes nothin
 });
 
 test("dashboard help and invalid ports do not need a running server", async () => {
-  const run = (args) => new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--no-env-file", path.join(root, "tools/cli.mjs"), "dashboard", ...args], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.stderr.on("data", (chunk) => (stderr += chunk));
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout, stderr }));
-  });
+  const run = (args) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ["--no-env-file", path.join(root, "tools/cli.mjs"), "dashboard", ...args], {
+        cwd: root,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => (stdout += chunk));
+      child.stderr.on("data", (chunk) => (stderr += chunk));
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, stdout, stderr }));
+    });
   const help = await run(["--help"]);
   assert.equal(help.code, 0, help.stderr);
   assert.match(help.stdout, /--log <file>/);

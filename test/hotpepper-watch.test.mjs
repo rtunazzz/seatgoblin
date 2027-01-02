@@ -61,10 +61,13 @@ async function startHub(t, stock) {
     res.writeHead(404).end();
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => {
-    server.closeAllConnections?.();
-    server.close(resolve);
-  }));
+  t.after(
+    () =>
+      new Promise((resolve) => {
+        server.closeAllConnections?.();
+        server.close(resolve);
+      }),
+  );
   return { origin: `http://127.0.0.1:${server.address().port}`, requests, posts };
 }
 
@@ -111,29 +114,52 @@ function watch(file, hub, now) {
 {
   const hub = { origin: "http://127.0.0.1:9" };
   await guardSuite([
-    ["the watcher's --import", (file, env) => readChild(startWatcher(null, hub, "2026-12-20T03:00:00Z", { script: file, env })), { fetched: /^refusing unexpected request to http:\/\/probe\.invalid:/, cwd: root }],
+    [
+      "the watcher's --import",
+      (file, env) => readChild(startWatcher(null, hub, "2026-12-20T03:00:00Z", { script: file, env })),
+      { fetched: /^refusing unexpected request to http:\/\/probe\.invalid:/, cwd: root },
+    ],
   ]);
 }
 
 test("the real watcher alerts a previous business date's 28:30 after midnight, then stops requesting it", async (t) => {
   const shop = "J001231778";
-  const hub = await startHub(t, ({ RDT, RTM }) => RDT === "20261221" && RTM === "2830"
-    ? card(`/str${shop}/yoyaku/reserve/20261221_2830_rpn2_cnod04_rsi1/`)
-    : NONE);
+  const hub = await startHub(t, ({ RDT, RTM }) =>
+    RDT === "20261221" && RTM === "2830" ? card(`/str${shop}/yoyaku/reserve/20261221_2830_rpn2_cnod04_rsi1/`) : NONE,
+  );
   const file = config(t, { provider: "hotpepper", shop, course: "d04", times: ["28:30"], targets: [{ days: 1 }] });
 
   // 00:01 on December 22 in Tokyo: December 21's 28:30 opens at 04:30.
   const first = await watch(file, hub, "2026-12-21T15:01:00Z");
   assert.equal(first.code, 0, first.output);
-  assert.deepEqual(hub.posts.map((post) => post.embeds[0].title), ["Late Shop — Mon, Dec 21 · 28:30 · party of 2"].map((title) => title.replace("Late Shop", shop)));
+  assert.deepEqual(
+    hub.posts.map((post) => post.embeds[0].title),
+    ["Late Shop — Mon, Dec 21 · 28:30 · party of 2"].map((title) => title.replace("Late Shop", shop)),
+  );
   assert.ok(hub.posts[0].embeds[0].description.includes(`<t:${Date.parse("2026-12-21T19:30:00Z") / 1000}:R>`));
-  assert.equal(hub.requests.filter((request) => request.path === "/CSP/imrCourseCalendar/ajaxCourseFullDateStock" && request.query.RDT === "20261221" && request.query.RTM === "2830").length, 1);
+  assert.equal(
+    hub.requests.filter(
+      (request) =>
+        request.path === "/CSP/imrCourseCalendar/ajaxCourseFullDateStock" &&
+        request.query.RDT === "20261221" &&
+        request.query.RTM === "2830",
+    ).length,
+    1,
+  );
 
   // A restart that same night does not prune and re-alert the previous date.
   const repeat = await watch(file, hub, "2026-12-21T15:02:00Z");
   assert.equal(repeat.code, 0, repeat.output);
   assert.equal(hub.posts.at(-1).embeds[0].title, "No matching slots right now");
-  assert.equal(hub.requests.filter((request) => request.path === "/CSP/imrCourseCalendar/ajaxCourseFullDateStock" && request.query.RDT === "20261221" && request.query.RTM === "2830").length, 2);
+  assert.equal(
+    hub.requests.filter(
+      (request) =>
+        request.path === "/CSP/imrCourseCalendar/ajaxCourseFullDateStock" &&
+        request.query.RDT === "20261221" &&
+        request.query.RTM === "2830",
+    ).length,
+    2,
+  );
 
   // At 04:31 only the current business date remains; yesterday is not asked again.
   const before = hub.requests.length;
@@ -141,7 +167,10 @@ test("the real watcher alerts a previous business date's 28:30 after midnight, t
   assert.equal(second.code, 0, second.output);
   assert.equal(hub.posts.at(-1).embeds[0].title, "No matching slots right now");
   const later = hub.requests.slice(before);
-  assert.equal(later.some((request) => request.query.RDT === "20261221"), false);
+  assert.equal(
+    later.some((request) => request.query.RDT === "20261221"),
+    false,
+  );
   assert.equal(later.filter((request) => request.path === "/CSP/imrCourseCalendar/ajaxCourseFullDateStock").length, 1);
 });
 
@@ -162,5 +191,8 @@ test("the real watcher emits no reserve token or action URL and never requests o
   assert.equal(alert.url, `https://www.hotpepper.jp/str${shop}/`);
   const output = JSON.stringify(hub.posts);
   assert.doesNotMatch(output, /private-|\/yoyaku\/reserve\//);
-  assert.equal(hub.requests.some((request) => request.path.includes("/yoyaku/reserve/")), false);
+  assert.equal(
+    hub.requests.some((request) => request.path.includes("/yoyaku/reserve/")),
+    false,
+  );
 });

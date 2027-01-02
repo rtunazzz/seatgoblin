@@ -34,14 +34,8 @@ test("offer rows use CZK major units, composite identity, and the singular publi
   assert.equal(offer.url, "https://shop.nesnezeno.eco/product/matoka-namesti-miru---mix-balicek-eu1");
   assert.doesNotMatch(offer.url, /\/products\//);
   assert.equal(offerUrl("a b"), "https://shop.nesnezeno.eco/product/a%20b");
-  assert.notEqual(
-    offer.stateKey,
-    offerFromRow({ ...product, pickup_date: "2026-12-11" }, { now }).stateKey,
-  );
-  assert.notEqual(
-    offer.stateKey,
-    offerFromRow({ ...product, pickup_intervals: "18:00 - 19:45" }, { now }).stateKey,
-  );
+  assert.notEqual(offer.stateKey, offerFromRow({ ...product, pickup_date: "2026-12-11" }, { now }).stateKey);
+  assert.notEqual(offer.stateKey, offerFromRow({ ...product, pickup_intervals: "18:00 - 19:45" }, { now }).stateKey);
 });
 
 test("non-CZK, malformed inactive, and ended rows are ignored; malformed live stock is an error", () => {
@@ -77,13 +71,20 @@ test("discovery pagination adds channel-only offers and retains unfiltered zero 
     assert.equal(url.searchParams.has("stock_status"), false);
     return json({
       meta: { page: 1, per_page: 1000, total_found: 3 },
-      data: [channelProduct, { ...channelProduct, id: "inactive", pickup_date: "Invalid date", pickup_intervals: "-" }, { ...product, id: "eur", currency: "EUR" }],
+      data: [
+        channelProduct,
+        { ...channelProduct, id: "inactive", pickup_date: "Invalid date", pickup_intervals: "-" },
+        { ...product, id: "eur", currency: "EUR" },
+      ],
     });
   };
 
   const result = await availability(shop, null, { now, fetchImpl });
   assert.equal(calls.length, 3);
-  assert.deepEqual(calls.slice(0, 2).map((url) => url.searchParams.get("page")), ["1", "2"]);
+  assert.deepEqual(
+    calls.slice(0, 2).map((url) => url.searchParams.get("page")),
+    ["1", "2"],
+  );
   assert.deepEqual(result.items.map((item) => item.id).sort(), ["278679-eu1", "channel-only"]);
   assert.equal(result.items.find((item) => item.id === "channel-only").stock, 0);
   assert.deepEqual(result.values[CHANNELS], ["10095"]);
@@ -104,7 +105,10 @@ test("discovery channel ids the state file could not hold are ignored; valid one
 
   const result = await availability(shop, null, { now, fetchImpl });
   assert.deepEqual(result.values[CHANNELS], ["10095", "20095"]);
-  assert.deepEqual(calls.slice(1).map((url) => url.searchParams.get("channelId")), ["10095", "20095"]);
+  assert.deepEqual(
+    calls.slice(1).map((url) => url.searchParams.get("channelId")),
+    ["10095", "20095"],
+  );
   assert.equal(reloads(result.values), true);
 });
 
@@ -144,7 +148,11 @@ test("429 preserves Retry-After", async () => {
 
 test("shop identity requires explicit coordinates, not a hand-maintained city catalog", () => {
   assert.deepEqual(parseShop({ shop: "https://shop.nesnezeno.eco/?latitude=50.0755&longitude=14.4378", radius: 25 }), {
-    shop: "50.0755,14.4378", latitude: 50.0755, longitude: 14.4378, radius: 25, url: "https://shop.nesnezeno.eco",
+    shop: "50.0755,14.4378",
+    latitude: 50.0755,
+    longitude: 14.4378,
+    radius: 25,
+    url: "https://shop.nesnezeno.eco",
   });
   assert.throws(() => parseShop({ shop: "praha" }), /coordinates|shop is required/);
   assert.throws(() => parseShop({ shop: "https://shop.nesnezeno.eco/" }), /requires finite/);
@@ -162,6 +170,9 @@ test("a listing whose total changed between pages is partial: a row may have shi
   const result = await availability(shop, null, { now, fetchImpl });
   assert.equal(result.coverage, "partial");
   assert.match(result.coverageDetail, /changed while it was read/);
-  const steady = await availability(shop, null, { now, fetchImpl: async () => json({ meta: { page: 1, total_found: 1 }, data: [product] }) });
+  const steady = await availability(shop, null, {
+    now,
+    fetchImpl: async () => json({ meta: { page: 1, total_found: 1 }, data: [product] }),
+  });
   assert.equal(steady.coverage, undefined);
 });

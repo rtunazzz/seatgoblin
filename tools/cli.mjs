@@ -15,7 +15,9 @@ const COMMANDS = {
 
 const USAGE = `usage: seatgoblin-cli <command> [options]
 
-${Object.entries(COMMANDS).map(([name, [, about]]) => `  ${name.padEnd(9)} ${about}`).join("\n")}
+${Object.entries(COMMANDS)
+  .map(([name, [, about]]) => `  ${name.padEnd(9)} ${about}`)
+  .join("\n")}
 
 Run seatgoblin-cli <command> --help for its options. The watcher is seatgoblin.`;
 

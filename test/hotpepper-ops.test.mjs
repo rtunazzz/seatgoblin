@@ -43,7 +43,21 @@ const SHOP = {
   "path-token-link": "J000000055",
 };
 const get = (...args) => ["venues", "get", "--provider", "hotpepper", ...args];
-const availability = (shop = SHOP.open, extra = []) => ["availability", "search", "--provider", "hotpepper", "--id", shop, "--course", "d04", "--date", "2026-12-20", "--party", "2", ...extra];
+const availability = (shop = SHOP.open, extra = []) => [
+  "availability",
+  "search",
+  "--provider",
+  "hotpepper",
+  "--id",
+  shop,
+  "--course",
+  "d04",
+  "--date",
+  "2026-12-20",
+  "--party",
+  "2",
+  ...extra,
+];
 const PAGE = (id) => `/str${id}/yoyaku/`;
 const CALENDAR = "/CSP/psi060/ajaxCalendar";
 const STOCK = "/CSP/imrCourseCalendar/ajaxCourseFullDateStock";
@@ -64,7 +78,10 @@ const slot = (time, id = SHOP.open) => ({
   price: null,
   cancellationFee: null,
   meal: null,
-  seats: ["カウンター", "テーブル"].map((seat, n) => ({ seat, url: `${SHOP_URL(id)}yoyaku/reserve/20261220_${time.replace(":", "")}_rpn2_cnod04_rsi${n + 1}/` })),
+  seats: ["カウンター", "テーブル"].map((seat, n) => ({
+    seat,
+    url: `${SHOP_URL(id)}yoyaku/reserve/20261220_${time.replace(":", "")}_rpn2_cnod04_rsi${n + 1}/`,
+  })),
   url: SHOP_URL(id),
 });
 
@@ -75,9 +92,16 @@ function expectAnonymousReads(log) {
   for (const call of log_) {
     assert.equal(call.method, "GET", call.path);
     assert.equal(call.host, "www.hotpepper.jp", call.path);
-    assert.match(call.path, /^\/strJ\d{9}\/yoyaku\/$|^\/CSP\/(?:psi060\/ajaxCalendar|imrCourseCalendar\/ajaxCourseFullDateStock)$/, call.path);
+    assert.match(
+      call.path,
+      /^\/strJ\d{9}\/yoyaku\/$|^\/CSP\/(?:psi060\/ajaxCalendar|imrCourseCalendar\/ajaxCourseFullDateStock)$/,
+      call.path,
+    );
     assert.equal(call.body, null, call.path);
-    assert.ok(call.headers.every((header) => ["user-agent", "accept", "accept-language", "referer", "x-requested-with"].includes(header)), `${call.path}: ${call.headers}`);
+    assert.ok(
+      call.headers.every((header) => ["user-agent", "accept", "accept-language", "referer", "x-requested-with"].includes(header)),
+      `${call.path}: ${call.headers}`,
+    );
     assert.ok(!call.headers.includes("cookie"), call.path);
   }
   return log_;
@@ -105,7 +129,11 @@ read("providers list reports the Hot Pepper reads, their options and their limit
   // Venue search stays unsupported: it needs a developer key.
   assert.deepEqual(hotpepper["venues.search"], { supported: false });
   assert.deepEqual(hotpepper["venues.get"], { supported: true, options: ["id", "url"], limitations: [GET_LIMITATION, SEARCH_LIMITATION] });
-  assert.deepEqual(hotpepper["availability.search"], { supported: true, options: ["id", "url", "course", "date", "party", "after", "before"], limitations: [AVAILABILITY_LIMITATION] });
+  assert.deepEqual(hotpepper["availability.search"], {
+    supported: true,
+    options: ["id", "url", "course", "date", "party", "after", "before"],
+    limitations: [AVAILABILITY_LIMITATION],
+  });
 });
 
 read("venues search is refused before any request, and so is a flag Hot Pepper does not take", async (t) => {
@@ -113,16 +141,18 @@ read("venues search is refused before any request, and so is a flag Hot Pepper d
   const result = await run(["venues", "search", "--provider", "hotpepper", "--query", "sushi"], { mock, log });
   expectError(result, 3, "UNSUPPORTED_CAPABILITY");
   assert.deepEqual(result.body.error.details, { provider: "hotpepper", capability: "venues.search" });
-  for (const args of [
-    get("--id", SHOP.open, "--slug", "x"),
-    availability(SHOP.open, ["--slug", "x"]),
-  ]) {
+  for (const args of [get("--id", SHOP.open, "--slug", "x"), availability(SHOP.open, ["--slug", "x"])]) {
     const refused = await run(args, { mock, log });
     expectError(refused, 3, "UNSUPPORTED_OPTION");
     assert.deepEqual(Object.keys(refused.body.error.details), ["provider", "option"]);
   }
   // A flag no provider takes for that read is an unknown option.
-  for (const args of [get("--id", SHOP.open, "--name", "afuri"), get("--id", SHOP.open, "--course", "d04"), availability(SHOP.open, ["--times", "18:00"]), availability(SHOP.open, ["--area", "ginza"])]) {
+  for (const args of [
+    get("--id", SHOP.open, "--name", "afuri"),
+    get("--id", SHOP.open, "--course", "d04"),
+    availability(SHOP.open, ["--times", "18:00"]),
+    availability(SHOP.open, ["--area", "ginza"]),
+  ]) {
     expectError(await run(args, { mock, log }), 2, "INVALID_ARGUMENT");
   }
   assert.deepEqual(calls(log), []);
@@ -138,7 +168,16 @@ read("venues get reads a shop's arrival times by id or by its shop URL, and noth
     limitations: [GET_LIMITATION],
   });
   assert.deepEqual(calls(log), [
-    { at: NOW, method: "GET", host: "www.hotpepper.jp", path: PAGE(SHOP.open), query: [], headers: ["user-agent", "accept", "accept-language"], body: null, redirect: "follow" },
+    {
+      at: NOW,
+      method: "GET",
+      host: "www.hotpepper.jp",
+      path: PAGE(SHOP.open),
+      query: [],
+      headers: ["user-agent", "accept", "accept-language"],
+      body: null,
+      redirect: "follow",
+    },
   ]);
   // The page's name, address and course link are not read, so none reaches the output.
   assert.doesNotMatch(byId.stdout, /private shop name canary|private address canary|private course canary/);
@@ -158,19 +197,28 @@ read("venues get refuses a shop page that has no arrival-time select, an unreada
   for (const id of [SHOP["malformed-times"], SHOP["bad-time"], SHOP["mixed-bad-time"], SHOP.challenge]) {
     const result = await run(get("--id", id), { mock, log });
     invalidResponse(result);
-    assert.deepEqual(calls(log).map((call) => call.path), [PAGE(id)]);
+    assert.deepEqual(
+      calls(log).map((call) => call.path),
+      [PAGE(id)],
+    );
   }
 });
 
-read("venues get treats a failed, rate-limited, missing or unreachable shop page as a failed request, never as a missing shop", async (t) => {
-  const log = mockLog(t);
-  // A 404 is not read as NOT_FOUND: what Hot Pepper answers for an unknown shop id was not verified.
-  for (const id of [SHOP["page-error"], SHOP["page-rate-limited"], SHOP["page-missing"], SHOP["page-network"]]) {
-    const result = await run(get("--id", id), { mock, log });
-    failedRequest(result);
-    assert.deepEqual(calls(log).map((call) => call.path), [PAGE(id)]);
-  }
-});
+read(
+  "venues get treats a failed, rate-limited, missing or unreachable shop page as a failed request, never as a missing shop",
+  async (t) => {
+    const log = mockLog(t);
+    // A 404 is not read as NOT_FOUND: what Hot Pepper answers for an unknown shop id was not verified.
+    for (const id of [SHOP["page-error"], SHOP["page-rate-limited"], SHOP["page-missing"], SHOP["page-network"]]) {
+      const result = await run(get("--id", id), { mock, log });
+      failedRequest(result);
+      assert.deepEqual(
+        calls(log).map((call) => call.path),
+        [PAGE(id)],
+      );
+    }
+  },
+);
 
 read("venue selectors and the course are validated before any request", async (t) => {
   const log = mockLog(t);
@@ -197,14 +245,40 @@ read("venue selectors and the course are validated before any request", async (t
   }
   // A course, and the selectors, are required.
   for (const [args, message] of [
-    [["availability", "search", "--provider", "hotpepper", "--id", SHOP.open, "--date", "2026-12-20", "--party", "2"], "--course is required for Hot Pepper availability"],
+    [
+      ["availability", "search", "--provider", "hotpepper", "--id", SHOP.open, "--date", "2026-12-20", "--party", "2"],
+      "--course is required for Hot Pepper availability",
+    ],
     [get(), "exactly one of --id, --url is required"],
-    [["availability", "search", "--provider", "hotpepper", "--course", "d04", "--date", "2026-12-20", "--party", "2"], "exactly one of --id, --url is required"],
+    [
+      ["availability", "search", "--provider", "hotpepper", "--course", "d04", "--date", "2026-12-20", "--party", "2"],
+      "exactly one of --id, --url is required",
+    ],
   ]) {
     expectFailure(await run(args, { mock, log }), 3, "MISSING_REQUIREMENT", message);
   }
   // An explicit provider must agree with the URL, which otherwise names Hot Pepper by itself.
-  expectError(await run(["availability", "search", "--provider", "resy", "--url", SHOP_URL(SHOP.open), "--course", "d04", "--date", "2026-12-20", "--party", "2"], { mock, log }), 2, "INVALID_ARGUMENT");
+  expectError(
+    await run(
+      [
+        "availability",
+        "search",
+        "--provider",
+        "resy",
+        "--url",
+        SHOP_URL(SHOP.open),
+        "--course",
+        "d04",
+        "--date",
+        "2026-12-20",
+        "--party",
+        "2",
+      ],
+      { mock, log },
+    ),
+    2,
+    "INVALID_ARGUMENT",
+  );
   assert.deepEqual(calls(log), []);
 });
 
@@ -255,24 +329,59 @@ read("availability lists the date's open times for the course and party, within 
   // `after` is inclusive and `before` exclusive, and only the times in the window are requested.
   const window = await run(availability(SHOP.open, ["--after", "18:00", "--before", "19:00"]), { mock, log });
   assert.equal(window.code, 0, window.stdout);
-  assert.deepEqual(window.body.data.slots.map((entry) => entry.time), ["18:00"]);
   assert.deepEqual(
-    calls(log).slice(-3).map((call) => [call.path, Object.fromEntries(call.query).RTM]),
+    window.body.data.slots.map((entry) => entry.time),
+    ["18:00"],
+  );
+  assert.deepEqual(
+    calls(log)
+      .slice(-3)
+      .map((call) => [call.path, Object.fromEntries(call.query).RTM]),
     [
       [CALENDAR, ""],
       [PAGE(SHOP.open), undefined],
       [STOCK, "1800"],
     ],
   );
-  const byUrl = await run(["availability", "search", "--url", SHOP_URL(SHOP.open), "--course", "d04", "--date", "2026-12-20", "--party", "2", "--after", "18:00", "--before", "19:00"], { mock, log });
+  const byUrl = await run(
+    [
+      "availability",
+      "search",
+      "--url",
+      SHOP_URL(SHOP.open),
+      "--course",
+      "d04",
+      "--date",
+      "2026-12-20",
+      "--party",
+      "2",
+      "--after",
+      "18:00",
+      "--before",
+      "19:00",
+    ],
+    { mock, log },
+  );
   assert.equal(byUrl.code, 0, byUrl.stdout);
   assert.equal(byUrl.body.data.provider, "hotpepper");
   assert.deepEqual(byUrl.body.data.slots, [slot("18:00")]);
-  assert.deepEqual(calls(log).slice(-3).map((call) => call.path), [CALENDAR, PAGE(SHOP.open), STOCK]);
+  assert.deepEqual(
+    calls(log)
+      .slice(-3)
+      .map((call) => call.path),
+    [CALENDAR, PAGE(SHOP.open), STOCK],
+  );
 
-  const four = await run(availability(SHOP.open).map((arg) => (arg === "2" ? "4" : arg)), { mock, log });
+  const four = await run(
+    availability(SHOP.open).map((arg) => (arg === "2" ? "4" : arg)),
+    { mock, log },
+  );
   assert.equal(four.body.data.party, 4);
-  assert.ok(calls(log).slice(-5).every((call) => call.path === PAGE(SHOP.open) || Object.fromEntries(call.query).RPN === "4"));
+  assert.ok(
+    calls(log)
+      .slice(-5)
+      .every((call) => call.path === PAGE(SHOP.open) || Object.fromEntries(call.query).RPN === "4"),
+  );
   expectAnonymousReads(log);
 });
 
@@ -283,7 +392,9 @@ read("a date with no seat at any arrival time is an empty success", async (t) =>
   assert.deepEqual([result.body.data.coverage, result.body.data.slots], ["filtered", []]);
   // Every arrival time was asked: the empty answer is Hot Pepper's own no-seats marker each time.
   assert.deepEqual(
-    calls(log).filter((call) => call.path === STOCK).map((call) => Object.fromEntries(call.query).RTM),
+    calls(log)
+      .filter((call) => call.path === STOCK)
+      .map((call) => Object.fromEntries(call.query).RTM),
     ["1730", "1800", "1900"],
   );
 });
@@ -291,18 +402,30 @@ read("a date with no seat at any arrival time is an empty success", async (t) =>
 read("a day off or a phone-only day is disabled, without a per-time request", async (t) => {
   const log = mockLog(t);
   for (const date of ["2026-12-10", "2026-12-11"]) {
-    const result = await run(availability(SHOP.open, []).map((arg) => (arg === "2026-12-20" ? date : arg)), { mock, log });
+    const result = await run(
+      availability(SHOP.open, []).map((arg) => (arg === "2026-12-20" ? date : arg)),
+      { mock, log },
+    );
     expectFailure(result, 5, "AVAILABILITY_DISABLED", "availability is disabled for this venue");
     // Each CLI process has a fresh request log: one calendar, no shop page or seat request.
-    assert.deepEqual(calls(log).map((call) => call.path), [CALENDAR]);
+    assert.deepEqual(
+      calls(log).map((call) => call.path),
+      [CALENDAR],
+    );
   }
 
   // Every other mark the calendar carries (◎, □, ×) is checked like any other day.
   for (const date of ["2026-12-19", "2026-12-21", "2027-01-19"]) {
     const checked = mockLog(t);
-    const result = await run(availability(SHOP.open, []).map((arg) => (arg === "2026-12-20" ? date : arg)), { mock, log: checked });
+    const result = await run(
+      availability(SHOP.open, []).map((arg) => (arg === "2026-12-20" ? date : arg)),
+      { mock, log: checked },
+    );
     assert.equal(result.code, 0, result.stdout);
-    assert.deepEqual(result.body.data.slots.map((entry) => [entry.date, entry.time]), ["18:00", "19:00"].map((time) => [date, time]));
+    assert.deepEqual(
+      result.body.data.slots.map((entry) => [entry.date, entry.time]),
+      ["18:00", "19:00"].map((time) => [date, time]),
+    );
     assert.ok(calls(checked).filter((call) => call.path === STOCK).length === 3);
   }
 });
@@ -320,7 +443,11 @@ read("a day the calendar does not mark is incomplete when it found no seat, and 
     // Seats at 18:00 and 19:00 are real, and the answer says it is partial.
     const seated = await run(on(SHOP.open), { mock, log });
     assert.equal(seated.code, 0, seated.stdout);
-    assert.deepEqual(seated.body.data.slots.map((entry) => entry.time), ["18:00", "19:00"], date);
+    assert.deepEqual(
+      seated.body.data.slots.map((entry) => entry.time),
+      ["18:00", "19:00"],
+      date,
+    );
     assert.equal(seated.body.data.coverage, "partial", date);
   }
 });
@@ -329,7 +456,10 @@ read("a malformed calendar or seat answer is never an empty day", async (t) => {
   const log = mockLog(t);
   const calendar = await run(availability(SHOP["malformed-calendar"]), { mock, log });
   invalidResponse(calendar);
-  assert.deepEqual(calls(log).map((call) => call.path), [CALENDAR]);
+  assert.deepEqual(
+    calls(log).map((call) => call.path),
+    [CALENDAR],
+  );
 
   const seats = await run(availability(SHOP["malformed-seats"]), { mock, log });
   invalidResponse(seats);
@@ -338,12 +468,18 @@ read("a malformed calendar or seat answer is never an empty day", async (t) => {
 
   const times = await run(availability(SHOP["bad-time"]), { mock, log });
   invalidResponse(times);
-  assert.deepEqual(calls(log).map((call) => call.path), [CALENDAR, PAGE(SHOP["bad-time"])]);
+  assert.deepEqual(
+    calls(log).map((call) => call.path),
+    [CALENDAR, PAGE(SHOP["bad-time"])],
+  );
 
   // A valid 19:00 does not hide the malformed 180 beside it.
   const mixed = await run(availability(SHOP["mixed-bad-time"]), { mock, log });
   invalidResponse(mixed);
-  assert.deepEqual(calls(log).map((call) => call.path), [CALENDAR, PAGE(SHOP["mixed-bad-time"])]);
+  assert.deepEqual(
+    calls(log).map((call) => call.path),
+    [CALENDAR, PAGE(SHOP["mixed-bad-time"])],
+  );
 
   const link = await run(availability(SHOP["malformed-link"]), { mock, log });
   invalidResponse(link);
@@ -363,13 +499,19 @@ read("a failed, rate-limited or unreachable request is a failed request, and sto
   ]) {
     const result = await run(availability(shop), { mock, log });
     failedRequest(result);
-    assert.deepEqual(calls(log).map((call) => call.path), paths, shop);
+    assert.deepEqual(
+      calls(log).map((call) => call.path),
+      paths,
+      shop,
+    );
   }
   // The read stops at the failed time: 18:00 was read, 19:00 failed, and nothing was asked after it.
   const partial = await run(availability(SHOP["seats-error"]), { mock, log });
   assert.equal(partial.code, 5);
   assert.deepEqual(
-    calls(log).filter((call) => call.path === STOCK).map((call) => Object.fromEntries(call.query).RTM),
+    calls(log)
+      .filter((call) => call.path === STOCK)
+      .map((call) => Object.fromEntries(call.query).RTM),
     ["1730", "1800", "1900"],
   );
 });
@@ -380,7 +522,10 @@ read("a seat card whose link is not the captured initial reserve page is returne
     const result = await run(availability(shop), { mock, log });
     assert.equal(result.code, 0, result.stdout);
     const seats = result.body.data.slots.flatMap((entry) => entry.seats);
-    assert.deepEqual(seats.map((seat) => seat.seat), ["カウンター", "カウンター"]);
+    assert.deepEqual(
+      seats.map((seat) => seat.seat),
+      ["カウンター", "カウンター"],
+    );
     assert.ok(seats.every((seat) => seat.url === null));
     assert.doesNotMatch(result.stdout, /private-|\[object Object\]/);
   }
@@ -393,9 +538,18 @@ read("every request is anonymous and spaced 1.5 s apart", async (t) => {
   const result = await run(availability(SHOP.open, ["--before", "19:00"]), { mock, log });
   assert.equal(result.code, 0, result.stdout);
   const paths = [CALENDAR, PAGE(SHOP.open), STOCK, STOCK];
-  assert.deepEqual(calls(log).map((call) => call.path), paths);
-  assert.deepEqual(calls(log).map((call) => call.at), paths.map((_, index) => NOW + 1500 * index));
-  assert.deepEqual(calls(log).map((call) => call.redirect), ["follow", "follow", "follow", "follow"]);
+  assert.deepEqual(
+    calls(log).map((call) => call.path),
+    paths,
+  );
+  assert.deepEqual(
+    calls(log).map((call) => call.at),
+    paths.map((_, index) => NOW + 1500 * index),
+  );
+  assert.deepEqual(
+    calls(log).map((call) => call.redirect),
+    ["follow", "follow", "follow", "follow"],
+  );
   expectAnonymousReads(log);
 });
 
@@ -409,10 +563,22 @@ read("no read touches a session, the state or the config beside it", async (t) =
     "hotpepper.session.json": JSON.stringify({ cookies: { SID: "private-session-canary" }, savedAt: "2026-12-01T00:00:00.000Z" }),
   };
   for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), body);
-  const snapshot = () => Object.fromEntries(fs.readdirSync(dir).sort().map((name) => [name, fs.readFileSync(path.join(dir, name), "utf8")]));
+  const snapshot = () =>
+    Object.fromEntries(
+      fs
+        .readdirSync(dir)
+        .sort()
+        .map((name) => [name, fs.readFileSync(path.join(dir, name), "utf8")]),
+    );
 
   const outputs = [];
-  for (const args of [get("--id", SHOP.open), get("--url", SHOP_URL(SHOP.open)), availability(SHOP.open), availability(SHOP.empty), availability(SHOP["malformed-seats"])]) {
+  for (const args of [
+    get("--id", SHOP.open),
+    get("--url", SHOP_URL(SHOP.open)),
+    availability(SHOP.open),
+    availability(SHOP.empty),
+    availability(SHOP["malformed-seats"]),
+  ]) {
     const result = await run(args, { mock, log, cwd: dir });
     assert.notEqual(result.code, 1, result.stdout);
     outputs.push(result.stdout);
@@ -421,5 +587,8 @@ read("no read touches a session, the state or the config beside it", async (t) =
   assert.ok(log_.every((call) => call.host === "www.hotpepper.jp" && !call.headers.includes("cookie")));
   assert.deepEqual(snapshot(), files);
   // No session cookie, shop-page markup, or state key reaches the output.
-  assert.doesNotMatch(outputs.join(""), /private-session-canary|private shop name canary|private address canary|private course canary|announced/);
+  assert.doesNotMatch(
+    outputs.join(""),
+    /private-session-canary|private shop name canary|private address canary|private course canary|announced/,
+  );
 });

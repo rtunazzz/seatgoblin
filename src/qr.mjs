@@ -115,7 +115,11 @@ function build(words, version, mask) {
     set(i, 6, i % 2 === 0);
   }
   // Finders with their light separators.
-  for (const [top, left] of [[0, 0], [0, size - 7], [size - 7, 0]]) {
+  for (const [top, left] of [
+    [0, 0],
+    [0, size - 7],
+    [size - 7, 0],
+  ]) {
     for (let r = -1; r <= 7; r++) {
       for (let c = -1; c <= 7; c++) {
         if (top + r < 0 || top + r >= size || left + c < 0 || left + c >= size) continue;
@@ -179,7 +183,7 @@ function penalty(grid) {
   let score = 0;
   const lines = [...grid, ...grid.map((_, c) => grid.map((row) => row[c]))];
   for (const line of lines) {
-    for (let start = 0; start < size; ) {
+    for (let start = 0; start < size;) {
       let end = start;
       while (end < size && line[end] === line[start]) end++;
       if (end - start >= 5) score += end - start - 2;
@@ -194,7 +198,14 @@ function penalty(grid) {
   for (let r = 0; r < size; r++) {
     for (let c = 0; c < size; c++) {
       if (grid[r][c]) dark++;
-      if (r < size - 1 && c < size - 1 && grid[r][c] === grid[r][c + 1] && grid[r][c] === grid[r + 1][c] && grid[r][c] === grid[r + 1][c + 1]) score += 3;
+      if (
+        r < size - 1 &&
+        c < size - 1 &&
+        grid[r][c] === grid[r][c + 1] &&
+        grid[r][c] === grid[r + 1][c] &&
+        grid[r][c] === grid[r + 1][c + 1]
+      )
+        score += 3;
     }
   }
   return score + 10 * Math.floor(Math.abs((dark * 100) / (size * size) - 50) / 5);
@@ -223,7 +234,7 @@ export function qrSvg(text, label) {
   const side = matrix.length + 8;
   let path = "";
   matrix.forEach((row, r) => {
-    for (let c = 0; c < row.length; ) {
+    for (let c = 0; c < row.length;) {
       if (!row[c]) {
         c++;
         continue;

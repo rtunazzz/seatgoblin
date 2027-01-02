@@ -12,10 +12,7 @@ test("parseShop takes a numeric venue id and the account's access key", () => {
   assert.throws(() => parseShop({ shop: "50315", accessKey: "not a key" }), /alphanumeric/);
   assert.throws(() => parseShop({ accessKey: KEY }), /shop is required/);
   assert.throws(() => parseShop({ shop: "restaurant-goud", accessKey: KEY }), /not a numeric Guestplan venue id/);
-  assert.throws(
-    () => parseShop({ shop: "https://www.restaurantgoud.nl", accessKey: KEY }),
-    /not a numeric Guestplan venue id/,
-  );
+  assert.throws(() => parseShop({ shop: "https://www.restaurantgoud.nl", accessKey: KEY }), /not a numeric Guestplan venue id/);
 });
 
 test("the venue link is the account's booking widget", () => {
@@ -25,10 +22,42 @@ test("the venue link is the account's booking widget", () => {
 // Quarter-hour grid, as the API answers it: a closed slot carries no inventory,
 // a slot can seat some party sizes and waitlist others, and one can be waitlist-only.
 const ROWS = [
-  { localTime: "00:00", isOpen: false, isAvailable: false, isAvailableWithWaitlist: false, availablePartySizes: [], unavailablePartySizes: [] },
-  { localTime: "12:00", isOpen: true, isAvailable: true, isAvailableWithWaitlist: false, minPartySize: 2, maxPartySize: 2, availablePartySizes: [2], unavailablePartySizes: [] },
-  { localTime: "18:00", isOpen: true, isAvailable: false, isAvailableWithWaitlist: true, minPartySize: 2, maxPartySize: 2, availablePartySizes: [], unavailablePartySizes: [2] },
-  { localTime: "21:00", isOpen: true, isAvailable: false, isAvailableWithWaitlist: false, availablePartySizes: [], unavailablePartySizes: [] },
+  {
+    localTime: "00:00",
+    isOpen: false,
+    isAvailable: false,
+    isAvailableWithWaitlist: false,
+    availablePartySizes: [],
+    unavailablePartySizes: [],
+  },
+  {
+    localTime: "12:00",
+    isOpen: true,
+    isAvailable: true,
+    isAvailableWithWaitlist: false,
+    minPartySize: 2,
+    maxPartySize: 2,
+    availablePartySizes: [2],
+    unavailablePartySizes: [],
+  },
+  {
+    localTime: "18:00",
+    isOpen: true,
+    isAvailable: false,
+    isAvailableWithWaitlist: true,
+    minPartySize: 2,
+    maxPartySize: 2,
+    availablePartySizes: [],
+    unavailablePartySizes: [2],
+  },
+  {
+    localTime: "21:00",
+    isOpen: true,
+    isAvailable: false,
+    isAvailableWithWaitlist: false,
+    availablePartySizes: [],
+    unavailablePartySizes: [],
+  },
 ];
 
 const normal = (rows, over = {}) =>
@@ -36,10 +65,13 @@ const normal = (rows, over = {}) =>
 
 test("open slots become tables, waitlist-only slots become waitlist seats, and closed slots vanish", () => {
   const slots = normal(ROWS);
-  assert.deepEqual(slots.map((s) => [s.seconds, s.mode]), [
-    [12 * 3600, "instant"],
-    [18 * 3600, "waitlist"],
-  ]);
+  assert.deepEqual(
+    slots.map((s) => [s.seconds, s.mode]),
+    [
+      [12 * 3600, "instant"],
+      [18 * 3600, "waitlist"],
+    ],
+  );
   assert.equal(slots[0].epoch, Date.parse("2026-12-20T12:00:00+01:00") / 1000);
   assert.equal(slots[0].meal, null);
   assert.equal(slots[0].url, `https://widget.guestplan.com/?ak=${KEY}`);
@@ -70,7 +102,10 @@ test("availability reads one date at one party size, with the account key", asyn
     (url, init) => ({ url: String(url), headers: init?.headers ?? {} }),
   );
   assert.equal(result.status, "ok");
-  assert.deepEqual(result.slots.map((s) => s.seconds), [12 * 3600, 18 * 3600]);
+  assert.deepEqual(
+    result.slots.map((s) => s.seconds),
+    [12 * 3600, 18 * 3600],
+  );
   assert.equal(calls.length, 1);
   assert.match(calls[0].url, /availability\/2026\/12\/20\?partysize=2$/);
   assert.equal(calls[0].headers.authorization, `AccessKey ${KEY}`);
@@ -96,7 +131,11 @@ test("an empty grid fails the check rather than reading as a closed day", async 
   const shop = { shop: "50315", accessKey: KEY, partySize: 2, timezone: "Europe/Amsterdam" };
   const { result } = await against(
     () => json([]),
-    () => availability(shop, { date: "2026-12-20" }).then(() => "no error", (err) => err.message),
+    () =>
+      availability(shop, { date: "2026-12-20" }).then(
+        () => "no error",
+        (err) => err.message,
+      ),
   );
   assert.match(result, /unexpected Guestplan response/);
 });

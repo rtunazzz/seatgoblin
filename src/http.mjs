@@ -1,7 +1,6 @@
 // Request helpers shared by the provider clients. None holds a fetch: callers
 // use the global one at call time, so tests can swap it.
-export const USER_AGENT =
-  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+export const USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 // What a jQuery XHR sends; storefront JSON endpoints answer it like their own page.
 export const XHR_ACCEPT = "application/json, text/javascript, */*; q=0.01";
 

@@ -18,7 +18,10 @@ export function createLogger(file, { always = [] } = {}) {
       fs.appendFileSync(file, line + "\n");
       failing = false;
     } catch (err) {
-      if (!failing) console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", event: "log-not-written", error: err.code ?? err.message }));
+      if (!failing)
+        console.error(
+          JSON.stringify({ ts: new Date().toISOString(), level: "error", event: "log-not-written", error: err.code ?? err.message }),
+        );
       failing = true;
     }
   };

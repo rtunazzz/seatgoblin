@@ -18,7 +18,11 @@ test("one checkout claim per config, taken once", (t) => {
   const claim = openCheckoutClaim(file);
   assert.equal(claim.read(), null);
   assert.equal(claim.take(record), true);
-  assert.equal(openCheckoutClaim(file).take({ ...record, shop: "other", date: "2026-12-21" }), false, "any shop or date shares the one claim");
+  assert.equal(
+    openCheckoutClaim(file).take({ ...record, shop: "other", date: "2026-12-21" }),
+    false,
+    "any shop or date shares the one claim",
+  );
   const held = claim.read();
   assert.equal(held.status, "started");
   assert.equal(held.pid, process.pid);
@@ -29,7 +33,15 @@ test("one checkout claim per config, taken once", (t) => {
 
 test("only a definitely unpaid exit releases the claim", (t) => {
   const claim = openCheckoutClaim(path.join(scratch(t), "state.json"));
-  for (const [code, pay, status] of [[3, true, null], [4, false, null], [0, true, "booked"], [0, false, "held"], [1, true, "unknown"], [2, true, "unknown"], [null, false, "unknown"]]) {
+  for (const [code, pay, status] of [
+    [3, true, null],
+    [4, false, null],
+    [0, true, "booked"],
+    [0, false, "held"],
+    [1, true, "unknown"],
+    [2, true, "unknown"],
+    [null, false, "unknown"],
+  ]) {
     assert.equal(claim.take(record), true);
     claim.settle(code, pay);
     assert.equal(claim.read()?.status ?? null, status, `exit ${code}`);

@@ -6,9 +6,10 @@ if (logFile) fs.writeFileSync(logFile, "[]\n");
 const fixture = (name, type = "application/json") =>
   rawResponse(fs.readFileSync(new URL(`../fixtures/discover-${name}`, import.meta.url), "utf8"), 200, type);
 const reserve = () => fixture("reserve.html", "text/html");
-const timetable = (url) => url.pathname.includes("/paris-shop/")
-  ? json({ status: "disabled", data: { slots: {} } })
-  : json(JSON.parse(fs.readFileSync(new URL("../fixtures/discover-timetable.json", import.meta.url), "utf8")));
+const timetable = (url) =>
+  url.pathname.includes("/paris-shop/")
+    ? json({ status: "disabled", data: { slots: {} } })
+    : json(JSON.parse(fs.readFileSync(new URL("../fixtures/discover-timetable.json", import.meta.url), "utf8")));
 const menuItems = () => json(JSON.parse(fs.readFileSync(new URL("../fixtures/discover-menu-items.json", import.meta.url), "utf8")));
 
 // Real discover subprocesses use these local fixtures. Every other request is
@@ -18,10 +19,14 @@ globalThis.fetch = async (input, options = {}) => {
   const method = options.method || "GET";
   logRequest(logFile, { method, host: url.hostname, path: url.pathname, query: [...url.searchParams] });
   if (url.pathname === "/v2/hub/availability_calendar_v2" && method === "POST") {
-    return json({ availability_calendar: {
-      type: "success", time_zone: "Europe/Paris", closed_dates: [],
-      data: { "2027-01-15": { "2027-01-15T18:00:00.000Z": { is_available: true } } },
-    } });
+    return json({
+      availability_calendar: {
+        type: "success",
+        time_zone: "Europe/Paris",
+        closed_dates: [],
+        data: { "2027-01-15": { "2027-01-15T18:00:00.000Z": { is_available: true } } },
+      },
+    });
   }
   if (method !== "GET") throw new Error("unexpected discovery mutation");
   if (url.pathname.includes("/shops/network/")) {

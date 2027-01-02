@@ -52,20 +52,22 @@ export function holds(spot, km, here) {
 }
 
 /** Whether `lat`, `lon` are coordinates. */
-export const validCoordinates = (lat, lon) =>
-  Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+export const validCoordinates = (lat, lon) => Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
 
 // A returned string as display text: no control characters, one line, bounded.
 const text = (value) => (typeof value === "string" ? value.replace(/\s+/g, " ").replace(/\p{C}/gu, "").trim().slice(0, 60) : "");
 
 /** A label that tells similar places apart: the place or street and number, then its district and town. */
 export function placeLabel(properties) {
-  const [name, street, number, district, city, county] = ["name", "street", "housenumber", "district", "city", "county"].map((key) => text(properties?.[key]));
+  const [name, street, number, district, city, county] = ["name", "street", "housenumber", "district", "city", "county"].map((key) =>
+    text(properties?.[key]),
+  );
   const address = street && number ? `${street} ${number}` : "";
   const parts = [];
   for (const part of [name, address || (name ? "" : street), district, city || county]) {
     // "Praha 8" already says Praha.
-    if (part && !parts.some((seen) => seen.toLowerCase() === part.toLowerCase() || (part === city && seen.startsWith(`${part} `)))) parts.push(part);
+    if (part && !parts.some((seen) => seen.toLowerCase() === part.toLowerCase() || (part === city && seen.startsWith(`${part} `))))
+      parts.push(part);
   }
   return parts.join(", ").slice(0, 80);
 }
@@ -86,7 +88,8 @@ export function placesFrom(body) {
     const label = placeLabel(properties);
     const place = { label, lat: Math.round(lat * 1e5) / 1e5, lon: Math.round(lon * 1e5) / 1e5, name: text(properties.name) };
     // One place often comes back as its suburb and its land registry area, metres apart.
-    if (!label || places.some((seen) => seen.label === label || (seen.name && seen.name === place.name && metres(seen, place) < 1000))) continue;
+    if (!label || places.some((seen) => seen.label === label || (seen.name && seen.name === place.name && metres(seen, place) < 1000)))
+      continue;
     places.push(place);
     if (places.length === MAX_PLACES) break;
   }
@@ -99,7 +102,9 @@ export function placesFrom(body) {
  * Empty when the spot is not in Czechia or has no such name.
  */
 export function areaName(body) {
-  const properties = Array.isArray(body?.features) ? body.features.find((feature) => feature?.properties?.countrycode === "CZ")?.properties : null;
+  const properties = Array.isArray(body?.features)
+    ? body.features.find((feature) => feature?.properties?.countrycode === "CZ")?.properties
+    : null;
   if (!properties) return "";
   const [locality, district, city] = ["locality", "district", "city"].map((key) => text(properties[key]));
   // "Praha 8" or "Brno-střed" is a city's district; elsewhere the district is a hill or a housing estate.
@@ -154,7 +159,11 @@ export function createPlaceLookup({ log, now = Date.now }) {
 
   async function ask(url) {
     // No header of the friend's or the operator's: Photon sees this server ask, nothing more.
-    const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS), headers: { Accept: "application/json" } });
+    const response = await fetch(url, {
+      redirect: "error",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      headers: { Accept: "application/json" },
+    });
     if (!response.ok) {
       await response.body?.cancel();
       if (response.status !== 429) throw new LookupRefusal("down");
@@ -188,7 +197,10 @@ export function createPlaceLookup({ log, now = Date.now }) {
 
   return {
     search(user, input) {
-      const query = String(input ?? "").normalize("NFC").replace(/\s+/g, " ").trim();
+      const query = String(input ?? "")
+        .normalize("NFC")
+        .replace(/\s+/g, " ")
+        .trim();
       if ([...query].length < MIN_QUERY) return Promise.reject(new LookupRefusal("short"));
       if ([...query].length > MAX_QUERY) return Promise.reject(new LookupRefusal("long"));
       const url = new URL(PHOTON);

@@ -107,8 +107,23 @@ const window = (date) => ({ date, after: "18:10", before: "18:20" });
 function startChild(script, configFile, loader, flags = ["--once", "--dry-run"], env = {}, { checkout = false, dir = root } = {}) {
   return spawn(
     process.execPath,
-    [...(checkout ? ["--no-env-file"] : ["--import", path.join(root, "test/helpers/clock.mjs"), "--import", loader]), script, ...(configFile ? ["--config", configFile] : []), ...flags],
-    { cwd: dir, env: { PATH: process.env.PATH, BUN_OPTIONS: `--preload=${loader}`, DISCORD_WEBHOOK_URL: "", SEATGOBLIN_TEST_NOW: String(START), ...env }, stdio: ["ignore", "pipe", "pipe"] },
+    [
+      ...(checkout ? ["--no-env-file"] : ["--import", path.join(root, "test/helpers/clock.mjs"), "--import", loader]),
+      script,
+      ...(configFile ? ["--config", configFile] : []),
+      ...flags,
+    ],
+    {
+      cwd: dir,
+      env: {
+        PATH: process.env.PATH,
+        BUN_OPTIONS: `--preload=${loader}`,
+        DISCORD_WEBHOOK_URL: "",
+        SEATGOBLIN_TEST_NOW: String(START),
+        ...env,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
   );
 }
 
@@ -164,7 +179,10 @@ const parseLines = (stdout) => stdout.trim().split("\n").map(JSON.parse);
 
 test("watch dry-run preserves off-grid positives and reports partial coverage and checkout once per shop", async () => {
   const body = structuredClone(calendar);
-  for (const [date, at] of [["2027-01-10", "2027-01-10T09:15:00.000Z"], ["2027-01-11", "2027-01-11T09:15:00.000Z"]]) {
+  for (const [date, at] of [
+    ["2027-01-10", "2027-01-10T09:15:00.000Z"],
+    ["2027-01-11", "2027-01-11T09:15:00.000Z"],
+  ]) {
     body.availability_calendar.data[date] = { [at]: { is_available: true } };
     body.availability_calendar.alternate_timeslots[date] = [at];
   }
@@ -220,7 +238,9 @@ test("partial hub coverage never turns an empty answer into a disappearance", as
     await execute("src/watch.mjs", cfg.file, mockLoader({ hubReplies: [{ body: available() }] }), ["--once"]);
     assert.equal(observation().status, "available");
     for (const offset of [1000, 61_000]) {
-      await execute("src/watch.mjs", cfg.file, mockLoader({ hubReplies: [{ body: calendar }] }), ["--once"], { SEATGOBLIN_TEST_NOW: String(START + offset) });
+      await execute("src/watch.mjs", cfg.file, mockLoader({ hubReplies: [{ body: calendar }] }), ["--once"], {
+        SEATGOBLIN_TEST_NOW: String(START + offset),
+      });
       assert.equal(observation().status, "available");
     }
   } finally {
@@ -232,13 +252,9 @@ test("a booking-enabled hub-only watcher never spawns checkout", async () => {
   const cfg = config([hubShop([window("2027-01-10")], true)]);
   const checkoutLog = path.join(cfg.dir, "checkouts");
   try {
-    const { stdout } = await execute(
-      "src/watch.mjs",
-      cfg.file,
-      mockLoader({ hubReplies: [{ body: available() }] }),
-      ["--once"],
-      { FAKE_BOOK_LOG: checkoutLog },
-    );
+    const { stdout } = await execute("src/watch.mjs", cfg.file, mockLoader({ hubReplies: [{ body: available() }] }), ["--once"], {
+      FAKE_BOOK_LOG: checkoutLog,
+    });
     const lines = parseLines(stdout);
     assert.equal(lines.filter((line) => line.event === "booking-attempt").length, 0);
     assert.equal(lines.filter((line) => line.event === "notify-skipped").length, 1);
@@ -283,7 +299,8 @@ async function poll(shops, hubReplies, seconds, legacy = null, { post = false } 
     const cycleOf = (index) => requests.filter((line) => lines.indexOf(line) <= index).at(-1)?.at;
     const slots = lines.flatMap((line, index) => (line.event === "slot" ? [{ ...line, cycle: cycleOf(index) }] : []));
     const hubs = requests.filter((line) => line.kind === "/v2/hub/").map((line) => (line.at - START) / 1000);
-    const cult = lines.filter((line) => line.event === "fake-request" && line.kind === "/api/Restaurant/")
+    const cult = lines
+      .filter((line) => line.event === "fake-request" && line.kind === "/api/Restaurant/")
       .map((line) => (line.at - START) / 1000);
     return { lines, hubs, slots, cult };
   } finally {
@@ -299,11 +316,18 @@ test("a hub 429 defers the provider's shops until Retry-After and keeps this cyc
   assert.deepEqual(hubs, [0, 30, 45]);
   const requestedAt = [...new Set(lines.filter((line) => line.event === "fake-request").map((line) => (line.at - START) / 1000))];
   assert.deepEqual(requestedAt, [0, 30, 45]);
-  const shopsAt = (second) => slots.filter((slot) => slot.cycle === START + second * 1000).map((slot) => slot.shop).sort();
+  const shopsAt = (second) =>
+    slots
+      .filter((slot) => slot.cycle === START + second * 1000)
+      .map((slot) => slot.shop)
+      .sort();
   assert.deepEqual(shopsAt(0), ["fixture-legacy"]);
   assert.deepEqual(shopsAt(30), ["fixture-hub", "fixture-legacy"]);
   const deferred = lines.filter((line) => line.event === "provider-deferred");
-  assert.deepEqual(deferred.map((line) => [line.provider, line.retryAfterMs]), [["tablecheck", 20_000]]);
+  assert.deepEqual(
+    deferred.map((line) => [line.provider, line.retryAfterMs]),
+    [["tablecheck", 20_000]],
+  );
   assert.equal(lines.filter((line) => line.event === "check-failed").length, 0);
 });
 
@@ -316,18 +340,30 @@ test("a hub failure without a Retry-After hint beside a successful shop keeps th
   assert.equal(lines.filter((line) => line.event === "provider-deferred" || line.event === "check-failed").length, 0);
 });
 
-test("a shop failing beside a healthy one is posted once at three failed checks and again when it recovers", { timeout: 30_000 }, async () => {
-  const legacy = { "2027-01-10": { [Date.parse(stamp) / 1000]: { available: true, seconds: 65_700 } } };
-  const failing = Array.from({ length: 4 }, () => ({ status: 500 }));
-  const { lines, hubs } = await poll([hubShop([window("2027-01-10")]), legacyShop], [...failing, { body: available() }], 65, legacy, { post: true });
+test(
+  "a shop failing beside a healthy one is posted once at three failed checks and again when it recovers",
+  { timeout: 30_000 },
+  async () => {
+    const legacy = { "2027-01-10": { [Date.parse(stamp) / 1000]: { available: true, seconds: 65_700 } } };
+    const failing = Array.from({ length: 4 }, () => ({ status: 500 }));
+    const { lines, hubs } = await poll([hubShop([window("2027-01-10")]), legacyShop], [...failing, { body: available() }], 65, legacy, {
+      post: true,
+    });
 
-  assert.deepEqual(hubs, [0, 15, 30, 45, 60]);
-  const posts = lines.filter((line) => line.event === "fake-post" && line.title.startsWith("Shop checks"));
-  assert.deepEqual(posts.map((line) => line.title), ["Shop checks failing", "Shop checks recovered"]);
-  assert.match(posts[0].description, /^\*\*fixture-hub\*\* \(TableCheck\): .*500.*\nFailed 3 checks in a row; the other shops keep polling\.$/s);
-  assert.equal(posts[1].description, "**fixture-hub** (TableCheck) answers again.");
-  assert.equal(lines.filter((line) => line.event === "check-failed").length, 0);
-});
+    assert.deepEqual(hubs, [0, 15, 30, 45, 60]);
+    const posts = lines.filter((line) => line.event === "fake-post" && line.title.startsWith("Shop checks"));
+    assert.deepEqual(
+      posts.map((line) => line.title),
+      ["Shop checks failing", "Shop checks recovered"],
+    );
+    assert.match(
+      posts[0].description,
+      /^\*\*fixture-hub\*\* \(TableCheck\): .*500.*\nFailed 3 checks in a row; the other shops keep polling\.$/s,
+    );
+    assert.equal(posts[1].description, "**fixture-hub** (TableCheck) answers again.");
+    assert.equal(lines.filter((line) => line.event === "check-failed").length, 0);
+  },
+);
 
 test("a deferred provider never turns another provider's failures into a failed cycle", { timeout: 30_000 }, async () => {
   const cultShop = { provider: "dishcult", shop: "fixture-cult-down", partySize: 2, targets: [{ date: "2027-01-10" }] };
@@ -345,7 +381,10 @@ test("a deferred provider never turns another provider's failures into a failed 
   assert.deepEqual(hubs, [0, 45]);
   assert.deepEqual(cult, [0, 15, 30, 45]);
   assert.equal(lines.filter((line) => line.event === "check-failed").length, 0);
-  assert.deepEqual(lines.filter((line) => line.event === "shop-failing").map((line) => line.shop), ["fixture-cult-down"]);
+  assert.deepEqual(
+    lines.filter((line) => line.event === "shop-failing").map((line) => line.shop),
+    ["fixture-cult-down"],
+  );
 });
 
 test("a wholly failed cycle posts Check failed and never counts toward a shop report", { timeout: 30_000 }, async () => {
@@ -361,7 +400,12 @@ test("a wholly failed cycle posts Check failed and never counts toward a shop re
 
 test("a long Retry-After defers the provider up to the backoff ceiling", { timeout: 30_000 }, async () => {
   const legacy = { "2027-01-10": { [Date.parse(stamp) / 1000]: { available: true, seconds: 65_700 } } };
-  const { hubs } = await poll([hubShop([window("2027-01-10")]), legacyShop], [{ ...limited, retryAfter: 3600 }, { body: available() }], 915, legacy);
+  const { hubs } = await poll(
+    [hubShop([window("2027-01-10")]), legacyShop],
+    [{ ...limited, retryAfter: 3600 }, { body: available() }],
+    915,
+    legacy,
+  );
 
   assert.deepEqual(hubs, [0, 900]);
 });
@@ -396,7 +440,10 @@ test("discover saves partial off-grid results from the real command surface", as
     const report = JSON.parse(fs.readFileSync(path.join(cfg.dir, "data/discover-fixture-hub-2026-12-12.json"), "utf8"));
     assert.equal(report.hub.status, "ok");
     assert.equal(report.hub.coverage, "partial");
-    assert.deepEqual(report.hub.slots.map((slot) => slot.seconds), [54_900, 55_800, 56_700]);
+    assert.deepEqual(
+      report.hub.slots.map((slot) => slot.seconds),
+      [54_900, 55_800, 56_700],
+    );
   } finally {
     fs.rmSync(cfg.dir, { recursive: true, force: true });
   }

@@ -24,9 +24,7 @@ export function parseShop(raw) {
   const value = String(raw.shop).trim();
   const key = String(raw.accessKey ?? "").trim();
   if (!key) {
-    throw new Error(
-      "accessKey is required (the access key in the venue's own widget script: _gstpln.accessKey)",
-    );
+    throw new Error("accessKey is required (the access key in the venue's own widget script: _gstpln.accessKey)");
   }
   if (!KEY.test(key)) throw new Error("accessKey must be the alphanumeric key from the venue's widget script");
   if (!ID.test(value)) {

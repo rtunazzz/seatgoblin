@@ -135,21 +135,13 @@ test("setup infers providers offline and every draft passes the watch validator"
     assert.deepEqual(checked.targets, data.draft.targets);
   }
 
-  const area = success(
-    await launch(
-      ["setup", "https://shop.nesnezeno.eco/?latitude=50.0755&longitude=14.4378", "--party", "2"],
-      log.env,
-    ),
-  );
+  const area = success(await launch(["setup", "https://shop.nesnezeno.eco/?latitude=50.0755&longitude=14.4378", "--party", "2"], log.env));
   assert.equal(area.draft.provider, "nesnezeno");
   assert.deepEqual(area.draft.targets, []);
   assert.equal(validateConfig({ shops: [area.draft] }, root).shops[0].shop, "50.0755,14.4378");
 
   const guestplan = success(
-    await launch(
-      ["setup", "https://widget.guestplan.com/?ak=abc123", ...dated, "--venue-id", "50315", "--access-key", "abc123"],
-      log.env,
-    ),
+    await launch(["setup", "https://widget.guestplan.com/?ak=abc123", ...dated, "--venue-id", "50315", "--access-key", "abc123"], log.env),
   );
   assert.equal(guestplan.draft.provider, "guestplan");
   assert.equal(guestplan.draft.shop, "50315");
@@ -187,9 +179,7 @@ test("exact, range and rolling targets keep explicit options and reject missing 
   assert.equal(exact.draft.name, "Dinner");
   assert.deepEqual(exact.needs, []);
 
-  const range = success(
-    await launch(["setup", url, "--from", "2027-01-10", "--to", "2027-01-20", "--timezone", "Asia/Tokyo"], log.env),
-  );
+  const range = success(await launch(["setup", url, "--from", "2027-01-10", "--to", "2027-01-20", "--timezone", "Asia/Tokyo"], log.env));
   assert.deepEqual(range.draft.targets, [{ from: "2027-01-10", to: "2027-01-20" }]);
 
   const rolling = success(await launch(["setup", url, "--days", "14", "--timezone", "Asia/Tokyo"], log.env));
@@ -197,7 +187,10 @@ test("exact, range and rolling targets keep explicit options and reject missing 
 
   const withoutZone = success(await launch(["setup", url, ...dated], log.env));
   assert.equal(Object.hasOwn(withoutZone.draft, "timezone"), false);
-  assert.deepEqual(withoutZone.needs.map((need) => need.field), ["timezone"]);
+  assert.deepEqual(
+    withoutZone.needs.map((need) => need.field),
+    ["timezone"],
+  );
   assert.doesNotThrow(() => validateConfig({ shops: [withoutZone.draft] }, root));
 
   // Only supplied fields: a config's global partySize and locale still reach the pasted entry.
@@ -233,10 +226,7 @@ test("opaque provider fields are validated and never silently ignored", async (t
     /times contains/,
   );
   const pinned = success(
-    await launch(
-      ["setup", hotpepper, ...dated, "--course", "d04", "--times", "19:00", "--times", "18:30", "--times", "19:00"],
-      log.env,
-    ),
+    await launch(["setup", hotpepper, ...dated, "--course", "d04", "--times", "19:00", "--times", "18:30", "--times", "19:00"], log.env),
   );
   assert.deepEqual(pinned.draft.times, ["19:00", "18:30", "19:00"]);
   assert.deepEqual(validateConfig({ shops: [pinned.draft] }, root).shops[0].times, ["18:30", "19:00"]);
@@ -246,7 +236,12 @@ test("opaque provider fields are validated and never silently ignored", async (t
   );
   assert.equal(pocket.draft.course, "182401");
 
-  for (const option of [["--course", "d04"], ["--times", "18:00"], ["--access-key", "abc"], ["--venue-id", "50315"]]) {
+  for (const option of [
+    ["--course", "d04"],
+    ["--times", "18:00"],
+    ["--access-key", "abc"],
+    ["--venue-id", "50315"],
+  ]) {
     error(
       await launch(["setup", "https://www.tablecheck.com/en/shops/ginza-x/reserve", ...dated, ...option], log.env),
       2,
@@ -282,10 +277,10 @@ test("unknown hosts and malformed URLs fail instead of defaulting to TableCheck"
 
 test("an explicit probe enriches only canonical fields over one anonymous read", async (t) => {
   const log = fetchLog(t);
-  const result = await launch(
-    ["setup", "https://www.tablecheck.com/ja/shops/sushi-tokyo81/reserve", ...dated, "--probe"],
-    { preload: tablecheckMock, env: { SEATGOBLIN_TEST_TABLECHECK_LOG: log.file } },
-  );
+  const result = await launch(["setup", "https://www.tablecheck.com/ja/shops/sushi-tokyo81/reserve", ...dated, "--probe"], {
+    preload: tablecheckMock,
+    env: { SEATGOBLIN_TEST_TABLECHECK_LOG: log.file },
+  });
   const data = success(result);
   assert.equal(data.draft.name, "SUSHI TOKYO 81");
   assert.equal(data.draft.shop, "https://www.tablecheck.com/ja/sushi-tokyo81/reserve/landing");
@@ -344,10 +339,10 @@ test("setup writes no config, state, claim or session files and needs no config 
     fs.writeFileSync(path.join(cwd, name), contents);
   }
   const log = fetchLog(t);
-  const result = await launch(
-    ["setup", "https://www.tablecheck.com/en/shops/ginza-x/reserve", ...dated, "--timezone", "Asia/Tokyo"],
-    { cwd, env: log.env },
-  );
+  const result = await launch(["setup", "https://www.tablecheck.com/en/shops/ginza-x/reserve", ...dated, "--timezone", "Asia/Tokyo"], {
+    cwd,
+    env: log.env,
+  });
   success(result);
   for (const [name, contents] of Object.entries(originals)) {
     assert.equal(fs.readFileSync(path.join(cwd, name), "utf8"), contents);
@@ -355,7 +350,11 @@ test("setup writes no config, state, claim or session files and needs no config 
   assert.deepEqual(fs.readdirSync(cwd).sort(), ["claims", "config.json", "state.json", "tabelog.session.json"]);
   assert.deepEqual(log.calls(), []);
 
-  const help = spawn(process.execPath, ["--no-env-file", cli, "setup", "--bogus", "--help"], { cwd, env: { PATH: process.env.PATH }, stdio: ["ignore", "pipe", "pipe"] });
+  const help = spawn(process.execPath, ["--no-env-file", cli, "setup", "--bogus", "--help"], {
+    cwd,
+    env: { PATH: process.env.PATH },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   let stdout = "";
   let stderr = "";
   help.stdout.on("data", (chunk) => (stdout += chunk));

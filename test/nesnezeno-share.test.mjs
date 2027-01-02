@@ -33,11 +33,17 @@ function towards(from, km, bearing) {
   const d = km / 6371;
   const lat = from.latitude * rad;
   const lat2 = Math.asin(Math.sin(lat) * Math.cos(d) + Math.cos(lat) * Math.sin(d) * Math.cos(bearing));
-  const lon2 = from.longitude * rad + Math.atan2(Math.sin(bearing) * Math.sin(d) * Math.cos(lat), Math.cos(d) - Math.sin(lat) * Math.sin(lat2));
+  const lon2 =
+    from.longitude * rad + Math.atan2(Math.sin(bearing) * Math.sin(d) * Math.cos(lat), Math.cos(d) - Math.sin(lat) * Math.sin(lat2));
   return { latitude: lat2 / rad, longitude: lon2 / rad };
 }
 
-const area = (point, radius, extra = {}) => ({ provider: "nesnezeno", ...parseShop({ shop: `${point.latitude},${point.longitude}`, radius }), timezone: "Europe/Prague", ...extra });
+const area = (point, radius, extra = {}) => ({
+  provider: "nesnezeno",
+  ...parseShop({ shop: `${point.latitude},${point.longitude}`, radius }),
+  timezone: "Europe/Prague",
+  ...extra,
+});
 
 /**
  * A fake Munch API over `world`: discovery answers the rows whose true spot
@@ -59,8 +65,14 @@ function api(world, fail = () => null) {
     if (url.pathname.endsWith("/products/discover")) {
       const centre = { latitude: Number(url.searchParams.get("latitude")), longitude: Number(url.searchParams.get("longitude")) };
       const radius = Number(url.searchParams.get("radius"));
-      const inside = world.rows.map((r) => ({ ...r, d: distanceKm(centre, r.at) })).filter((r) => r.d <= radius).sort((a, b) => a.d - b.d);
-      return page(inside.map((r) => r.row), url);
+      const inside = world.rows
+        .map((r) => ({ ...r, d: distanceKm(centre, r.at) }))
+        .filter((r) => r.d <= radius)
+        .sort((a, b) => a.d - b.d);
+      return page(
+        inside.map((r) => r.row),
+        url,
+      );
     }
     return page(world.channels.get(url.searchParams.get("channelId")) ?? [], url);
   };
@@ -104,7 +116,11 @@ function world(rand, areas, { malformed = false } = {}) {
       rows.push({ at, row: { __typename: "Channel", id: rand() < 0.5 ? Number(id) : id, latitude: at.latitude, longitude: at.longitude } });
       // A channel's products may be anywhere, and one may repeat a discovered offer with another stock.
       const far = towards(PRAGUE, 40, rand() * 6);
-      channels.set(id, [product(far), product(at, { stock_quantity: 0 }), product(far, { pickup_date: "Invalid date", pickup_intervals: "-" })]);
+      channels.set(id, [
+        product(far),
+        product(at, { stock_quantity: 0 }),
+        product(far, { pickup_date: "Invalid date", pickup_intervals: "-" }),
+      ]);
     } else if (kind < 0.16) {
       rows.push({ at, row: product(at, { currency: "EUR" }) });
     } else if (kind < 0.2) {
@@ -143,7 +159,11 @@ const scenarios = {
   nested: () => [area(PRAGUE, 10), area(PRAGUE, 3), area(towards(PRAGUE, 2, 1), 3)],
   overlapping: () => [area(PRAGUE, 3), area(towards(PRAGUE, 1.5, 2), 3)],
   identical: () => [area(PRAGUE, 3), area(PRAGUE, 3, { timezone: "Europe/Berlin" }), area(PRAGUE, 3)],
-  "same building": () => [area(PRAGUE, 3), area({ latitude: 50.08001, longitude: 14.43002 }, 3), area({ latitude: 50.07999, longitude: 14.42998 }, 5)],
+  "same building": () => [
+    area(PRAGUE, 3),
+    area({ latitude: 50.08001, longitude: 14.43002 }, 3),
+    area({ latitude: 50.07999, longitude: 14.42998 }, 5),
+  ],
   "far apart": () => [area(PRAGUE, 5), area(BRNO, 5)],
   city: (rand) => Array.from({ length: 20 }, () => area(towards(PRAGUE, rand() * 6, rand() * 6), [1, 2, 3, 5, 10][Math.floor(rand() * 5)])),
 };
@@ -160,9 +180,12 @@ for (const [name, make] of Object.entries(scenarios)) {
         assert.equal(result.status, "fulfilled", String(result.reason));
         assert.deepEqual(result.value, alone[i], `area ${i}`);
       }
-      const channelReads = shared.calls.filter((url) => url.searchParams.has("channelId") && url.searchParams.get("page") === "1").map((url) => url.searchParams.get("channelId"));
+      const channelReads = shared.calls
+        .filter((url) => url.searchParams.has("channelId") && url.searchParams.get("page") === "1")
+        .map((url) => url.searchParams.get("channelId"));
       assert.equal(channelReads.length, new Set(channelReads).size, "each channel read once");
-      if (!malformed) assert.ok(shared.calls.length <= own.calls.length, `${shared.calls.length} shared requests, ${own.calls.length} alone`);
+      if (!malformed)
+        assert.ok(shared.calls.length <= own.calls.length, `${shared.calls.length} shared requests, ${own.calls.length} alone`);
       assert.deepEqual(events, [{ event: "poll", checks: areas.length, deferred: 0, requests: { nesnezeno: shared.calls.length } }]);
     });
   }
@@ -172,28 +195,49 @@ test("an area alone in its group asks exactly what it asks today", async () => {
   const areas = [area(PRAGUE, 3), area(BRNO, 2.5)];
   const w = world(random(3), areas);
   const { own, shared } = await compare(areas, w, [[], []]);
-  const discovery = (calls) => calls.filter((url) => url.pathname.endsWith("/discover")).map(String).sort();
+  const discovery = (calls) =>
+    calls
+      .filter((url) => url.pathname.endsWith("/discover"))
+      .map(String)
+      .sort();
   assert.deepEqual(discovery(shared.calls), discovery(own.calls));
 });
 
 test("a failed shared read fails every area that needed it, a failed channel only the areas reading it", async () => {
   const areas = [area(PRAGUE, 3), area(towards(PRAGUE, 1, 0), 3), area(BRNO, 3)];
-  const w = { rows: [{ at: PRAGUE, row: { __typename: "Channel", id: 55, latitude: PRAGUE.latitude, longitude: PRAGUE.longitude } }], channels: new Map([["55", []], ["66", []]]) };
-  const jobs = (channels) => areas.map((a, i) => ({ shop: a, request: a, target: null, size: null, api: nesnezeno, channels: channels[i] }));
+  const w = {
+    rows: [{ at: PRAGUE, row: { __typename: "Channel", id: 55, latitude: PRAGUE.latitude, longitude: PRAGUE.longitude } }],
+    channels: new Map([
+      ["55", []],
+      ["66", []],
+    ]),
+  };
+  const jobs = (channels) =>
+    areas.map((a, i) => ({ shop: a, request: a, target: null, size: null, api: nesnezeno, channels: channels[i] }));
   const log = { info() {}, warn() {} };
 
-  const busy = api(w, (url) => (url.pathname.endsWith("/discover") && url.searchParams.get("latitude") !== String(BRNO.latitude) ? json({}, 503, { "retry-after": "30" }) : null));
+  const busy = api(w, (url) =>
+    url.pathname.endsWith("/discover") && url.searchParams.get("latitude") !== String(BRNO.latitude)
+      ? json({}, 503, { "retry-after": "30" })
+      : null,
+  );
   const retryAt = new Map();
   const first = await against(busy.respond, () => poll(jobs([[], [], []]), { now, retryAt, log }));
   assert.equal(busy.calls.filter((url) => url.pathname.endsWith("/discover")).length, 2, "one shared read for the two Prague areas");
-  assert.deepEqual(first.result.map((r) => r.status), ["rejected", "rejected", "fulfilled"]);
+  assert.deepEqual(
+    first.result.map((r) => r.status),
+    ["rejected", "rejected", "fulfilled"],
+  );
   assert.equal(first.result[0].reason.retryAfterMs, 30_000);
   assert.ok(retryAt.get("nesnezeno") > Date.now(), "a Retry-After still defers the provider");
 
   // Channel 55 is discovered by both Prague areas; Brno remembers only 66.
   const broken = api(w, (url) => (url.searchParams.get("channelId") === "55" ? json({}, 500) : null));
   const second = await against(broken.respond, () => poll(jobs([[], [], ["66"]]), { now, retryAt: new Map(), log }));
-  assert.deepEqual(second.result.map((r) => r.status), ["rejected", "rejected", "fulfilled"]);
+  assert.deepEqual(
+    second.result.map((r) => r.status),
+    ["rejected", "rejected", "fulfilled"],
+  );
   assert.equal(broken.calls.filter((url) => url.searchParams.get("channelId") === "55").length, 1);
 
   // A shared read that ends short of its total is never presented as complete.
@@ -211,8 +255,11 @@ test("areas are grouped only where one read covers no more ground than theirs ap
   assert.equal(groups([area(PRAGUE, 300), area(BRNO, 3)]), 2, "no shared read past the API's 300 km");
   const kladno = { latitude: 50.1473, longitude: 14.1028 };
   // Counted once per area, 30 identical 25 km circles would allow a read wide enough to take in Kladno.
-  assert.equal(groups([...Array.from({ length: 30 }, () => area(BRNO, 25)), area(kladno, 3)]), 2, "an identical circle counts its ground once");
-
+  assert.equal(
+    groups([...Array.from({ length: 30 }, () => area(BRNO, 25)), area(kladno, 3)]),
+    2,
+    "an identical circle counts its ground once",
+  );
 });
 
 test("identical areas share one read even when a row cannot be placed", async () => {
@@ -220,7 +267,9 @@ test("identical areas share one read even when a row cannot be placed", async ()
   const w = world(random(11), areas, { malformed: true });
   const { alone, together, shared } = await compare(areas, w, [[], ["9999"], ["777"], []]);
   together.forEach((result, i) => assert.deepEqual(result.value, alone[i]));
-  const circles = shared.calls.filter((url) => url.pathname.endsWith("/discover") && url.searchParams.get("page") === "1").map((url) => url.searchParams.get("radius"));
+  const circles = shared.calls
+    .filter((url) => url.pathname.endsWith("/discover") && url.searchParams.get("page") === "1")
+    .map((url) => url.searchParams.get("radius"));
   assert.equal(circles.length, 3, "the shared read, then one read per distinct circle");
 });
 
@@ -229,18 +278,29 @@ test("a small area whose shared read changed between pages keeps the offer it sk
   // Fourteen offers 100 m apart, read seven to a page.
   const rows = Array.from({ length: 14 }, (_, i) => {
     const at = towards(PRAGUE, 0.1 * (i + 1), 0);
-    return { ...template, id: `p${i}`, slug: `p${i}`, pickup_date: "2026-12-11", stock_quantity: 2, latitude: String(at.latitude), longitude: String(at.longitude) };
+    return {
+      ...template,
+      id: `p${i}`,
+      slug: `p${i}`,
+      pickup_date: "2026-12-11",
+      stock_quantity: 2,
+      latitude: String(at.latitude),
+      longitude: String(at.longitude),
+    };
   });
   let sellOut = false;
   const respond = (input) => {
     const url = new URL(input);
     if (!url.pathname.endsWith("/discover")) return json({ meta: { page: 1, total_found: 0 }, data: [] });
     const centre = { latitude: Number(url.searchParams.get("latitude")), longitude: Number(url.searchParams.get("longitude")) };
-    const inside = rows.filter((row) => distanceKm(centre, { latitude: Number(row.latitude), longitude: Number(row.longitude) }) <= Number(url.searchParams.get("radius")));
+    const inside = rows.filter(
+      (row) =>
+        distanceKm(centre, { latitude: Number(row.latitude), longitude: Number(row.longitude) }) <= Number(url.searchParams.get("radius")),
+    );
     const page = Number(url.searchParams.get("page"));
     const answer = json({ meta: { page, total_found: inside.length }, data: inside.slice((page - 1) * 7, page * 7) });
     // The nearest offer sells out once page 1 is read: page 2 then starts one row later, skipping p7.
-    if (sellOut && page === 1) rows.shift(), (sellOut = false);
+    if (sellOut && page === 1) (rows.shift(), (sellOut = false));
     return answer;
   };
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "seatgoblin-share-")), "state.json");
@@ -249,7 +309,10 @@ test("a small area whose shared read changed between pages keeps the offer it sk
   const round = async () => {
     const jobs = areas.map((a) => ({ shop: a, request: a, target: null, size: null, api: nesnezeno, channels: [] }));
     const { result, calls } = await against(respond, () => poll(jobs, { now, retryAt: new Map(), log: { info() {}, warn() {} } }));
-    assert.ok(calls.every((url) => new URL(url).searchParams.get("radius") === "10.01"), "the small area reads the shared read");
+    assert.ok(
+      calls.every((url) => new URL(url).searchParams.get("radius") === "10.01"),
+      "the small area reads the shared read",
+    );
     return { value: result[1].value, alerts: observeScan(state, result[1].value) };
   };
   const skipped = `${prefix}|2026-12-11|p7|${template.pickup_intervals}`;
@@ -257,7 +320,11 @@ test("a small area whose shared read changed between pages keeps the offer it sk
   assert.deepEqual((await round()).alerts, [], "the first scan is a silent baseline");
   sellOut = true;
   const changed = await round();
-  assert.equal(changed.value.items.some((item) => item.id === "p7"), false, "the shifted row was skipped");
+  assert.equal(
+    changed.value.items.some((item) => item.id === "p7"),
+    false,
+    "the shifted row was skipped",
+  );
   assert.equal(changed.value.coverage, "partial");
   assert.equal(state.getValue(skipped), 2, "a partial scan forgets nothing");
   const next = await round();

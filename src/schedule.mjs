@@ -10,9 +10,7 @@ export function nextPollDelay(cfg, now) {
   const to = toMinutes(poll.to);
 
   if (p.minutes < from || p.minutes >= to) {
-    const wake = p.minutes < from
-      ? epochAt(p.date, poll.from, cfg.timezone)
-      : epochAt(addDays(p.date, 1), poll.from, cfg.timezone);
+    const wake = p.minutes < from ? epochAt(p.date, poll.from, cfg.timezone) : epochAt(addDays(p.date, 1), poll.from, cfg.timezone);
     return Math.max(1000, poll.floor * 1000, wake - now);
   }
 

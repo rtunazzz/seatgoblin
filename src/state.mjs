@@ -74,14 +74,24 @@ function validatePending(record, file, i) {
   if (!Array.isArray(record.keys) || !record.keys.length || record.keys.some((key) => !parseSlotKey(key))) {
     invalid(file, `${where}.keys must contain supported slot keys`);
   }
-  if (!Array.isArray(record.parties) || !record.parties.length ||
-      record.parties.some((party) => !Number.isInteger(party) || party < 1 || party > MAX_PARTY)) {
+  if (
+    !Array.isArray(record.parties) ||
+    !record.parties.length ||
+    record.parties.some((party) => !Number.isInteger(party) || party < 1 || party > MAX_PARTY)
+  ) {
     invalid(file, `${where}.parties must contain integers from 1 to ${MAX_PARTY}`);
   }
   if (typeof record.unknown !== "boolean") invalid(file, `${where}.unknown must be a boolean`);
   const url = URL.canParse(record.url) && new URL(record.url);
-  if (!url || url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
-      /\/reserve\/(?:review|complete)/i.test(url.pathname)) {
+  if (
+    !url ||
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    /\/reserve\/(?:review|complete)/i.test(url.pathname)
+  ) {
     invalid(file, `${where} has an invalid public URL`);
   }
 }
@@ -153,11 +163,13 @@ function validateValues(raw, file) {
   const { values } = raw;
   if (!values || typeof values !== "object" || Array.isArray(values)) invalid(file, "values must be an object");
   for (const [key, value] of Object.entries(values)) {
-    const supported = /^[^|]+\|.+/.test(key) && (
-      key.endsWith("|baseline") ? value === true
-        : key.endsWith("|channels") ? Array.isArray(value) && value.every((id) => typeof id === "string" && id)
-          : Number.isSafeInteger(value) && value >= 0
-    );
+    const supported =
+      /^[^|]+\|.+/.test(key) &&
+      (key.endsWith("|baseline")
+        ? value === true
+        : key.endsWith("|channels")
+          ? Array.isArray(value) && value.every((id) => typeof id === "string" && id)
+          : Number.isSafeInteger(value) && value >= 0);
     if (!supported) invalid(file, `values[${JSON.stringify(key)}] is not a supported observation`);
   }
 }
@@ -182,15 +194,17 @@ function migrateLedger(raw, dir, claim, log) {
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   for (const [i, record] of unknown.entries()) {
     const where = { provider: record.provider, shop: record.shop, date: record.date, time: fmtClock(record.seconds) };
-    const taken = i === 0 && claim.take({
-      ...where,
-      epoch: record.epoch,
-      timezone: record.timezone,
-      pay: true,
-      pid: null,
-      startedAt: record.createdAt,
-      status: "unknown",
-    });
+    const taken =
+      i === 0 &&
+      claim.take({
+        ...where,
+        epoch: record.epoch,
+        timezone: record.timezone,
+        pay: true,
+        pid: null,
+        startedAt: record.createdAt,
+        status: "unknown",
+      });
     if (taken) log.warn("state-migrated", { claim: claim.file, ...where });
     else log.warn("state-migration-unclaimed", { ...where, note: "payment outcome unknown; check this booking too" });
   }
@@ -199,11 +213,16 @@ function migrateLedger(raw, dir, claim, log) {
   for (const { unknown: _, ...record } of raw.pending ?? []) {
     const id = alertFile(dir, record);
     const prior = alerts.get(id);
-    alerts.set(id, !prior ? record : {
-      ...record,
-      keys: [...new Set([...prior.keys, ...record.keys])],
-      parties: [...new Set([...prior.parties, ...record.parties])].sort((a, b) => a - b),
-    });
+    alerts.set(
+      id,
+      !prior
+        ? record
+        : {
+            ...record,
+            keys: [...new Set([...prior.keys, ...record.keys])],
+            parties: [...new Set([...prior.parties, ...record.parties])].sort((a, b) => a - b),
+          },
+    );
   }
   for (const record of alerts.values()) writeAlert(dir, record);
 }
@@ -284,7 +303,8 @@ export function openState(file, claim, log) {
   };
   const snapshot = () => ({
     seen: [...seen].sort(),
-    observations: [...scopes.values()].flatMap((entries) => [...entries.values()].map((entry) => entry.record))
+    observations: [...scopes.values()]
+      .flatMap((entries) => [...entries.values()].map((entry) => entry.record))
       .sort((a, b) => a.key.localeCompare(b.key)),
     values,
   });
@@ -341,8 +361,8 @@ export function openState(file, claim, log) {
      * back after being gone and that has not been presented yet, otherwise null.
      */
     observePositive(key) {
-      const record = scopes.get(scopeOf(key))?.get(key)?.record ??
-        observe({ key, status: "available", absentSince: null, reopenPending: false });
+      const record =
+        scopes.get(scopeOf(key))?.get(key)?.record ?? observe({ key, status: "available", absentSince: null, reopenPending: false });
       // A slot never delivered is simply new when it returns.
       if (record.status === "gone" && seen.has(key)) record.reopenPending = true;
       record.status = "available";

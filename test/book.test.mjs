@@ -64,7 +64,17 @@ const venue = (slots) => ({ results: { venues: [{ venue: { url_slug: "fake", loc
 const DETAILS = { book_token: { value: "bt" }, payment: { config: { type: "free" } } };
 const RESY_SESSION = { token: "fake-token" };
 // Pocket Concierge credential canaries: none may reach the output or the log.
-const PC_SESSION = { cookies: {}, csrf: null, credentials: { accessToken: "pc-secret-access-token", uid: "pc-secret-uid", tokenType: "Bearer", expiry: 4102444800, client: "pc-secret-client" } };
+const PC_SESSION = {
+  cookies: {},
+  csrf: null,
+  credentials: {
+    accessToken: "pc-secret-access-token",
+    uid: "pc-secret-uid",
+    tokenType: "Bearer",
+    expiry: 4102444800,
+    client: "pc-secret-client",
+  },
+};
 // The shape availabilitySearch answers with, as the strict slot parser reads it.
 const PC_SEAT = {
   __typename: "ReservableAvailability",
@@ -88,16 +98,26 @@ async function startFake() {
   const arrivals = [];
   // `reply(path)` is switched by a test to choose each route's answer.
   // `telegramDelayMs` makes Telegram answer 500 after that long, or 200 at once.
-  const fake = { replies: {}, slotsDates: [], paymentText: "Your reservation is not yet booked.", paymentReview: false, paymentForm: false, payment3ds: false, telegramDelayMs: 0 };
+  const fake = {
+    replies: {},
+    slotsDates: [],
+    paymentText: "Your reservation is not yet booked.",
+    paymentReview: false,
+    paymentForm: false,
+    payment3ds: false,
+    telegramDelayMs: 0,
+  };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://fake");
     if (url.pathname === "/webhook") {
       let body = "";
-      return req.on("data", (chunk) => (body += chunk)).on("end", () => {
-        webhooks.push(body);
-        arrivals.push(Date.now());
-        res.writeHead(204).end();
-      });
+      return req
+        .on("data", (chunk) => (body += chunk))
+        .on("end", () => {
+          webhooks.push(body);
+          arrivals.push(Date.now());
+          res.writeHead(204).end();
+        });
     }
     const respond = (status, body) => {
       res.writeHead(status, { "content-type": "application/json" });
@@ -116,21 +136,25 @@ async function startFake() {
     if (url.pathname === "/3/book") return route("book", () => respond(200, { resy_token: "resy-secret-token", reservation_id: 1 }));
     if (url.pathname === "/graphql") {
       let body = "";
-      return req.on("data", (chunk) => (body += chunk)).on("end", () => {
-        const [, query, mutation] = /query (\w+)|mutation (\w+)/.exec(JSON.parse(body).query);
-        const operation = { Slots: "slots", Secret: "secret", Cards: "cards", Terms: "terms", createReservation: "create" }[query || mutation];
-        if (operation === "slots") fake.slotsDates.push(JSON.parse(body).variables?.date);
-        return route(operation, () => {
-          const data = {
-            slots: { availabilitySearch: [PC_SEAT] },
-            secret: { secretAvailabilitySearch: [] },
-            cards: { creditCardSearch: [{ id: 9, cardBrand: "visa", cardLast4: "4242", defaultCard: true }] },
-            terms: { venue: { reservationTerms: "Free cancellation" } },
-            create: { reservationCreate: { reservation: { id: 5 } } },
-          };
-          respond(200, { data: data[operation] });
+      return req
+        .on("data", (chunk) => (body += chunk))
+        .on("end", () => {
+          const [, query, mutation] = /query (\w+)|mutation (\w+)/.exec(JSON.parse(body).query);
+          const operation = { Slots: "slots", Secret: "secret", Cards: "cards", Terms: "terms", createReservation: "create" }[
+            query || mutation
+          ];
+          if (operation === "slots") fake.slotsDates.push(JSON.parse(body).variables?.date);
+          return route(operation, () => {
+            const data = {
+              slots: { availabilitySearch: [PC_SEAT] },
+              secret: { secretAvailabilitySearch: [] },
+              cards: { creditCardSearch: [{ id: 9, cardBrand: "visa", cardLast4: "4242", defaultCard: true }] },
+              terms: { venue: { reservationTerms: "Free cancellation" } },
+              create: { reservationCreate: { reservation: { id: 5 } } },
+            };
+            respond(200, { data: data[operation] });
+          });
         });
-      });
     }
     if (url.pathname.endsWith("/reserve/create") && req.method === "POST") {
       requests.push("create-hold");
@@ -207,7 +231,12 @@ const rejected = (respond) => respond(401, {});
 function startBook(dir, origin, script, flags, env) {
   return spawn(process.execPath, ["--no-env-file", "--import", PRELOAD, script, "--config", path.join(dir, "config.json"), ...flags], {
     cwd: dir,
-    env: { PATH: process.env.PATH, FAKE_ORIGIN: origin, SEATGOBLIN_CHECKOUT_CLAIM: path.join(fs.realpathSync(dir), "claims", "checkout.json"), ...env },
+    env: {
+      PATH: process.env.PATH,
+      FAKE_ORIGIN: origin,
+      SEATGOBLIN_CHECKOUT_CLAIM: path.join(fs.realpathSync(dir), "claims", "checkout.json"),
+      ...env,
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
 }
@@ -261,15 +290,21 @@ test.beforeEach(() => {
 
 const resy = { provider: "resy", shop: "123", targets: [{ date: DATE }] };
 const resyFlags = ["--shop", "123", "--date", DATE, "--epoch", String(EPOCH), "--pay"];
-const pocketconcierge = { provider: "pocketconcierge", shop: "123", url: "https://www.pocket-concierge.jp/restaurants/123", targets: [{ date: DATE }] };
+const pocketconcierge = {
+  provider: "pocketconcierge",
+  shop: "123",
+  url: "https://www.pocket-concierge.jp/restaurants/123",
+  targets: [{ date: DATE }],
+};
 const pcFlags = ["--shop", "123", "--date", DATE, "--epoch", String(EPOCH), "--pay"];
 const tablecheck = { provider: "tablecheck", shop: "fake-shop", targets: [{ date: DATE }] };
 const tcFlags = ["--shop", "fake-shop", "--date", DATE, "--epoch", String(EPOCH)];
 
 function openTableCheckSlot() {
-  fake.replies.timetable = (respond) => respond(200, {
-    data: { slots: { [DATE]: { [EPOCH]: { available: true, seconds: 68400 } } } },
-  });
+  fake.replies.timetable = (respond) =>
+    respond(200, {
+      data: { slots: { [DATE]: { [EPOCH]: { available: true, seconds: 68400 } } } },
+    });
 }
 
 test("a missing session exits 3 before any provider request", async (t) => {
@@ -345,7 +380,13 @@ test("TableCheck exits 4 for a missing card and for a slot gone before the hold"
   assert.deepEqual(fake.requests, [], "no request leaves before the card is checked");
 
   // A card in the environment reaches the storefront, which has no slot.
-  const gone = await run([...tcFlags, "--pay"], { ...customer, CARD_NUMBER: "x", CARD_EXP_MONTH: "1", CARD_EXP_YEAR: "2030", CARD_CVC: "1" });
+  const gone = await run([...tcFlags, "--pay"], {
+    ...customer,
+    CARD_NUMBER: "x",
+    CARD_EXP_MONTH: "1",
+    CARD_EXP_YEAR: "2030",
+    CARD_CVC: "1",
+  });
   assert.equal(gone.code, 4, gone.output);
   assert.match(gone.output, /slot-gone/);
   assert.deepEqual(fake.requests, ["reserve", "timetable"], "no hold was submitted");
@@ -560,7 +601,8 @@ test("local validation just before dispatch exits 4 without sending the booking"
 
 test("Pocket Concierge without a default card exits 4 without sending the booking", async (t) => {
   const { run } = setup(t, pocketconcierge, PC_SESSION);
-  fake.replies.cards = (respond) => respond(200, { data: { creditCardSearch: [{ id: 3, cardBrand: "visa", cardLast4: "1111", defaultCard: false }] } });
+  fake.replies.cards = (respond) =>
+    respond(200, { data: { creditCardSearch: [{ id: 3, cardBrand: "visa", cardLast4: "1111", defaultCard: false }] } });
   const result = await run(pcFlags);
   assert.equal(result.code, 4, result.output);
   assert.deepEqual(fake.requests, ["slots", "cards", "terms"]);
@@ -568,7 +610,10 @@ test("Pocket Concierge without a default card exits 4 without sending the bookin
 
 test("a manual run confirms only with --pay, whatever booking.pay or AUTO_PAY say", async (t) => {
   const { run } = setup(t, { ...pocketconcierge, booking: { enabled: true, pay: true } }, PC_SESSION);
-  const result = await run(pcFlags.filter((flag) => flag !== "--pay"), { AUTO_PAY: "1" });
+  const result = await run(
+    pcFlags.filter((flag) => flag !== "--pay"),
+    { AUTO_PAY: "1" },
+  );
   assert.equal(result.code, 0, result.output);
   assert.doesNotMatch(result.output, /"event":"booked"/);
   assert.deepEqual(fake.requests, ["slots", "cards", "terms"]);
@@ -636,17 +681,40 @@ const readClaim = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 test("no checkout URL reaches the webhook, the booking log, or the output", async (t) => {
   const scenarios = [
     { name: "unconfirmed on the complete page", code: 1, page: "complete" },
-    { name: "still on the review page", code: 1, page: "review", reason: "still on the review page", setup: () => Object.assign(fake, { paymentText: "Review your reservation.", paymentReview: true, paymentForm: true }) },
-    { name: "payment declined", code: 4, page: "complete", reason: "payment declined or expired", setup: () => (fake.paymentText = "Your payment was declined.") },
+    {
+      name: "still on the review page",
+      code: 1,
+      page: "review",
+      reason: "still on the review page",
+      setup: () => Object.assign(fake, { paymentText: "Review your reservation.", paymentReview: true, paymentForm: true }),
+    },
+    {
+      name: "payment declined",
+      code: 4,
+      page: "complete",
+      reason: "payment declined or expired",
+      setup: () => (fake.paymentText = "Your payment was declined."),
+    },
     { name: "booked", code: 0, page: "complete", setup: () => (fake.paymentText = "Your reservation is confirmed.") },
     { name: "booked after 3-D Secure", code: 0, page: "pay", payment3ds: true, env: { FAKE_3DS_TEXT: "Your reservation is confirmed." } },
-    { name: "3-D Secure not completed", code: 2, page: "pay", payment3ds: true, env: { FAKE_3DS_TEXT: "Your reservation is not yet booked." } },
+    {
+      name: "3-D Secure not completed",
+      code: 2,
+      page: "pay",
+      payment3ds: true,
+      env: { FAKE_3DS_TEXT: "Your reservation is not yet booked." },
+    },
     { name: "3-D Secure page failed to open", code: 2, page: "pay", payment3ds: true, env: { FAKE_3DS_FAIL: "1" } },
   ];
   for (const scenario of scenarios) {
     fake.requests.length = 0;
     fake.webhooks.length = 0;
-    Object.assign(fake, { paymentText: "Your reservation is not yet booked.", paymentReview: false, paymentForm: false, payment3ds: !!scenario.payment3ds });
+    Object.assign(fake, {
+      paymentText: "Your reservation is not yet booked.",
+      paymentReview: false,
+      paymentForm: false,
+      payment3ds: !!scenario.payment3ds,
+    });
     scenario.setup?.();
     const { dir, run } = setup(t, tablecheck, null);
     openTableCheckSlot();
@@ -657,7 +725,11 @@ test("no checkout URL reaches the webhook, the booking log, or the output", asyn
     assert.ok(fake.webhooks.length, `${scenario.name}: notified`);
     const log = fs.readFileSync(path.join(dir, "booking.log"), "utf8");
     if (scenario.reason) assert.match(log, new RegExp(scenario.reason), `${scenario.name}: outcome`);
-    for (const [sink, text] of [["webhook", fake.webhooks.join("\n")], ["booking.log", log], ["output", result.output]]) {
+    for (const [sink, text] of [
+      ["webhook", fake.webhooks.join("\n")],
+      ["booking.log", log],
+      ["output", result.output],
+    ]) {
       assert.doesNotMatch(text, new RegExp(CANARY), `${scenario.name}: ${sink}`);
     }
     if (scenario.env?.FAKE_3DS_FAIL) assert.match(fake.webhooks.join("\n"), /the browser could not open or read the challenge page/);
@@ -703,7 +775,15 @@ test("a manual --pay run takes the claim and keeps or clears it by its exit", as
   const { run, claimFile } = setup(t, resy, RESY_SESSION);
 
   // Without --pay nothing can be paid, so no claim is taken.
-  assert.equal((await run(resyFlags.filter((flag) => flag !== "--pay"), manual)).code, 0);
+  assert.equal(
+    (
+      await run(
+        resyFlags.filter((flag) => flag !== "--pay"),
+        manual,
+      )
+    ).code,
+    0,
+  );
   assert.equal(fs.existsSync(claimFile), false);
 
   fake.replies.find = (respond) => respond(200, venue([]));
@@ -712,10 +792,22 @@ test("a manual --pay run takes the claim and keeps or clears it by its exit", as
 
   fake.replies = { book: rejected };
   assert.equal((await run(resyFlags, manual)).code, 1);
-  assert.deepEqual({ ...readClaim(claimFile), pid: 0, startedAt: "" }, {
-    provider: "resy", shop: "123", date: DATE, time: readClaim(claimFile).time, epoch: EPOCH,
-    timezone: readClaim(claimFile).timezone, pay: true, pid: 0, startedAt: "", status: "unknown", exitCode: 1,
-  });
+  assert.deepEqual(
+    { ...readClaim(claimFile), pid: 0, startedAt: "" },
+    {
+      provider: "resy",
+      shop: "123",
+      date: DATE,
+      time: readClaim(claimFile).time,
+      epoch: EPOCH,
+      timezone: readClaim(claimFile).timezone,
+      pay: true,
+      pid: 0,
+      startedAt: "",
+      status: "unknown",
+      exitCode: 1,
+    },
+  );
 
   fs.rmSync(claimFile);
   fake.replies = {};

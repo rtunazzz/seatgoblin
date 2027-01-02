@@ -14,7 +14,19 @@ const venue = fixture("venue").shops[0];
 await guardCliSuite();
 
 const HUB = "/v2/hub/availability_calendar_v2";
-const availability = (slug, extra = []) => ["availability", "search", "--provider", "tablecheck", "--slug", slug, "--date", "2026-12-20", "--party", "2", ...extra];
+const availability = (slug, extra = []) => [
+  "availability",
+  "search",
+  "--provider",
+  "tablecheck",
+  "--slug",
+  slug,
+  "--date",
+  "2026-12-20",
+  "--party",
+  "2",
+  ...extra,
+];
 const params = (call) => Object.fromEntries(call.query);
 // The filters of a search request, compared without their order, spelling or cursor.
 const sameFilters = (query) => {
@@ -28,7 +40,10 @@ const forged = (payload) => {
   const segment = Buffer.from(JSON.stringify(payload)).toString("base64url");
   return `1.${segment}.${createHash("sha256").update(segment).digest("base64url")}`;
 };
-const issued = (cuisines = [], geo = null) => (after) => forged({ filters: { cuisines, geo }, value: after });
+const issued =
+  (cuisines = [], geo = null) =>
+  (after) =>
+    forged({ filters: { cuisines, geo }, value: after });
 const unfiltered = issued()("last");
 const point = { lat: "35.681236", lon: "139.767125", radius: "3000" };
 const at = ({ lat, lon, radius } = point) => ["--lat", lat, "--lon", lon, "--radius", radius];
@@ -82,7 +97,10 @@ test("search returns one bounded page with its limits, and its opaque cursor rea
   assert.equal(first.code, 0, first.stdout);
   const data = first.body.data;
   assert.equal(data.provider, "tablecheck");
-  assert.deepEqual(data.venues.map((item) => item.slug), ["ilviaggio", "something-tokyo"]);
+  assert.deepEqual(
+    data.venues.map((item) => item.slug),
+    ["ilviaggio", "something-tokyo"],
+  );
   assert.equal(data.count, 2);
   assert.equal(data.limit, 100);
   assert.equal(data.totalCount, 1388);
@@ -128,8 +146,14 @@ test("search returns one bounded page with its limits, and its opaque cursor rea
 
   const second = await run(search("--cursor", data.nextCursor), { mock, log });
   assert.equal(second.code, 0, second.stdout);
-  assert.deepEqual(second.body.data.venues.map((item) => item.slug), page2.shops.map((item) => item.slug));
-  assert.notDeepEqual(second.body.data.venues.map((item) => item.slug), data.venues.map((item) => item.slug));
+  assert.deepEqual(
+    second.body.data.venues.map((item) => item.slug),
+    page2.shops.map((item) => item.slug),
+  );
+  assert.notDeepEqual(
+    second.body.data.venues.map((item) => item.slug),
+    data.venues.map((item) => item.slug),
+  );
   assert.deepEqual(calls(log).at(-1).query.at(-1), ["search_after", page1.meta.search_after]);
   assert.deepEqual(second.body.data.limitations, TABLECHECK_LIMITATIONS);
 
@@ -160,7 +184,13 @@ test("a cursor continues a search that repeats its filters, in any order and spe
   assert.equal(first.code, 0, first.stdout);
   // Only the latest CLI process is logged, so the first request is kept for the comparison below.
   const sent = calls(log)[0].query;
-  assert.deepEqual(sent.filter(([key]) => key === "cuisines[]"), [["cuisines[]", "sushi"], ["cuisines[]", "italian"]]);
+  assert.deepEqual(
+    sent.filter(([key]) => key === "cuisines[]"),
+    [
+      ["cuisines[]", "sushi"],
+      ["cuisines[]", "italian"],
+    ],
+  );
   const { geo_latitude, geo_longitude } = params({ query: sent });
   assert.deepEqual([geo_latitude, geo_longitude], ["35.681236", "139.767125"]);
 
@@ -179,9 +209,15 @@ test("a cursor continues a search that repeats its filters, in any order and spe
   // A location-only search, continued with its location written in another order.
   const nearby = await run(search(...at()), { mock, log });
   assert.equal(nearby.code, 0, nearby.stdout);
-  const next = await run(search("--radius", "3000", "--lon", "139.767125", "--lat", "35.681236", "--cursor", nearby.body.data.nextCursor), { mock, log });
+  const next = await run(search("--radius", "3000", "--lon", "139.767125", "--lat", "35.681236", "--cursor", nearby.body.data.nextCursor), {
+    mock,
+    log,
+  });
   assert.equal(next.code, 0, next.stdout);
-  assert.deepEqual(next.body.data.venues.map((item) => item.slug), page2.shops.map((item) => item.slug));
+  assert.deepEqual(
+    next.body.data.venues.map((item) => item.slug),
+    page2.shops.map((item) => item.slug),
+  );
   assert.deepEqual(calls(log).at(-1).query.at(-1), ["search_after", page1.meta.search_after]);
   expectAnonymousReads(log);
 });
@@ -210,7 +246,12 @@ test("a cursor issued for other filters is refused before any request", async (t
   for (const args of cases) {
     const result = await run(args, { mock, log });
     assert.equal(result.code, 2, `${args.join(" ")}: ${result.stdout}`);
-    expectFailure(result, 2, "INVALID_ARGUMENT", "--cursor was issued for different filters; continue with the filters of the search that returned it");
+    expectFailure(
+      result,
+      2,
+      "INVALID_ARGUMENT",
+      "--cursor was issued for different filters; continue with the filters of the search that returned it",
+    );
     assert.doesNotMatch(result.stdout, /search_after|cuisines/);
   }
   assert.deepEqual(calls(log), []);
@@ -254,8 +295,17 @@ test("search sends only its verified filters: cuisine keys, or a complete locati
   const log = mockLog(t);
   const cuisines = await run(search("--cuisine", "sushi", "--cuisine=italian"), { mock, log });
   assert.equal(cuisines.code, 0, cuisines.stdout);
-  assert.deepEqual(calls(log)[0].query.filter(([key]) => key === "cuisines[]"), [["cuisines[]", "sushi"], ["cuisines[]", "italian"]]);
-  assert.deepEqual(cuisines.body.data.venues.map((item) => item.slug), fixture("search-cuisine").shops.map((item) => item.slug));
+  assert.deepEqual(
+    calls(log)[0].query.filter(([key]) => key === "cuisines[]"),
+    [
+      ["cuisines[]", "sushi"],
+      ["cuisines[]", "italian"],
+    ],
+  );
+  assert.deepEqual(
+    cuisines.body.data.venues.map((item) => item.slug),
+    fixture("search-cuisine").shops.map((item) => item.slug),
+  );
   const geo = await run(search("--lat", "35.681236", "--lon", "139.767125", "--radius", "3000", "--cuisine", "sushi"), { mock, log });
   assert.equal(geo.code, 0, geo.stdout);
   const query = params(calls(log).at(-1));
@@ -307,7 +357,11 @@ test("options TableCheck does not take are refused before any request", async (t
     expectError(result, 3, "UNSUPPORTED_OPTION");
     assert.deepEqual(result.body.error.details, { provider: "tablecheck", option: args[4] });
   }
-  for (const args of [search("--budget-min", "5000"), search("--name", "afuri"), ["venues", "get", "--provider", "tablecheck", "--url", "https://resy.com/venues/demo", "--slug", "y"]]) {
+  for (const args of [
+    search("--budget-min", "5000"),
+    search("--name", "afuri"),
+    ["venues", "get", "--provider", "tablecheck", "--url", "https://resy.com/venues/demo", "--slug", "y"],
+  ]) {
     invalidArgument(await run(args, { mock, log }));
   }
   assert.deepEqual(calls(log), []);
@@ -315,10 +369,24 @@ test("options TableCheck does not take are refused before any request", async (t
 
 test("a malformed or failed search page is never an empty or truncated success", async (t) => {
   const log = mockLog(t);
-  for (const cursor of ["nocursor", "oversized", "malformed-null-shop", "malformed-numeric-slug", "malformed-name-object", "malformed-budget", "malformed-cuisine-null", "malformed-no-meta", "malformed-count", "malformed-last-page"]) {
+  for (const cursor of [
+    "nocursor",
+    "oversized",
+    "malformed-null-shop",
+    "malformed-numeric-slug",
+    "malformed-name-object",
+    "malformed-budget",
+    "malformed-cuisine-null",
+    "malformed-no-meta",
+    "malformed-count",
+    "malformed-last-page",
+  ]) {
     const result = await run(search("--cursor", issued()(cursor)), { mock, log });
     invalidResponse(result);
-    assert.deepEqual(calls(log).map((call) => call.query.at(-1)), [["search_after", cursor]]);
+    assert.deepEqual(
+      calls(log).map((call) => call.query.at(-1)),
+      [["search_after", cursor]],
+    );
   }
 });
 
@@ -343,14 +411,27 @@ test("venues get reads a venue by slug or shop URL, inside or outside the search
     inCatalogue: true,
     country: "JP",
     address: { country: "JP", region: "東京都", locality: "品川区", street: "東五反田1-20-9", street2: "1階", postalCode: "141-0022" },
-    altAddress: { country: "JP", region: "Tokyo", locality: "Shinagawa", street: "1-20-9 Higashigotanda", street2: "1F", postalCode: "141-0022" },
+    altAddress: {
+      country: "JP",
+      region: "Tokyo",
+      locality: "Shinagawa",
+      street: "1-20-9 Higashigotanda",
+      street2: "1F",
+      postalCode: "141-0022",
+    },
     phone: "+81364503087",
     websiteUrl: "https://www.sushi-tokyo81.com/",
     description: "A hideaway restaurant with counter seats and fully private table seats.",
     stations: [{ name: "五反田", distance: 284.9821667042352 }],
     serviceCategories: [
-      { id: "67eb4c81fc3dd992c5ec88ed", names: { ja: "カウンター席", en: "Counter seats", ko: "카운터석", "zh-CN": "吧台席", "zh-TW": "吧台席" } },
-      { id: "67eb4c9a5bd086eb43a44df0", names: { en: "Table Seating", ja: "半個室席", ko: "테이블 좌석", "zh-CN": "餐桌座位", "zh-TW": "餐桌座位" } },
+      {
+        id: "67eb4c81fc3dd992c5ec88ed",
+        names: { ja: "カウンター席", en: "Counter seats", ko: "카운터석", "zh-CN": "吧台席", "zh-TW": "吧台席" },
+      },
+      {
+        id: "67eb4c9a5bd086eb43a44df0",
+        names: { en: "Table Seating", ja: "半個室席", ko: "테이블 좌석", "zh-CN": "餐桌座位", "zh-TW": "餐桌座位" },
+      },
     ],
   });
 
@@ -375,7 +456,10 @@ test("venues get reads a venue by slug or shop URL, inside or outside the search
     body: null,
   });
 
-  const conflict = await run(["venues", "get", "--provider", "resy", "--url", "https://www.tablecheck.com/en/shops/sushi-tokyo81/reserve"], { mock, log });
+  const conflict = await run(
+    ["venues", "get", "--provider", "resy", "--url", "https://www.tablecheck.com/en/shops/sushi-tokyo81/reserve"],
+    { mock, log },
+  );
   invalidArgument(conflict);
   expectAnonymousReads(log);
 });
@@ -385,7 +469,15 @@ test("an unknown venue is not found; a malformed, blocked or failed detail is an
   const missing = await run(["venues", "get", "--provider", "tablecheck", "--slug", "unknown"], { mock, log });
   expectFailure(missing, 4, "NOT_FOUND", "venue not found");
 
-  for (const slug of ["malformed-no-shops", "malformed-null-shop", "malformed-other-venue", "malformed-twice", "malformed-station", "malformed-universe", "non-json"]) {
+  for (const slug of [
+    "malformed-no-shops",
+    "malformed-null-shop",
+    "malformed-other-venue",
+    "malformed-twice",
+    "malformed-station",
+    "malformed-universe",
+    "non-json",
+  ]) {
     const result = await run(["venues", "get", "--provider", "tablecheck", "--slug", slug], { mock, log });
     invalidResponse(await run(["venues", "get", "--provider", "tablecheck", "--slug", slug], { mock, log }));
   }
@@ -400,12 +492,15 @@ test("legacy availability lists the date's bookable slots with their service and
   assert.equal(result.code, 0, result.stdout);
   assert.equal(result.body.data.source, "timetable");
   assert.equal(result.body.data.coverage, "full");
-  assert.deepEqual(result.body.data.slots.map((slot) => [slot.time, slot.epoch, slot.meal]), [
-    ["11:00", 1797732000, "lunch"],
-    ["17:00", 1797753600, "dinner"],
-    ["18:30", 1797759000, "dinner"],
-    ["20:00", 1797764400, "dinner"],
-  ]);
+  assert.deepEqual(
+    result.body.data.slots.map((slot) => [slot.time, slot.epoch, slot.meal]),
+    [
+      ["11:00", 1797732000, "lunch"],
+      ["17:00", 1797753600, "dinner"],
+      ["18:30", 1797759000, "dinner"],
+      ["20:00", 1797764400, "dinner"],
+    ],
+  );
   assert.deepEqual(result.body.data.slots[0], {
     date: "2026-12-20",
     time: "11:00",
@@ -423,15 +518,24 @@ test("legacy availability lists the date's bookable slots with their service and
       method: "GET",
       host: "www.tablecheck.com",
       path: "/en/shops/legacy-shop/available/timetable",
-      query: [["reservation[start_date]", "2026-12-20"], ["reservation[num_people_adult]", "2"]],
+      query: [
+        ["reservation[start_date]", "2026-12-20"],
+        ["reservation[num_people_adult]", "2"],
+      ],
       headers: ["user-agent", "accept", "x-requested-with", "referer"],
       body: null,
     },
   ]);
 
   const window = await run(availability("legacy-shop", ["--after", "18:00", "--before", "20:00"]), { mock, log });
-  assert.deepEqual(window.body.data.slots.map((slot) => slot.time), ["18:30"]);
-  const closed = await run(availability("legacy-shop").map((arg) => (arg === "2026-12-20" ? "2026-12-21" : arg)), { mock, log });
+  assert.deepEqual(
+    window.body.data.slots.map((slot) => slot.time),
+    ["18:30"],
+  );
+  const closed = await run(
+    availability("legacy-shop").map((arg) => (arg === "2026-12-20" ? "2026-12-21" : arg)),
+    { mock, log },
+  );
   assert.equal(closed.code, 0, closed.stdout);
   assert.deepEqual(closed.body.data.slots, []);
 });
@@ -439,8 +543,16 @@ test("legacy availability lists the date's bookable slots with their service and
 test("availability that is disabled, absent from the timetable, unreadable or unreachable is never empty", async (t) => {
   const log = mockLog(t);
   const cases = [
-    [availability("legacy-shop").map((arg) => (arg === "2" ? "8" : arg)), "AVAILABILITY_DISABLED", "availability is disabled for this venue"],
-    [availability("legacy-shop").map((arg) => (arg === "2026-12-20" ? "2026-12-22" : arg)), "AVAILABILITY_INCOMPLETE", "provider returned incomplete availability"],
+    [
+      availability("legacy-shop").map((arg) => (arg === "2" ? "8" : arg)),
+      "AVAILABILITY_DISABLED",
+      "availability is disabled for this venue",
+    ],
+    [
+      availability("legacy-shop").map((arg) => (arg === "2026-12-20" ? "2026-12-22" : arg)),
+      "AVAILABILITY_INCOMPLETE",
+      "provider returned incomplete availability",
+    ],
     [availability("legacy-broken"), "PROVIDER_RESPONSE_INVALID", "provider returned an invalid response"],
     [availability("legacy-no-payload"), "PROVIDER_REQUEST_FAILED", "provider request failed"],
   ];
@@ -473,13 +585,24 @@ test("a v2 hub shop reports partial coverage with its validated timezone", async
   ]);
   const sent = calls(log);
   // The legacy timetable is read first; its disabled answer is what leads to the hub.
-  assert.deepEqual(sent.map((call) => call.path), ["/en/shops/fixture-hub/available/timetable", "/v2/shops/fixture-hub", HUB]);
+  assert.deepEqual(
+    sent.map((call) => call.path),
+    ["/en/shops/fixture-hub/available/timetable", "/v2/shops/fixture-hub", HUB],
+  );
   assert.deepEqual(sent[1].query, [["locale", "en"]]);
   // The first anchor is two hours after the window opens, at 09:00 in Tokyo.
-  assert.deepEqual(JSON.parse(sent[2].body), { shop_id: "000000000000000000000001", locale: "en", start_at: "2026-12-20T02:00:00.000Z", num_people: 2 });
+  assert.deepEqual(JSON.parse(sent[2].body), {
+    shop_id: "000000000000000000000001",
+    locale: "en",
+    start_at: "2026-12-20T02:00:00.000Z",
+    num_people: 2,
+  });
 
   // The hub does not establish exhaustive coverage, so a day without a positive slot is incomplete.
-  const none = await run(availability("fixture-hub").map((arg) => (arg === "2" ? "8" : arg)), { mock, log });
+  const none = await run(
+    availability("fixture-hub").map((arg) => (arg === "2" ? "8" : arg)),
+    { mock, log },
+  );
   expectFailure(none, 5, "AVAILABILITY_INCOMPLETE", "provider returned incomplete availability");
   const both = await run(availability("both-shop"), { mock, log });
   expectError(both, 3, "UNSUPPORTED_CAPABILITY");

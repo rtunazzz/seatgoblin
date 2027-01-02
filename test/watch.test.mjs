@@ -107,7 +107,17 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
   // `hold` the next timetable replies or notification posts until released;
   // `fail`, `disabled` and `malformed` name the (date, party) checks to answer
   // with an error, a disabled shop, or an unreadable timetable.
-  const hub = { reply: 204, targetReplies: {}, rewind: null, delayMs: 0, fail: null, disabled: null, malformed: null, inFlight: 0, maxInFlight: 0 };
+  const hub = {
+    reply: 204,
+    targetReplies: {},
+    rewind: null,
+    delayMs: 0,
+    fail: null,
+    disabled: null,
+    malformed: null,
+    inFlight: 0,
+    maxInFlight: 0,
+  };
   // Replies held by `hold`, by what they answer, and how many more to hold.
   const held = { timetable: { count: 0, replies: [] }, post: { count: 0, replies: [] } };
   const answer = (what, reply) => {
@@ -148,12 +158,17 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
         if (hub.malformed?.(query.date, query.party)) return res.end(JSON.stringify({ data: { slots: { [query.date]: { 100: null } } } }));
         const serving = typeof times === "function" ? times(query) : times;
         const open = Object.fromEntries(
-          [on].flat().map((day) => [
-            day,
-            Object.fromEntries(
-              serving.map((time) => [epochAt(day, time, zones[query.shop] || "Asia/Tokyo") / 1000, { available: true, seconds: parseClock(time) }]),
-            ),
-          ]),
+          [on]
+            .flat()
+            .map((day) => [
+              day,
+              Object.fromEntries(
+                serving.map((time) => [
+                  epochAt(day, time, zones[query.shop] || "Asia/Tokyo") / 1000,
+                  { available: true, seconds: parseClock(time) },
+                ]),
+              ),
+            ]),
         );
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify({ data: { slots: open } }));
@@ -177,9 +192,23 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
       const date = url.searchParams.get("date");
       queries.push({ shop: slug, date, party: Number(url.searchParams.get("covers")) });
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify(operation === "Setup"
-        ? { CurrencyCode: "CZK", Services: [{ Name: "Dinner", TimeFrom: "18:00:00", LastBookingTime: "23:00:00", TimeSlotInterval: 15 }] }
-        : { TimeSlots: cult.map((time) => ({ TimeSlot: `${date}T${time}:00`, HasStandardAvailability: true, AvailablePromotions: [], StandardAvailabilityFeeAmount: 0 })) }));
+      res.end(
+        JSON.stringify(
+          operation === "Setup"
+            ? {
+                CurrencyCode: "CZK",
+                Services: [{ Name: "Dinner", TimeFrom: "18:00:00", LastBookingTime: "23:00:00", TimeSlotInterval: 15 }],
+              }
+            : {
+                TimeSlots: cult.map((time) => ({
+                  TimeSlot: `${date}T${time}:00`,
+                  HasStandardAvailability: true,
+                  AvailablePromotions: [],
+                  StandardAvailabilityFeeAmount: 0,
+                })),
+              },
+        ),
+      );
       return;
     }
     if (req.url.includes("/products")) {
@@ -199,7 +228,11 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
     // Every embed of every post, since one delivery carries several alerts.
     alerts: () => posts.flatMap((post) => post.embeds.map((item) => item.title)),
     // The dates a shop was asked about, in order.
-    asked: (shop) => queries.filter((q) => q.shop === shop).map((q) => q.date).sort(),
+    asked: (shop) =>
+      queries
+        .filter((q) => q.shop === shop)
+        .map((q) => q.date)
+        .sort(),
     // Hold the next `count` timetable replies or notification posts; the
     // returned function answers them.
     hold: (count, what = "timetable") => {
@@ -210,7 +243,11 @@ async function startHub(times = ["19:00"], { on = date, zones = {}, offers = [],
       };
     },
     // The (date, party) checks a shop was asked about, sorted.
-    checks: (shop) => queries.filter((q) => q.shop === shop).map((q) => `${q.date} ${q.party}`).sort(),
+    checks: (shop) =>
+      queries
+        .filter((q) => q.shop === shop)
+        .map((q) => `${q.date} ${q.party}`)
+        .sort(),
     close: () =>
       new Promise((resolve) => {
         server.closeAllConnections?.();
@@ -237,7 +274,8 @@ function setup(t, { partySize = 2, booking, targets = [{ date }], shops } = {}) 
     observation: (party = 2, time = "19:00") => (state().observations ?? []).find((record) => record.key === key(party, time)),
     state,
     values: () => state().values,
-    checkouts: () => fs.existsSync(path.join(dir, "checkouts")) ? fs.readFileSync(path.join(dir, "checkouts"), "utf8").split("\n").length - 1 : 0,
+    checkouts: () =>
+      fs.existsSync(path.join(dir, "checkouts")) ? fs.readFileSync(path.join(dir, "checkouts"), "utf8").split("\n").length - 1 : 0,
     // What each checkout was asked to book, without the config path.
     dispatched: () =>
       (fs.existsSync(path.join(dir, "checkouts")) ? fs.readFileSync(path.join(dir, "checkouts"), "utf8") : "")
@@ -273,10 +311,20 @@ function watcherCommand(hub, { checkout = "4", now = null, webhook = true, targe
 function startWatcher(dir, hub, options = {}) {
   const { once = true, dry = false, config = "config.json", extraEnv = {} } = options;
   const { args, env } = watcherCommand(hub, options);
-  const child = spawn(process.execPath, [...args, "--config", path.isAbsolute(config) ? config : path.join(dir, config), ...(once ? ["--once"] : []), ...(dry ? ["--dry-run"] : [])], {
-    env: { ...env, ...extraEnv, FAKE_CHECKOUT_PID: path.join(dir, "checkout.pid"), FAKE_CHECKOUT_LOG: path.join(dir, "checkouts") },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const child = spawn(
+    process.execPath,
+    [
+      ...args,
+      "--config",
+      path.isAbsolute(config) ? config : path.join(dir, config),
+      ...(once ? ["--once"] : []),
+      ...(dry ? ["--dry-run"] : []),
+    ],
+    {
+      env: { ...env, ...extraEnv, FAKE_CHECKOUT_PID: path.join(dir, "checkout.pid"), FAKE_CHECKOUT_LOG: path.join(dir, "checkouts") },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
   let output = "";
   child.stdout.on("data", (chunk) => (output += chunk));
   child.stderr.on("data", (chunk) => (output += chunk));
@@ -293,7 +341,11 @@ function startLikeWatcher(hub, file, env, { dir } = {}) {
   const { args, env: variables } = watcherCommand(hub);
   const command = dir ? ["--no-env-file", file] : [...args.slice(0, 2), file];
   const extra = dir ? { FAKE_CHECKOUT_PID: path.join(dir, "checkout.pid"), FAKE_CHECKOUT_LOG: path.join(dir, "checkouts") } : {};
-  const child = spawn(process.execPath, command, { ...(dir ? { cwd: dir } : {}), env: { ...variables, ...extra, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, command, {
+    ...(dir ? { cwd: dir } : {}),
+    env: { ...variables, ...extra, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   return { child, exited: readChild(child) };
 }
 
@@ -320,7 +372,7 @@ function startLikeWatcher(hub, file, env, { dir } = {}) {
 }
 
 async function waitFor(read, description) {
-  for (const deadline = Date.now() + 10_000; Date.now() < deadline; ) {
+  for (const deadline = Date.now() + 10_000; Date.now() < deadline;) {
     const value = read();
     if (value) return value;
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -353,7 +405,10 @@ function assertUnknownAlert(post) {
   const alert = post.embeds[0];
   assert.equal(alert.url, LINK);
   assert.equal(alert.color, COLORS.warn);
-  assert.match(alert.description, /^\*\*Checkout not confirmed\*\* · <t:\d+:R>\nCheckout was not confirmed; availability is unknown\. Use the booking link to check\.$/);
+  assert.match(
+    alert.description,
+    /^\*\*Checkout not confirmed\*\* · <t:\d+:R>\nCheckout was not confirmed; availability is unknown\. Use the booking link to check\.$/,
+  );
 }
 
 // Gone as the checkout claim reads a pid (`alive` in src/claims.mjs): a zombie
@@ -407,8 +462,14 @@ function setPartySizes(dir, sizes) {
 /** Leave the checkout claim of an interrupted paid checkout of tomorrow's 19:00. */
 function seedUnknown(dir) {
   openCheckoutClaim(path.join(dir, "state.json")).take({
-    provider: "tablecheck", shop: SHOP, date, time: "19:00", epoch: epochAt(date, "19:00", "Asia/Tokyo") / 1000,
-    timezone: "Asia/Tokyo", pay: true, status: "unknown",
+    provider: "tablecheck",
+    shop: SHOP,
+    date,
+    time: "19:00",
+    epoch: epochAt(date, "19:00", "Asia/Tokyo") / 1000,
+    timezone: "Asia/Tokyo",
+    pay: true,
+    status: "unknown",
   });
 }
 
@@ -417,7 +478,17 @@ test("an old state's unknown payment becomes the checkout claim and pauses check
   t.after(() => hub.close());
   const { dir, claim, checkouts } = setup(t, { booking: paidBooking });
   const file = path.join(dir, "state.json");
-  const paid = { provider: "tablecheck", shop: SHOP, date, seconds: parseClock("19:00"), mode: null, epoch: 1, party: 2, timezone: "Asia/Tokyo", createdAt: "2026-12-10T00:00:00.000Z" };
+  const paid = {
+    provider: "tablecheck",
+    shop: SHOP,
+    date,
+    seconds: parseClock("19:00"),
+    mode: null,
+    epoch: 1,
+    party: 2,
+    timezone: "Asia/Tokyo",
+    createdAt: "2026-12-10T00:00:00.000Z",
+  };
   const later = { ...paid, shop: "later-shop", createdAt: "2026-12-11T00:00:00.000Z" };
   fs.writeFileSync(file, JSON.stringify({ ...EMPTY_STATE, attempted: [key(2, "19:00")], unknown: [later, paid] }));
 
@@ -454,8 +525,14 @@ test("a malformed state refuses startup, preserves the file, and blocks checkout
     [JSON.stringify({ ...EMPTY_STATE, seen: [`tablecheck:${SHOP}|${date}`] }), /seen\[0\] is not a supported slot key/],
     [JSON.stringify({ ...EMPTY_STATE, seen: [`tablecheck:${SHOP}|2027-02-29|68400|2`] }), /seen\[0\] is not a supported slot key/],
     [JSON.stringify({ ...EMPTY_STATE, pending: {} }), /pending must be an array/],
-    [JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|baseline": 1 } }), /values\["area\|baseline"\] is not a supported observation/],
-    [JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|channels": "3" } }), /values\["area\|channels"\] is not a supported observation/],
+    [
+      JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|baseline": 1 } }),
+      /values\["area\|baseline"\] is not a supported observation/,
+    ],
+    [
+      JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|channels": "3" } }),
+      /values\["area\|channels"\] is not a supported observation/,
+    ],
     [JSON.stringify({ ...EMPTY_STATE, seen: [], values: { "area|2026-12-20|offer": -1 } }), /is not a supported observation/],
     // A file an older watcher wrote: no values or updatedAt.
     [JSON.stringify({ seen: [key(2, "19:00")] }), /updatedAt must be a string/],
@@ -585,7 +662,7 @@ test("a paid announced party blocks a newly configured party at the same seating
 
 test("a party that opens after another party was announced cannot check out the same seating", async (t) => {
   let secondPartyOpen = false;
-  const hub = await startHub(({ party }) => party === 1 || secondPartyOpen ? ["19:00"] : []);
+  const hub = await startHub(({ party }) => (party === 1 || secondPartyOpen ? ["19:00"] : []));
   t.after(() => hub.close());
   const { dir, checkouts } = setup(t, { partySize: [1, 2], booking });
 
@@ -1354,8 +1431,10 @@ test("a changed-party pending retry merges its seating and still checks out fres
   assertUnknownAlert(hub.posts[0]);
   assert.deepEqual(pending(), []);
   assert.deepEqual(state().seen, [
-    key(1, "19:00"), key(2, "19:00"),
-    slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 1), slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 2),
+    key(1, "19:00"),
+    key(2, "19:00"),
+    slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 1),
+    slotKey({ provider: "tablecheck", shop: other }, date, parseClock("20:00"), null, 2),
   ]);
   assert.equal(claim().status, "booked");
 
@@ -1394,7 +1473,10 @@ test("a missing webhook fails a persisted pending retry without dispatching fres
   hub.posts.length = 0;
   const retry = await startWatcher(dir, hub, { checkout: "0", webhook: false }).exited;
   assert.equal(retry.code, 1, retry.output);
-  assert.match(retry.output, /pending.*no notification target is set \(DISCORD_WEBHOOK_URL, TELEGRAM_BOT_TOKEN \+ TELEGRAM_CHAT_ID, or NTFY_URL\)/);
+  assert.match(
+    retry.output,
+    /pending.*no notification target is set \(DISCORD_WEBHOOK_URL, TELEGRAM_BOT_TOKEN \+ TELEGRAM_CHAT_ID, or NTFY_URL\)/,
+  );
   assert.equal(checkouts(), 1, "B cannot check out while A's delivery has no transport");
   assert.deepEqual(state().seen, [key(2, "19:00")], "a tried seating is announced when it is claimed");
   assert.equal(pending().length, 1);
@@ -1549,7 +1631,7 @@ test("a stop lets an alert post under way land within its grace, and the next st
   assert.deepEqual(hub.titles(), [noMatch]);
 });
 
-test("a stop while \"Booking now\" is posting starts no checkout and leaves the seating new", async (t) => {
+test('a stop while "Booking now" is posting starts no checkout and leaves the seating new', async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
   const { dir, seen, claim, pending, checkouts } = setup(t, { booking: paidBooking });
@@ -1646,9 +1728,18 @@ test("a saving watcher prunes a past-dated alert it cannot deliver", async (t) =
   t.after(() => hub.close());
   const { dir, pending } = setup(t);
   const past = "2020-01-01";
-  writeAlerts(dir, [{ ...pendingAlert, date: past, keys: [`tablecheck:${SHOP}|${past}|68400|2`], epoch: epochAt(past, "19:00", "Asia/Tokyo") / 1000 }]);
+  writeAlerts(dir, [
+    { ...pendingAlert, date: past, keys: [`tablecheck:${SHOP}|${past}|68400|2`], epoch: epochAt(past, "19:00", "Asia/Tokyo") / 1000 },
+  ]);
   // A live checkout of that seating, by this test process, keeps its alert from this watcher.
-  openCheckoutClaim(path.join(dir, "state.json")).take({ provider: "tablecheck", shop: SHOP, date: past, time: "19:00", timezone: "Asia/Tokyo", pay: true });
+  openCheckoutClaim(path.join(dir, "state.json")).take({
+    provider: "tablecheck",
+    shop: SHOP,
+    date: past,
+    time: "19:00",
+    timezone: "Asia/Tokyo",
+    pay: true,
+  });
 
   const run = await startWatcher(dir, hub).exited;
   assert.equal(run.code, 0, run.output);
@@ -1675,7 +1766,8 @@ test("a failure to record the attempt releases the claim before any checkout", {
   assert.deepEqual(seen(), [], "the seating was never recorded as tried");
   // Undone, the slot alerts as new, never as a checkout that was not confirmed.
   await waitFor(() => run.output().includes("pending-retry-failed") || hub.titles().includes("Check failed"), "the failed check's retry");
-  for (const post of hub.posts) for (const item of post.embeds) assert.doesNotMatch(item.description ?? "", /Checkout not confirmed|Payment outcome unknown/);
+  for (const post of hub.posts)
+    for (const item of post.embeds) assert.doesNotMatch(item.description ?? "", /Checkout not confirmed|Payment outcome unknown/);
 });
 
 test("a stopped checkout that ignores the signal is killed after the grace period", { timeout: 30_000 }, async (t) => {
@@ -1769,7 +1861,11 @@ test("an armed one-shot run beside an in-flight checkout alerts but checks out n
   // The running checkout is reported without delete advice, and its pending
   // warning is the holder's to deliver: the second run neither posts nor drops it.
   assert.deepEqual(hub.titles(), [running, `Fake Shop — ${day} · 20:00 · party of 2`]);
-  assert.match(hub.posts[0].embeds[0].description, new RegExp(`is running \\(pid ${checkoutPid}\\)`), "the checkout child, which the claim names");
+  assert.match(
+    hub.posts[0].embeds[0].description,
+    new RegExp(`is running \\(pid ${checkoutPid}\\)`),
+    "the checkout child, which the claim names",
+  );
   assert.doesNotMatch(hub.posts[0].embeds[0].description, /delete/i);
   assert.match(hub.posts[0].embeds[0].description, /checkout\.json/);
   assert.equal(pending().length, 1);
@@ -1842,7 +1938,13 @@ test("a booked or held claim turns checkout off in the startup post", async (t) 
   t.after(() => hub.close());
   const { dir, checkouts } = setup(t, { booking: paidBooking });
   openCheckoutClaim(path.join(dir, "state.json")).take({
-    provider: "tablecheck", shop: SHOP, date, time: "19:00", timezone: "Asia/Tokyo", pay: false, status: "held",
+    provider: "tablecheck",
+    shop: SHOP,
+    date,
+    time: "19:00",
+    timezone: "Asia/Tokyo",
+    pay: false,
+    status: "held",
   });
 
   const run = startWatcher(dir, hub, { once: false });
@@ -1850,8 +1952,14 @@ test("a booked or held claim turns checkout off in the startup post", async (t) 
   run.child.kill("SIGINT");
   assert.equal((await run.exited).code, 130);
   assert.deepEqual(hub.titles(), [off, "Watcher started"]);
-  assert.match(hub.posts[0].embeds[0].description, /stopped before paying \(hold or preview\), so `[^`]*claims\/checkout\.json` keeps automatic checkout off .* Delete it/);
-  assert.match(hub.posts[1].embeds[0].description, /Auto-checkout is \*\*off\*\* while the checkout claim `[^`]*claims\/checkout\.json` exists \(held\)/);
+  assert.match(
+    hub.posts[0].embeds[0].description,
+    /stopped before paying \(hold or preview\), so `[^`]*claims\/checkout\.json` keeps automatic checkout off .* Delete it/,
+  );
+  assert.match(
+    hub.posts[1].embeds[0].description,
+    /Auto-checkout is \*\*off\*\* while the checkout claim `[^`]*claims\/checkout\.json` exists \(held\)/,
+  );
   assert.equal(checkouts(), 0);
 });
 
@@ -2029,8 +2137,14 @@ test("systemd retains the failure backstop without restarting paid, stopAt, or i
 // 15:30 UTC on the 11th is already the 12th in Tokyo and still the 11th in Los Angeles.
 const straddle = "2026-12-11T15:30:00Z";
 
-const logEvents = (dir) => fs.existsSync(path.join(dir, "watcher.log"))
-  ? fs.readFileSync(path.join(dir, "watcher.log"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+const logEvents = (dir) =>
+  fs.existsSync(path.join(dir, "watcher.log"))
+    ? fs
+        .readFileSync(path.join(dir, "watcher.log"), "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+    : [];
 
 test("AUTO_BOOK turns checkout on in the start post and in the start and sleep events, which LOG_LEVEL=error keeps; a signal logs stop", async (t) => {
   const hub = await startHub([]);
@@ -2059,7 +2173,9 @@ test("AUTO_BOOK turns checkout on in the start post and in the start and sleep e
 test("a Tabelog check reads the config directory's saved session", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
-  const { dir } = setup(t, { shops: [{ shop: "https://tabelog.com/en/tokyo/A1301/A130101/13300481/", name: "Tabelog Shop", targets: [{ date }] }] });
+  const { dir } = setup(t, {
+    shops: [{ shop: "https://tabelog.com/en/tokyo/A1301/A130101/13300481/", name: "Tabelog Shop", targets: [{ date }] }],
+  });
   const file = path.join(dir, "tabelog.session.json");
   fs.writeFileSync(file, "{not json");
 
@@ -2085,17 +2201,25 @@ test("a rolling window follows each shop's own calendar day", async (t) => {
   assert.deepEqual(hub.asked(SHOP), ["2026-12-12", "2026-12-13"]);
   assert.deepEqual(hub.asked("fake-shop-la"), ["2026-12-11", "2026-12-12"]);
   // The 12th is open and lies in both windows, so both shops announce it.
-  assert.deepEqual(hub.posts[0].embeds.map((post) => post.title), [
-    `Fake Shop — ${humanDate("2026-12-12", "Asia/Tokyo")} · 19:00 · party of 2`,
-    `LA Shop — ${humanDate("2026-12-12", "America/Los_Angeles")} · 19:00 · party of 2`,
-  ]);
+  assert.deepEqual(
+    hub.posts[0].embeds.map((post) => post.title),
+    [
+      `Fake Shop — ${humanDate("2026-12-12", "Asia/Tokyo")} · 19:00 · party of 2`,
+      `LA Shop — ${humanDate("2026-12-12", "America/Los_Angeles")} · 19:00 · party of 2`,
+    ],
+  );
 });
 
 test("a window comes from the first selector that names the date", async (t) => {
   const hub = await startHub();
   t.after(() => hub.close());
   // The general rule starts at 20:00; the exact date before it opens at 18:00.
-  const { dir } = setup(t, { targets: [{ date, after: "18:00" }, { days: 3, after: "20:00" }] });
+  const { dir } = setup(t, {
+    targets: [
+      { date, after: "18:00" },
+      { days: 3, after: "20:00" },
+    ],
+  });
 
   const { code, output } = await startWatcher(dir, hub).exited;
   assert.equal(code, 0, output);
@@ -2188,7 +2312,10 @@ test("a failed check is counted in its own place: the rest keep their date and p
   const [alert] = hub.posts[0].embeds;
   assert.equal(hub.posts[0].embeds.length, 1, "one shop's slots are one alert");
   assert.equal(alert.title, `Fake Shop — 2 tables from ${humanDate("2026-12-11", "Asia/Tokyo")}`);
-  assert.deepEqual(alert.description.split("\n").filter((line) => !line.startsWith("**")), ["19:00 — party of 1", "19:00 — party of 2"]);
+  assert.deepEqual(
+    alert.description.split("\n").filter((line) => !line.startsWith("**")),
+    ["19:00 — party of 1", "19:00 — party of 2"],
+  );
   assert.match(output, /"failed":5/);
 });
 
@@ -2217,7 +2344,9 @@ const eveningTitle = (day) => `Fake Shop — ${humanDate(day, "Asia/Tokyo")} · 
 
 test("checkout follows a rolling window as its dates come due, and attempts a date once", async (t) => {
   let open = ["2026-12-11", "2026-12-12"];
-  const hub = await startHub(({ date: asked }) => (open.includes(asked) ? ["19:00"] : []), { on: ["2026-12-11", "2026-12-12", "2026-12-13"] });
+  const hub = await startHub(({ date: asked }) => (open.includes(asked) ? ["19:00"] : []), {
+    on: ["2026-12-11", "2026-12-12", "2026-12-13"],
+  });
   t.after(() => hub.close());
   const { dir, seen, claim, checkouts, dispatched } = setup(t, { booking, targets: [{ days: 3 }] });
 
@@ -2245,9 +2374,14 @@ test("checkout follows a rolling window as its dates come due, and attempts a da
   const nextDay = await startWatcher(dir, hub, { now: "2026-12-11T03:00:00Z" }).exited;
   assert.equal(nextDay.code, 0, nextDay.output);
   assert.deepEqual(hub.asked(SHOP), [
-    "2026-12-10", "2026-12-10",
-    "2026-12-11", "2026-12-11", "2026-12-11",
-    "2026-12-12", "2026-12-12", "2026-12-12",
+    "2026-12-10",
+    "2026-12-10",
+    "2026-12-11",
+    "2026-12-11",
+    "2026-12-11",
+    "2026-12-12",
+    "2026-12-12",
+    "2026-12-12",
     "2026-12-13",
   ]);
   assert.deepEqual(hub.titles(), [attempting, eveningTitle("2026-12-13")]);
@@ -2262,7 +2396,9 @@ test("checkout follows a rolling window as its dates come due, and attempts a da
 
 test("checkout follows a range's remaining dates, after an undelivered warning", async (t) => {
   let open = ["2026-12-10", "2026-12-11"];
-  const hub = await startHub(({ date: asked }) => (open.includes(asked) ? ["12:00", "19:00"] : []), { on: ["2026-12-10", "2026-12-11", "2026-12-12"] });
+  const hub = await startHub(({ date: asked }) => (open.includes(asked) ? ["12:00", "19:00"] : []), {
+    on: ["2026-12-10", "2026-12-11", "2026-12-12"],
+  });
   t.after(() => hub.close());
   // The window applies to every date the range stands for: lunch is never a slot.
   const { dir, seen, claim, pending, checkouts, dispatched } = setup(t, {
@@ -2278,7 +2414,10 @@ test("checkout follows a range's remaining dates, after an undelivered warning",
   assert.deepEqual(hub.alerts(), [attempting, eveningTitle("2026-12-10"), eveningTitle("2026-12-11"), "Watcher crashed"]);
   assertUnknownAlert(hub.posts[1]);
   assert.deepEqual(dispatched(), [`--provider tablecheck --shop ${SHOP} --date 2026-12-10 --epoch ${evening("2026-12-10")} --party 2`]);
-  assert.deepEqual(pending().map((record) => record.date), ["2026-12-10"]);
+  assert.deepEqual(
+    pending().map((record) => record.date),
+    ["2026-12-10"],
+  );
 
   // Noon on the 11th: the 10th is no longer asked for, the 11th has lost its
   // seat, the 12th has one, and the warning left over from the 10th is
@@ -2431,7 +2570,10 @@ test("delivering an old pending warning does not acknowledge an undelivered reop
 
   hub.reply = 404;
   assert.equal((await startWatcher(dir, hub, { now: iso(now) }).exited).code, 1);
-  assert.match(hub.posts.findLast((post) => post.embeds[0].title === title()).embeds[0].description, /^\*\*Available again\*\* · Checkout not confirmed/);
+  assert.match(
+    hub.posts.findLast((post) => post.embeds[0].title === title()).embeds[0].description,
+    /^\*\*Available again\*\* · Checkout not confirmed/,
+  );
   assert.equal(observation().reopenPending, true);
 
   // The seating is missing again when the webhook recovers: only the old warning goes out.
@@ -2602,7 +2744,10 @@ test("dateless offer scans never create or age slot observations", async (t) => 
   await startWatcher(dir, hub, { now: OFFER_NOW }).exited;
   assert.deepEqual(statuses(), [[key(2, "19:00"), "available"]]);
   open = [];
-  for (const [at, status] of [[now + 1000, "missing"], [now + 65_000, "gone"]]) {
+  for (const [at, status] of [
+    [now + 1000, "missing"],
+    [now + 65_000, "gone"],
+  ]) {
     await startWatcher(dir, hub, { now: iso(at) }).exited;
     assert.deepEqual(statuses(), [[key(2, "19:00"), status]]);
     assert.equal(values()[OFFER_KEY], 3);

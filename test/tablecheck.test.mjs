@@ -27,8 +27,17 @@ test("openSlots returns [] for a missing date", () => {
 
 test("a date the timetable does not list is a partial answer, which cannot mark a seat gone", async () => {
   const shop = { shop: "fake", locale: "en", partySize: 2 };
-  const read = (date) => against(() => json({ data: { slots } }), () => availability(shop, { date })).then(({ result }) => result);
-  assert.deepEqual(await read("2026-12-09"), { status: "ok", slots: [], coverage: "partial", coverageDetail: "the timetable does not list this date" });
+  const read = (date) =>
+    against(
+      () => json({ data: { slots } }),
+      () => availability(shop, { date }),
+    ).then(({ result }) => result);
+  assert.deepEqual(await read("2026-12-09"), {
+    status: "ok",
+    slots: [],
+    coverage: "partial",
+    coverageDetail: "the timetable does not list this date",
+  });
   assert.equal((await read("2026-12-08")).coverage, undefined);
 });
 
@@ -49,13 +58,17 @@ test("openSlots keeps empty and closed days but rejects a malformed day", () => 
 test("openSlots rejects every malformed entry before filtering positives", () => {
   const valid = { available: true, seconds: 39600 };
   for (const slot of [null, [], {}, { available: "true" }, { available: 1 }, { available: null }]) {
-    assert.throws(() => openSlots({ "2026-12-09": { 100: slot, 200: valid } }, "2026-12-09"), /unexpected timetable payload/, JSON.stringify(slot));
+    assert.throws(
+      () => openSlots({ "2026-12-09": { 100: slot, 200: valid } }, "2026-12-09"),
+      /unexpected timetable payload/,
+      JSON.stringify(slot),
+    );
   }
   for (const day of [
     { "": valid },
     { "not-an-epoch": valid },
-    { "100.5": valid },
-    { "9007199254740992": valid },
+    { 100.5: valid },
+    { 9007199254740992: valid },
     { 100: { ...valid, seconds: "39600" } },
     { 100: { ...valid, seconds: 39600.5 } },
     { 100: { ...valid, seconds: -1 } },
@@ -65,13 +78,18 @@ test("openSlots rejects every malformed entry before filtering positives", () =>
   ]) {
     assert.throws(() => openSlots({ "2026-12-09": day }, "2026-12-09"), /unexpected timetable payload/, JSON.stringify(day));
   }
-  assert.deepEqual(openSlots({ "2026-12-09": { 100: valid, 200: { available: false } } }, "2026-12-09"), [{ epoch: 100, seconds: 39600, meal: null }]);
+  assert.deepEqual(openSlots({ "2026-12-09": { 100: valid, 200: { available: false } } }, "2026-12-09"), [
+    { epoch: 100, seconds: 39600, meal: null },
+  ]);
 });
 
 test("fetchTimetable requires a plain slots object and keeps a legitimate empty one", async () => {
   const request = () => fetchTimetable({ shop: "fake", locale: "en", date: "2026-12-09", partySize: 2 });
   for (const value of [null, [], "slots", 1, true]) {
-    await against(() => json({ data: { slots: value } }), () => assert.rejects(request(), /unexpected timetable payload/));
+    await against(
+      () => json({ data: { slots: value } }),
+      () => assert.rejects(request(), /unexpected timetable payload/),
+    );
   }
   const { result } = await against(() => json({ data: { slots: {} } }), request);
   assert.deepEqual(result, { status: "ok", slots: {} });

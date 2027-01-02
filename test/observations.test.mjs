@@ -25,7 +25,10 @@ test("a first scan still reports an offer its caller owes an alert for, and only
   scan.items.push({ kind: "offer", stateKey: "area|2026-12-12|p2|17:00 - 18:00", name: "Bag", stock: 1, price: 50 });
   scan.values["area|2026-12-12|p2|17:00 - 18:00"] = 1;
   const found = observeScan(state, scan, { unseen: (key) => key === owed });
-  assert.deepEqual(found.map((item) => [item.stateKey, item.change]), [[owed, "new"]]);
+  assert.deepEqual(
+    found.map((item) => [item.stateKey, item.change]),
+    [[owed, "new"]],
+  );
   assert.equal(state.getValue(owed), undefined, "not seen until delivered");
   assert.equal(state.getValue("area|2026-12-12|p2|17:00 - 18:00"), 1, "the other is the silent baseline");
   assert.equal(state.getValue("area|baseline"), true);
@@ -113,29 +116,62 @@ test("dateless shops produce one job regardless of party sizes and targets", () 
 test("two configs watching one shop ask its provider the same thing", () => {
   const now = Date.parse("2026-12-10T12:00:00Z");
   const dated = (over) => ({
-    provider: "tablecheck", shop: "same", locale: "en", timezone: "Asia/Tokyo",
-    partySize: 2, partySizes: [2], targets: [{ date: "2026-12-20" }], ...over,
+    provider: "tablecheck",
+    shop: "same",
+    locale: "en",
+    timezone: "Asia/Tokyo",
+    partySize: 2,
+    partySizes: [2],
+    targets: [{ date: "2026-12-20" }],
+    ...over,
   });
   const one = availabilityJobs([dated({ dir: "/configs/a", name: "A", filter: { meal: null }, booking: { enabled: false } })], now);
-  const two = availabilityJobs([dated({ dir: "/configs/b", name: "B", partySizes: [2, 4], filter: { meal: ["dinner"], maxPrice: 9000 }, booking: { enabled: true, courseId: "c1" }, targets: [{ date: "2026-12-20" }, { date: "2026-12-21" }] })], now);
+  const two = availabilityJobs(
+    [
+      dated({
+        dir: "/configs/b",
+        name: "B",
+        partySizes: [2, 4],
+        filter: { meal: ["dinner"], maxPrice: 9000 },
+        booking: { enabled: true, courseId: "c1" },
+        targets: [{ date: "2026-12-20" }, { date: "2026-12-21" }],
+      }),
+    ],
+    now,
+  );
   assert.deepEqual(two[0].request, one[0].request);
   assert.deepEqual(one[0].request, { provider: "tablecheck", shop: "same", locale: "en", timezone: "Asia/Tokyo", partySize: 2 });
   assert.equal(two[1].request.partySize, 4);
 
-  const offers = availabilityJobs([{ ...area, dir: "/configs/a" }, { ...area, dir: "/configs/b", name: "Other", partySizes: [1], filter: { maxPrice: 50 } }], now);
+  const offers = availabilityJobs(
+    [
+      { ...area, dir: "/configs/a" },
+      { ...area, dir: "/configs/b", name: "Other", partySizes: [1], filter: { maxPrice: 50 } },
+    ],
+    now,
+  );
   assert.deepEqual(offers[1].request, offers[0].request);
   assert.equal(offers[0].request.partySize, undefined);
 });
 
 test("a rolling shop beside a dateless one is expanded once per cycle", () => {
-  const rolling = { provider: "dishcult", shop: "demo", partySizes: [2], timezone: "Europe/Prague", targets: [{ days: 2, after: "18:00" }] };
+  const rolling = {
+    provider: "dishcult",
+    shop: "demo",
+    partySizes: [2],
+    timezone: "Europe/Prague",
+    targets: [{ days: 2, after: "18:00" }],
+  };
   // 13:00 in Prague on the 10th: the window holds that day and the next.
   const jobs = availabilityJobs([rolling, area], Date.parse("2026-12-10T12:00:00Z"));
   const dated = jobs.filter((job) => job.target);
-  assert.deepEqual(dated.map((job) => job.target), [
-    { date: "2026-12-10", after: "18:00" },
-    { date: "2026-12-11", after: "18:00" },
-  ]);
+  assert.deepEqual(
+    dated.map((job) => job.target),
+    [
+      { date: "2026-12-10", after: "18:00" },
+      { date: "2026-12-11", after: "18:00" },
+    ],
+  );
   // Gating reads the same expanded dates the requests were planned from.
   assert.ok(dated.every((job) => job.shop.targets === dated[0].shop.targets));
   assert.equal(dated[0].shop.targets.length, 2);
@@ -152,7 +188,13 @@ test("a partial offer scan alerts what it saw but forgets nothing and is never t
   observeScan(state, { ...offerScan(3), items: [], values: { "area|2026-12-12|p1|17:00 - 18:00": 3, [other]: 1 } });
   // p2 skipped by a listing that changed while it was read: it is not forgotten, so it never alerts as new.
   const seen = observeScan(state, partial(offerScan(4)));
-  assert.deepEqual(seen.map((item) => item.change), ["restock"]);
+  assert.deepEqual(
+    seen.map((item) => item.change),
+    ["restock"],
+  );
   assert.equal(state.getValue(other), 1);
-  assert.deepEqual(observeScan(state, { ...offerScan(4), items: [{ kind: "offer", stateKey: other, name: "Bag", stock: 1 }], values: { [other]: 1 } }), []);
+  assert.deepEqual(
+    observeScan(state, { ...offerScan(4), items: [{ kind: "offer", stateKey: other, name: "Bag", stock: 1 }], values: { [other]: 1 } }),
+    [],
+  );
 });

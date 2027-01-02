@@ -33,7 +33,13 @@ import { isRolling } from "./targets.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 // The seating a log event names.
-const seating = (slot) => ({ provider: slot.shop.provider, shop: slot.shop.shop, date: slot.date, time: fmtClock(slot.seconds), epoch: slot.epoch });
+const seating = (slot) => ({
+  provider: slot.shop.provider,
+  shop: slot.shop.shop,
+  date: slot.date,
+  time: fmtClock(slot.seconds),
+  epoch: slot.epoch,
+});
 // An alert as a retry repeats it: its embed but for when it was made, and
 // where its button goes. The button's label depends on the batch around it.
 const alertKey = (e, button) => JSON.stringify([{ ...e, timestamp: null }, button?.url ?? null]);
@@ -59,7 +65,19 @@ export const missingTargets = (cfg) =>
  * so one replaced mid-retry repeats nothing either. `unseen(shop, key)` names
  * the offers its caller still owes an alert for (see `observeScan`).
  */
-export function createWatcher({ cfg, configFile, notifier, state, alerts, claim, log, env, dryRun, retry = { took: new Map(), items: new Map() }, unseen = () => false }) {
+export function createWatcher({
+  cfg,
+  configFile,
+  notifier,
+  state,
+  alerts,
+  claim,
+  log,
+  env,
+  dryRun,
+  retry = { took: new Map(), items: new Map() },
+  unseen = () => false,
+}) {
   const { targets } = notifier;
   // A lifecycle post no target accepted: --once, the notification smoke test,
   // exits 1 for it as for a target that failed.
@@ -102,7 +120,8 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
   /** This cycle's checks; an offer provider's carry the channels this config already knows. */
   function jobs(now) {
     return availabilityJobs(cfg.shops, now).map((job) =>
-      job.api.statePrefix ? { ...job, channels: state.getValue(`${job.api.statePrefix(job.shop)}|channels`) } : job);
+      job.api.statePrefix ? { ...job, channels: state.getValue(`${job.api.statePrefix(job.shop)}|channels`) } : job,
+    );
   }
 
   /** `jobs` is the whole cycle, deferred jobs included; `due` are the ones that ran. */
@@ -133,14 +152,27 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
 
   async function reportShops({ failing, recovered }) {
     const name = (shop) => `**${shop.name}** (${PROVIDERS[shop.provider].label})`;
-    for (const { shop, error } of failing) log.warn("shop-failing", { provider: shop.provider, shop: shop.shop, rounds: FAILING_ROUNDS, error: String(error) });
+    for (const { shop, error } of failing)
+      log.warn("shop-failing", { provider: shop.provider, shop: shop.shop, rounds: FAILING_ROUNDS, error: String(error) });
     for (const shop of recovered) log.info("shop-recovered", { provider: shop.provider, shop: shop.shop });
     if (failing.length) {
       const lines = failing.map(({ shop, error }) => `${name(shop)}: ${errorText(error)}`);
-      await sendLifecycle(lifecycle("Shop checks failing", `${lines.join("\n")}\nFailed ${FAILING_ROUNDS} checks in a row; the other shops keep polling.`, COLORS.warn));
+      await sendLifecycle(
+        lifecycle(
+          "Shop checks failing",
+          `${lines.join("\n")}\nFailed ${FAILING_ROUNDS} checks in a row; the other shops keep polling.`,
+          COLORS.warn,
+        ),
+      );
     }
     if (recovered.length) {
-      await sendLifecycle(lifecycle("Shop checks recovered", `${recovered.map(name).join(", ")} ${recovered.length === 1 ? "answers" : "answer"} again.`, COLORS.info));
+      await sendLifecycle(
+        lifecycle(
+          "Shop checks recovered",
+          `${recovered.map(name).join(", ")} ${recovered.length === 1 ? "answers" : "answer"} again.`,
+          COLORS.info,
+        ),
+      );
     }
   }
 
@@ -156,12 +188,15 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
     // A rolling shop with nothing today still has dates coming; a shop whose
     // last date passed is done.
     answered = new Set();
-    if (!jobs.length) return { empty: true, exhausted: !cfg.shops.some(isRolling), found: [], failures: [], current: [], partialShops: new Set() };
+    if (!jobs.length)
+      return { empty: true, exhausted: !cfg.shops.some(isRolling), found: [], failures: [], current: [], partialShops: new Set() };
     const due = jobs.filter((_, i) => results[i]);
     // A deferred request is no answer either.
     const unsure = new Set(jobs.filter((_, i) => !results[i]).map(({ shop }) => shopId(shop)));
     // The answer is the same for every config that asks; each is read against its own shop.
-    const answers = results.filter(Boolean).map((result, i) => (result.status === "fulfilled" ? { ...result, value: shopAnswer(due[i].shop, result.value) } : result));
+    const answers = results
+      .filter(Boolean)
+      .map((result, i) => (result.status === "fulfilled" ? { ...result, value: shopAnswer(due[i].shop, result.value) } : result));
 
     const found = [];
     const current = [];
@@ -210,7 +245,11 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
       }
       if (!isSlot(result.value)) {
         const eligible = (item) => passesFilters(shop, item, now);
-        const items = observeScan(state, result.value, { eligible, today: localParts(now, shop.timezone).date, unseen: (key) => unseen(shop, key) });
+        const items = observeScan(state, result.value, {
+          eligible,
+          today: localParts(now, shop.timezone).date,
+          unseen: (key) => unseen(shop, key),
+        });
         found.push(...items.map((item) => ({ ...item, shop })));
         current.push(...result.value.items.filter((item) => item.stock > 0 && eligible(item)).map((item) => ({ ...item, shop })));
         return;
@@ -218,9 +257,7 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
 
       const present = new Set();
       for (const slot of result.value.slots) {
-        const seconds = Number.isFinite(slot.seconds)
-          ? slot.seconds
-          : localParts(slot.epoch * 1000, shop.timezone).seconds;
+        const seconds = Number.isFinite(slot.seconds) ? slot.seconds : localParts(slot.epoch * 1000, shop.timezone).seconds;
         if (!wanted(shop, target.date, seconds)) continue;
         if (slot.epoch * 1000 <= now) continue;
         const epoch = slot.epochKey ? slot.epoch : undefined;
@@ -234,13 +271,27 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
         // An announced seating, attempted or only alerted, never checks out.
         const bookingBlocked = state.announced(slotIdentity(shop, target.date, seconds, slot.mode, epoch));
         const reopenedKeys = alert === "reopen" ? [key] : [];
-        found.push({ key, keys: [key], shop, date: target.date, party: size, parties: [size], attempted: false, bookingBlocked, unknown: false, reopenedKeys, ...slot, seconds });
+        found.push({
+          key,
+          keys: [key],
+          shop,
+          date: target.date,
+          party: size,
+          parties: [size],
+          attempted: false,
+          bookingBlocked,
+          unknown: false,
+          reopenedKeys,
+          ...slot,
+          seconds,
+        });
       }
       // Only a complete answer proves absence; partial or filtered coverage
       // speaks for its positives alone. The answer covers the seatings still in
       // the window and in the future.
       if (result.value.status === "ok" && !result.value.coverage) {
-        const covered = (parsed) => wanted(shop, parsed.date, parsed.seconds) &&
+        const covered = (parsed) =>
+          wanted(shop, parsed.date, parsed.seconds) &&
           (parsed.epoch !== null ? parsed.epoch * 1000 : epochAt(parsed.date, fmtClock(parsed.seconds), shop.timezone)) > now;
         state.observeAbsences({ provider: shop.provider, shop: shop.shop, date: target.date, party: size }, present, covered, now);
       }
@@ -315,7 +366,17 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
         if (isSlot(item)) {
           log.info("slot", { ...seating(item), party: item.parties, dryRun: true });
         } else {
-          log.info("offer", { shop: item.shop.shop, vendor: item.vendor, offer: item.name, date: item.pickupDate, window: item.pickupWindow, stock: item.stock, price: item.price, change: item.change, dryRun: true });
+          log.info("offer", {
+            shop: item.shop.shop,
+            vendor: item.vendor,
+            offer: item.name,
+            date: item.pickupDate,
+            window: item.pickupWindow,
+            stock: item.stock,
+            price: item.price,
+            change: item.change,
+            dryRun: true,
+          });
         }
       }
       commitObservations(state, found);
@@ -344,9 +405,18 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
         const groups = groupSlots([...leases.keys()]);
         const embeds = await Promise.all(groups.map(async (group) => slotEmbed(group, await shopImage(group[0].shop))));
         // A table's alert is of no use once its last time has passed.
-        const expires = groups.map((group) => Math.max(...group.map((slot) => slot.epoch ?? Math.floor(epochAt(slot.date, fmtClock(slot.seconds), slot.shop.timezone) / 1000))));
+        const expires = groups.map((group) =>
+          Math.max(...group.map((slot) => slot.epoch ?? Math.floor(epochAt(slot.date, fmtClock(slot.seconds), slot.shop.timezone) / 1000))),
+        );
         const buttons = slotButtons(groups);
-        const sent = await notifier.send(embeds, { buttons, expires, log, took: remember(embeds, buttons, groups), shops: groups.map((group) => shopId(group[0].shop)), items: groups });
+        const sent = await notifier.send(embeds, {
+          buttons,
+          expires,
+          log,
+          took: remember(embeds, buttons, groups),
+          shops: groups.map((group) => shopId(group[0].shop)),
+          items: groups,
+        });
         held = new Set(groups.flatMap((group, i) => (sent?.held?.has(i) ? group : [])));
       }
     } catch (err) {
@@ -378,13 +448,31 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
     if (offers.length) {
       const embeds = offers.map(offerEmbed);
       const buttons = offers.map(offerButton);
-      const sent = await notifier.send(embeds, { buttons, expires: offers.map(offerEnds), log, took: remember(embeds, buttons, offers.map((offer) => [offer])), shops: offers.map((offer) => shopId(offer.shop)), items: offers.map((offer) => [offer]) });
+      const sent = await notifier.send(embeds, {
+        buttons,
+        expires: offers.map(offerEnds),
+        log,
+        took: remember(
+          embeds,
+          buttons,
+          offers.map((offer) => [offer]),
+        ),
+        shops: offers.map((offer) => shopId(offer.shop)),
+        items: offers.map((offer) => [offer]),
+      });
       const delivered = offers.filter((_, i) => !sent?.held?.has(i));
       if (delivered.length) {
         commitObservations(state, delivered);
         saveState();
       }
-      for (const offer of delivered) log.info("notified", { kind: offer.kind, provider: offer.shop.provider, shop: offer.shop.shop, offer: offer.name, stock: offer.stock });
+      for (const offer of delivered)
+        log.info("notified", {
+          kind: offer.kind,
+          provider: offer.shop.provider,
+          shop: offer.shop.shop,
+          offer: offer.name,
+          stock: offer.stock,
+        });
     }
     return found.length;
   }
@@ -397,7 +485,10 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
   function remember(embeds, buttons, named) {
     return embeds.map((e, i) => {
       const key = alertKey(e, buttons[i]);
-      items.set(key, named[i].map((item) => [shopId(item.shop), matchId(item)]));
+      items.set(
+        key,
+        named[i].map((item) => [shopId(item.shop), matchId(item)]),
+      );
       if (!took.has(key)) took.set(key, new Set());
       return took.get(key);
     });
@@ -484,12 +575,18 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
           // The checkout reads only the env it is given, never a .env in its cwd.
           "--no-env-file",
           path.join(DIR, "book.mjs"),
-          "--config", path.resolve(configFile),
-          "--provider", shop.provider,
-          "--shop", shop.shop,
-          "--date", slot.date,
-          "--epoch", String(slot.epoch),
-          "--party", String(slot.party || shop.partySize),
+          "--config",
+          path.resolve(configFile),
+          "--provider",
+          shop.provider,
+          "--shop",
+          shop.shop,
+          "--date",
+          slot.date,
+          "--epoch",
+          String(slot.epoch),
+          "--party",
+          String(slot.party || shop.partySize),
           ...(slot.mode ? ["--mode", slot.mode] : []),
           ...(shop.booking.courseId ? ["--course", shop.booking.courseId] : []),
           ...(bookingPay(shop, env) ? ["--pay"] : []),
@@ -612,13 +709,15 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
       return { found: count, booked: false };
     }
 
-    await sendLifecycle(seatingNotice(slot, {
-      title: "Booking now",
-      description: `Checkout started${bookingPay(slot.shop, env) ? " and will pay" : " (hold only, no payment)"}. Card: ${
-        env.CARD_NUMBER ? `****${env.CARD_NUMBER.slice(-4)}` : "on file or unset"
-      }.`,
-      color: COLORS.info,
-    }));
+    await sendLifecycle(
+      seatingNotice(slot, {
+        title: "Booking now",
+        description: `Checkout started${bookingPay(slot.shop, env) ? " and will pay" : " (hold only, no payment)"}. Card: ${
+          env.CARD_NUMBER ? `****${env.CARD_NUMBER.slice(-4)}` : "on file or unset"
+        }.`,
+        color: COLORS.info,
+      }),
+    );
     // A stop during the announcement starts no checkout. Nothing was paid, so
     // the claim goes, and the attempt's keys leave the file it already reached:
     // the next start finds the seating new.
@@ -649,7 +748,10 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
         // later cycle. A failed delivery leaves them uncommitted to alert
         // again; the booking is already on record and must still end the run
         // as a success.
-        await notifyFound(found.filter((item) => !isSlot(item)), pending).catch((err) => log.error("notify-failed", { error: String(err) }));
+        await notifyFound(
+          found.filter((item) => !isSlot(item)),
+          pending,
+        ).catch((err) => log.error("notify-failed", { error: String(err) }));
         return { found: count, booked: true };
       }
     }
@@ -698,14 +800,21 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
   /** A watcher event; a single-shop watch links its shop. */
   function lifecycle(title, description, color) {
     const only = cfg.shops.length === 1 ? cfg.shops[0] : null;
-    const url = only ? resolvedUrls.get(shopId(only)) ?? PROVIDERS[only.provider].shopUrl(only) : undefined;
+    const url = only ? (resolvedUrls.get(shopId(only)) ?? PROVIDERS[only.provider].shopUrl(only)) : undefined;
     return embed({ title, description, color, url });
   }
 
   /** A checkout event for a found slot. */
   function seatingNotice(slot, notice) {
     const { shop } = slot;
-    return noticeEmbed({ shop, date: slot.date, time: fmtClock(slot.seconds), party: slot.party || shop.partySize, epoch: slot.epoch, ...notice });
+    return noticeEmbed({
+      shop,
+      date: slot.date,
+      time: fmtClock(slot.seconds),
+      party: slot.party || shop.partySize,
+      epoch: slot.epoch,
+      ...notice,
+    });
   }
 
   async function postLifecycle(payload) {
@@ -736,24 +845,30 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
     const file = `\`${claim.file}\``;
     if (claim.running(held)) {
       // A live checkout (3-D Secure can take minutes) settles its own claim.
-      return sendLifecycle(lifecycle(
-        "Automatic checkout waiting — a checkout is running",
-        `A checkout${seating} is running (pid ${held.childPid ?? held.pid}). Automatic checkout here stays off while it holds ${file}.`,
-        COLORS.info,
-      ));
+      return sendLifecycle(
+        lifecycle(
+          "Automatic checkout waiting — a checkout is running",
+          `A checkout${seating} is running (pid ${held.childPid ?? held.pid}). Automatic checkout here stays off while it holds ${file}.`,
+          COLORS.info,
+        ),
+      );
     }
     if (held.status === "booked" || held.status === "held") {
-      return sendLifecycle(lifecycle(
-        "Automatic checkout off",
-        `A previous checkout${seating} ${held.status === "booked" ? "booked" : "stopped before paying (hold or preview)"}, so ${file} keeps automatic checkout off for this config. Delete it to turn checkout back on.`,
-        COLORS.warn,
-      ));
+      return sendLifecycle(
+        lifecycle(
+          "Automatic checkout off",
+          `A previous checkout${seating} ${held.status === "booked" ? "booked" : "stopped before paying (hold or preview)"}, so ${file} keeps automatic checkout off for this config. Delete it to turn checkout back on.`,
+          COLORS.warn,
+        ),
+      );
     }
-    await sendLifecycle(lifecycle(
-      paused,
-      `A checkout${seating} started ${held.startedAt ? `<t:${Math.floor(Date.parse(held.startedAt) / 1000)}:R> ` : ""}has no known outcome (${held.status || "unreadable"}) and may have created a reservation or payment. Automatic checkout is off for this config.\n**Next:** check your bookings with the provider, then delete ${file}.`,
-      COLORS.action,
-    ));
+    await sendLifecycle(
+      lifecycle(
+        paused,
+        `A checkout${seating} started ${held.startedAt ? `<t:${Math.floor(Date.parse(held.startedAt) / 1000)}:R> ` : ""}has no known outcome (${held.status || "unreadable"}) and may have created a reservation or payment. Automatic checkout is off for this config.\n**Next:** check your bookings with the provider, then delete ${file}.`,
+        COLORS.action,
+      ),
+    );
   }
 
   /** The "Watcher started" post; `watched` counts each shop's date targets. */
@@ -762,21 +877,22 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
     const offers = cfg.shops.filter((shop) => PROVIDERS[shop.provider].dateless).length;
     const dates = watched.reduce((n, count) => n + count, 0);
     const areas = offers ? plural(offers, "offer area", true) : null;
-    const dateTargets = offers < cfg.shops.length
-      ? `${plural(cfg.shops.length - offers, "shop", true)} across ${plural(dates, "date target", true)}`
-      : null;
-    const label = cfg.shops.length === 1
-      ? ` (${cfg.shops[0].name})`
-      : `: ${cfg.shops.map((shop) => shop.name).join(", ")}`;
+    const dateTargets =
+      offers < cfg.shops.length ? `${plural(cfg.shops.length - offers, "shop", true)} across ${plural(dates, "date target", true)}` : null;
+    const label = cfg.shops.length === 1 ? ` (${cfg.shops[0].name})` : `: ${cfg.shops.map((shop) => shop.name).join(", ")}`;
     // Whether money can move this run is the first thing to know about it.
     const booking = cfg.shops.filter((shop) => checkoutModes[shopId(shop)] !== "off");
     const held = claim.read();
     const shops = booking.map((shop) => `${shop.name}${checkoutModes[shopId(shop)] === "pay" ? " (pays)" : " (hold only)"}`).join(", ");
-    const auto = !booking.length ? ""
-      : held ? `\nAuto-checkout is **off** while the checkout claim \`${claim.file}\` exists (${held.status || "unreadable"}); configured for ${shops}.`
+    const auto = !booking.length
+      ? ""
+      : held
+        ? `\nAuto-checkout is **off** while the checkout claim \`${claim.file}\` exists (${held.status || "unreadable"}); configured for ${shops}.`
         : `\nAuto-checkout is **on** for ${shops}.`;
     const ends = cfg.stopAt ? `\nStops <t:${Math.floor(Date.parse(cfg.stopAt) / 1000)}:R>.` : "";
-    await sendLifecycle(lifecycle("Watcher started", `Watching ${[areas, dateTargets].filter(Boolean).join(" and ")}${label}.${auto}${ends}`, COLORS.info));
+    await sendLifecycle(
+      lifecycle("Watcher started", `Watching ${[areas, dateTargets].filter(Boolean).join(" and ")}${label}.${auto}${ends}`, COLORS.info),
+    );
   }
 
   /** The title and body of a one-shot check that found nothing new. */
@@ -784,8 +900,10 @@ export function createWatcher({ cfg, configFile, notifier, state, alerts, claim,
     const dateless = cfg.shops.filter((shop) => PROVIDERS[shop.provider].dateless).length;
     if (dateless === cfg.shops.length) return ["No new offers", `Checked ${plural(cfg.shops.length, "offer area")}.`];
     let body = `Checked ${plural(cfg.shops.length, "shop")} for the configured dates.`;
-    if (result.incomplete) body += ` Availability is incomplete for ${plural(result.incomplete, "target")}; this is not a confirmed empty result.`;
-    if (result.unsupported) body += ` ${plural(result.unsupported, "target")} use options the provider does not support; see the availability-diagnostic lines in the log.`;
+    if (result.incomplete)
+      body += ` Availability is incomplete for ${plural(result.incomplete, "target")}; this is not a confirmed empty result.`;
+    if (result.unsupported)
+      body += ` ${plural(result.unsupported, "target")} use options the provider does not support; see the availability-diagnostic lines in the log.`;
     return [dateless ? "No new slots or offers" : "No matching slots right now", body];
   }
 

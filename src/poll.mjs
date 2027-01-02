@@ -26,8 +26,12 @@ export function nextBackoff(backoff, err) {
 }
 
 // JSON with sorted keys, so two configs' requests compare by what they ask.
-const canonical = (value) => JSON.stringify(value, (_, v) =>
-  v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v);
+const canonical = (value) =>
+  JSON.stringify(value, (_, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : v,
+  );
 
 // The config directory a read uses: only Tabelog reads a config's saved
 // session, so only its requests carry one.
@@ -42,7 +46,8 @@ const askedTarget = ({ api, target }) => (target && !api.features.window ? { dat
 // the same target and party, with the same session directory and, for an
 // offer provider, the same channels already known, so each watcher's answer
 // is the one its own request would give.
-const requestKey = (job) => canonical([job.request, askedTarget(job), job.size, sessionDir(job.shop) ?? null, [...(job.channels ?? [])].sort()]);
+const requestKey = (job) =>
+  canonical([job.request, askedTarget(job), job.size, sessionDir(job.shop) ?? null, [...(job.channels ?? [])].sort()]);
 
 /**
  * Ask the providers for `jobs`, which may come from several watchers. A job of
@@ -83,7 +88,12 @@ export async function poll(jobs, { now, retryAt, log }) {
       throw mine.err;
     }
     try {
-      const answer = await job.api.availability(job.request, askedTarget(job), { context: contexts[provider], now, dir: sessionDir(job.shop), channels: job.channels });
+      const answer = await job.api.availability(job.request, askedTarget(job), {
+        context: contexts[provider],
+        now,
+        dir: sessionDir(job.shop),
+        channels: job.channels,
+      });
       timing.delete(shop);
       return answer;
     } catch (err) {

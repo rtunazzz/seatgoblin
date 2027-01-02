@@ -81,8 +81,10 @@ export function availabilitySlots(body, { date, timezone, currency, services, ur
     if (match[1] !== date) continue;
     const hhmm = match[2];
     // A flag that cannot be read may hide a seat; it must not read as "no seat".
-    if (typeof entry.HasStandardAvailability !== "boolean" ||
-        (!entry.HasStandardAvailability && !Array.isArray(entry.AvailablePromotions))) {
+    if (
+      typeof entry.HasStandardAvailability !== "boolean" ||
+      (!entry.HasStandardAvailability && !Array.isArray(entry.AvailablePromotions))
+    ) {
       throw new Error("unexpected Dish Cult slot availability");
     }
 

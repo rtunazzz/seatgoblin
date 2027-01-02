@@ -32,19 +32,51 @@ const STATE = {
           name: "Lunch",
           closed: false,
           shift_slots: [
-            { slot_name: "12:30", interval_in_minutes: 750, closed: false, marked_as_full: false, possible_guests: [1, 2, 3], waitlist_possible_guests: [] },
-            { slot_name: "13:00", interval_in_minutes: 780, closed: true, marked_as_full: false, possible_guests: [1, 2, 3], waitlist_possible_guests: [] },
+            {
+              slot_name: "12:30",
+              interval_in_minutes: 750,
+              closed: false,
+              marked_as_full: false,
+              possible_guests: [1, 2, 3],
+              waitlist_possible_guests: [],
+            },
+            {
+              slot_name: "13:00",
+              interval_in_minutes: 780,
+              closed: true,
+              marked_as_full: false,
+              possible_guests: [1, 2, 3],
+              waitlist_possible_guests: [],
+            },
           ],
         },
         {
           name: "Diner",
           closed: false,
-          shift_slots: [{ slot_name: "18:00", interval_in_minutes: 1080, closed: false, marked_as_full: false, possible_guests: [], waitlist_possible_guests: [2, 3, 4] }],
+          shift_slots: [
+            {
+              slot_name: "18:00",
+              interval_in_minutes: 1080,
+              closed: false,
+              marked_as_full: false,
+              possible_guests: [],
+              waitlist_possible_guests: [2, 3, 4],
+            },
+          ],
         },
         {
           name: "Gesloten",
           closed: true,
-          shift_slots: [{ slot_name: "23:00", interval_in_minutes: 1380, closed: false, marked_as_full: false, possible_guests: [2], waitlist_possible_guests: [] }],
+          shift_slots: [
+            {
+              slot_name: "23:00",
+              interval_in_minutes: 1380,
+              closed: false,
+              marked_as_full: false,
+              possible_guests: [2],
+              waitlist_possible_guests: [],
+            },
+          ],
         },
       ],
     },
@@ -61,16 +93,22 @@ const normal = (state, partySize = 2) =>
 
 test("tables and waitlist seats are the slots that name the party size, in the shop's clock", () => {
   const slots = normal(STATE);
-  assert.deepEqual(slots.map((s) => [s.seconds, s.mode, s.meal]), [
-    [12 * 3600 + 1800, "instant", "Lunch"],
-    [18 * 3600, "waitlist", "Diner"],
-  ]);
+  assert.deepEqual(
+    slots.map((s) => [s.seconds, s.mode, s.meal]),
+    [
+      [12 * 3600 + 1800, "instant", "Lunch"],
+      [18 * 3600, "waitlist", "Diner"],
+    ],
+  );
   assert.equal(slots[0].epoch, Date.parse("2026-12-20T12:30:00+01:00") / 1000);
   assert.equal(slots[0].url, `https://bookings.zenchef.com/results?rid=${RID}&day=2026-12-20&pax=2`);
   assert.equal(slots[0].note, null);
 
   // A party the shift seats and the waitlist also takes is a table, not a waitlist seat.
-  assert.deepEqual(normal(STATE, 3).map((s) => s.mode), ["instant", "waitlist"]);
+  assert.deepEqual(
+    normal(STATE, 3).map((s) => s.mode),
+    ["instant", "waitlist"],
+  );
   // A party neither list names is nothing at all.
   assert.deepEqual(normal(STATE, 9), []);
 });
@@ -78,7 +116,10 @@ test("tables and waitlist seats are the slots that name the party size, in the s
 test("a closed slot or shift is no table, whatever its party lists say", () => {
   const state = structuredClone(STATE);
   state.dailyAvailabilities["2026-12-20"].shifts[0].shift_slots[0].closed = true;
-  assert.deepEqual(normal(state).map((s) => s.mode), ["waitlist"]);
+  assert.deepEqual(
+    normal(state).map((s) => s.mode),
+    ["waitlist"],
+  );
 });
 
 test("a malformed time or a missing party list throws instead of reading as no table", () => {
@@ -100,10 +141,18 @@ test("a malformed time or a missing party list throws instead of reading as no t
 
 test("a late slot past midnight belongs to the next date and is left out", () => {
   const state = structuredClone(STATE);
-  state.dailyAvailabilities["2026-12-20"].shifts[1].shift_slots.push(
-    { slot_name: "00:30", interval_in_minutes: 1470, closed: false, marked_as_full: false, possible_guests: [2], waitlist_possible_guests: [] },
+  state.dailyAvailabilities["2026-12-20"].shifts[1].shift_slots.push({
+    slot_name: "00:30",
+    interval_in_minutes: 1470,
+    closed: false,
+    marked_as_full: false,
+    possible_guests: [2],
+    waitlist_possible_guests: [],
+  });
+  assert.deepEqual(
+    normal(state).map((s) => s.seconds),
+    [12 * 3600 + 1800, 18 * 3600],
   );
-  assert.deepEqual(normal(state).map((s) => s.seconds), [12 * 3600 + 1800, 18 * 3600]);
 });
 
 // A booking page as Next.js ships it: the state is an inline JSON blob.
@@ -132,8 +181,14 @@ test("availability probes the venue once per process, then reads the target date
     (url) => ({ url: String(url) }),
   );
   assert.equal(result.status, "ok");
-  assert.deepEqual(result.slots.map((s) => s.seconds), [12 * 3600 + 1800, 18 * 3600]);
-  assert.deepEqual(calls.map((c) => new URL(c.url).searchParams.get("day")), [null, "2026-12-20", "2026-12-20"]);
+  assert.deepEqual(
+    result.slots.map((s) => s.seconds),
+    [12 * 3600 + 1800, 18 * 3600],
+  );
+  assert.deepEqual(
+    calls.map((c) => new URL(c.url).searchParams.get("day")),
+    [null, "2026-12-20", "2026-12-20"],
+  );
 });
 
 test("one cycle reads each date once, whatever the party sizes", async () => {
@@ -141,11 +196,13 @@ test("one cycle reads each date once, whatever the party sizes", async () => {
   const context = createContext();
   const { result, calls } = await against(
     (request) => (new URL(request.url).searchParams.get("day") ? page(STATE) : page(VENUE)),
-    () =>
-      Promise.all([2, 3, 9].map((partySize) => availability({ ...shop, partySize }, { date: "2026-12-20" }, { context }))),
+    () => Promise.all([2, 3, 9].map((partySize) => availability({ ...shop, partySize }, { date: "2026-12-20" }, { context }))),
     (url) => ({ url: String(url) }),
   );
-  assert.deepEqual(result.map((r) => r.slots.map((s) => s.mode)), [["instant", "waitlist"], ["instant", "waitlist"], []]);
+  assert.deepEqual(
+    result.map((r) => r.slots.map((s) => s.mode)),
+    [["instant", "waitlist"], ["instant", "waitlist"], []],
+  );
   assert.equal(calls.filter((c) => new URL(c.url).searchParams.get("day") === "2026-12-20").length, 1);
 });
 

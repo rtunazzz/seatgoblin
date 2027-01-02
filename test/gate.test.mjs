@@ -1,6 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { slotKey, joinParties, mergePartySlots, mergePendingSlots, sameSeating, wanted, passesFilters, bookingEnabled, bookingPay, checkoutMode, pickBookingSlot } from "../src/gate.mjs";
+import {
+  slotKey,
+  joinParties,
+  mergePartySlots,
+  mergePendingSlots,
+  sameSeating,
+  wanted,
+  passesFilters,
+  bookingEnabled,
+  bookingPay,
+  checkoutMode,
+  pickBookingSlot,
+} from "../src/gate.mjs";
 
 const shop = (over = {}) => ({
   provider: "tablecheck",
@@ -25,7 +37,8 @@ test("wanted honours after and before, exclusive at before", () => {
 });
 
 test("slotKey separates providers, a waitlist from an instant seat, and a party size from another", () => {
-  const at = (over, mode = null, party = 2, epoch) => slotKey({ provider: "tablecheck", shop: "s", ...over }, "2026-12-20", 36_000, mode, party, epoch);
+  const at = (over, mode = null, party = 2, epoch) =>
+    slotKey({ provider: "tablecheck", shop: "s", ...over }, "2026-12-20", 36_000, mode, party, epoch);
   assert.equal(at({}), "tablecheck:s|2026-12-20|36000|2");
   assert.notEqual(at({}), at({ provider: "dishcult" }));
   assert.notEqual(at({}), at({}, "waitlist"));
@@ -46,7 +59,16 @@ test("sameSeating counts the epoch exactly or only when both seatings know it", 
 });
 
 test("joining a pending party variant keeps every key and party once and books the smallest party", () => {
-  const visible = slot({ key: "k4", keys: ["k4"], party: 4, parties: [4], attempted: false, bookingBlocked: false, unknown: false, reopenedKeys: ["k4"] });
+  const visible = slot({
+    key: "k4",
+    keys: ["k4"],
+    party: 4,
+    parties: [4],
+    attempted: false,
+    bookingBlocked: false,
+    unknown: false,
+    reopenedKeys: ["k4"],
+  });
   const pending = slot({ key: "k2", keys: ["k2", "k4"], party: 2, parties: [2, 4], attempted: true, bookingBlocked: true, unknown: true });
   const joined = joinParties(visible, pending);
   assert.deepEqual(
@@ -57,7 +79,16 @@ test("joining a pending party variant keeps every key and party once and books t
 });
 
 test("a pending alert joins the visible slot of its seating and instant, which keeps its key", () => {
-  const visible = slot({ key: "k4", keys: ["k4"], party: 4, parties: [4], attempted: false, bookingBlocked: false, unknown: false, reopenedKeys: ["k4"] });
+  const visible = slot({
+    key: "k4",
+    keys: ["k4"],
+    party: 4,
+    parties: [4],
+    attempted: false,
+    bookingBlocked: false,
+    unknown: false,
+    reopenedKeys: ["k4"],
+  });
   // A pending alert names its first party, whatever the smallest.
   const pending = slot({ key: "k4", keys: ["k4", "k2"], party: 4, parties: [4, 2], attempted: true, bookingBlocked: true, unknown: true });
   const [joined] = mergePendingSlots([visible], [pending]);
@@ -77,11 +108,15 @@ test("party merging preserves legacy and hub slots across both DST-fold instants
   const second = Date.parse("2026-11-01T06:00:00.000Z") / 1000;
   const legacy = () => ({
     ...slot({ key: "legacy-4", shop: on, date: "2026-11-01", epoch: first, seconds: 3_600 }),
-    party: 4, parties: [4], keys: ["legacy-4"],
+    party: 4,
+    parties: [4],
+    keys: ["legacy-4"],
   });
   const hub = () => ({
     ...slot({ key: "hub-2", shop: on, date: "2026-11-01", epoch: second, seconds: 3_600, bookingSupported: false }),
-    party: 2, parties: [2], keys: ["hub-2"],
+    party: 2,
+    parties: [2],
+    keys: ["hub-2"],
   });
 
   for (const order of ["legacy-first", "hub-first"]) {
@@ -115,7 +150,8 @@ test("normal same-slot party merging is preserved for legacy and monitor-only so
   for (const bookingSupported of [undefined, false]) {
     const make = (party) => ({
       ...slot({ key: `party-${party}`, party, bookingSupported }),
-      parties: [party], keys: [`party-${party}`],
+      parties: [party],
+      keys: [`party-${party}`],
     });
     const merged = mergePartySlots([make(4), make(2)]);
     assert.equal(merged.length, 1);
@@ -129,7 +165,8 @@ test("normal same-slot party merging is preserved for legacy and monitor-only so
 test("party merging never joins two providers that share a shop id", () => {
   const make = (provider, party) => ({
     ...slot({ key: `${provider}-${party}`, shop: shop({ provider }), party, bookingSupported: false }),
-    parties: [party], keys: [`${provider}-${party}`],
+    parties: [party],
+    keys: [`${provider}-${party}`],
   });
   const merged = mergePartySlots([make("tablecheck", 4), make("dishcult", 2), make("dishcult", 4)]);
   assert.equal(merged.length, 2);

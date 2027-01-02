@@ -39,4 +39,7 @@ export const hasAttr = (tag, name) => new RegExp(`(?:^|\\s)${name}(?:\\s|=|/|>|$
 export const withoutScripts = (html) => String(html).replace(/<(?:script|style)\b[\s\S]*?<\/(?:script|style)>/gi, " ");
 
 /** The visible text of an HTML fragment, whitespace collapsed. */
-export const stripTags = (html) => decodeEntities(withoutScripts(html).replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+export const stripTags = (html) =>
+  decodeEntities(withoutScripts(html).replace(/<[^>]+>/g, " "))
+    .replace(/\s+/g, " ")
+    .trim();

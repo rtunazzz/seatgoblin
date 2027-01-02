@@ -76,10 +76,14 @@ globalThis.fetch = async (input, options = {}) => {
     if (day === "2026-12-27") return response(withSlots([{}]));
     if (day === "2026-12-28") return response(withSlots([{ date: { start: "not-a-time" } }]));
     if (day === "2026-12-29") {
-      return response(withSlots([{
-        date: { start: "2026-12-29 17:00:00" },
-        payment: { deposit_fee: { amount: { token: "nested-invalid-fee-secret" } } },
-      }]));
+      return response(
+        withSlots([
+          {
+            date: { start: "2026-12-29 17:00:00" },
+            payment: { deposit_fee: { amount: { token: "nested-invalid-fee-secret" } } },
+          },
+        ]),
+      );
     }
     if (day === "2026-12-30") return response(withSlots([null]));
     if (day === "2026-12-31") return rawResponse("null");

@@ -4,7 +4,8 @@ import { readJson, USER_AGENT, XHR_ACCEPT } from "./http.mjs";
 import { record } from "./operations-contract.mjs";
 
 const SHOP_URL = /^https?:\/\/(?:www\.)?tablecheck\.com\/(?:([a-z]{2}(?:-[a-z]{2})?)\/)?shops\/([a-z0-9][a-z0-9-]*)(?:[/?#]|$)/i;
-const HUB_URL = /^https?:\/\/(?:www\.)?tablecheck\.com\/(?:([a-z]{2}(?:-[a-z]{2})?)\/)?([a-z0-9][a-z0-9-]*)\/reserve\/landing\/?(?:[?#].*)?$/i;
+const HUB_URL =
+  /^https?:\/\/(?:www\.)?tablecheck\.com\/(?:([a-z]{2}(?:-[a-z]{2})?)\/)?([a-z0-9][a-z0-9-]*)\/reserve\/landing\/?(?:[?#].*)?$/i;
 
 export function parseShop(raw) {
   if (!raw.shop || typeof raw.shop !== "string") throw new Error("shop is required (the TableCheck slug or shop URL)");
@@ -67,9 +68,14 @@ export function openSlots(slots, date) {
   for (const [epoch, slot] of Object.entries(day)) {
     if (!record(slot) || typeof slot.available !== "boolean") throw new Error("unexpected timetable payload");
     if (!slot.available) continue;
-    if (!/^\d+$/.test(epoch) || !Number.isSafeInteger(Number(epoch)) ||
-        !Number.isInteger(slot.seconds) || slot.seconds < 0 || slot.seconds >= 86_400 ||
-        (slot.meal != null && typeof slot.meal !== "string")) {
+    if (
+      !/^\d+$/.test(epoch) ||
+      !Number.isSafeInteger(Number(epoch)) ||
+      !Number.isInteger(slot.seconds) ||
+      slot.seconds < 0 ||
+      slot.seconds >= 86_400 ||
+      (slot.meal != null && typeof slot.meal !== "string")
+    ) {
       throw new Error("unexpected timetable payload");
     }
   }

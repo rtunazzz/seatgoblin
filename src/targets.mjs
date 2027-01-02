@@ -18,7 +18,9 @@ const MAX_SHOP_CHECKS = MAX_TARGET_DATES;
 export function checkBudget(where, targets, partySizes) {
   const checks = targets.length * partySizes.length;
   if (checks > MAX_SHOP_CHECKS) {
-    throw new Error(`config: ${where}: targets make ${checks} checks per cycle (${targets.length} dates × ${partySizes.length} party sizes); at most ${MAX_SHOP_CHECKS}`);
+    throw new Error(
+      `config: ${where}: targets make ${checks} checks per cycle (${targets.length} dates × ${partySizes.length} party sizes); at most ${MAX_SHOP_CHECKS}`,
+    );
   }
 }
 

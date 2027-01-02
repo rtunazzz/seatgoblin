@@ -1,7 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "./helpers/clock.mjs";
-import { availability, createContext, parseCalendar, parseShop, parseSeats, parseTimes, targets as hotPepperTargets } from "../src/hotpepper.mjs";
+import {
+  availability,
+  createContext,
+  parseCalendar,
+  parseShop,
+  parseSeats,
+  parseTimes,
+  targets as hotPepperTargets,
+} from "../src/hotpepper.mjs";
 import { availabilityJobs } from "../src/jobs.mjs";
 import { against } from "./helpers/http.mjs";
 
@@ -14,10 +22,7 @@ test("parseShop normalizes a shop id or URL, requires a course, and takes option
   assert.equal(shop.url, "https://www.hotpepper.jp/strJ001266228/");
   assert.deepEqual(shop.times, ["18:00", "19:00"]);
 
-  assert.equal(
-    parseShop({ shop: "https://www.hotpepper.jp/strJ001266228/", course: "d04", times: ["19:00"] }).shop,
-    "J001266228",
-  );
+  assert.equal(parseShop({ shop: "https://www.hotpepper.jp/strJ001266228/", course: "d04", times: ["19:00"] }).shop, "J001266228");
 
   assert.throws(() => parseShop({ shop: "J001266228", times: ["19:00"] }), /course is required/);
   assert.deepEqual(parseShop({ shop: "J001266228", course: "d04" }).times, []);
@@ -38,7 +43,10 @@ test("Hot Pepper retains yesterday only while a pinned watched late arrival is a
     { date: "2026-12-21", after: "18:00" },
     { date: "2026-12-22" },
   ]);
-  assert.deepEqual(hotPepperTargets(shop, Date.parse("2026-12-21T19:29:59Z")).map((target) => target.date), ["2026-12-21", "2026-12-22"]);
+  assert.deepEqual(
+    hotPepperTargets(shop, Date.parse("2026-12-21T19:29:59Z")).map((target) => target.date),
+    ["2026-12-21", "2026-12-22"],
+  );
   // At 04:30 the last late arrival has passed; the ordinary current date stays.
   assert.deepEqual(hotPepperTargets(shop, Date.parse("2026-12-21T19:30:00Z")), [{ date: "2026-12-22" }]);
 
@@ -53,19 +61,25 @@ test("Hot Pepper expands the previous exact, range, rolling and weekday selector
   const now = Date.parse("2026-12-21T15:01:00Z"); // Monday 21st has just ended in Tokyo.
   const base = { times: ["28:30"], timezone: "Asia/Tokyo" };
   // Overlapping selectors dedupe; the first one to name each date owns its window.
-  assert.deepEqual(hotPepperTargets({
-    ...base,
-    targets: [
+  assert.deepEqual(
+    hotPepperTargets(
+      {
+        ...base,
+        targets: [
+          { date: "2026-12-21", after: "18:00" },
+          { from: "2026-12-20", to: "2026-12-22", after: "20:00" },
+          { days: 3, after: "21:00" },
+        ],
+      },
+      now,
+    ),
+    [
       { date: "2026-12-21", after: "18:00" },
-      { from: "2026-12-20", to: "2026-12-22", after: "20:00" },
-      { days: 3, after: "21:00" },
+      { date: "2026-12-22", after: "20:00" },
+      { date: "2026-12-23", after: "21:00" },
+      { date: "2026-12-24", after: "21:00" },
     ],
-  }, now), [
-    { date: "2026-12-21", after: "18:00" },
-    { date: "2026-12-22", after: "20:00" },
-    { date: "2026-12-23", after: "21:00" },
-    { date: "2026-12-24", after: "21:00" },
-  ]);
+  );
   // Monday's rolling weekday target is retained even though today's Tuesday
   // expansion next matches a week later.
   assert.deepEqual(hotPepperTargets({ ...base, targets: [{ days: 8, weekdays: ["mon"], after: "17:00" }] }, now), [
@@ -77,23 +91,26 @@ test("Hot Pepper expands the previous exact, range, rolling and weekday selector
 
 test("Hot Pepper dynamic times cover the supported late range conservatively, then let it go", () => {
   const shop = { times: [], timezone: "Asia/Tokyo", targets: [{ days: 1 }] };
-  assert.deepEqual(hotPepperTargets(shop, Date.parse("2026-12-21T20:58:59Z")).map((target) => target.date), ["2026-12-21", "2026-12-22"]);
+  assert.deepEqual(
+    hotPepperTargets(shop, Date.parse("2026-12-21T20:58:59Z")).map((target) => target.date),
+    ["2026-12-21", "2026-12-22"],
+  );
   assert.deepEqual(hotPepperTargets(shop, Date.parse("2026-12-21T20:59:00Z")), [{ date: "2026-12-22" }]);
 });
 
 test("a retained late date counts toward the 366-check budget; other providers move at local midnight", () => {
   const base = { shop: "J001231778", course: "d04", timezone: "Asia/Tokyo", partySize: 1, partySizes: [1], targets: [{ days: 366 }] };
   const now = Date.parse("2026-12-21T15:01:00Z");
-  assert.throws(
-    () => availabilityJobs([{ ...base, provider: "hotpepper", times: ["28:30"] }], now),
-    /targets make 367 checks per cycle/,
-  );
+  assert.throws(() => availabilityJobs([{ ...base, provider: "hotpepper", times: ["28:30"] }], now), /targets make 367 checks per cycle/);
   const late = availabilityJobs([{ ...base, targets: [{ days: 365 }], provider: "hotpepper", times: ["28:30"] }], now);
   assert.equal(late.length, 366);
   assert.equal(late[0].target.date, "2026-12-21");
   const jobs = availabilityJobs([{ ...base, provider: "tablecheck", times: [] }], now);
   assert.equal(jobs.length, 366);
-  assert.equal(jobs.some(({ target }) => target.date === "2026-12-21"), false);
+  assert.equal(
+    jobs.some(({ target }) => target.date === "2026-12-21"),
+    false,
+  );
   assert.equal(jobs[0].target.date, "2026-12-22");
 });
 
@@ -138,7 +155,9 @@ test("parseSeats decodes the seat name and the reserve link before checking the 
     { seat: "カウンター&テーブル", url: "https://www.hotpepper.jp/strJ001266228/yoyaku/reserve/20261226_1900_rpn2_cnod04_rsi1/" },
   ]);
   // An escaped link to another host is refused once decoded.
-  assert.deepEqual(parseSeats(card("カウンター", "&#x2F;&#x2F;reserve.example/strJ001266228/yoyaku/reserve/x/"), "J001266228"), [{ seat: "カウンター", url: null }]);
+  assert.deepEqual(parseSeats(card("カウンター", "&#x2F;&#x2F;reserve.example/strJ001266228/yoyaku/reserve/x/"), "J001266228"), [
+    { seat: "カウンター", url: null },
+  ]);
 });
 
 test("parseSeats reads the explicit no-seats marker", () => {
@@ -199,15 +218,42 @@ const month = (title, days) =>
     .join("")}</tr></table>`;
 const CALENDAR_HTML =
   `<ul class="chooseMonth"><li class="chooseNextMonth"><a>次の月</a></li></ul>` +
-  month("202612", [[9, ""], [10, "休"], [11, "TEL"], [20, "◎"], [21, "×"]]) +
-  month("202701", [[3, "休"], [19, "◎"], [20, "□"], [25, "新"]]) +
+  month("202612", [
+    [9, ""],
+    [10, "休"],
+    [11, "TEL"],
+    [20, "◎"],
+    [21, "×"],
+  ]) +
+  month("202701", [
+    [3, "休"],
+    [19, "◎"],
+    [20, "□"],
+    [25, "新"],
+  ]) +
   `<ul class="calendarIcnDescription"><li><span class="enabled">◎</span>：即予約可</li></ul>`;
 
 test("parseCalendar keys each day's mark by the month Hot Pepper titled the table with", () => {
   const months = parseCalendar(CALENDAR_HTML);
   assert.deepEqual([...months.keys()], ["202612", "202701"]);
-  assert.deepEqual([...months.get("202612")], [["10", "休"], ["11", "TEL"], ["20", "◎"], ["21", "×"]]);
-  assert.deepEqual([...months.get("202701")], [["03", "休"], ["19", "◎"], ["20", "□"], ["25", "新"]]);
+  assert.deepEqual(
+    [...months.get("202612")],
+    [
+      ["10", "休"],
+      ["11", "TEL"],
+      ["20", "◎"],
+      ["21", "×"],
+    ],
+  );
+  assert.deepEqual(
+    [...months.get("202701")],
+    [
+      ["03", "休"],
+      ["19", "◎"],
+      ["20", "□"],
+      ["25", "新"],
+    ],
+  );
 });
 
 test("parseCalendar refuses an unrecognised fragment instead of claiming a closed day", () => {
@@ -217,8 +263,7 @@ test("parseCalendar refuses an unrecognised fragment instead of claiming a close
 const STOCK_PATH = "/CSP/imrCourseCalendar/ajaxCourseFullDateStock";
 const CALENDAR_PATH = "/CSP/psi060/ajaxCalendar";
 
-const seats = () =>
-  new Response(card("カウンター", "/strJ000000002/yoyaku/reserve/20261220_1800_rpn2_cnod04_rsi1/"));
+const seats = () => new Response(card("カウンター", "/strJ000000002/yoyaku/reserve/20261220_1800_rpn2_cnod04_rsi1/"));
 const calendar = () => new Response(CALENDAR_HTML);
 const counts = (calls) => ({
   calendar: calls.filter((url) => url.startsWith(`https://www.hotpepper.jp${CALENDAR_PATH}`)).length,
@@ -251,19 +296,31 @@ test("a closed or phone-only day is disabled without a per-time request", async 
 
   // The next cycle reads the calendar afresh.
   const next = await against(calendar, () =>
-    availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date: "2026-12-10" }, { context: createContext(), now: BEFORE }));
+    availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date: "2026-12-10" }, { context: createContext(), now: BEFORE }),
+  );
   assert.deepEqual(counts(next.calls), { calendar: 1, stock: 0 });
 });
 
 test("overlapping windows of one shop ask each arrival time once a cycle", async () => {
-  const shop = { ...parseShop({ shop: "J000000005", course: "d04", times: ["17:00", "18:00", "19:00"] }), partySize: 2, timezone: "Asia/Tokyo" };
+  const shop = {
+    ...parseShop({ shop: "J000000005", course: "d04", times: ["17:00", "18:00", "19:00"] }),
+    partySize: 2,
+    timezone: "Asia/Tokyo",
+  };
   const context = createContext();
   const { result, calls } = await against(
     (url) => (url.includes(CALENDAR_PATH) ? calendar() : seats()),
-    () => Promise.all([{ date: "2026-12-20", before: "19:00" }, { date: "2026-12-20", after: "18:00" }, { date: "2026-12-20" }]
-      .map((target) => availability(shop, target, { context, now: BEFORE }))),
+    () =>
+      Promise.all(
+        [{ date: "2026-12-20", before: "19:00" }, { date: "2026-12-20", after: "18:00" }, { date: "2026-12-20" }].map((target) =>
+          availability(shop, target, { context, now: BEFORE }),
+        ),
+      ),
   );
-  assert.deepEqual(result.map((r) => r.slots.length), [2, 2, 3]);
+  assert.deepEqual(
+    result.map((r) => r.slots.length),
+    [2, 2, 3],
+  );
   assert.deepEqual(counts(calls), { calendar: 1, stock: 3 });
 });
 
@@ -301,7 +358,9 @@ test("a day that may hold seats keeps its per-time requests, from one calendar r
       const context = createContext();
       // One date at a time: the later ones must reuse what the first one cached.
       for (const date of dates) {
-        out.push(await availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date, before: "19:00" }, { context, now: BEFORE }));
+        out.push(
+          await availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date, before: "19:00" }, { context, now: BEFORE }),
+        );
       }
       return out;
     },
@@ -313,7 +372,10 @@ test("a day that may hold seats keeps its per-time requests, from one calendar r
   );
   // One course at chosen arrival times never proves a seat gone, and a date
   // the calendar does not mark is incomplete besides.
-  assert.deepEqual(result.map((r) => r.coverage), ["filtered", "filtered", "partial"]);
+  assert.deepEqual(
+    result.map((r) => r.coverage),
+    ["filtered", "filtered", "partial"],
+  );
   assert.equal(result[2].coverageDetail, "the day calendar has no mark for this date");
   // ◎ and □ are checked. Both months come from one answer; the last date falls
   // outside them and is checked anyway.
@@ -334,10 +396,7 @@ test("an unreadable calendar fails the date instead of guessing or falling back 
   ];
   for (const [respond, error] of cases) {
     const { calls } = await against(respond, () =>
-      assert.rejects(
-        availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date: "2026-12-20" }, { now: BEFORE }),
-        error,
-      ),
+      assert.rejects(availability({ ...shop, partySize: 2, timezone: "Asia/Tokyo" }, { date: "2026-12-20" }, { now: BEFORE }), error),
     );
     assert.deepEqual(counts(calls), { calendar: 1, stock: 0 });
   }
@@ -355,7 +414,10 @@ test("an unmarked day in a titled month is checked, partial, and alerts with the
       () => availability(shop, { date: "2026-12-09" }, { now: BEFORE }),
     );
     assert.equal(result.coverage, "partial");
-    assert.deepEqual(result.slots.map((slot) => slot.url), [url]);
+    assert.deepEqual(
+      result.slots.map((slot) => slot.url),
+      [url],
+    );
     assert.deepEqual(counts(calls), { calendar: 1, stock: 1 });
   }
 });

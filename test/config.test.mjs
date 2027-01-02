@@ -77,14 +77,20 @@ test("providers mix in one config", () => {
     ],
   });
   const cfg = loadConfig(file);
-  assert.deepEqual(cfg.shops.map((s) => s.provider), ["tablecheck", "tabelog"]);
+  assert.deepEqual(
+    cfg.shops.map((s) => s.provider),
+    ["tablecheck", "tabelog"],
+  );
   assert.equal(cfg.shops[0].booking.enabled, false);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("unknown providers are rejected", () => {
   const { file, dir } = writeConfig({ shops: [{ provider: "opentable", shop: "x", targets: [target] }] });
-  assert.throws(() => loadConfig(file), /unknown \(tablecheck, tabelog, pocketconcierge, hotpepper, resy, dishcult, restaurantweek, zenchef, guestplan, nesnezeno\)/);
+  assert.throws(
+    () => loadConfig(file),
+    /unknown \(tablecheck, tabelog, pocketconcierge, hotpepper, resy, dishcult, restaurantweek, zenchef, guestplan, nesnezeno\)/,
+  );
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -106,10 +112,13 @@ test("a top-level booking applies only to shops with checkout", () => {
     ],
   });
   const cfg = loadConfig(file);
-  assert.deepEqual(cfg.shops.map((s) => [s.provider, s.booking.enabled, s.booking.pay]), [
-    ["tablecheck", true, true],
-    ["tabelog", false, false],
-  ]);
+  assert.deepEqual(
+    cfg.shops.map((s) => [s.provider, s.booking.enabled, s.booking.pay]),
+    [
+      ["tablecheck", true, true],
+      ["tabelog", false, false],
+    ],
+  );
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -128,7 +137,10 @@ test("a Tabelog shop sets the floor the schedule keeps under every interval", ()
   fs.rmSync(plain.dir, { recursive: true, force: true });
 
   const mixed = writeConfig({
-    shops: [{ shop: "one", targets: [target] }, { provider: "tabelog", shop: tabelogUrl, targets: [target] }],
+    shops: [
+      { shop: "one", targets: [target] },
+      { provider: "tabelog", shop: tabelogUrl, targets: [target] },
+    ],
   });
   assert.equal(loadConfig(mixed.file).poll.floor, 120);
   fs.rmSync(mixed.dir, { recursive: true, force: true });
@@ -238,7 +250,12 @@ test("the exact v2 landing URL and mixed-case slugs normalize consistently", () 
   assert.equal(loadConfig(bare.file).shops[0].shop, "ginza-x");
   fs.rmSync(bare.dir, { recursive: true, force: true });
 
-  const duplicate = writeConfig({ shops: [{ shop: "One", targets: [target] }, { shop: "one", targets: [target] }] });
+  const duplicate = writeConfig({
+    shops: [
+      { shop: "One", targets: [target] },
+      { shop: "one", targets: [target] },
+    ],
+  });
   assert.throws(() => loadConfig(duplicate.file), /duplicate shop/);
   fs.rmSync(duplicate.dir, { recursive: true, force: true });
 });
@@ -254,7 +271,10 @@ test("provider is inferred per shop from pasted URLs", () => {
     ],
   });
   const cfg = loadConfig(file);
-  assert.deepEqual(cfg.shops.map((s) => s.provider), ["tabelog", "resy", "hotpepper", "pocketconcierge"]);
+  assert.deepEqual(
+    cfg.shops.map((s) => s.provider),
+    ["tabelog", "resy", "hotpepper", "pocketconcierge"],
+  );
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -297,9 +317,7 @@ test("partySize accepts an array and dedupes it", () => {
 test("filters merge global into shop and reject what the provider cannot evaluate", () => {
   const { file, dir } = writeConfig({
     filter: { minNoticeHours: 2 },
-    shops: [
-      { provider: "pocketconcierge", shop: "245550", filter: { meal: "dinner", maxPrice: 15000 }, targets: [target] },
-    ],
+    shops: [{ provider: "pocketconcierge", shop: "245550", filter: { meal: "dinner", maxPrice: 15000 }, targets: [target] }],
   });
   const filter = loadConfig(file).shops[0].filter;
   assert.deepEqual(filter.meal, ["dinner"]);
@@ -308,7 +326,9 @@ test("filters merge global into shop and reject what the provider cannot evaluat
   fs.rmSync(dir, { recursive: true, force: true });
 
   const bad = writeConfig({
-    shops: [{ provider: "tabelog", shop: "https://tabelog.com/en/tokyo/A1301/A130101/13277198/", filter: { meal: "dinner" }, targets: [target] }],
+    shops: [
+      { provider: "tabelog", shop: "https://tabelog.com/en/tokyo/A1301/A130101/13277198/", filter: { meal: "dinner" }, targets: [target] },
+    ],
   });
   assert.throws(() => loadConfig(bad.file), /does not expose a meal service/);
   fs.rmSync(bad.dir, { recursive: true, force: true });
@@ -336,23 +356,23 @@ test("an exact date keeps its window and gains nothing else", (t) => {
 test("a range is normalized with its window and weekday list", (t) => {
   assert.deepEqual(load(t, [{ from: "2026-12-24", to: "2026-12-26" }]), [{ from: "2026-12-24", to: "2026-12-26" }]);
   // Weekdays come out lowercase, unique and in week order whatever the input order.
-  assert.deepEqual(
-    load(t, [{ from: "2026-12-01", to: "2026-12-31", weekdays: ["Sun", "sat", "sun"], after: "18:00" }]),
-    [{ from: "2026-12-01", to: "2026-12-31", weekdays: ["sat", "sun"], after: "18:00" }],
-  );
+  assert.deepEqual(load(t, [{ from: "2026-12-01", to: "2026-12-31", weekdays: ["Sun", "sat", "sun"], after: "18:00" }]), [
+    { from: "2026-12-01", to: "2026-12-31", weekdays: ["sat", "sun"], after: "18:00" },
+  ]);
 });
 
 test("a rolling window is normalized with its horizon, weekdays and window", (t) => {
   assert.deepEqual(load(t, [{ days: 14 }]), [{ days: 14 }]);
-  assert.deepEqual(load(t, [{ days: 366, weekdays: ["fri"], before: "21:00" }]), [
-    { days: 366, weekdays: ["fri"], before: "21:00" },
-  ]);
+  assert.deepEqual(load(t, [{ days: 366, weekdays: ["fri"], before: "21:00" }]), [{ days: 366, weekdays: ["fri"], before: "21:00" }]);
 });
 
 test("an exact date inside a range is the exception; a repeated one is a mistake", (t) => {
-  const selectors = [{ date: "2026-12-25", before: "16:00" }, { from: "2026-12-24", to: "2026-12-26" }];
+  const selectors = [
+    { date: "2026-12-25", before: "16:00" },
+    { from: "2026-12-24", to: "2026-12-26" },
+  ];
   assert.deepEqual(load(t, selectors), selectors);
-  assert.throws(() => load(t, [target, { date: "2026-12-08", after: "18:00" }]), 'shops[0]: duplicate target date 2026-12-08');
+  assert.throws(() => load(t, [target, { date: "2026-12-08", after: "18:00" }]), "shops[0]: duplicate target date 2026-12-08");
 });
 
 test("a target is exactly one of a date, a range, and a rolling window", (t) => {
@@ -503,10 +523,13 @@ test("Dutch platforms default to Europe/Amsterdam for the shop and the poll wind
     ],
   });
   const cfg = loadConfig(file);
-  assert.deepEqual(cfg.shops.map((s) => [s.provider, s.shop, s.timezone]), [
-    ["zenchef", "366142", "Europe/Amsterdam"],
-    ["guestplan", "50315", "Europe/Amsterdam"],
-  ]);
+  assert.deepEqual(
+    cfg.shops.map((s) => [s.provider, s.shop, s.timezone]),
+    [
+      ["zenchef", "366142", "Europe/Amsterdam"],
+      ["guestplan", "50315", "Europe/Amsterdam"],
+    ],
+  );
   assert.equal(cfg.timezone, "Europe/Amsterdam");
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -522,11 +545,14 @@ test("Dutch platforms keep Europe/Amsterdam over a global timezone, which still 
   });
   const cfg = loadConfig(file);
   assert.equal(cfg.timezone, "Asia/Tokyo");
-  assert.deepEqual(cfg.shops.map((s) => [s.provider, s.timezone]), [
-    ["zenchef", "Europe/Amsterdam"],
-    ["guestplan", "Europe/Amsterdam"],
-    ["dishcult", "Europe/Prague"],
-  ]);
+  assert.deepEqual(
+    cfg.shops.map((s) => [s.provider, s.timezone]),
+    [
+      ["zenchef", "Europe/Amsterdam"],
+      ["guestplan", "Europe/Amsterdam"],
+      ["dishcult", "Europe/Prague"],
+    ],
+  );
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -592,10 +618,13 @@ test("Czech platforms default to Europe/Prague for the shop and the poll window"
     ],
   });
   const cfg = loadConfig(file);
-  assert.deepEqual(cfg.shops.map((s) => [s.provider, s.shop, s.timezone]), [
-    ["dishcult", "stangl", "Europe/Prague"],
-    ["restaurantweek", "le-petit-beefbar-au-grand-cafe", "Europe/Prague"],
-  ]);
+  assert.deepEqual(
+    cfg.shops.map((s) => [s.provider, s.shop, s.timezone]),
+    [
+      ["dishcult", "stangl", "Europe/Prague"],
+      ["restaurantweek", "le-petit-beefbar-au-grand-cafe", "Europe/Prague"],
+    ],
+  );
   assert.equal(cfg.timezone, "Europe/Prague");
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -613,12 +642,16 @@ test("Czech platforms keep Europe/Prague over a global timezone, which still set
     });
     const cfg = loadConfig(file);
     assert.equal(cfg.timezone, zone, "the poll schedule follows the global zone");
-    assert.deepEqual(cfg.shops.map((s) => [s.provider, s.timezone]), [
-      ["dishcult", "Europe/Prague"],
-      ["restaurantweek", "Europe/Prague"],
-      ["nesnezeno", "Europe/Prague"],
-      ["tablecheck", zone],
-    ], zone);
+    assert.deepEqual(
+      cfg.shops.map((s) => [s.provider, s.timezone]),
+      [
+        ["dishcult", "Europe/Prague"],
+        ["restaurantweek", "Europe/Prague"],
+        ["nesnezeno", "Europe/Prague"],
+        ["tablecheck", zone],
+      ],
+      zone,
+    );
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -633,11 +666,14 @@ test("Japan-only platforms keep Asia/Tokyo over a global timezone", () => {
     ],
   });
   const cfg = loadConfig(file);
-  assert.deepEqual(cfg.shops.map((s) => [s.provider, s.timezone]), [
-    ["pocketconcierge", "Asia/Tokyo"],
-    ["tabelog", "Asia/Tokyo"],
-    ["hotpepper", "Asia/Tokyo"],
-  ]);
+  assert.deepEqual(
+    cfg.shops.map((s) => [s.provider, s.timezone]),
+    [
+      ["pocketconcierge", "Asia/Tokyo"],
+      ["tabelog", "Asia/Tokyo"],
+      ["hotpepper", "Asia/Tokyo"],
+    ],
+  );
   assert.equal(cfg.timezone, "Europe/London");
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -651,15 +687,26 @@ test("a per-shop timezone wins over the platform default and the global one", ()
     ],
   });
   const cfg = loadConfig(file);
-  assert.deepEqual(cfg.shops.map((s) => s.timezone), ["Europe/London", "Europe/Berlin"]);
+  assert.deepEqual(
+    cfg.shops.map((s) => s.timezone),
+    ["Europe/London", "Europe/Berlin"],
+  );
   assert.equal(cfg.timezone, "Asia/Tokyo");
   fs.rmSync(dir, { recursive: true, force: true });
 
   // Mixed platforms without a global timezone keep the default for the poll window.
-  const mixed = writeConfig({ shops: [{ shop: "one", targets: [target] }, { provider: "restaurantweek", shop: "demo", targets: [target] }] });
+  const mixed = writeConfig({
+    shops: [
+      { shop: "one", targets: [target] },
+      { provider: "restaurantweek", shop: "demo", targets: [target] },
+    ],
+  });
   const mixedCfg = loadConfig(mixed.file);
   assert.equal(mixedCfg.timezone, "Asia/Tokyo");
-  assert.deepEqual(mixedCfg.shops.map((s) => s.timezone), ["Asia/Tokyo", "Europe/Prague"]);
+  assert.deepEqual(
+    mixedCfg.shops.map((s) => s.timezone),
+    ["Asia/Tokyo", "Europe/Prague"],
+  );
   fs.rmSync(mixed.dir, { recursive: true, force: true });
 });
 
@@ -687,10 +734,13 @@ test("the dateless provider accepts omitted or empty targets and keeps explicit 
     ],
   });
   const cfg = loadConfig(file);
-  assert.deepEqual(cfg.shops.map((shop) => [shop.provider, shop.shop, shop.targets, shop.timezone]), [
-    ["nesnezeno", "50.0755,14.4378", [], "Europe/Prague"],
-    ["nesnezeno", "49.1951,16.6068", [], "Europe/Prague"],
-  ]);
+  assert.deepEqual(
+    cfg.shops.map((shop) => [shop.provider, shop.shop, shop.targets, shop.timezone]),
+    [
+      ["nesnezeno", "50.0755,14.4378", [], "Europe/Prague"],
+      ["nesnezeno", "49.1951,16.6068", [], "Europe/Prague"],
+    ],
+  );
   assert.equal(cfg.shops[0].filter.maxPrice, 99);
   assert.equal(cfg.shops[1].radius, 5);
   assert.equal(cfg.timezone, "Europe/Prague");
@@ -705,7 +755,10 @@ test("the dateless provider rejects dates, unsupported filters, and checkout", (
     { provider: "nesnezeno", shop: "50.0755,14.4378", booking: { enabled: true }, targets: [] },
   ]) {
     const { file, dir } = writeConfig({ shops: [raw] });
-    assert.throws(() => loadConfig(file), /dateless providers|no bookable slot time|does not expose a meal service|not available for nesnezeno/);
+    assert.throws(
+      () => loadConfig(file),
+      /dateless providers|no bookable slot time|does not expose a meal service|not available for nesnezeno/,
+    );
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -720,10 +773,13 @@ test("a dateless shop changes neither its neighbours' target validation nor its 
 
   const rolling = beside({ shop: "one", targets: [{ days: 3, weekdays: ["SAT"] }] });
   assert.doesNotThrow(rolling);
-  assert.deepEqual(rolling().shops.map((shop) => [shop.provider, shop.targets]), [
-    ["tablecheck", [{ days: 3, weekdays: ["sat"] }]],
-    ["nesnezeno", []],
-  ]);
+  assert.deepEqual(
+    rolling().shops.map((shop) => [shop.provider, shop.targets]),
+    [
+      ["tablecheck", [{ days: 3, weekdays: ["sat"] }]],
+      ["nesnezeno", []],
+    ],
+  );
   // Beside a dateless shop the dated one is still validated and budgeted as anywhere else.
   assert.throws(() => beside({ shop: "one", targets: [{ days: 3, weekday: ["sat"] }] })(), 'targets[0]: unknown key "weekday"');
   assert.throws(() => beside({ shop: "one", partySize: [1, 2], targets: [{ days: 366 }] })(), /targets make 732 checks per cycle/);

@@ -90,8 +90,9 @@ export function readAlerts(stateFile) {
 // A claim records its seating's clock time and no mode, so it is matched at
 // that resolution rather than as a seating.
 function claimSeating(held, record) {
-  return held?.provider === record.provider && held.shop === record.shop &&
-    held.date === record.date && held.time === fmtClock(record.seconds);
+  return (
+    held?.provider === record.provider && held.shop === record.shop && held.date === record.date && held.time === fmtClock(record.seconds)
+  );
 }
 
 /**

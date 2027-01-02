@@ -6,11 +6,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 test("mapLimit keeps to its limit and holds each result at its item's index", async () => {
   const gates = new Map();
-  const all = mapLimit(
-    [0, 1, 2, 3, 4, 5],
-    2,
-    (item) => new Promise((resolve) => gates.set(item, () => resolve(item * 10))),
-  );
+  const all = mapLimit([0, 1, 2, 3, 4, 5], 2, (item) => new Promise((resolve) => gates.set(item, () => resolve(item * 10))));
   await tick();
   assert.deepEqual([...gates.keys()], [0, 1], "a third item started before one finished");
 

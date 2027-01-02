@@ -82,8 +82,7 @@ const SCOPE_HASH = /^[0-9a-f]{64}$/;
 const SEARCH_LIMITATION = `Only one page of up to ${CATALOGUE_PAGE} Pocket Concierge venues is returned per call; continue with --page. Absence from search does not prove a venue does not exist.`;
 const UNPUBLISHED_LIMITATION =
   "Unpublished venues are returned with a limitedScopeHash and a null url. They have no public page, and the watcher cannot select one by hash: a numeric id is accepted, and availability reads do not check the published flag.";
-const AVAILABILITY_LIMITATION =
-  "Only public availability is read; secret seats need a signed-in session and are not included.";
+const AVAILABILITY_LIMITATION = "Only public availability is read; secret seats need a signed-in session and are not included.";
 
 // A requested list that is absent or malformed is a schema error; null is empty.
 function list(value) {
@@ -239,12 +238,14 @@ async function searchCatalogue(args) {
   if (args.page !== undefined && !/^[1-9]\d{0,3}$/.test(args.page)) throw invalid("--page must be a positive page number");
   const page = Number(args.page ?? 1);
   const { areaIds, cuisines } = await filterIds(filterValues(args.area, "area"), filterValues(args.cuisine, "cuisine"));
-  const search = (await guest(CATALOGUE_QUERY, {
-    pagination: { page, limit: CATALOGUE_PAGE },
-    keyword: args.query?.trim() || undefined,
-    areaIds: areaIds.length ? areaIds : undefined,
-    cuisines: cuisines.length ? cuisines : undefined,
-  })).venuesSearch;
+  const search = (
+    await guest(CATALOGUE_QUERY, {
+      pagination: { page, limit: CATALOGUE_PAGE },
+      keyword: args.query?.trim() || undefined,
+      areaIds: areaIds.length ? areaIds : undefined,
+      cuisines: cuisines.length ? cuisines : undefined,
+    })
+  ).venuesSearch;
   if (!record(search)) throw providerSchema();
   const collection = list(search.collection);
   // A page longer than the limit asked for is not truncated: nothing says

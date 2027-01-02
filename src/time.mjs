@@ -23,7 +23,11 @@ function formatter(timeZone) {
 
 // Wall-clock parts in a named timezone, with a numeric epoch for that same wall time.
 export function localParts(ms, timeZone) {
-  const p = Object.fromEntries(formatter(timeZone).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  const p = Object.fromEntries(
+    formatter(timeZone)
+      .formatToParts(new Date(ms))
+      .map((x) => [x.type, x.value]),
+  );
   return {
     date: `${p.year}-${p.month}-${p.day}`,
     hour: Number(p.hour),
@@ -113,8 +117,10 @@ export function validTimezone(value) {
 
 /** Whether seconds past local midnight fall in a target's window: `after` inclusive, `before` exclusive. */
 export function inWindow(target, seconds) {
-  return (target.after === undefined || seconds >= parseClock(target.after)) &&
-    (target.before === undefined || seconds < parseClock(target.before));
+  return (
+    (target.after === undefined || seconds >= parseClock(target.after)) &&
+    (target.before === undefined || seconds < parseClock(target.before))
+  );
 }
 
 export function addDays(date, n) {

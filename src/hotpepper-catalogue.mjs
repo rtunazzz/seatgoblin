@@ -2,20 +2,8 @@
 // and its per-course seat calendar. Every read is anonymous. There is no venue
 // search: Hot Pepper's official search API needs a developer key, and no
 // anonymous one was verified.
-import {
-  availabilityDisabled,
-  availabilityIncomplete,
-  availabilityTarget,
-  invalid,
-  missing,
-} from "./operations-contract.mjs";
-import {
-  availability,
-  createContext,
-  pageTimes,
-  parseShopId,
-  timezone,
-} from "./hotpepper-client.mjs";
+import { availabilityDisabled, availabilityIncomplete, availabilityTarget, invalid, missing } from "./operations-contract.mjs";
+import { availability, createContext, pageTimes, parseShopId, timezone } from "./hotpepper-client.mjs";
 import { fmtClock } from "./time.mjs";
 
 const COURSE = /^[a-zA-Z0-9_-]{1,64}$/;

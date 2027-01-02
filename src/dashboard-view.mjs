@@ -13,8 +13,17 @@ import { escapeHTML } from "./html.mjs";
 const LOG_TAIL_BYTES = 256 * 1024;
 const LIFECYCLE = new Set(["start", "check", "check-failed", "sleep", "stop", "fatal", "uncaught-exception", "unhandled-rejection"]);
 const ACTIVITY = new Set([
-  "notified", "booking-attempt", "booking-result", "booking-attempt-failed", "booking-prepared", "booked",
-  "booking-interrupted", "booking-killed", "booking-spawn-failed", "checkout-paused", "checkout-claimed",
+  "notified",
+  "booking-attempt",
+  "booking-result",
+  "booking-attempt-failed",
+  "booking-prepared",
+  "booked",
+  "booking-interrupted",
+  "booking-killed",
+  "booking-spawn-failed",
+  "checkout-paused",
+  "checkout-claimed",
 ]);
 
 /** The JSON events of a log text; a line cut by the tail or garbled is skipped. */
@@ -57,16 +66,21 @@ function lifecycleStatus(events, now) {
   if (!last) return { label: "No watcher events in the log", at: null };
   const at = last.ts;
   switch (last.event) {
-    case "start": return { label: "Started", at };
-    case "check": return { label: "Checked", at };
-    case "check-failed": return { label: "Failing", at };
-    case "stop": return { label: `Stopped (${last.reason})`, at };
+    case "start":
+      return { label: "Started", at };
+    case "check":
+      return { label: "Checked", at };
+    case "check-failed":
+      return { label: "Failing", at };
+    case "stop":
+      return { label: `Stopped (${last.reason})`, at };
     case "sleep": {
       if (now - Date.parse(last.until) > OVERDUE_MS) return { label: `Overdue: next check was due at ${last.until}`, at };
       const failing = lifecycle.at(-2)?.event === "check-failed";
       return { label: `${failing ? "Failing" : "Sleeping"}, next check at ${last.until}`, at };
     }
-    default: return { label: "Crashed", at };
+    default:
+      return { label: "Crashed", at };
   }
 }
 
@@ -85,23 +99,40 @@ export function projectDashboard({ config, events, state, alerts, claim, now = D
   const label = (id) => names.get(id) ?? id;
   const held = claim.value ? attempt(() => JSON.parse(claim.value)).value : null;
   const run = events.findLast((event) => event.event === "start" || event.event === "sleep");
-  const slots = state.error ? state : (state.value?.observations ?? [])
-    .filter((record) => record.status === "available")
-    .map((record) => {
-      const key = parseSlotKey(record.key);
-      return { shop: label(key.shop), date: key.date, time: fmtClock(key.seconds), party: key.party, mode: key.mode, seen: state.value.seen.includes(record.key) };
-    });
+  const slots = state.error
+    ? state
+    : (state.value?.observations ?? [])
+        .filter((record) => record.status === "available")
+        .map((record) => {
+          const key = parseSlotKey(record.key);
+          return {
+            shop: label(key.shop),
+            date: key.date,
+            time: fmtClock(key.seconds),
+            party: key.party,
+            mode: key.mode,
+            seen: state.value.seen.includes(record.key),
+          };
+        });
   return {
     status: lifecycleStatus(events, now),
     dryRun: run?.dryRun ?? null,
     checkout: run ? Object.entries(run.checkout ?? {}).map(([id, mode]) => ({ shop: label(id), mode })) : null,
     slots,
     claim,
-    pending: alerts.error ? alerts : alerts.value.map((record) => ({
-      shop: label(shopId(record)), date: record.date, time: fmtClock(record.seconds), parties: record.parties,
-      unknown: claimUnknown(held, record),
-    })),
-    activity: events.filter((event) => ACTIVITY.has(event.event)).slice(-15).reverse()
+    pending: alerts.error
+      ? alerts
+      : alerts.value.map((record) => ({
+          shop: label(shopId(record)),
+          date: record.date,
+          time: fmtClock(record.seconds),
+          parties: record.parties,
+          unknown: claimUnknown(held, record),
+        })),
+    activity: events
+      .filter((event) => ACTIVITY.has(event.event))
+      .slice(-15)
+      .reverse()
       .map((event) => ({ ...event, shop: event.provider ? label(shopId(event)) : event.shop })),
   };
 }
@@ -141,7 +172,8 @@ function isLink(file) {
   }
 }
 
-const list = (items, empty) => items.length ? `<ul>${items.map((item) => `<li>${item}</li>`).join("")}</ul>` : `<p class="empty">${empty}</p>`;
+const list = (items, empty) =>
+  items.length ? `<ul>${items.map((item) => `<li>${item}</li>`).join("")}</ul>` : `<p class="empty">${empty}</p>`;
 // Raw errors stay in the terminal: they can carry paths and log contents.
 const unreadable = (source) => `<p class="notice">${escapeHTML(source)} is unreadable.</p>`;
 const seatingHTML = (item) => [item.shop, item.date, item.time].filter(Boolean).map(escapeHTML).join(" · ");
@@ -155,14 +187,21 @@ function statusHTML(model) {
 
 function checkoutHTML(checkout) {
   if (!checkout) return '<p class="empty">No start or sleep event in the log yet.</p>';
-  return list(checkout.map((item) => `${escapeHTML(item.shop)}: ${escapeHTML(MODES[item.mode] ?? item.mode)}`), "No shops.");
+  return list(
+    checkout.map((item) => `${escapeHTML(item.shop)}: ${escapeHTML(MODES[item.mode] ?? item.mode)}`),
+    "No shops.",
+  );
 }
 
 function slotsHTML(slots) {
   if (slots.error) return unreadable("state.json");
   if (!slots.length) return '<p class="empty">None.</p>';
-  return `<table><thead><tr><th>Shop</th><th>Date</th><th>Time</th><th>Party</th><th>Mode</th><th>Seen</th></tr></thead><tbody>${slots.map((slot) =>
-    `<tr><td>${escapeHTML(slot.shop)}</td><td>${escapeHTML(slot.date)}</td><td>${escapeHTML(slot.time)}</td><td>${escapeHTML(slot.party)}</td><td>${escapeHTML(slot.mode ?? "")}</td><td>${slot.seen ? "yes" : "no"}</td></tr>`).join("")}</tbody></table>`;
+  return `<table><thead><tr><th>Shop</th><th>Date</th><th>Time</th><th>Party</th><th>Mode</th><th>Seen</th></tr></thead><tbody>${slots
+    .map(
+      (slot) =>
+        `<tr><td>${escapeHTML(slot.shop)}</td><td>${escapeHTML(slot.date)}</td><td>${escapeHTML(slot.time)}</td><td>${escapeHTML(slot.party)}</td><td>${escapeHTML(slot.mode ?? "")}</td><td>${slot.seen ? "yes" : "no"}</td></tr>`,
+    )
+    .join("")}</tbody></table>`;
 }
 
 function claimHTML(claim) {
@@ -172,11 +211,23 @@ function claimHTML(claim) {
 
 function pendingHTML(pending) {
   if (pending.error) return unreadable("claims/alerts/");
-  return list(pending.map((item) => `${seatingHTML(item)} · party ${escapeHTML(item.parties.join(", "))}${item.unknown ? " · <strong>payment outcome unknown</strong>" : ""}`), "None.");
+  return list(
+    pending.map(
+      (item) =>
+        `${seatingHTML(item)} · party ${escapeHTML(item.parties.join(", "))}${item.unknown ? " · <strong>payment outcome unknown</strong>" : ""}`,
+    ),
+    "None.",
+  );
 }
 
 function activityHTML(activity) {
-  return list(activity.map((event) => `${escapeHTML(event.ts)} · ${escapeHTML(event.event)}${event.kind ? ` (${escapeHTML(event.kind)})` : ""} · ${seatingHTML(event)}${event.code !== undefined ? ` · exit ${escapeHTML(event.code)}` : ""}`), "None in the log tail.");
+  return list(
+    activity.map(
+      (event) =>
+        `${escapeHTML(event.ts)} · ${escapeHTML(event.event)}${event.kind ? ` (${escapeHTML(event.kind)})` : ""} · ${seatingHTML(event)}${event.code !== undefined ? ` · exit ${escapeHTML(event.code)}` : ""}`,
+    ),
+    "None in the log tail.",
+  );
 }
 
 /** Every dynamic value is escaped at its HTML sink. */

@@ -29,7 +29,18 @@ const month = (title, days) =>
 
 // Every calendar answer titles these two months, whatever month was asked for.
 // The 10th is the shop's day off and the 11th phone-only; every other day listed may hold seats.
-const CALENDAR = month("202612", [[10, "休"], [11, "TEL"], [19, "×"], [20, "◎"], [21, "□"]]) + month("202701", [[19, "◎"], [20, "□"]]);
+const CALENDAR =
+  month("202612", [
+    [10, "休"],
+    [11, "TEL"],
+    [19, "×"],
+    [20, "◎"],
+    [21, "□"],
+  ]) +
+  month("202701", [
+    [19, "◎"],
+    [20, "□"],
+  ]);
 
 const card = (seat, href) =>
   `<li><div class="seatInfo"><span class="seatTypeName">\n\t\t\t\t\t${seat}</span></div>` +
@@ -119,10 +130,12 @@ function answer(url) {
     if (shop === SHOP["seats-network"]) return network();
     if (shop === SHOP["malformed-seats"]) return response("<html><body>private seat canary</body></html>");
     if (shop === SHOP.empty || time === "1730") return response(NONE);
-    if (shop === SHOP["foreign-link"]) return response(card("カウンター", "https://reserve.example/yoyaku/reserve/private-foreign-link-canary/"));
+    if (shop === SHOP["foreign-link"])
+      return response(card("カウンター", "https://reserve.example/yoyaku/reserve/private-foreign-link-canary/"));
     if (shop === SHOP["token-link"]) return response(card("カウンター", `${reserve(shop, params, 1)}?token=private-token-canary`));
     if (shop === SHOP["malformed-link"]) return response(card("カウンター", "https://[/yoyaku/reserve/private-malformed-link-canary"));
-    if (shop === SHOP["credential-link"]) return response(card("カウンター", `https://private-credential-canary@www.hotpepper.jp${reserve(shop, params, 1)}`));
+    if (shop === SHOP["credential-link"])
+      return response(card("カウンター", `https://private-credential-canary@www.hotpepper.jp${reserve(shop, params, 1)}`));
     if (shop === SHOP["action-link"]) return response(card("カウンター", `/str${shop}/yoyaku/reserve/complete/private-action-canary`));
     if (shop === SHOP["path-token-link"]) return response(card("カウンター", `/str${shop}/yoyaku/reserve/private-path-token-canary/`));
     return cards(shop, params);

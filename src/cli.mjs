@@ -51,7 +51,11 @@ export function notifierOrExit(cfg) {
  */
 export function pickShop(cfg, id, provider) {
   const shops = cfg.shops.filter((s) => (!provider || s.provider === provider) && (id === undefined || s.shop === id));
-  if (!shops.length) exit(`unknown shop "${id ?? ""}"${provider ? ` on ${provider}` : ""} (configured: ${cfg.shops.map((s) => `${s.provider}:${s.shop}`).join(", ")})`);
-  if (id !== undefined && shops.length > 1) exit(`shop "${id}" is configured on ${shops.map((s) => s.provider).join(" and ")}; pass --provider`);
+  if (!shops.length)
+    exit(
+      `unknown shop "${id ?? ""}"${provider ? ` on ${provider}` : ""} (configured: ${cfg.shops.map((s) => `${s.provider}:${s.shop}`).join(", ")})`,
+    );
+  if (id !== undefined && shops.length > 1)
+    exit(`shop "${id}" is configured on ${shops.map((s) => s.provider).join(" and ")}; pass --provider`);
   return shops[0];
 }

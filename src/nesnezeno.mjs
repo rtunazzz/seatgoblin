@@ -47,7 +47,8 @@ export function parseShop(raw) {
   if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
     throw new Error("Nesnězeno requires finite latitude and longitude coordinates");
   }
-  if (!Number.isFinite(radius) || radius <= 0 || radius > 300) throw new Error("Nesnězeno radius must be greater than 0 and at most 300 km");
+  if (!Number.isFinite(radius) || radius <= 0 || radius > 300)
+    throw new Error("Nesnězeno radius must be greater than 0 and at most 300 km");
   return { shop: `${latitude},${longitude}`, latitude, longitude, radius, url: SITE };
 }
 
@@ -145,7 +146,8 @@ const MAX_RADIUS_KM = 300;
 /** Great-circle km between two points: the API's own `distance` to 0.00001 km. */
 export function distanceKm(a, b) {
   const rad = Math.PI / 180;
-  const h = Math.sin(((b.latitude - a.latitude) * rad) / 2) ** 2 +
+  const h =
+    Math.sin(((b.latitude - a.latitude) * rad) / 2) ** 2 +
     Math.cos(a.latitude * rad) * Math.cos(b.latitude * rad) * Math.sin(((b.longitude - a.longitude) * rad) / 2) ** 2;
   return 2 * EARTH_KM * Math.asin(Math.sqrt(Math.min(1, h)));
 }
@@ -170,7 +172,12 @@ function grown(group, area) {
   const d = distanceKm(group, area);
   const t = d + area.radius <= group.radius ? 0 : (d + area.radius - group.radius) / 2 / d;
   const round = (v) => Math.round(v * 1e5) / 1e5;
-  const centre = t ? { latitude: round(group.latitude + (area.latitude - group.latitude) * t), longitude: round(group.longitude + (area.longitude - group.longitude) * t) } : group;
+  const centre = t
+    ? {
+        latitude: round(group.latitude + (area.latitude - group.latitude) * t),
+        longitude: round(group.longitude + (area.longitude - group.longitude) * t),
+      }
+    : group;
   const radius = Math.max(...members.map((m) => distanceKm(centre, m) + m.radius));
   const circles = new Map(members.map((m) => [circleKey(m, m.radius), m.radius]));
   if (radius + SHARED_MARGIN_KM > MAX_RADIUS_KM || radius ** 2 > [...circles.values()].reduce((sum, r) => sum + r ** 2, 0)) return null;
@@ -204,7 +211,11 @@ export function createContext(areas = []) {
 }
 
 const discovery = ({ latitude, longitude }, radius, options) =>
-  fetchPages("products/discover", { latitude: String(latitude), longitude: String(longitude), radius: String(radius), orderby: "distance", order: "asc" }, options);
+  fetchPages(
+    "products/discover",
+    { latitude: String(latitude), longitude: String(longitude), radius: String(radius), orderby: "distance", order: "asc" },
+    options,
+  );
 
 /**
  * The discovery read of `area`: the rows of its group's shared read inside it,
@@ -277,11 +288,14 @@ export async function availability(shop, _target, { channels: known = [], contex
       if (offer) offers.set(prefix + offer.stateKey, { ...offer, stateKey: prefix + offer.stateKey });
     }
   }
-  const items = [...offers.values()].sort((a, b) => a.pickupDate.localeCompare(b.pickupDate) || a.pickupWindow.localeCompare(b.pickupWindow) || a.id.localeCompare(b.id));
+  const items = [...offers.values()].sort(
+    (a, b) => a.pickupDate.localeCompare(b.pickupDate) || a.pickupWindow.localeCompare(b.pickupWindow) || a.id.localeCompare(b.id),
+  );
   const values = { [`${prefix}|channels`]: [...channels].sort() };
   for (const offer of items) values[offer.stateKey] = offer.stock;
   const answer = { status: "ok", kind, prefix, baselineKey: `${prefix}|baseline`, items, values };
   // A listing that changed while it was read may have skipped a row: its absence proves nothing.
-  if (reads.some((read) => !read.complete)) Object.assign(answer, { coverage: "partial", coverageDetail: "the listing changed while it was read" });
+  if (reads.some((read) => !read.complete))
+    Object.assign(answer, { coverage: "partial", coverageDetail: "the listing changed while it was read" });
   return answer;
 }
